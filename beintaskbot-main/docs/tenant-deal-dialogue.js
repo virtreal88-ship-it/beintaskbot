@@ -41,7 +41,20 @@
     sidebar.hidden=true;
     heading.textContent=c.title;
     choices.className='deal-linked-dialog-choices';
-    sidebar.append(heading,choices);
+    const headingRow=document.createElement('div');
+    headingRow.className='deal-dialogues-heading';
+    const newCopy=({ru:'Начать новый чат',az:'Yeni çat başlat',en:'Start a new chat'})[window.tenantI18n?.language]||'Yeni çat başlat';
+    let composePhone='';
+    const compose=button('+',()=>{
+      if(!visible()||compose.disabled)return;
+      const phone=composePhone;
+      void window.tenantDialogNewChat?.openForDeal({dealSource:source,dealId:String(id),phone,
+        isCurrent:()=>visible()&&composePhone===phone,onOpened:openComposed});
+    });
+    compose.className='deal-dialogue-new';compose.title=newCopy;
+    compose.setAttribute('aria-label',newCopy);compose.setAttribute('aria-haspopup','dialog');
+    compose.hidden=true;
+    headingRow.append(heading,compose);sidebar.append(headingRow,choices);
     main.className='deal-linked-dialog-main';
     linkedHeader.className='deal-linked-chat-header';
     linkedHeader.hidden=true;
@@ -116,7 +129,8 @@
     function renderChoices(){
       routeButtons.clear();
       choices.replaceChildren();
-      sidebar.hidden=!routes?.length;
+      compose.hidden=!window.tenantDialogNewChat?.openForDeal||!member||!window.tenantOperator?.hasRight?.('dialogs');
+      sidebar.hidden=!routes?.length&&compose.hidden;
       for(const route of routes||[]){
         const key=routeKey(route);
         const item=button('',()=>{if(!selection||routeKey(selection)!==key)void show(route);});
@@ -372,7 +386,7 @@
       message(c.loading);appendResponsible(route);
       await load();
     }
-    async function show(route,full=false){
+    async function show(route,full=false,draft=""){
       if(!visible())return;
       stopConversation();
       updateSelection(route);
@@ -403,12 +417,26 @@
       if(!conversation){stopConversation(false);message(c.empty);return;}
       const opening=conversation;
       const opened=await opening.open();
+      if(opened&&visible()&&conversation===opening&&draft){
+        const input=body.querySelector('#chatText');
+        if(input&&!input.disabled&&!input.readOnly&&!input.value.trim()){
+          input.value=draft;input.dispatchEvent(new Event('input',{bubbles:true}));return true;
+        }
+      }
       if(!opened&&visible()&&conversation===opening){
         tools.append(button(c.retry,()=>{stopConversation(false);void show(route,full);}));
       }else if(opened&&conversation===opening&&route.provider==='kommo'
           &&canFindWhatsApp&&!routes.some(item=>item.deal_link_id)){
         void attemptAutoLink(route);
       }
+    }
+    async function openComposed(route,draft=''){
+      if(!visible()||route?.provider!=='connect'||!route.channel_id||!route.conversation_id||!route.lead_id)return false;
+      const key=routeKey(route);
+      const existing=routes?.find(item=>routeKey(item)===key);
+      const exact=existing||{...route,relation:'direct'};
+      if(!existing){routes=[...(routes||[]),exact];renderChoices();}
+      return await show(exact,true,draft)===true;
     }
     async function resolve(preferredLink=null){
       if(!visible()||request)return;
@@ -429,6 +457,8 @@
       try{
         const response=await api('/api/platform/ai/dialogs/for-deal?'+query,{signal:controller.signal});
         if(!visible()||controller.signal.aborted)return;
+        const phone=response.result?.compose_phone;
+        composePhone=typeof phone==='string'&&/^\+[1-9]\d{5,14}$/.test(phone)?phone:'';
         routes=mergeLegacy(response.result?.dialogs||[]);
         renderChoices();
         relationshipError=!!Object.keys(response.result?.source_errors||{}).length;
@@ -481,7 +511,7 @@
     }
     function refreshRelations(){
       if(!current()||disposed)return;
-      request?.abort();request=null;stopConversation(false);snapshots.clear();
+      request?.abort();request=null;stopConversation(false);snapshots.clear();composePhone="";
       routes=null;updateSelection(null);renderChoices();
       if(visible())void resolve();
     }

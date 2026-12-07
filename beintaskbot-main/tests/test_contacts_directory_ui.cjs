@@ -3,6 +3,87 @@ const {mount,native,external,actions,tenant,contactA,contactB,company,settle,unt
 const list=b=>b.d.getElementById('customersList'),count=b=>b.d.getElementById('customerCount').textContent,modal=b=>b.d.getElementById('nativeEntityCard');
 const submit=b=>b.d.getElementById('nativeContactForm').dispatchEvent(new b.w.Event('submit',{bubbles:true,cancelable:true}));
 (async()=>{
+ for(const mayCreate of [true,false]){
+  const b=await mount({view:'tasks'});
+  try{
+   b.f.actions.create=mayCreate;
+   const parent=b.d.createElement('form'),field=b.d.createElement('input');
+   field.value='+994 (50) 111-22-33'; parent.append(field);b.d.body.append(parent);
+   let submitted=0,saved=null,context=true;
+   parent.onsubmit=e=>{e.preventDefault();submitted++;};
+   const options={isCurrent:()=>context,onSaved:c=>{saved=c}};
+   b.w.tenantContactsDirectory.mountCreatePicker(field,options);
+   b.w.tenantContactsDirectory.mountCreatePicker(field,options);
+   await settle();
+   const plus=field.parentElement.querySelector('[data-crm-contact-create]');
+   assert.equal(plus.type,'button');assert.equal(plus.textContent,'+');
+   assert(plus.getAttribute('aria-label'));assert.equal(parent.querySelectorAll('[data-crm-contact-create]').length,1);
+   assert.equal(plus.hidden,!mayCreate);
+   plus.click();
+   if(mayCreate){
+    await until(()=>b.d.getElementById('nativeContactModal').classList.contains('show')&&!b.d.getElementById('nativeContactName').disabled);
+    assert.equal(b.d.getElementById('nativeContactPhone').value,'+994501112233');
+    formInput(b,'nativeContactName','New fixture customer');submit(b);
+    await until(()=>Boolean(saved));
+    assert.equal(saved.display_name,'New fixture customer');assert.equal(writes(b).length,1);
+   }else{assert(!b.d.getElementById('nativeContactModal').classList.contains('show'));assert.equal(writes(b).length,0);}
+   assert.equal(submitted,0,'plus never submits the surrounding form');
+  }finally{b.close()}
+ }
+ console.log('PASS inline customer plus gates on create rights, prefills the phone and never submits its surrounding form');
+ {
+  const b=await mount({view:'deals'});try{
+   const form=b.d.createElement('form'),heading=b.d.createElement('h2'),outside=b.d.createElement('div');
+   b.d.body.append(heading,form,outside);const id=contactA;let links=0,release;
+   const editor=b.w.tenantKommoDealCard.mountFields(form,{title:'Deal',contact_id:null,company_id:null,pipeline_id:'1',stage_id:'2',labels:{}},heading);
+   b.w.tenantKommoDealCard.mountDealLinks(editor,{identity:{},current:()=>true,initial:{contact_id:null},
+     api:async()=>new Promise(resolve=>{release=()=>resolve({data:[{id,display_name:'Available',phone:'+994501234567'}]});}),
+     saveLink:async()=>links++});
+   const host=form.querySelector('[data-deal-entity-link="customer"]'),search=host.querySelector('input');
+   search.click();await until(()=>Boolean(release));
+   outside.dispatchEvent(new b.w.Event('pointerdown',{bubbles:true}));release();await settle();
+   assert.equal(search.getAttribute('aria-expanded'),'false','late response cannot reopen after an outside click');
+   release=null;search.click();await until(()=>Boolean(release));release();await until(()=>search.getAttribute('aria-expanded')==='true');
+   outside.dispatchEvent(new b.w.Event('pointerdown',{bubbles:true}));
+   assert.equal(search.getAttribute('aria-expanded'),'false');
+   search.value='Missing';search.dispatchEvent(new b.w.Event('input'));await settle();
+   const clear=host.querySelector('[data-crm-contact-clear]');
+   assert.equal(clear.type,'button');assert(!clear.hidden);clear.click();
+   assert.equal(search.value,'');assert(clear.hidden);assert.equal(search.getAttribute('aria-expanded'),'false');
+   assert(host.querySelector('[data-crm-contact-create]'));assert.equal(links,0,'outside and clear never change the association');
+  }finally{b.close();}
+ }
+ {
+  const b=await mount({view:'deals'});try{
+   const card=b.d.getElementById('dealModal');
+   card.classList.add('show');card.setAttribute('data-task-deal-overlay','');
+   const form=b.d.createElement('form'),field=b.d.createElement('input');form.append(field);card.append(form);
+   let closedSearch=0;
+   b.w.tenantContactsDirectory.mountCreatePicker(field,{isCurrent:()=>card.classList.contains('show'),beforeOpen:()=>closedSearch++});
+   const plus=field.parentElement.querySelector('[data-crm-contact-create]');
+   await until(()=>!plus.hidden);field.focus();field.click();assert.equal(plus.hidden,false);
+   const creator=b.d.getElementById('nativeContactModal');
+   creator.style.display='none';
+   plus.click();assert.equal(plus.hidden,false);assert.equal(plus.disabled,false);plus.click();
+   b.d.dispatchEvent(new b.w.CustomEvent('tenant-view',{detail:'deals'}));
+   assert.notEqual(creator.style.display,'none','the customer overlay must stay visible while editing a deal');
+   await until(()=>creator.classList.contains('show')&&!b.d.getElementById('nativeContactName').disabled);
+   assert(creator.hasAttribute('data-deal-link-editor'));
+   assert(creator.hasAttribute('data-contact-return-to-origin'));
+   assert(card.classList.contains('show'));
+   assert.equal(closedSearch,1);
+   creator.classList.remove('show');
+   field.focus();
+   const down=new b.w.MouseEvent('mousedown',{bubbles:true,cancelable:true,button:0});
+   plus.dispatchEvent(down);assert(down.defaultPrevented,'focus stays inside the deal picker until click');
+   plus.click();
+   await until(()=>creator.classList.contains('show')&&!b.d.getElementById('nativeContactName').disabled);
+   assert.equal(closedSearch,2);assert(card.classList.contains('show'));
+   assert.equal(writes(b).length,0);
+  }finally{b.close();}
+ }
+ console.log('PASS deal customer popup closes on outside click and clear does not modify any CRM record');
+
  {
   const b=await mount({view:'tasks'});
   try{

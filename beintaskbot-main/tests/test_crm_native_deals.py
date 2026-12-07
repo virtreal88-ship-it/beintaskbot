@@ -31,7 +31,7 @@ class NativeDealTests(unittest.TestCase):
             sql,args=cur.execute.call_args.args
             self.assertIn('UPDATE saas_crm_native_deals',sql)
             self.assertNotIn('dialog_phone=',sql)
-            self.assertEqual(args[-4:],('Müştəri','+994 50 000 00 10','tenant-a',ident))
+            self.assertEqual(args[-5:],('Müştəri','+994 50 000 00 10',None,'tenant-a',ident))
             with self.assertRaisesRegex(ValueError,'invalid client phone'):
                 deals.update_deal('tenant-a',ident,'Deal','pipe','stage',client_phone_override='sms:123')
             self.assertEqual(deals._client_override('',phone=True),'')

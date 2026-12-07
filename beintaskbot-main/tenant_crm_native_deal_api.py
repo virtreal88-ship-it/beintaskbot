@@ -96,7 +96,9 @@ def handler(member_from_request,origin,logger,*,company_relation=False):
                     result=await record_read_io.run(notes,tenant_id,actor,deal_id)
                     return web.json_response({'success':True,**_jsonable(result)},headers={'Cache-Control':'no-store'})
                 if deal_id:
-                    deal = await record_read_io.run(get_deal, tenant_id, deal_id, actor_id=actor)
+                    include_events=request.query.get('feed')=='1'
+                    deal = await record_read_io.run(get_deal, tenant_id, deal_id, actor_id=actor,
+                        **({'include_events':True} if include_events else {}))
                     if deal is None:
                         return web.json_response({'success':False,'error':'not_found'},status=404)
                     result = {'deal': deal}
@@ -155,17 +157,22 @@ def handler(member_from_request,origin,logger,*,company_relation=False):
                 if not result:return web.json_response({'success':False,'error':'not_found'},status=404)
                 return web.json_response({'success':True,'deal':_jsonable(result)},headers={'Cache-Control':'no-store'})
             if action == 'move_stage':
-                if set(data) != {'action', 'stage_id', 'expected_updated_at'}:
+                if set(data) not in ({'action','stage_id','expected_updated_at'},{'action','stage_id','expected_updated_at','pipeline_id'}) or ('pipeline_id' in data and not isinstance(data['pipeline_id'],str)):
                     raise ValueError('invalid stage fields')
                 if not {'expected_tenant_id', 'expected_user_id'} <= set(request.query):
                     raise CRMContextError('contacts_context_changed', 409)
                 result = await asyncio.to_thread(move_deal_stage, tenant_id, deal_id,
-                    data['stage_id'], expected_updated_at=data['expected_updated_at'], actor_id=actor)
+                    data['stage_id'], expected_updated_at=data['expected_updated_at'], actor_id=actor,
+                    **({'pipeline_id':data['pipeline_id']} if 'pipeline_id' in data else {}))
             else:
                 result = None
             fields={k:data.get(k) for k in ('title','pipeline_id','stage_id','contact_id','responsible_id','channel_id','conversation_id','description')}
             if action == 'move_stage': pass
             elif deal_id:
+                if 'budget' in data:
+                    if not isinstance(data['budget'], str):
+                        raise ValueError('invalid budget')
+                    fields['budget'] = data['budget']
                 for key in ('client_name_override', 'client_phone_override'):
                     if key in data:
                         if not isinstance(data[key], str):

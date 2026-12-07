@@ -39,9 +39,33 @@ async function mountDraft(ctx){
   assert.deepEqual(JSON.parse(JSON.stringify(old.posts()[0].body)),{...payload,title:'Synthetic case title',description:'Synthetic case description',employee_request:'Verify the issue',priority:'normal'});assert.equal(old.d.querySelector('#operatorCreateCaseModal'),null);
   assert.equal(old.state.calls.some(c=>c.path.endsWith('/dialog-consultations/destinations')),false,'recovery needs no recipient catalog');
  }finally{old.close();}
- // The legacy CRM chat action resolves a server source route and uses the same ledger.
+ // Deal cases use the deal composer. An unknown reply keeps the exact same deal and command on reopen.
  const legacy=await setup();try{
-  legacy.w.eval(source('tenant-support-inbox.js'));await settle();const host=legacy.d.getElementById('modalContent');host.closest('.modal').classList.add('show');const mount=()=>{host.innerHTML='<div data-deal-tab-actions></div>';};mount();legacy.d.dispatchEvent(new legacy.w.CustomEvent('tenant-chat-open',{detail:{lead_id:41}}));legacy.d.getElementById('supportCreateFromChat').click();await settle();let modal=legacy.d.getElementById('operatorCreateCaseModal');assert(modal);selectDeveloper(modal,'1');legacy.state.createOutcome='lost';await submit(legacy,modal.querySelector('form'));await settle();const payload=JSON.stringify(legacy.posts()[0].body);closeCreate(legacy,modal);legacy.d.dispatchEvent(new legacy.w.CustomEvent('tenant-chat-close'));mount();legacy.d.dispatchEvent(new legacy.w.CustomEvent('tenant-chat-open',{detail:{lead_id:41}}));legacy.d.getElementById('supportCreateFromChat').click();await settle();modal=legacy.d.getElementById('operatorCreateCaseModal');legacy.state.createOutcome='ok';await submit(legacy,modal.querySelector('form'));await settle();assert.equal(JSON.stringify(legacy.posts()[1].body),payload);assert.equal(legacy.posts()[1].body.assigned_developer_conversation_id,undefined);assert.equal(legacy.posts()[1].body.channel_id,'client-channel');
+  const ref={source:'kommo',id:'41'};
+  legacy.w.eval(source('tenant-support-inbox.js'));await settle();
+  const oldFetch=legacy.w.fetch;
+  legacy.w.fetch=async(url,options={})=>{
+   const result=await oldFetch(url,options);
+   const data=options.method==='POST'&&options.body?JSON.parse(options.body):null;
+   if(!result.ok||!data?.from_deal)return result;
+   return {ok:true,status:200,json:async()=>({success:true,result:{readable:true,
+     create_receipt:{request_id:data.request_id,tenant_id:String(data.expected_tenant_id),
+       actor_id:String(data.expected_user_id),deal_source:ref.source,deal_id:ref.id},
+     ticket:{id:data.request_id,title:'Deal case',description:data.description}}})};
+  };
+  const mount=()=>{
+   const form=legacy.d.createElement('form');legacy.d.body.append(form);
+   let action;legacy.w.tenantSupportInbox.mountDealComposer({feedComposer:{form,register:(key,f)=>{assert.equal(key,'case');action=f;}},entry:row=>form.append(row)},ref,()=>form.isConnected);
+   assert(action);return{form,action};
+  };
+  let view=mount();legacy.state.createOutcome='lost';
+  await assert.rejects(view.action.submit('Synthetic case description'));
+  assert.equal(legacy.posts().length,1);assert.deepEqual(JSON.parse(JSON.stringify(legacy.posts()[0].body.from_deal)),ref);
+  const payload=JSON.stringify(legacy.posts()[0].body);view.form.remove();
+  view=mount();legacy.state.createOutcome='ok';
+  assert.equal((await view.action.submit('New text must not replace the original')).clear,true);
+  assert.equal(JSON.stringify(legacy.posts()[1].body),payload);
+  assert.match(view.form.textContent,/Synthetic case description/);assert.equal(legacy.sends().length,0);
  }finally{legacy.close();}
  // Exercise the real support-card event, openDialog cache/server replacement, and normal sender.
  for(const cached of [false,true]){

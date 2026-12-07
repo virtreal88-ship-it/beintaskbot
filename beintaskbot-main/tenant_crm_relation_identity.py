@@ -25,6 +25,12 @@ def connection_binding(tenant, row):
     return ProviderBinding(str(tenant), 'kommo', row['account_domain'], generation)
 
 
+def kommo_connected(cur,tenant):
+    cur.execute("""SELECT EXISTS(SELECT 1 FROM saas_tenant_integrations
+      WHERE tenant_id=%s::uuid AND provider IN ('kommo','kommo_manual') AND status='connected') AS connected""",(tenant,))
+    return (cur.fetchone() or {}).get('connected') is True
+
+
 def current_binding(cur, tenant, *, lock=True):
     if lock:
         # Also fence a concurrent INSERT of the preferred OAuth integration.

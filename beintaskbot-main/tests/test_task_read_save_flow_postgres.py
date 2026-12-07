@@ -1133,7 +1133,7 @@ def test_verified_marketplace_reviewer_reads_only_own_native_and_kommo_tasks(tas
     with pytest.raises(flow.TaskFlowError): flow.read(profile,source='kommo')
 
 
-def _task_local_observe(f, tenant, task_id):
+def _task_local_observe(f, tenant, task_id, *, replace_fixture=False):
     # Fixture-only, deterministic stand-in for the authenticated sync output.
     from tenant_crm_relation_identity import current_binding
     from tenant_kommo_local_state import migrate
@@ -1144,9 +1144,12 @@ def _task_local_observe(f, tenant, task_id):
         binding = current_binding(cur, tenant)
         raw = conn.execute("SELECT raw FROM saas_crm_tasks WHERE tenant_id=%s::uuid AND kommo_task_id=%s",
                            (tenant, task_id)).fetchone()['raw']
+        reseed = (""" ON CONFLICT (tenant_id,resource,external_id) DO UPDATE SET account_id=EXCLUDED.account_id,
+            connection_generation=EXCLUDED.connection_generation,raw_digest=EXCLUDED.raw_digest,
+            source_revision=EXCLUDED.source_revision""" if replace_fixture else '')
         cur.execute("""INSERT INTO saas_crm_board_provenance
             (tenant_id,resource,external_id,account_id,connection_generation,raw_digest,source_revision)
-            VALUES (%s::uuid,'tasks',%s,%s,%s,%s,%s)""",
+            VALUES (%s::uuid,'tasks',%s,%s,%s,%s,%s)"""+reseed,
             (tenant, task_id, binding.account_id, binding.connection_generation, digest(raw), 'a'*64))
         return raw
 

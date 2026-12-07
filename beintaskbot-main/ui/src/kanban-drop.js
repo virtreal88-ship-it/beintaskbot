@@ -23,4 +23,3 @@ export function kanbanDropColumn(board,selector,event,footprint){
   }
   return best;
 }
-

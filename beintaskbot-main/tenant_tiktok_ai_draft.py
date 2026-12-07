@@ -102,7 +102,7 @@ def generate_draft(profile, source, thread, request, history, *, review=False, e
 
 
 def generate_for_route(profile, provider, source, thread, request, messages, context, *,
-                       review=False,tool_route=None,tool_evidence=None,recheck=None):
+                       review=False,tool_route=None,tool_evidence=None,recheck=None,native_text_review=None):
     # The caller supplies a server-verified route/history and an access check
     # that is rerun before publishing a draft. This code cannot send messages.
     from tenant_ai_agent_safety import sanitize_draft, server_instructions
@@ -116,6 +116,9 @@ def generate_for_route(profile, provider, source, thread, request, messages, con
     from tenant_ai_semantic_triggers import interpret
     from tenant_ai_intake import INSTRUCTIONS as INTAKE_INSTRUCTIONS, parse as parse_intake
 
+    if native_text_review is not None and (provider!='tiktok' or not review or tool_route or tool_evidence
+                                           or not callable(native_text_review)):
+        raise ValueError('exact text-only review evidence required')
     if review:
         from tenant_ai_agent_runtime_flags import enabled
         if not enabled('AI_AGENTS_ENABLED'):
@@ -143,7 +146,9 @@ def generate_for_route(profile, provider, source, thread, request, messages, con
         with conn.cursor() as cur:
             tenant, actor, config, agent = context(cur)
             text_only = config.get('manual_text_only',False)
-            if review and (agent.get('mode')!='review' or text_only):
+            if native_text_review is not None and not text_only:
+                raise TenantLinearError('ai_text_only_required',403)
+            if review and (agent.get('mode')!='review' or (text_only and native_text_review is None)):
                 return {'available':False}
             document_metadata={}
             documents=(automatic_documents(cur,tenant,actor,agent['id'],tool_route,latest_id,tool_evidence,
@@ -157,6 +162,8 @@ def generate_for_route(profile, provider, source, thread, request, messages, con
             intake_enabled = tool_plan is not None and tool_plan['intake'] is not None
             if review:
                 review_identity=[tenant,actor,provider,source,thread,latest_id,agent['id'],agent['version']]
+                if native_text_review is not None:
+                    review_identity.append(native_text_review(cur))
                 if documents_hash:
                     review_identity.append(documents_hash)
                 if provider=='instagram':
@@ -188,6 +195,8 @@ def generate_for_route(profile, provider, source, thread, request, messages, con
                 identity.extend((latest_id,tool_evidence['revision']))
             if text_only:
                 identity.append('manual-text-only')
+            if native_text_review is not None:
+                identity.extend((latest_id,native_text_review(cur)))
             if documents_hash:
                 identity.append(documents_hash)
             digest = hashlib.sha256(json.dumps(identity).encode()+encoded).hexdigest()
@@ -251,6 +260,8 @@ def generate_for_route(profile, provider, source, thread, request, messages, con
             extra_size = len(json.dumps(extra).encode())+len(instructions.encode())-initial_instruction_size if extra else 0
             reserved = reserve(cur,tenant,call_key,'operator_copilot',model,len(encoded)+4096+extra_size,cap,
                                **({'_bounded_prices':standard_prices} if standard_prices else {}))
+            if native_text_review is not None and not reserved:
+                raise TenantLinearError('ai_budget_required',409)
             cur.execute("""INSERT INTO saas_chat_ai_runs(tenant_id,request_id,requested_by,lead_id,input_hash,
               config_version,status,reserved_calls,provider,channel_id,conversation_id)
               VALUES(%s::uuid,%s::uuid,%s,0,%s,%s,'sending',1,%s,%s,%s)""",

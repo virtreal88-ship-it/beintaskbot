@@ -2413,6 +2413,7 @@
       }
       const selectedChanged=observeLatestMessages(result.dialogs);rows=append?[...new Map(rows.concat(result.dialogs).map(row=>[dialogListKey(row),row])).values()]:result.dialogs;nextOffset=result.next_offset;
       reconcileLifecycleRows();lastListKey=key;lastListAt=Date.now();
+      if(result.reset_channel===true){$('operatorChannel').value='';updateFilterIndicator();}
       nativeListCount=Number(result.total_count)||0;paintDialogueListCount();badge(result.unread_count);setOptions('operatorChannel',result.channels,'allChannels');setOptions('operatorAgent',result.agents,'allAgents');renderRows(groupsPending,options.messageChangeOnly===true);notice(groupsPending&&rows.length?t('dialogGroupsPending'):'');
       if(options.listOnly)return result;
       const liveHistory=options.liveHistory;
@@ -2591,6 +2592,14 @@
       if(message&&author)author.textContent=quotedAuthor(message,route);
     }
   }
+  // Queue rows and lightweight access grants are not AI action authority.
+  // Compare only the exact full-history projection that drives the control.
+  function resumeActionScope(route){
+    const canResume=route?.lifecycle_enabled?route.can_resume_dialog_ai===true:route?.available_actions?.includes('resume');
+    return canResume&&route.agent_mode!=='manual'
+      ?JSON.stringify([route.agent_mode,route.agent_status==='restricted',!!route.lifecycle_enabled,!!route.controls_allowed])
+      :'';
+  }
   async function appendNewMessages(route,suppressRead=false,namesOnly=false){
     if(route?.colleague_read_only)return openColleagueDialog(route,true);
     const chat=$('chatRows'),page=currentPage,version=epoch,revision=openRevision,readSerial=dialogReadSerial,serial=++historyUpdateSerial;if(!chat||!page||!sameDialog(route,currentDialog))return;
@@ -2612,6 +2621,12 @@
         if(!window.tenantDialogOnlineCache.remaining(receipt))return;
       }
       if(applyHistoryMergeChange(route,latest))return true;
+      // A transcript-only patch otherwise replaces page.dialog but leaves the
+      // previous Resume control (and handlers) mounted indefinitely.
+      if(route.provider==='connect'&&resumeActionScope(currentDialog)!==resumeActionScope(latest.dialog)){
+        verifiedHistoryPages.add(latest);
+        return openDialog(currentDialog,true,'',{suppressRead,keepGroupSource:true,verifiedHistoryPage:latest});
+      }
       if(resetHistoryWindows.has(latest)){
         currentPage=latest;currentDialog=latest.dialog;
         renderDialog(latest,{suppressRead,replaceMergedHistory:true});return true;
@@ -3446,7 +3461,7 @@
     az:{label:'Cavab və əməliyyat üçün dialoq',read:'Dialoqu aç',route:'Dialoq',waiting:'Gözləyir',accepted:'İşlənir',closed:'Arxiv',dismissed:'Arxiv',readOnly:'Yalnız baxış',unavailable:'Seçilmiş dialoq əlçatan deyil.'},
     en:{label:'Dialogue for replies and actions',read:'Open dialogue',route:'Dialogue',waiting:'Waiting',accepted:'In progress',closed:'Archive',dismissed:'Archive',readOnly:'Read only',unavailable:'The selected dialogue is unavailable.'},
   };return copy[i18n.language]||copy.en;};
-  const verifiedMergePages=new WeakSet();
+  const verifiedHistoryPages=new WeakSet();
   function renderHistoryMergePicker(slot,route,sources,{read=false}={}){
     const scope=read?'mergeReadScope':'mergeActionScope',field=read?'mergeReadRoute':'mergeActionRoute';
     const projection=read?item=>item?.history_merge_certificate:item=>item?.history_merge_id;
@@ -3483,8 +3498,8 @@
           void openDialog(route,true,'',{suppressRead:true,revalidateAccess:true,keepExactMergeRoute:read});
           return;
         }
-        verifiedMergePages.add(page);
-        const switched=await openDialog(choice,false,'',{suppressRead:true,verifiedMergePage:page,keepExactMergeRoute:read});
+        verifiedHistoryPages.add(page);
+        const switched=await openDialog(choice,false,'',{suppressRead:true,verifiedHistoryPage:page,keepExactMergeRoute:read});
         if(switched&&read&&sameDialog(choice,currentDialog)&&projection(currentDialog)===certificate)
           $('operatorMergedReadRoutes')?.querySelector('select')?.focus({preventScroll:true});
       }catch(error){if(stillCurrent()){
@@ -4374,13 +4389,14 @@
     if(!separateMode&&separateRead){separateRead.close();separateRead=null;}
     const previousRoute=currentDialog,routeChanged=!sameDialog(currentDialog,route),hadPrevious=!!currentDialog;
     if(routeChanged){stopReadWindow();suspendedRoute=null;}
+    const verifiedPage=verifiedHistoryPages.delete(options.verifiedHistoryPage)?options.verifiedHistoryPage:null;
     const receipt=!separateMode&&!embeddedConversation&&!options.revalidateAccess&&!options.readingPosition&&!route.case_attachment&&!route.source_message_id&&
       !route.colleague_read_only&&!(preferGroupSource&&isDialogGroup(route))&&
       window.tenantDialogOnlineCache?.permission(historyPermissionKey(timelineHistoryQuery(route)));
     const prepared=receipt&&receipt.intentPage&&!options.groupWorkRefresh&&sameDialog(receipt.intentPage.dialog,route)&&
       window.tenantDialogOnlineCache.remaining(receipt)>14000?receipt.intentPage:null;
     if(receipt)delete receipt.intentPage;
-    const earlyRead=prepared?Promise.resolve(prepared):!separateMode&&!receipt?.transcript&&routeChanged&&!embeddedConversation&&!options.verifiedMergePage&&window.tenantDialogOnlineCache
+    const earlyRead=prepared?Promise.resolve(prepared):!separateMode&&!receipt?.transcript&&routeChanged&&!embeddedConversation&&!verifiedPage&&window.tenantDialogOnlineCache
       ?readDialogHistory(route,null,options.groupWorkRefresh):null;
     earlyRead?.catch(()=>{});
     if(routeChanged){cancelDeferredChatCleanup();if(previousRoute)closeDialog(false,false,true,true);}
@@ -4440,8 +4456,8 @@
     if(routeChanged&&hadPrevious)deferChatCleanup(currentDialog,revision,true);
     if(!renewal){content?.setAttribute('aria-busy','true');notice('');}
     if(access){
-        splitHistory=readDialogHistory(route,knownTimeline,options.groupWorkRefresh);
-        splitHistory.catch(()=>{});
+        splitHistory=verifiedPage?null:readDialogHistory(route,knownTimeline,options.groupWorkRefresh);
+        splitHistory?.catch(()=>{});
         const state=await access.ready();
         if(access!==separateRead||version!==epoch||revision!==openRevision||readSerial!==dialogReadSerial)return false;
         if(state!=='allowed'||!access.allows()){hideReadWindow('expired',true);return false;}
@@ -4458,7 +4474,7 @@
       announceDialogOpen(route);
       document.dispatchEvent(new CustomEvent('tenant-chat-attachments-ready'));
     }
-    try{let page=verifiedMergePages.delete(options.verifiedMergePage)?options.verifiedMergePage:await (splitHistory||earlyRead||readDialogHistory(route,options.renewReadWindow?null:knownTimeline||(embeddedConversation?cached:null),options.groupWorkRefresh));if(version!==epoch||revision!==openRevision||readSerial!==dialogReadSerial)return false;if(page.combined_dialog){
+    try{let page=verifiedPage||await (splitHistory||earlyRead||readDialogHistory(route,options.renewReadWindow?null:knownTimeline||(embeddedConversation?cached:null),options.groupWorkRefresh));if(version!==epoch||revision!==openRevision||readSerial!==dialogReadSerial)return false;if(page.combined_dialog){
       const combined=page.combined_dialog;
       if(options.keepExactMergeRoute||historyMergeReadRoutes(route).length||options.followedCombinedDialog||route.case_attachment||route.source_message_id||combined.provider!=='connect'||combined.channel_id!==route.channel_id||sameDialog(combined,route))throw new Error(t('error'));
       return openDialog(combined,false,'',{...options,followedCombinedDialog:true});
@@ -5822,7 +5838,7 @@
     host.onkeydown=event=>{const button=event.target.closest?.('[data-participant-menu]');if(button&&(event.key==='Enter'||event.key===' ')){event.preventDefault();openParticipantMenu(button);}};
     const actions=new Set(route.lifecycle_enabled?(route.can_resume_dialog_ai===true?['resume']:[]):route.available_actions||[]),primaryHost=$('operatorPrimaryAction'),moreHost=$('operatorMenuExtra');
     const actionButton=(label,action,primary=false)=>{const button=document.createElement('button');button.type='button';button.className=primary?'primary':'outline';button.textContent=t(label);button.dataset.operatorAction=action;button.disabled=!route.controls_allowed;button.onclick=async()=>{button.disabled=true;try{await changeState(route,action);if(same())await openDialog(route);}catch(error){if(same())$('operatorChatError').textContent=error.message;}finally{if(button.isConnected)button.disabled=!route.controls_allowed;}};return button;};
-    const resumeUiAllowed=actions.has('resume')&&route.agent_mode!=='manual';
+    const resumeUiAllowed=!!resumeActionScope(route);
     const resumeLabel=route.agent_mode==='review'?'resumeReview':route.agent_status==='restricted'||route.lifecycle_enabled?'resumeDialogAi':'resumeAutomatic';
     let primaryAction='';if(actions.has('pause')){primaryAction='pause';primaryHost.append(actionButton('switchToManual','pause',true));}else if(resumeUiAllowed&&!route.lifecycle_enabled){primaryAction='resume';primaryHost.append(actionButton(resumeLabel,'resume',true));}
     if(route.provider==='connect'&&!route.archive_read_only){const configure=document.createElement('button');configure.type='button';configure.className='outline';configure.textContent=t('groupSettingsTitle');configure.dataset.operatorGroupSettings='true';configure.onclick=()=>openGroupSettings(route);primaryHost.append(configure);}

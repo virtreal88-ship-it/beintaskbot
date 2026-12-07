@@ -26,7 +26,7 @@ const api=(path,opt)=>{
   w.tenantKommoDealCard.mount({host,deal:{...base,form_details:details,can_edit_customer:true},api,isCurrent:active,editCustomer:true});
   const form=d.querySelector('[data-deal-customer-form]');
   assert(form);
-  assert.equal(form.querySelectorAll('input[type=text],input[type=tel]').length,0);
+  assert.equal(form.querySelectorAll('input[name=contact_name],input[name=contact_phone]').length,0);
   assert.equal(form.querySelectorAll('[data-deal-entity-link]').length,2);
   const title=d.querySelector('#modalTitle input');
   assert.equal(title.value,'Synthetic deal');

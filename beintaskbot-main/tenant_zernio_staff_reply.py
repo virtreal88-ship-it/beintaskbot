@@ -214,7 +214,10 @@ def route(*,member,canonical_origin,connection,env=None,session=None):
                 return _claim(cur,profile,scope,thread,source_revision,rev,allow_owner=env.get(OWNER_FLAG)=="1")
             def before_admission(cur):
                 try:
-                    return check(cur)
+                    claimed=check(cur)
+                    from tenant_zernio_review_state import freeze
+                    freeze(cur,scope,thread,env)
+                    return claimed
                 except TenantLinearError as error:
                     if error.status!=409 or str(error)!="work_revision_changed":
                         raise
@@ -297,8 +300,11 @@ def route(*,member,canonical_origin,connection,env=None,session=None):
                 nonlocal calls
                 calls+=1
                 return await (admission(fn) if calls==1 else transaction(fn))
-            state=await submit(scope,(thread,request_id,actor,rev,text),client=client,transaction=staged,current=current,image=image_meta)
-            return response(200,request_id=request_id,state="not_sent" if state=="cancelled" else state)
+            result=await submit(scope,(thread,request_id,actor,rev,text),client=client,transaction=staged,
+                                current=current,image=image_meta,return_receipt=True)
+            if result["state"]=="cancelled":
+                result["state"]="not_sent"
+            return response(200,request_id=request_id,**result)
         except _StaleBeforeAdmission:
             return response(200,state="not_sent",request_id=request_id)
         except TenantLinearError as error:

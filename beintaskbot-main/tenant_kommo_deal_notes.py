@@ -133,7 +133,7 @@ def local_notes(profile, ident, command, provider):
             from tenant_sales_deal_events import feed_events
             return {'notes':[{key:val for key,val in dict(row,editable=editable).items() if key!='actor'}
                              for row in notes.values() if not row.get('deleted')],'can_create':editable,
-                    'events':feed_events(cur,tenant,'kommo_lead',ident,binding)}
+                    'events':feed_events(cur,tenant,'kommo_lead',ident,binding,stage_catalog=TenantPolicy(current).deal_board())}
         if not editable:
             raise TaskFlowError('task_forbidden',403)
         action=command.get('action')

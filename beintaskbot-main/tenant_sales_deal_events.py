@@ -24,11 +24,15 @@ def record(cur,tenant,actor,row,previous=None):
                            'stage_before':previous['stage_id'],'pipeline':row['pipeline_id'],'stage':row['stage_id']})
         if 'responsible_id' in previous and previous['responsible_id']!=row['responsible_id']:
             events.append({'kind':'responsible_changed','before':previous['responsible_id'],'after':row['responsible_id']})
+    ids=[]
     for data in events:
+        event_id=str(uuid4())
+        ids.append(event_id)
         cur.execute("""INSERT INTO saas_tenant_audit_events
           (id,tenant_id,actor_telegram_id,action,entity_type,entity_id,payload,created_at)
           VALUES(%s::uuid,%s::uuid,%s,%s,'native_deal',%s,%s::jsonb,clock_timestamp())""",
-          (str(uuid4()),tenant,actor,ACTION,str(row['id']),json.dumps(data)))
+          (event_id,tenant,actor,ACTION,str(row['id']),json.dumps(data)))
+    return ids
 
 
 def read(tenant,actor,deal_id,*,before=None):
@@ -65,8 +69,10 @@ def read(tenant,actor,deal_id,*,before=None):
     return {'events':entries,'next_before':rows[49]['id'] if len(rows)>50 else None}
 
 
-def feed_events(cur,tenant,entity_type,entity_id,binding=None):
+def feed_events(cur,tenant,entity_type,entity_id,binding=None,*,event_id=None,stage_catalog=()):
     """Return only known event kinds after the caller proves access to this deal."""
+    if entity_type not in ('native_deal','kommo_lead'):
+        return []
     kinds={'crm_deal_note':'note_created','crm_deal_add_note':'note_created',
            'crm_deal_edit_note':'note_edited','crm_deal_delete_note':'note_deleted',
            'kommo_deal_stage_local':'stage_changed','kommo_deal_customer_local':None,ACTION:None}
@@ -75,13 +81,27 @@ def feed_events(cur,tenant,entity_type,entity_id,binding=None):
     if binding:
         scope=" AND e.payload->>'account_id'=%s AND e.payload->>'connection_generation'=%s"
         params += [binding.account_id,binding.connection_generation]
-    cur.execute("""SELECT e.id::text AS id,e.action,e.payload->>'kind' AS kind,e.payload->'updated_fields' AS fields,e.created_at,m.display_name AS actor,assigned.display_name AS responsible
+    if event_id:
+        scope+=" AND e.id=%s::uuid"
+        params.append(event_id)
+    cur.execute("""SELECT e.id::text AS id,e.action,e.payload->>'kind' AS kind,e.payload->'updated_fields' AS fields, CASE WHEN e.action='crm_deal_note' THEN e.id::text ELSE e.payload->>'note_id' END AS note_id,e.created_at,m.display_name AS actor,assigned.display_name AS responsible,
+          e.payload->'from' AS stage_from,e.payload->'to' AS stage_to,old_stage.name AS old_stage,new_stage.name AS new_stage
           FROM saas_tenant_audit_events e LEFT JOIN saas_tenant_members m
             ON m.tenant_id=e.tenant_id AND m.telegram_id=e.actor_telegram_id
           LEFT JOIN saas_tenant_members assigned ON assigned.tenant_id=e.tenant_id AND e.action='deal_lifecycle_recorded'
             AND e.payload->>'kind'='responsible_changed' AND assigned.telegram_id::text=e.payload->>'after'
-          WHERE e.tenant_id=%s::uuid AND e.entity_type=%s AND e.entity_id=%s AND e.action=ANY(%s::text[])"""
+          LEFT JOIN saas_tenant_pipeline_stages old_stage ON old_stage.tenant_id=e.tenant_id
+            AND e.payload->>'kind'='stage_changed' AND old_stage.pipeline_id=e.payload->>'pipeline_before' AND old_stage.stage_id=e.payload->>'stage_before'
+          LEFT JOIN saas_tenant_pipeline_stages new_stage ON new_stage.tenant_id=e.tenant_id
+            AND e.payload->>'kind'='stage_changed' AND new_stage.pipeline_id=e.payload->>'pipeline' AND new_stage.stage_id=e.payload->>'stage'
+          WHERE e.tenant_id=%s::uuid AND e.entity_type=%s AND e.entity_type IN ('native_deal','kommo_lead') AND e.entity_id=%s AND e.action=ANY(%s::text[])"""
           +scope+' ORDER BY e.created_at DESC,e.id DESC LIMIT 50',params)
+    catalog={(str(p['pipeline_id']),str(s['stage_id'])):s.get('name')
+             for p in stage_catalog for s in p.get('stages',())}
+    def stage_label(ref):
+        if not isinstance(ref,dict):
+            return ''
+        return ref.get('name') or catalog.get((str(ref.get('pipeline_id')),str(ref.get('stage_id')))) or ''
     result=[]
     for row in cur.fetchall():
         kind=kinds[row['action']] or row['kind']
@@ -89,7 +109,15 @@ def feed_events(cur,tenant,entity_type,entity_id,binding=None):
             fields=row['fields'] or []
             kind='stage_changed' if set(fields)&{'pipeline_id','stage_id'} else 'responsible_changed' if 'responsible_id' in fields else None
         if kind in {'note_created','note_edited','note_deleted','stage_changed','created','responsible_changed'}:
-            result.append({'id':row['id'],'kind':kind,'actor':row['actor'],'responsible':row['responsible'],'created_at':row['created_at'].isoformat()})
+            event = {'id':row['id'],'kind':kind,'actor':row['actor'],'responsible':row['responsible'],'created_at':row['created_at'].isoformat()}
+            if kind == 'note_created' and row.get('note_id'):
+                event['note_id'] = row['note_id']
+            if kind == 'stage_changed':
+                before=row.get('old_stage') or stage_label(row.get('stage_from'))
+                after=row.get('new_stage') or stage_label(row.get('stage_to'))
+                if before and after:
+                    event.update(stage_from=before,stage_to=after)
+            result.append(event)
     return result
 
 

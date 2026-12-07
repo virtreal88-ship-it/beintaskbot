@@ -33,14 +33,22 @@ def migrate(cur):
 def support_origin(cur):
     migrate(cur)
     cur.execute('ALTER TABLE saas_support_tickets ADD COLUMN IF NOT EXISTS external_route_id UUID NULL')
+    cur.execute('ALTER TABLE saas_support_tickets ADD COLUMN IF NOT EXISTS deal_origin JSONB NULL')
     cur.execute('ALTER TABLE saas_support_tickets ALTER COLUMN channel_id DROP NOT NULL')
     cur.execute('ALTER TABLE saas_support_tickets ALTER COLUMN conversation_id DROP NOT NULL')
     cur.execute('''DO $$ BEGIN
       IF NOT EXISTS(SELECT 1 FROM pg_constraint WHERE conrelid='saas_support_tickets'::regclass AND conname='support_external_origin_fk') THEN
         ALTER TABLE saas_support_tickets ADD CONSTRAINT support_external_origin_fk
           FOREIGN KEY(tenant_id,external_route_id) REFERENCES saas_external_dialog_routes(tenant_id,id);
-        ALTER TABLE saas_support_tickets ADD CONSTRAINT support_origin_check CHECK(
-          (external_route_id IS NULL AND channel_id IS NOT NULL AND conversation_id IS NOT NULL)
-          OR (external_route_id IS NOT NULL AND channel_id IS NULL AND conversation_id IS NULL));
+      END IF;
+      IF NOT EXISTS(SELECT 1 FROM pg_constraint WHERE conrelid='saas_support_tickets'::regclass
+        AND conname='support_origin_with_deal_check') THEN
+        ALTER TABLE saas_support_tickets DROP CONSTRAINT IF EXISTS support_origin_check;
+        ALTER TABLE saas_support_tickets ADD CONSTRAINT support_origin_with_deal_check CHECK(
+          (deal_origin IS NULL AND (
+            (external_route_id IS NULL AND channel_id IS NOT NULL AND conversation_id IS NOT NULL)
+            OR (external_route_id IS NOT NULL AND channel_id IS NULL AND conversation_id IS NULL)))
+          OR (deal_origin IS NOT NULL AND jsonb_typeof(deal_origin)='object' AND
+            external_route_id IS NULL AND channel_id IS NULL AND conversation_id IS NULL));
       END IF;
     END $$''')

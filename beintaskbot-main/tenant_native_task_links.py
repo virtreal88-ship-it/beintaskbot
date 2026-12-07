@@ -121,6 +121,28 @@ def _same_route(left,right):
                for key in ('provider','lead_id','channel_id','conversation_id'))
 
 
+def _linked_task_rows(cur,match,args):
+    cur.execute(f"""SELECT t.id::text,'native' AS source,t.text,t.status,t.priority,t.creation_reason,t.resolution,
+            t.created_at,t.due_at,t.completed_at,t.updated_at,assignee.display_name AS responsible_name,
+            author.display_name AS created_by_name
+          FROM saas_crm_native_tasks t
+          LEFT JOIN saas_tenant_members assignee ON assignee.tenant_id=t.tenant_id AND assignee.telegram_id=t.responsible_id
+          LEFT JOIN saas_tenant_members author ON author.tenant_id=t.tenant_id AND author.telegram_id=t.created_by
+          WHERE t.tenant_id=%s::uuid AND t.archived_at IS NULL AND ({match})
+          ORDER BY t.created_at DESC,t.id DESC LIMIT 50""",args)
+    return cur.fetchall()
+
+
+
+def deal_feed_linked_tasks(cur,tenant,deal_id,*,binding=None):
+    """Reuse linked-task scope after the caller has proved this exact deal."""
+    from tenant_task_flow import public
+    if binding is None:
+        return public(_linked_task_rows(cur,'t.deal_id=%s::uuid',[tenant,identifier(deal_id)]))
+    match="t.origin->>'kind'='kommo_deal' AND t.origin->>'id'=%s AND t.origin->>'account_id'=%s AND t.origin->>'connection_generation'=%s"
+    return public(_linked_task_rows(cur,match,[tenant,str(deal_id),binding.account_id,binding.connection_generation]))
+
+
 def linked_tasks(profile,ref,*,target_id=None,tiktok_thread=None):
     """An ordinary source read authorizes only the tasks directly linked to it."""
     from tenant_task_flow import public
@@ -162,15 +184,7 @@ def linked_tasks(profile,ref,*,target_id=None,tiktok_thread=None):
         if target_id:
             match+=' AND t.id=%s::uuid'
             args.append(identifier(target_id))
-        cur.execute(f"""SELECT t.id::text,'native' AS source,t.text,t.status,t.priority,t.creation_reason,t.resolution,
-            t.created_at,t.due_at,t.completed_at,t.updated_at,assignee.display_name AS responsible_name,
-            author.display_name AS created_by_name
-          FROM saas_crm_native_tasks t
-          LEFT JOIN saas_tenant_members assignee ON assignee.tenant_id=t.tenant_id AND assignee.telegram_id=t.responsible_id
-          LEFT JOIN saas_tenant_members author ON author.tenant_id=t.tenant_id AND author.telegram_id=t.created_by
-          WHERE t.tenant_id=%s::uuid AND t.archived_at IS NULL AND ({match})
-          ORDER BY t.created_at DESC,t.id DESC LIMIT 50""",args)
-        rows=cur.fetchall()
+        rows=_linked_task_rows(cur,match,args)
         if target_id and not rows:
             raise unavailable()
         if not target_id:

@@ -27,6 +27,17 @@ function installFixture(config={}){
     }
     if(method==='POST'&&f.dropNextWrite){f.dropNextWrite=false;throw new TypeError('Connection lost before delivery');}
     let result;
+    if(url.pathname==='/api/platform/crm/tasks/deal-binding'){
+      const source=url.searchParams.get('source'), row=f[source]?.find(item=>item.id===url.searchParams.get('task_id'));
+      if(!row?.task_deal_binding?.editable)return response({success:false},403);
+      const target={source:'native',id:deal,name:'Sales fixture'};
+      if(method==='GET')return success({items:target.name.toLowerCase().includes((url.searchParams.get('q')||'').toLowerCase())?[target]:[]});
+      if(method==='PUT'&&body.revision===row.task_deal_binding.revision){
+        row.task_deal_binding={editable:true,linked:Boolean(body.deal),link:body.deal?target:null,revision:body.revision+'x'};
+        return success({binding:row.task_deal_binding});
+      }
+      return response({success:false},409);
+    }
     if(url.pathname==='/api/platform/crm/tasks'&&url.searchParams.get('flow')==='1'&&method==='GET'){
       const source=url.searchParams.get('source'),items=f[source];if(f.readErrors[source])return response({success:false,error:'task_unavailable'},503);if(!f.flags.find(row=>row.source===source)?.view)return response({success:false,error:'task_forbidden'},403);
       result={source,sources:f.flags,shown:items.length,limit:source==='native'?100:200,has_more:config.hasMore===true,scope:'tenant',state:items.length?'ready':'empty'};
