@@ -527,6 +527,10 @@
       if(view.draftButton)view.draftButton.addEventListener('click',()=>void requestDraft(view));
       view.replyInput=view.reply.querySelector('textarea');
       view.replySend=view.reply.querySelector('[type=submit]');
+      window.tenantDialogComposer?.setSendIcon?.(view.replySend);
+      const field=el('div','','operator-social-direct-field');
+      field.append(view.replyInput,view.reply.querySelector('.operator-composer-actions'));
+      view.reply.append(field);
       view.imagePicker=document.createElement('input');
       view.imagePicker.type='file';view.imagePicker.accept='image/jpeg,image/png';view.imagePicker.hidden=true;
       view.attachImage=button('＋',()=>view.imagePicker.click());
@@ -909,8 +913,15 @@
     const close=button(language[2],()=>{form.hidden=true;if(footer?.firstElementChild===form)footer.replaceChildren();start.focus();});
     const send=el('button',language[1],'operator-comment-send');send.type='submit';send.disabled=true;
     input.oninput=()=>{send.disabled=!input.value.trim();};
-    const actions=el('div','','operator-composer-actions');actions.append(close,send);
-    form.append(el('strong',language[3],'operator-comment-target'),input,actions);
+    send.setAttribute('aria-label',language[1]);send.title=language[1];send.textContent='↑';
+    window.tenantDialogComposer?.setSendIcon?.(send);
+    const context=el('div','','operator-comment-context'),quote=el('div','','operator-comment-quote-parent');
+    const displayAuthor=comment.username?'@'+comment.username:'TikTok';
+    quote.append(el('strong',language[3]+' · '+displayAuthor,'operator-comment-target'));
+    if(comment.text)quote.append(el('span',comment.text,'operator-comment-quote'));
+    context.append(quote,close);
+    const field=el('div','','operator-comment-field');field.append(input,send);
+    form.append(context,field);
     const prior=attempts.get(name);
     if(prior){
       start.hidden=true;
@@ -949,6 +960,7 @@
       }else{start.hidden=true;note.textContent=language[5];}
     };
     wrap.append(start,note);if(!footer)wrap.append(form);
+    wrap.replyButton=start;
     return wrap;
   }
   function mountComments(member,source,signal,panel) {
@@ -957,7 +969,7 @@
     signal.addEventListener('abort',()=>ctx.abort.abort(),{once:true});
     const scope=ctx.abort.signal;
     const posts=el('div'), active=el('div','','operator-chat-history'), attempts=new Map();
-    const header=el('header','','operator-publication-head'),heading=el('h3');header.hidden=true;header.append(heading);
+    const header=el('header','','operator-publication-head'),heading=el('h3');heading.dataset.publicationCaption='';header.hidden=true;header.append(heading);
     const fallback=({ru:'Без названия',az:'Başlıqsız',en:'Untitled'})[window.tenantI18n?.language]||'Untitled';
     const title=(row)=>String(row.title||row.caption||'').trim()||fallback;
     let selected=null, version=0, loading=false,restoreKey='';
@@ -975,10 +987,11 @@
         }
         for(const row of page.posts){
           const entry=el('button','','operator-row');entry.type='button';
-          entry.append(el('span',title(row),'operator-publication-name'),el('span',date(row.observed_at),'operator-publication-date'));
+          entry.append(el('span',title(row),'operator-publication-name'));panel.markPublication?.(entry);
+          entry.append(el('span',date(row.observed_at),'operator-publication-date'));
           const key=JSON.stringify([source,row.video,row.source_revision]);
           const select=focus=>{posts.querySelectorAll('[aria-pressed]').forEach(b=>b.setAttribute('aria-pressed',String(b===entry)));
-            selected=row;version++;heading.textContent=title(row);header.hidden=false;
+            selected=row;version++;heading.textContent=String(row.caption||row.title||'').trim()||fallback;header.hidden=false;
             panel.footer?.replaceChildren();active.replaceChildren();
             panel.select({focus,key}); void branch(row,active,null,null,version);
           };
@@ -1009,8 +1022,15 @@
           controls.append(button(words()[7],()=>{children.hidden=!children.hidden;
             if(!loaded&&!children.hidden){loaded=true;void branch(row,children,comment.comment,null,stamp);}}));
           if(page.read_only===false&&/^[a-f0-9]{64}$/.test(comment.public_reply_revision||'')){
-            controls.append(commentComposer(ctx,row,comment,()=>!scope.aborted&&selected===row&&stamp===version&&content.isConnected,
-              ()=>{loaded=true;children.hidden=false;void branch(row,children,comment.comment,null,stamp);},attempts,panel.footer));
+            const composer=commentComposer(ctx,row,comment,()=>!scope.aborted&&selected===row&&stamp===version&&content.isConnected,
+              ()=>{loaded=true;children.hidden=false;void branch(row,children,comment.comment,null,stamp);},attempts,panel.footer);
+            if(panel.markPublication){
+              const menu=el('details','','operator-comment-actions-popup'),summary=el('summary','⋯');
+              const labels={ru:'Действия с комментарием',az:'Şərh əməliyyatları',en:'Comment actions'};
+              summary.setAttribute('aria-label',labels[window.tenantI18n?.language]||labels.ru);
+              menu.append(summary,composer);controls.append(menu);
+              window.tenantOperator?.bindPublicCommentMenu?.(bubble,menu,scope);
+            }else controls.append(composer);
           }
           content.append(bubble,controls,children);line.append(avatar,content);target.append(line);
         }

@@ -131,32 +131,44 @@ def test_comment_tabs_keep_publications_and_composers_separate(width,staff):
                            "tenant-instagram-comments.js","tenant-zernio-trial.js","tenant-operator-dialogs.js"):
                 await page.add_script_tag(path=docs/script)
             modes=page.locator("#operatorInboxModes")
-            assert await modes.get_by_role("button").all_text_contents()==["Чаты","Комментарии TikTok","Комментарии Instagram"]
-            await modes.get_by_role("button",name="Комментарии TikTok").click()
+            assert await modes.get_by_role("button").all_text_contents()==["Чаты","Комментарии"]
+            await modes.get_by_role("button",name="Комментарии",exact=True).click()
             posts=page.locator("#operatorCommentPublications")
-            video=posts.get_by_role("button",name="TikTok winter")
+            video=posts.get_by_role("button",name="TikTok winter TikTok")
             await video.wait_for()
             assert await video.evaluate("(e)=>Math.abs(e.clientWidth-e.closest('#operatorCommentPublications').clientWidth)<=2")
-            await posts.get_by_role("button",name="Без названия").wait_for()
+            await posts.get_by_role("button",name="Без названия TikTok").wait_for()
             assert not await posts.get_by_text("1234",exact=True).count()
-            assert "instagram" not in observed
+            post=posts.get_by_role("button",name="Instagram spring Instagram")
+            await post.wait_for()
+            assert await video.locator(".operator-publication-platform").inner_text()=="TikTok"
+            assert await post.locator(".operator-publication-platform").inner_text()=="Instagram"
             await video.click()
             detail=page.locator("#operatorPublicationConversation")
-            await detail.get_by_text("TikTok reader").wait_for()
-            await detail.get_by_role("button",name="Ответить публично").click()
+            bubble=detail.get_by_text("TikTok reader",exact=True)
+            await bubble.wait_for()
+            if width<900:
+                await bubble.dispatch_event("pointerdown",{"pointerType":"touch","isPrimary":True,"pointerId":7,"clientX":140,"clientY":160})
+                await detail.locator(".operator-comment-actions-popup[open]").wait_for()
+                await bubble.dispatch_event("pointerup",{"pointerType":"touch","isPrimary":True,"pointerId":7})
+            else:
+                await bubble.click(button="right")
+            await detail.get_by_role("button",name="Ответить публично",exact=True).click()
+            assert await detail.locator(".operator-comment-field textarea").is_visible()
+            assert await detail.locator(".operator-comment-field [type=submit]").is_visible()
+            assert await detail.locator("[data-publication-caption]:visible").inner_text()=="TikTok winter"
             await detail.locator(".operator-publication-footer").get_by_role("textbox").fill("Not sent")
             if width<900:
                 await detail.get_by_role("button",name="К публикациям").click()
-            await modes.get_by_role("button",name="Комментарии Instagram").click()
-            post=posts.get_by_role("button",name="Instagram spring")
             await post.click()
-            assert not await posts.get_by_text("TikTok winter").count()
-            assert not await detail.get_by_text("TikTok reader").count()
+            assert await posts.get_by_text("TikTok winter",exact=True).count()==1
+            assert await detail.locator(".operator-publication-provider:visible").get_by_text("TikTok reader",exact=True).count()==0
             await detail.get_by_text("@spring_ig",exact=True).wait_for()
             await detail.get_by_text("Instagram reader <img src=x>",exact=True).wait_for()
+            assert await detail.locator("[data-publication-caption]:visible").inner_text()=="Instagram spring"
             assert not await detail.locator("img[src=x]").count()
             await detail.get_by_role("button",name="Ответить публично").click()
-            footer=detail.locator(".operator-publication-footer")
+            footer=detail.locator(".operator-publication-provider:visible .operator-publication-footer")
             assert await footer.get_by_role("textbox").input_value()==""
             assert await footer.get_by_role("button",name="Опубликовать ответ").is_disabled()
             await footer.get_by_role("textbox").fill("Draft for Instagram")
