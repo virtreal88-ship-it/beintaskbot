@@ -638,6 +638,10 @@
         const search=document.createElement('input'),menu=document.createElement('div');search.type='search';search.placeholder=customer?text.clientSearch:text.companySearch;
         search.setAttribute('aria-label',search.placeholder);search.disabled=busy||!editAllowed();
         menu.className='deal-stage-menu';menu.hidden=true;menu.setAttribute('role','listbox');row.append(search,menu);
+        window.tenantContactsDirectory?.mountCreatePicker?.(search,{
+          isCurrent:()=>current()&&editAllowed(),
+          onSaved:contact=>{if(current()&&contact?.id)void link(contact.id);}
+        });
         const lookup=()=>{
           clearTimeout(timer);const value=search.value.trim(),generation=++serial;menu.hidden=true;if(value.length===1)return;
           timer=setTimeout(async()=>{

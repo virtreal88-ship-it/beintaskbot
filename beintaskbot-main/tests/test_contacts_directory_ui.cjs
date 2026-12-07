@@ -3,6 +3,35 @@ const {mount,native,external,actions,tenant,contactA,contactB,company,settle,unt
 const list=b=>b.d.getElementById('customersList'),count=b=>b.d.getElementById('customerCount').textContent,modal=b=>b.d.getElementById('nativeEntityCard');
 const submit=b=>b.d.getElementById('nativeContactForm').dispatchEvent(new b.w.Event('submit',{bubbles:true,cancelable:true}));
 (async()=>{
+ for(const mayCreate of [true,false]){
+  const b=await mount({view:'tasks'});
+  try{
+   b.f.actions.create=mayCreate;
+   const parent=b.d.createElement('form'),field=b.d.createElement('input');
+   field.value='+994 (50) 111-22-33'; parent.append(field);b.d.body.append(parent);
+   let submitted=0,saved=null,context=true;
+   parent.onsubmit=e=>{e.preventDefault();submitted++;};
+   const options={isCurrent:()=>context,onSaved:c=>{saved=c}};
+   b.w.tenantContactsDirectory.mountCreatePicker(field,options);
+   b.w.tenantContactsDirectory.mountCreatePicker(field,options);
+   await settle();
+   const plus=field.parentElement.querySelector('[data-crm-contact-create]');
+   assert.equal(plus.type,'button');assert.equal(plus.textContent,'+');
+   assert(plus.getAttribute('aria-label'));assert.equal(parent.querySelectorAll('[data-crm-contact-create]').length,1);
+   assert.equal(plus.hidden,!mayCreate);
+   plus.click();
+   if(mayCreate){
+    await until(()=>b.d.getElementById('nativeContactModal').classList.contains('show')&&!b.d.getElementById('nativeContactName').disabled);
+    assert.equal(b.d.getElementById('nativeContactPhone').value,'+994501112233');
+    formInput(b,'nativeContactName','New fixture customer');submit(b);
+    await until(()=>Boolean(saved));
+    assert.equal(saved.display_name,'New fixture customer');assert.equal(writes(b).length,1);
+   }else{assert(!b.d.getElementById('nativeContactModal').classList.contains('show'));assert.equal(writes(b).length,0);}
+   assert.equal(submitted,0,'plus never submits the surrounding form');
+  }finally{b.close()}
+ }
+ console.log('PASS inline customer plus gates on create rights, prefills the phone and never submits its surrounding form');
+
  {
   const b=await mount({view:'tasks'});
   try{

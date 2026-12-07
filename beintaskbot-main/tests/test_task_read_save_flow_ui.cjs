@@ -96,14 +96,26 @@ test('task contact unlinks without deleting the customer and searching attaches 
    }
    if(body?.action==='set_contact'){
     sent.push(body);
+    // The actual native task endpoint requires the current identity in the JSON
+    // body, not just the query string, before a link can be changed.
+    if(body.expected_tenant_id!==b.f.A||body.expected_user_id!=='11')
+      return Promise.resolve(new Response(JSON.stringify({success:false,error:'task_context_changed'}),{status:409}));
     const contact=body.contact_id===null?null:customer;
-    return Promise.resolve(new Response(JSON.stringify({success:true,task_id:b.f.task,updated_at:'2026-11-03T01:0'+sent.length+':00+00:00',contact})));
+    const updated_at='2026-11-03T01:0'+sent.length+':00+00:00';
+    Object.assign(row,{updated_at,contact_id:contact?.id??null,
+      related_contact:contact?{id:contact.id,name:contact.display_name,ordinary_read:true}:null,
+      customer_name:contact?.display_name||'',customer_phone:contact?.phone||''});
+    return Promise.resolve(new Response(JSON.stringify({success:true,task_id:b.f.task,updated_at,contact})));
    }
    return original(path,options);
   };
   await b.w.tenantTaskFlow.open('native',b.f.task);
+  const originalVersion=row.updated_at, url=b.w.location.href;
+  const profileReads=()=>b.f.calls.filter(c=>c.path==='/api/platform/me').length;
+  const beforeProfileReads=profileReads();
   b.d.querySelector('[data-task-contact-detach]').click();await settle();
-  assert.equal(sent[0].contact_id,null);assert.equal(sent[0].expected_updated_at,row.updated_at);
+  assert.equal(sent[0].contact_id,null);assert.equal(sent[0].expected_updated_at,originalVersion);
+  assert.deepEqual([sent[0].expected_tenant_id,sent[0].expected_user_id],[b.f.A,'11']);
   const field=b.d.querySelector('[data-task-contact-search]');assert.ok(field);assert.equal(field.value,'');
   assert.equal(b.d.querySelector('[data-task-customer-link]'),null);
   field.value='509000200';field.dispatchEvent(new b.w.Event('input'));
@@ -112,6 +124,15 @@ test('task contact unlinks without deleting the customer and searching attaches 
   assert.equal(sent[1].contact_id,next);assert.equal(sent[1].expected_updated_at,'2026-11-03T01:01:00+00:00');
   assert.match(b.d.querySelector('[data-task-customer-link]').textContent,/Replacement.*994509000200/);
   assert.equal(b.d.querySelector('[data-task-contact-search]'),null);
+  assert.deepEqual([sent[1].expected_tenant_id,sent[1].expected_user_id],[b.f.A,'11']);
+  assert.equal(sent.length,2);
+  assert.equal(el(b,'crmSaveSuccess').textContent,'Клиент привязан');
+  assert.doesNotMatch(el(b,'taskFlowCardNotice').textContent,/Текущий статус/);
+  assert.equal(profileReads(),beforeProfileReads,'no profile reload on successful link or detach');
+  assert.equal(b.w.location.href,url,'task stays open at the same URL');
+  el(b,'taskFlowCard').querySelector('[data-task-card-close]').click();
+  await b.w.tenantTaskFlow.open('native',b.f.task,{push:false});
+  assert.match(b.d.querySelector('[data-task-customer-link]').textContent,/Replacement.*994509000200/);
   assert.equal(posts(b).length,0,'no other records are written');
  }finally{b.w.close();}
 });

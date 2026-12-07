@@ -810,7 +810,8 @@
     value.contactSaving=true;value.message='';renderCard();
     try{
       const data=await api('/api/platform/crm/native/tasks/'+encodeURIComponent(row.id),{method:'POST',scope,body:{
-        action:'set_contact',contact_id:contactId,expected_updated_at:row.updated_at}});
+        action:'set_contact',contact_id:contactId,expected_updated_at:row.updated_at,
+        expected_tenant_id:scope.expected_tenant_id,expected_user_id:scope.expected_user_id}});
       if(!valid())return;
       const contact=data.contact;
       if(data.task_id!==row.id||!Number.isFinite(Date.parse(data.updated_at))||
@@ -823,7 +824,8 @@
         phone:contact?.phone||'',customer_phone:contact?.phone||''};
       value.contactTerm='';
       if(activeTaskTab==='details')value.focusContact=contactId===null;
-      value.message=text().saved+text()[row.status];void refreshSource('native',{force:true});
+      window.tenantCrmSaveFeedback?.saved(contactId===null?'taskContactDetached':'taskContactAttached');
+      void refreshSource('native',{force:true});
     }catch(error){
       if(!valid())return;
       value.message=error.code==='task_conflict'?text().conflict:error.unknown?text().unknown:text().writeDenied;
@@ -900,6 +902,13 @@
       input.onkeydown=event=>{
         if(event.key==='ArrowDown'&&results.querySelector('button')){event.preventDefault();results.querySelector('button').focus();}
       };
+      queueMicrotask(()=>{
+        if(!currentField())return;
+        window.tenantContactsDirectory?.mountCreatePicker?.(input,{
+          isCurrent:()=>card===value&&current(scope)&&activeTaskTab==='details'&&nativeCardWritable(value),
+          onSaved:customer=>{if(uuid(customer?.id))void changeTaskContact(value,customer.id);}
+        });
+      });
       if(value.focusContact){value.focusContact=false;queueMicrotask(()=>{if(currentField())input.focus();});}
     }else{
       const display=document.createElement('div');display.textContent=[name,phone].filter(Boolean).join(' · ')||text().none;group.append(display);
