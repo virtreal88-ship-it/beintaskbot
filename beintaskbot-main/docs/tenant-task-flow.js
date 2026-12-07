@@ -173,12 +173,31 @@
     const id=String(source==='native'?row.deal_id||'':row.kommo_lead_id||'');
     return (source==='native'?uuid(id):/^[1-9]\d*$/.test(id))?id:null;
   }
-  function openLinkedDeal(source,id){
-    const row=rows[source]?.rows.find(row=>String(row.id)===String(id)),deal=linkedDeal(source,row);
-    if(!deal)return;
-    // Existing card readers re-authorize against current server scope.
-    if(source==='native')window.tenantContactsBridge?.openEntity('deal',deal);
-    else window.tenantContactsBridge?.openLegacyDeal(deal);
+  function taskContactTarget(source,row){
+    if(!allowed()||!row||sourceActions(source).view!==true)return null;
+    return source==='native'?(uuid(row.contact_card_id)?row.contact_card_id:null):source==='kommo'?linkedDeal(source,row):null;
+  }
+  function openTaskContact(source,id){
+    if(!visible()||!window.tenantContactsDirectory)return;
+    const row=rows[source]?.rows.find(row=>String(row.id)===String(id)),target=taskContactTarget(source,row);
+    if(!target)return;
+    const scope=capture(),view=activeSource,revision=cardRevision;
+    const isCurrent=()=>current(scope)&&visible()&&activeSource===view&&cardRevision===revision&&
+      taskContactTarget(source,rows[source]?.rows.find(row=>String(row.id)===String(id)))===target;
+    return source==='native'?window.tenantContactsDirectory.openNative(target,{push:false,isCurrent}):
+      window.tenantContactsDirectory.openLegacyContext(target,{isCurrent});
+  }
+  function taskContactMarkup(source,row){
+    const label=esc([row.contact_name,row.phone].filter(Boolean).join(' · '));
+    return label&&taskContactTarget(source,row)?'<a class="task-feed-client" href="#nativeEntityCard" data-task-contact-open="'+esc(row.id)+'">'+label+'</a>':label;
+  }
+  function bindFallbackTaskCards(host,source){
+    for(const surface of host.querySelectorAll('.task-flow-row[data-task-open-surface]')){
+      const type=source==='all'?surface.dataset.taskFeedSource:source,id=surface.dataset.taskOpenSurface;
+      surface.onclick=event=>{if(!event.defaultPrevented&&!event.target.closest('button,a,input,select,textarea,[role="button"]'))void open(type,id);};
+      const link=surface.querySelector('[data-task-contact-open]');
+      if(link)link.onclick=event=>{event.preventDefault();event.stopPropagation();void openTaskContact(type,id);};
+    }
   }
 
   function renderCombined(){
@@ -201,14 +220,15 @@
     counter.title=counter.textContent?c.count.replace('{visible}',String(visibleRows.length)).replace('{shown}',String(loaded))+(more?' · '+c.more:''):'';
     if(counter.title)counter.setAttribute('aria-label',counter.title);else counter.removeAttribute('aria-label');
     const settings={target:'allTasksList',source:'all',labels:c,empty,completionId,
-      canOpenDeal:row=>!!linkedDeal(row.source,row),onOpenDeal:(id,row)=>openLinkedDeal(row.source,id),
+      canOpenContact:row=>!!taskContactTarget(row.source,row),onOpenContact:(id,row)=>openTaskContact(row.source,id),
       canMove:row=>(row.source==='kommo'?sourceActions(row.source).reschedule===true&&!!row.source_revision:taskActions(row.source,row,sourceActions(row.source)).update===true)&&!pendingMove(row.source,row.id),
       pendingMove:row=>!!pendingMove(row.source,row.id),onCheckMove:(id,row)=>checkMove(row.source,id),
       onMove:(id,due,row)=>moveDue(row.source,id,due),onOpen:(id,row)=>open(row.source,id),
       canComplete:row=>sourceActions(row.source).complete===true};
     if(window.tenantChakraCRM?.renderTasks)window.tenantChakraCRM.renderTasks(visibleRows,settings);
     else {
-      host.innerHTML=visibleRows.length?visibleRows.map(row=>`<div class="task-flow-row"><div><button type="button" class="task-flow-open" data-task-flow-open="${esc(row.id)}" data-task-feed-source="${esc(row.source)}">${esc(cleanText(row.display_title||row.text))}</button><p class="sub">${esc([row.contact_name,row.phone].filter(Boolean).join(' · '))}</p><span class="badge">${esc(c[row.source])}</span></div><span class="badge">${esc(c[row.status])}</span></div>`).join(''):`<div class="empty">${esc(empty)}</div>`;
+      host.innerHTML=visibleRows.length?visibleRows.map(row=>`<div class="task-flow-row" data-task-open-surface="${esc(row.id)}" data-task-feed-source="${esc(row.source)}"><div><button type="button" class="task-flow-open" data-task-flow-open="${esc(row.id)}" data-task-feed-source="${esc(row.source)}">${esc(cleanText(row.display_title||row.text))}</button><p class="sub">${taskContactMarkup(row.source,row)}</p>${row.company_name?'<p class="sub" data-task-company-name>'+esc(row.company_name)+'</p>':''}<span class="badge">${esc(c[row.source])}</span></div><span class="badge">${esc(c[row.status])}</span></div>`).join(''):`<div class="empty">${esc(empty)}</div>`;
+      bindFallbackTaskCards(host,'all');
       host.querySelectorAll('[data-task-flow-open]').forEach(button=>button.onclick=()=>open(button.dataset.taskFeedSource,button.dataset.taskFlowOpen));
     }
   }
@@ -220,10 +240,10 @@
     const emptyResult = search ? c.noMatches : status==='open' ? c.emptyOpen : status==='completed' ? c.emptyCompleted : c.empty;
     const empty=phase==='loading'||phase==='idle'?c.loading:phase==='auth'?(profile?c.auth:c.loading):phase==='forbidden'?c.denied:phase==='error'?c.error:emptyResult;
     const rendered=['ready','stale'].includes(phase)?selected:[];
-    const settings={target,source,labels:c,completionId,canOpenDeal:row=>!!linkedDeal(source,row),onOpenDeal:id=>openLinkedDeal(source,id),empty,canMove:row=>(source==='kommo'?sourceActions(source).reschedule===true&&typeof row.source_revision==='string'&&!!row.source_revision:taskActions(source,row,sourceActions(source)).update===true)&&!pendingMove(source,row.id),moveNeedsSync:row=>source==='kommo'&&sourceActions(source).reschedule===true&&!row.source_revision,pendingMove:row=>!!pendingMove(source,row.id),onCheckMove:id=>checkMove(source,id),onMove:(id,due)=>moveDue(source,id,due),complete:sourceActions(source).complete===true,completionId,onOpen:id=>open(source,id),onEdit:id=>edit(id),onState:(id,action)=>changeState(id,action)};
+    const settings={target,source,labels:c,completionId,canOpenContact:row=>!!taskContactTarget(source,row),onOpenContact:id=>openTaskContact(source,id),empty,canMove:row=>(source==='kommo'?sourceActions(source).reschedule===true&&typeof row.source_revision==='string'&&!!row.source_revision:taskActions(source,row,sourceActions(source)).update===true)&&!pendingMove(source,row.id),moveNeedsSync:row=>source==='kommo'&&sourceActions(source).reschedule===true&&!row.source_revision,pendingMove:row=>!!pendingMove(source,row.id),onCheckMove:id=>checkMove(source,id),onMove:(id,due)=>moveDue(source,id,due),complete:sourceActions(source).complete===true,completionId,onOpen:id=>open(source,id),onEdit:id=>edit(id),onState:(id,action)=>changeState(id,action)};
     if(window.tenantChakraCRM?.renderTasks)window.tenantChakraCRM.renderTasks(rendered,settings);
-    else $(target).innerHTML=rendered.length?rendered.map(row=>`<div class="task-flow-row"><div><button class="task-flow-open" data-task-flow-open="${esc(row.id)}">${esc(cleanText(row.display_title||row.text))}</button><p class="sub">${linkedDeal(source,row)&&[row.contact_name,row.phone].some(Boolean)?`<button type="button" class="task-flow-open" data-task-deal-open="${esc(row.id)}" title="${esc(c.deal)}">${esc([row.contact_name,row.phone].filter(Boolean).join(' · '))}</button>`:esc([row.contact_name,row.phone].filter(Boolean).join(' · '))}</p><p class="sub">${esc(row.deal_title||'')} ${esc(row.responsible_name||'')}</p><p class="sub">${esc(date(row.due_at))}</p></div><div><span class="badge">${esc(c[row.status])}</span>${source==='kommo'&&row.status==='open'&&sourceActions(source).complete===true?(completionId(row.id)!==null?`<button class="outline" data-task-complete="${esc(row.id)}">${esc(c.complete)}</button>`:`<p class="sub">${esc(c.unsafeComplete)}</p>`):''}</div></div>`).join(''):`<div class="empty">${esc(empty)}</div>`;
-    if(!window.tenantChakraCRM?.renderTasks)$(target).querySelectorAll('[data-task-deal-open]').forEach(button=>button.onclick=()=>openLinkedDeal(source,button.dataset.taskDealOpen));
+    else $(target).innerHTML=rendered.length?rendered.map(row=>`<div class="task-flow-row" data-task-open-surface="${esc(row.id)}"><div><button class="task-flow-open" data-task-flow-open="${esc(row.id)}">${esc(cleanText(row.display_title||row.text))}</button><p class="sub">${taskContactMarkup(source,row)}</p>${row.company_name?'<p class="sub" data-task-company-name>'+esc(row.company_name)+'</p>':''}<p class="sub">${esc(row.deal_title||'')} ${esc(row.responsible_name||'')}</p><p class="sub">${esc(date(row.due_at))}</p></div><div><span class="badge">${esc(c[row.status])}</span>${source==='kommo'&&row.status==='open'&&sourceActions(source).complete===true?(completionId(row.id)!==null?`<button class="outline" data-task-complete="${esc(row.id)}">${esc(c.complete)}</button>`:`<p class="sub">${esc(c.unsafeComplete)}</p>`):''}</div></div>`).join(''):`<div class="empty">${esc(empty)}</div>`;
+    if(!window.tenantChakraCRM?.renderTasks)bindFallbackTaskCards($(target),source);
     $(target).querySelectorAll('[data-task-flow-open]').forEach(button=>button.onclick=()=>open(source,button.dataset.taskFlowOpen));
     const counter=$(source==='native'?'nativeTaskCount':'kommoTaskCount');
     const showCount=state.page&&allowed();
@@ -354,7 +374,7 @@
   function hide(modal,focus=true){if(modal?.id==='taskFlowCard')resetCardTabs();modal.classList.remove('show');if(focus&&allowed())(opener?.isConnected?opener:$('nativeTaskCreate'))?.focus();}
   function clearCardPrivate(){resetCardTabs();for(const id of ['taskFlowCardTitle','taskFlowCardBody','taskFlowCardNotice','taskFlowCardActions'])$(id)?.replaceChildren();$('taskFlowCardNotice')?.classList.remove('show');}
   function clear(){preferenceSerial++;preferenceRead=null;statusSerial++;preferenceBusy=false;preferenceMessage='';epoch++;routeRevision++;cardRevision++;editorProofSerial++;editorPaused=false;card=null;for(const value of Object.values(rows)){value.serial++;value.rows=[];value.page=null;value.query=null;value.search='';value.phase='idle';value.promise=null;}$('taskFlowCard')?.classList.remove('show');clearCardPrivate();if(!proving||receiptContext!==`${profile?.member?.tenant_id}:${profile?.member?.telegram_id}`)$('taskSavedNotice').hidden=true;render();}
-  const style=document.createElement('style');style.textContent='body .task-flow-modal[data-linked-context=true].show{z-index:10002}#view-tasks [hidden],.task-flow-modal [hidden]{display:none!important}#view-tasks .top{flex-wrap:wrap}#view-tasks .task-source-panel{margin-top:0;min-width:0}#view-tasks .task-flow-row{display:flex;justify-content:space-between;gap:12px;padding:16px;border-bottom:1px solid var(--line)}#view-tasks .task-flow-row>div{min-width:0}#view-tasks .task-flow-row button{min-height:44px;overflow-wrap:anywhere}#view-tasks .task-flow-open{text-align:left;background:none;border:0;color:var(--ink);font:inherit;font-weight:700}#view-tasks input,#view-tasks select{min-height:44px;min-width:0;max-width:100%}.task-flow-modal .modal-card{max-width:680px;width:calc(100% - 24px);max-height:calc(100dvh - 24px);overflow:auto;box-sizing:border-box}.task-flow-modal button{min-height:44px;max-width:100%;white-space:normal}.task-flow-modal .modal-head{align-items:start}.task-flow-modal .modal-head h2{overflow-wrap:anywhere;min-width:0}.task-flow-modal .crm-modal-actions{display:flex;gap:10px;flex-wrap:wrap}.task-flow-modal p{overflow-wrap:anywhere}.task-flow-modal :focus-visible,#view-tasks :focus-visible{outline:3px solid #087c5c;outline-offset:3px}';document.head.append(style);
+  const style=document.createElement('style');style.textContent='body .task-flow-modal[data-linked-context=true].show{z-index:10002}#view-tasks [hidden],.task-flow-modal [hidden]{display:none!important}#view-tasks .top{flex-wrap:wrap}#view-tasks .task-source-panel{margin-top:0;min-width:0}#view-tasks .task-flow-row{display:flex;justify-content:space-between;gap:12px;padding:16px;border-bottom:1px solid var(--line)}#view-tasks .task-flow-row>div{min-width:0}.task-flow-row[data-task-open-surface]{cursor:pointer}.task-feed-client{color:var(--app-accent,#0284c7);font-weight:500}#view-tasks .task-flow-row button{min-height:44px;overflow-wrap:anywhere}#view-tasks .task-flow-open{text-align:left;background:none;border:0;color:var(--ink);font:inherit;font-weight:700}#view-tasks input,#view-tasks select{min-height:44px;min-width:0;max-width:100%}.task-flow-modal .modal-card{max-width:680px;width:calc(100% - 24px);max-height:calc(100dvh - 24px);overflow:auto;box-sizing:border-box}.task-flow-modal button{min-height:44px;max-width:100%;white-space:normal}.task-flow-modal .modal-head{align-items:start}.task-flow-modal .modal-head h2{overflow-wrap:anywhere;min-width:0}.task-flow-modal .crm-modal-actions{display:flex;gap:10px;flex-wrap:wrap}.task-flow-modal p{overflow-wrap:anywhere}.task-flow-modal :focus-visible,#view-tasks :focus-visible{outline:3px solid #087c5c;outline-offset:3px}';document.head.append(style);
   // The rest of the controller uses only authorized exact-read responses.
   const targetParams=['task_source','task_id','task_tenant'];
   function routeTarget(){
@@ -386,6 +406,11 @@
   function operationMessage(message){receiptContext=`${profile?.member?.tenant_id}:${profile?.member?.telegram_id}`;const box=$('taskSavedNotice');box.textContent=message;box.hidden=false;box.classList.add('show');}
   function closeCard(){const value=card;if(value?.nativeSaving||value?.contactSaving||nativeCardDirty(value)&&!confirm(text().cancel+'?'))return;if(value?.source==='kommo'&&(value.saving||value.textDraft!==undefined&&value.textDraft!==cleanText(value.task?.text)&&!textUpdatePending(value.id)&&!confirm(text().cancel+'?')))return;cardRevision++;card=null;const modal=$('taskFlowCard');if(modal)hide(modal,false);clearTarget();if(allowed()){const currentButton=value?[...($(activeSource==='all'?'allTasksList':value.source==='native'?'nativeTasksList':'tasksList')||document.createDocumentFragment()).querySelectorAll('[data-task-flow-open]')].find(node=>node.dataset.taskFlowOpen===value.id):null;(currentButton||opener?.isConnected&&opener||$('nativeTaskCreate')).focus();}}
   const formStyle=document.createElement('style');formStyle.textContent='#taskDetailTabs:not([hidden]){display:flex;align-items:stretch;gap:4px;overflow-x:auto;margin:0 0 16px;padding:0 8px;border-bottom:1px solid var(--line)}#taskDetailTabs button{flex:0 0 auto;width:auto;min-height:50px;padding:0 16px;border:0;border-bottom:3px solid transparent;border-radius:0;background:transparent;box-shadow:none;color:var(--muted);font:inherit;font-size:15px;font-weight:500;white-space:nowrap}#taskDetailTabs button:hover{color:var(--ink)}#taskDetailTabs button[aria-selected=true]{border-bottom-color:#007fbd;color:#007fbd;font-weight:700}#taskDetailTabs button:focus-visible{outline:2px solid #007fbd;outline-offset:-4px}@media(max-width:639px){#taskDetailTabs:not([hidden]){gap:2px;padding:0}#taskDetailTabs button{padding:0 10px;font-size:14px}}#taskFlowCard .crm-modal-card{width:min(680px,100%);box-sizing:border-box}[data-task-customer]{margin-bottom:14px}#taskFlowCard [data-task-customer-link]{display:block;color:var(--app-accent,#007fbd);text-decoration:underline;overflow-wrap:anywhere}#taskFlowCard .task-customer-linked{display:flex;gap:12px;align-items:center;justify-content:space-between}#taskFlowCard [data-task-contact-detach]{width:auto;flex:0 0 auto;min-height:32px;padding:0 4px;background:none;border:0;box-shadow:none;color:var(--app-accent,#007fbd);font:inherit;text-decoration:underline}#taskFlowCard .task-contact-search{position:relative}#taskFlowCard [data-task-contact-matches]:not([hidden]){display:grid;position:absolute;inset:calc(100% + 4px) auto auto 0;width:min(340px,100%);max-height:176px;overflow:auto;z-index:5;padding:5px;gap:2px;background:var(--card);border:1px solid var(--line);border-radius:9px;box-shadow:0 5px 18px #0002;font-size:13px}#taskFlowCard [data-task-contact-matches] button{font-size:13px;min-height:36px;text-align:start;justify-content:start;white-space:normal}.task-detail-fields,#taskFlowCardBody .meta.task-detail-fields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}.task-detail-field{min-width:0;margin:0;gap:7px;font-size:14px}.task-detail-field b,.task-detail-description b{display:block;font-size:14px;color:var(--muted);font-weight:400;margin-bottom:7px}.task-detail-field>div,#taskFlowCard .task-detail-field input,#taskFlowCard .task-detail-field select{min-width:0;max-width:100%;width:100%;box-sizing:border-box;min-height:44px;padding:11px 12px;border:1px solid var(--line);border-radius:9px;color:var(--ink);font:inherit;line-height:1.4}.task-detail-field>div{overflow-wrap:anywhere;background:var(--paper)}#taskFlowCard .task-detail-field input,#taskFlowCard .task-detail-field select{background:var(--card)}.task-detail-completion{margin-top:18px;padding-top:18px;border-top:1px solid var(--line)}.task-detail-completion button{width:100%;min-height:52px;border:0;border-radius:4px;background:#3dce91;color:#fff;font-size:16px;font-weight:400;text-transform:uppercase;box-shadow:none}.task-detail-completion button:disabled{opacity:.55}.task-detail-description{display:block;margin-top:18px}.task-detail-description textarea{width:100%;box-sizing:border-box;font:inherit;padding:12px;min-height:120px;border:1px solid var(--line);border-radius:9px;color:var(--ink);background:var(--card);resize:vertical}.task-detail-description,.task-detail-resolution{width:100%;box-sizing:border-box}.task-detail-description [data-task-description]{width:100%;min-height:120px}.task-detail-resolution{display:block;margin-top:14px}.task-detail-resolution textarea{display:block;width:100%;min-height:88px;box-sizing:border-box;resize:vertical}.task-detail-description [data-task-description][readonly]{background:var(--paper);cursor:default}@media(max-width:639px){.task-detail-fields,#taskFlowCardBody .meta.task-detail-fields{grid-template-columns:minmax(0,1fr)}}';document.head.append(formStyle);
+  const saveStyle=document.createElement('style');saveStyle.textContent='.task-save-spinner{display:inline-block;width:15px;height:15px;border:2px solid currentColor;border-top-color:transparent;border-radius:50%;animation:task-save-spin .7s linear infinite;vertical-align:middle;margin-inline-end:7px}#taskFlowCardActions [data-task-card-archive]{order:-1;margin-inline-end:auto}#taskFlowCard[data-task-save-handoff],#taskFlowCard[data-task-save-handoff] .modal-card{animation:none!important;transition:none!important}@keyframes task-save-spin{to{transform:rotate(360deg)}}';document.head.append(saveStyle);
+  function taskSaveLabel(button,title,busy){
+    button.textContent=title;button.setAttribute('aria-busy',String(busy));
+    if(busy){const spinner=document.createElement('span');spinner.className='task-save-spinner';spinner.setAttribute('aria-hidden','true');button.prepend(spinner);}
+  }
   const completionStyle=document.createElement('style');
   completionStyle.textContent='#nativeTaskCompletionDialog{position:fixed;inset:0;margin:auto;width:min(420px,calc(100% - 32px));max-height:calc(100dvh - 32px);box-sizing:border-box;padding:20px;border:1px solid var(--line);border-radius:14px;background:var(--card);color:var(--ink);box-shadow:0 16px 45px #0004;overflow:auto}#nativeTaskCompletionDialog::backdrop{background:#0005}#nativeTaskCompletionDialog h2{margin:0 0 14px;font-size:18px}#nativeTaskCompletionDialog textarea,#nativeTaskCompletionDialog select{margin:0 0 12px;box-sizing:border-box;width:100%;padding:10px 12px;border:1px solid var(--line);border-radius:9px;background:var(--card);color:var(--ink);font:inherit}#nativeTaskCompletionDialog textarea{min-height:100px;resize:vertical}#nativeTaskCompletionDialog .crm-modal-actions{display:flex;justify-content:flex-end;gap:8px;margin:8px 0 0}#nativeTaskCompletionDialog .crm-modal-actions button{min-height:44px;width:auto}';
   document.head.append(completionStyle);
@@ -726,7 +751,7 @@
       const workspace=document.createElement('div');host.append(workspace);
       mountedTaskTab=window.tenantTaskCompanyTab.mount(workspace,{source:value.source,row:value.task,scope,isCurrent,onSaved:receipt=>{
         if(!isCurrent()||!receipt||typeof receipt!=='object')return;
-        if(typeof receipt.company_name==='string'||receipt.company_name===null){value.task={...value.task,operator_company_name:receipt.company_name};renderCard();}
+        if(typeof receipt.company_name==='string'||receipt.company_name===null){value.task={...value.task,operator_company_name:receipt.company_name};renderCard();void refreshSource(value.source,{force:true});}
       }});
       if(value.source==='native'&&value.task.related_company){
         const link=document.createElement('button');link.type='button';link.className='outline';
@@ -866,7 +891,7 @@
     field.required=true;field.maxLength=3500;field.value=draft.text;
     due.value=draft.due;priority.value=draft.priority;
     const save=document.createElement('button');save.type='button';save.className='primary';save.dataset.nativeCardSave='';
-    save.textContent=value.nativeSaving?labels.saving:labels.save;footer.prepend(save);
+    taskSaveLabel(save,value.nativeSaving?labels.saving:labels.save,value.nativeSaving===true);footer.prepend(save);
     const readAgain=document.createElement('button');readAgain.type='button';readAgain.className='outline';
     readAgain.dataset.nativeCardReload='';readAgain.textContent=c.readAgain;footer.append(readAgain);
     function sync(){
@@ -913,7 +938,7 @@
     save.onclick=async()=>{
       if(!valid()||save.disabled||!field.reportValidity()||!due.reportValidity())return;
       const sent={text:draft.text,responsible_id:draft.assignee,due_at:draft.due===localDue(row.due_at)?row.due_at??null:draft.due?new Date(draft.due).toISOString():null,priority:draft.priority};
-      value.nativeSaving=true;value.message='';renderCard();
+      value.nativeSaving=true;value.message='';taskSaveLabel(save,labels.saving,true);sync();
       try{
         const task=await saveNative(row.id,sent,row.updated_at);
         if(!valid())return;
@@ -1057,12 +1082,34 @@
     if(source==='kommo')add(c.close,closeCard,'data-task-card-dismiss');
     if(source==='kommo'&&(card.saving||pendingMove('kommo',row.id)))$('taskFlowCard').querySelectorAll('#taskFlowCardActions button, #taskFlowCardBody [data-task-complete]').forEach(button=>{if(!button.hasAttribute('data-task-due-check')||card.saving)button.disabled=true;});
     }
-  async function open(source,id,{push=true,revision=routeRevision}={}){
-    id=taskId(source,id);if(!id||!allowed()||!visible())return false;
+  async function open(source,id,{push=true,revision=routeRevision,handoff=null}={}){
+    id=taskId(source,id);if(!id||!allowed()||!visible()||handoff&&!handoff.isCurrent())return false;
     const target=routeTarget();if(target?.error){bindingNotice(true);return false;}
-    const scope=capture(),serial=++cardRevision,modal=ensureCard();resetCardTabs();opener=document.activeElement;card={source,id,task:null};delete modal.dataset.linkedContext;$('taskFlowCardTitle').textContent=text().loading;$('taskFlowCardBody').replaceChildren();$('taskFlowCardActions').replaceChildren();$('taskFlowCardNotice').classList.remove('show');modal.classList.add('show');modal.querySelector('[data-task-card-close]').setAttribute('aria-label',text().close);
-    try{const data=await read(source,{task_id:id},scope);if(!current(scope)||serial!==cardRevision||revision!==routeRevision||!visible()||!modal.classList.contains('show'))return false;if(data.sources?.find(value=>value.source===source)?.view!==true||data.source!==source||!rowValid(source,data.task)||data.task.id!==id)throw new Error('invalid_task');card={source,id,task:data.task,actions:taskActions(source,data.task,data.sources?.find(value=>value.source===source)||{})};renderCard();if(push)updateRoute(source,id);modal.querySelector('[data-task-card-close]').focus();return true;}
-    catch(error){if(!current(scope)||serial!==cardRevision||error.stale)return false;$('taskFlowCardTitle').textContent=text().unavailable;$('taskFlowCardBody').replaceChildren();const box=$('taskFlowCardNotice');box.textContent=text().unavailable;box.classList.add('show');if(error.status===403||error.status===409)void proveAccess();return false;}
+    const scope=capture(),serial=++cardRevision,modal=ensureCard();
+    const relevant=()=>current(scope)&&serial===cardRevision&&revision===routeRevision&&visible()&&
+      (handoff?handoff.isCurrent():modal.classList.contains('show'));
+    const prepare=()=>{
+      resetCardTabs();opener=document.activeElement;card={source,id,task:null};delete modal.dataset.linkedContext;
+      modal.toggleAttribute('data-task-save-handoff',Boolean(handoff));
+      $('taskFlowCardTitle').textContent=text().loading;$('taskFlowCardBody').replaceChildren();$('taskFlowCardActions').replaceChildren();
+      $('taskFlowCardNotice').classList.remove('show');modal.querySelector('[data-task-card-close]').setAttribute('aria-label',text().close);
+    };
+    if(!handoff){prepare();modal.classList.add('show');}
+    try{
+      const data=await read(source,{task_id:id},scope);
+      if(!relevant())return false;
+      if(data.sources?.find(value=>value.source===source)?.view!==true||data.source!==source||!rowValid(source,data.task)||data.task.id!==id)throw new Error('invalid_task');
+      if(handoff)prepare();
+      card={source,id,task:data.task,actions:taskActions(source,data.task,data.sources?.find(value=>value.source===source)||{})};
+      renderCard();
+      if(handoff){modal.classList.add('show');handoff.reveal();}
+      if(push)updateRoute(source,id);
+      modal.querySelector('[data-task-card-close]').focus();return true;
+    }catch(error){
+      if(!relevant()||error.stale)return false;
+      if(!handoff){$('taskFlowCardTitle').textContent=text().unavailable;$('taskFlowCardBody').replaceChildren();const box=$('taskFlowCardNotice');box.textContent=text().unavailable;box.classList.add('show');}
+      if(error.status===403||error.status===409)void proveAccess();return false;
+    }
   }
   function edit(id){if(card?.source==='native'&&card.actions?.update===true){hide($('taskFlowCard'),false);return window.tenantTaskBridge?.edit(id);}}
   async function changeState(id,action){

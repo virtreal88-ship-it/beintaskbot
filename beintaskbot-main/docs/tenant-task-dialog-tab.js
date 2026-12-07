@@ -2,9 +2,9 @@
 (() => {
   'use strict';
   const labels = {
-    ru:{loading:'Загружаем диалог…',unavailable:'К задаче не привязан доступный диалог.',error:'Не удалось загрузить диалог.',retry:'Повторить',earlier:'Более ранние сообщения',readOnly:'Переписка доступна только для просмотра.',empty:'В этой переписке пока нет сообщений.',open:'Открыть полный диалог',attachment:'Открыть вложение',media:'Вложение',sources:'Диалоги',original:'Из задачи',caseSource:'Из обращения',choose:'Выберите связанный диалог.',participant:'Собеседник TikTok',account:'Аккаунт TikTok'},
-    az:{loading:'Dialoq yüklənir…',unavailable:'Tapşırığa əlçatan dialoq bağlanmayıb.',error:'Dialoqu yükləmək mümkün olmadı.',retry:'Təkrar et',earlier:'Əvvəlki mesajlar',readOnly:'Yazışma yalnız baxış üçün əlçatandır.',empty:'Hələ mesaj yoxdur.',open:'Tam dialoqu aç',attachment:'Qoşmanı aç',media:'Qoşma',sources:'Dialoqlar',original:'Tapşırıqdan',caseSource:'Müraciətdən',choose:'Əlaqəli dialoqu seçin.',participant:'TikTok həmsöhbəti',account:'TikTok hesabı'},
-    en:{loading:'Loading conversation…',unavailable:'No accessible conversation is linked to this task.',error:'Could not load the conversation.',retry:'Retry',earlier:'Earlier messages',readOnly:'This conversation is read-only.',empty:'There are no messages yet.',open:'Open full conversation',attachment:'Open attachment',media:'Attachment',sources:'Conversations',original:'From the task',caseSource:'From the case',choose:'Choose a linked conversation.',participant:'TikTok participant',account:'TikTok account'},
+    ru:{loading:'Загружаем диалог…',unavailable:'К задаче не привязан доступный диалог.',error:'Не удалось загрузить диалог.',retry:'Повторить',earlier:'Более ранние сообщения',readOnly:'Переписка доступна только для просмотра.',empty:'В этой переписке пока нет сообщений.',open:'Открыть полный диалог',attachment:'Открыть вложение',media:'Вложение',sources:'Диалоги',newMessage:'Новое сообщение',original:'Из задачи',caseSource:'Из обращения',choose:'Выберите связанный диалог.',participant:'Собеседник TikTok',account:'Аккаунт TikTok'},
+    az:{loading:'Dialoq yüklənir…',unavailable:'Tapşırığa əlçatan dialoq bağlanmayıb.',error:'Dialoqu yükləmək mümkün olmadı.',retry:'Təkrar et',earlier:'Əvvəlki mesajlar',readOnly:'Yazışma yalnız baxış üçün əlçatandır.',empty:'Hələ mesaj yoxdur.',open:'Tam dialoqu aç',attachment:'Qoşmanı aç',media:'Qoşma',sources:'Dialoqlar',newMessage:'Yeni mesaj',original:'Tapşırıqdan',caseSource:'Müraciətdən',choose:'Əlaqəli dialoqu seçin.',participant:'TikTok həmsöhbəti',account:'TikTok hesabı'},
+    en:{loading:'Loading conversation…',unavailable:'No accessible conversation is linked to this task.',error:'Could not load the conversation.',retry:'Retry',earlier:'Earlier messages',readOnly:'This conversation is read-only.',empty:'There are no messages yet.',open:'Open full conversation',attachment:'Open attachment',media:'Attachment',sources:'Conversations',newMessage:'New message',original:'From the task',caseSource:'From the case',choose:'Choose a linked conversation.',participant:'TikTok participant',account:'TikTok account'},
   };
   const words=()=>labels[window.tenantI18n?.language]||labels.az;
   const uuid=value=>typeof value==='string'&&/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(value);
@@ -30,6 +30,12 @@
     const conversation=node('div','support-linked-dialog task-linked-dialog-content');
     const layout=node('div','support-linked-layout task-dialog-layout');layout.append(choices,conversation);
     host.replaceChildren(notice,layout);
+    const phone=String(row?.contact_card_phone||'').replace(/[\s().-]/g,'');
+    const newChat=window.tenantDialogNewChat;
+    const canCompose=()=>alive()&&source==='native'&&uuid(row?.id)&&uuid(row?.contact_card_id)&&/^\+[1-9]\d{5,14}$/.test(phone)&&!!newChat?.openForTask;
+    const compose=button('+',()=>void newChat.openForTask({taskId:row.id,phone,isCurrent:canCompose,onOpened:openComposed}));
+    compose.className='task-dialog-new-message';compose.title=c.newMessage;compose.setAttribute('aria-label',c.newMessage);compose.setAttribute('aria-haspopup','dialog');
+    let canSend=false,knownEntries=[];
     function setNotice(copy='',busy=false,action=null){
       if(!alive())return;
       notice.replaceChildren();host.setAttribute('aria-busy',String(busy));
@@ -258,22 +264,30 @@
         embedded=window.tenantOperator?.mountConversation?.(conversation,route,{supportCase:true,onAccessLost:unavailable});
         session=embedded||null;
         if(!embedded){unavailable();return;}
-        void Promise.resolve(embedded.open()).then(opened=>{
+        return Promise.resolve(embedded.open()).then(opened=>{
           if(!active()||session!==embedded)return;
-          if(opened)setNotice();else unavailable();
+          if(opened){
+            setNotice();
+            const input=conversation.querySelector('#chatText');
+            if(entry.draft&&input&&!input.disabled&&!input.readOnly&&!input.value.trim()){
+              input.value=entry.draft;entry.draft='';input.dispatchEvent(new Event('input',{bubbles:true}));return true;
+            }
+          }else unavailable();
         }).catch(error=>{if(session===embedded)unavailable(error);});
       }catch(error){unavailable(error);}
     }
     const direct=exactRoute(row?.related_dialog)?row.related_dialog:null;
     const directKey=direct?routeKey(direct):null;
-    function render(entries){
+    function render(entries,preferred=null){
       if(!alive())return;
       const found=new Map();
       for(const entry of entries)if(!found.has(entry.key))found.set(entry.key,entry);
       const all=[...found.values()];
-      choices.replaceChildren();choices.hidden=!all.length;
+      knownEntries=all;
+      choices.replaceChildren();choices.hidden=!all.length&&!canSend;
       const title=node('div','support-linked-sources-header');
       title.append(node('h3','support-linked-sources-title',c.sources));
+      if(canSend)title.append(compose);
       choices.append(title);
       const list=node('div','task-dialog-source-list');choices.append(list);
       for(const entry of all){
@@ -286,8 +300,13 @@
         item.append(avatar(label,'support-linked-source-avatar'),body);
         item.setAttribute('aria-pressed','false');list.append(item);
       }
-      if(all.length===1||all.length&&direct)select(all[0]);
+      if(preferred||all.length===1||all.length&&direct)return select(preferred||all[0]);
       else setNotice(all.length?c.choose:c.unavailable);
+    }
+    async function openComposed(route,draft=''){
+      if(!canCompose()||route?.provider!=='connect'||!exactRoute(route))return false;
+      const key=routeKey(route),entry={key,route,kind:'operator',draft};
+      return await render([...knownEntries.filter(value=>value.key!==key),entry],entry)===true;
     }
     async function resolve(){
       if(!alive())return;
@@ -331,6 +350,13 @@
       }
     }
     void resolve();
+    if(canCompose())void Promise.resolve(newChat.sourcesForTask()).then(sources=>{
+      if(!canCompose()||!sources?.length)return;
+      canSend=true;choices.hidden=false;
+      let title=choices.querySelector('.support-linked-sources-header');
+      if(!title){title=node('div','support-linked-sources-header');title.append(node('h3','support-linked-sources-title',c.sources));choices.prepend(title);}
+      title.append(compose);
+    }).catch(()=>{});
     return handle;
   }
   const style=node('style');
@@ -355,7 +381,9 @@
     .task-dialog-layout .support-linked-source-title,.task-dialog-layout .support-linked-source-sub,.task-dialog-layout .support-linked-source-preview{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
     .task-dialog-layout .support-linked-source-title{font-size:14px;font-weight:700}
     .task-dialog-layout .support-linked-source-sub,.task-dialog-layout .support-linked-source-preview{color:var(--muted);font-size:12px}
-    .task-dialog-layout .support-linked-sources-header{padding:12px 15px;border-bottom:1px solid var(--line)}
+    .task-dialog-layout .support-linked-sources-header{padding:8px 15px;min-height:54px;display:flex;align-items:center;justify-content:space-between;gap:6px;border-bottom:1px solid var(--line)}
+    .task-dialog-layout button.task-dialog-new-message{width:44px;min-width:44px;height:44px;min-height:44px;padding:0;color:var(--brand);border:0;background:none;box-shadow:none;font-size:26px;font-weight:400}
+    .task-dialog-layout button.task-dialog-new-message:hover{background:var(--card)}
     .task-dialog-layout .support-linked-sources-title{margin:0;font-size:15px;font-weight:700}
     .task-linked-dialog-content{display:flex;flex-direction:column;min-width:0;min-height:0;overflow:hidden;background:var(--card)}
     .task-linked-dialog-content #operatorConversationPane{width:100%;flex:1;min-height:0;min-width:0;border:0;border-radius:0}

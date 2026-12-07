@@ -1403,6 +1403,10 @@
     dialog:is(#operatorCompanyPanel,.operator-deal-company-panel)>.operator-client-panel-header{box-sizing:border-box;height:60px;min-height:60px;padding:0 8px}
     :is(#operatorCompanyPanel,.operator-deal-company-panel,#supportCompanyHost,.operator-task-company) .operator-company-tabs{height:100%;align-items:stretch}
     :is(#operatorCompanyPanel,.operator-deal-company-panel,#supportCompanyHost,.operator-task-company) .operator-company-tabs button{height:100%;min-height:0}
+    #taskFlowCard .operator-task-company .operator-company-tabs{gap:8px;min-height:44px;flex:1 1 auto}
+    #taskFlowCard .operator-task-company .operator-company-tabs button{height:auto;min-height:44px;padding:0 12px;font-size:15px;font-weight:500}
+    @media(max-width:639px){#taskFlowCard .operator-task-company .operator-company-tabs button{padding-inline:10px;font-size:14px}}
+
     @media(max-width:900px){dialog:is(#operatorCompanyPanel,.operator-deal-company-panel)>.operator-client-panel-header{height:56px;min-height:56px;padding:0 4px}}
     :is(#operatorCompanyPanel,.operator-deal-company-panel,#supportCompanyHost,.operator-task-company) .operator-company-section-list{display:grid;gap:6px;list-style:none;padding:0;margin:0}
     :is(#operatorCompanyPanel,.operator-deal-company-panel,#supportCompanyHost,.operator-task-company) .operator-company-section-list li{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,auto);align-items:start;gap:8px;padding:8px;border:1px solid var(--line);border-radius:8px;background:var(--card);font-size:14px;line-height:1.35;overflow-wrap:anywhere}

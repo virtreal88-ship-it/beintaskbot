@@ -65,8 +65,8 @@ def authorized_route(cur, profile, source):
     return _route(cur, profile, source)
 
 
-def current_operator_company(cur, tenant, profile, value, *, lock=False):
-    if not value or not profile or not TenantPolicy(profile).allows_action('operator_data','view'):
+def operator_company_scope(cur, tenant, profile, *, lock=False):
+    if not profile or not TenantPolicy(profile).allows_action('operator_data','view'):
         return None
     from tenant_beinsystems_operator import _operator_row, _link_connection_scope
     from tenant_beinsystems_operator_access import dialogue_chooser_enabled
@@ -74,10 +74,20 @@ def current_operator_company(cur, tenant, profile, value, *, lock=False):
         return None
     integration=_operator_row(cur,tenant,lock=lock)
     generation,instance=_link_connection_scope(integration)
-    if generation and instance and integration.get('status')=='connected' and (
-            str(value.get('generation')),str(value.get('instance_id')))==(generation,instance):
+    if generation and instance and integration.get('status')=='connected':
+        return generation,instance
+    return None
+
+
+def operator_company_projection(value,scope):
+    if (scope and isinstance(value,dict) and value.get('account') and
+            (str(value.get('generation')),str(value.get('instance_id')))==scope):
         return {key:str(value[key]) for key in ('account','generation','instance_id')}
     return None
+
+
+def current_operator_company(cur, tenant, profile, value, *, lock=False):
+    return operator_company_projection(value,operator_company_scope(cur,tenant,profile,lock=lock)) if value else None
 
 
 def inherit(cur, tenant, actor, origin, deal, *, tiktok_thread=None):

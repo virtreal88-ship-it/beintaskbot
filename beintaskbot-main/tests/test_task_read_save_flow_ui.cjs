@@ -308,14 +308,16 @@ test('a read-only selected source cannot fall through to a writable source',asyn
   assert.equal(posts(b).length,0);
  }finally{b.w.close();}
 });
-test('contact opens only its exact authorized linked deal without opening task',async()=>{
+test('contact opens only its exact authorized contact card without opening task',async()=>{
  const b=await mount();try{
- const calls=[];b.w.tenantContactsBridge={openEntity:(type,id)=>calls.push([type,id]),openLegacyDeal:id=>calls.push(['kommo',id])};
- b.f.native[0]={...b.f.native[0],contact_name:'Client',phone:'+994000000000',deal_readable:true};
+ const calls=[],contact='00000000-0000-4000-8000-000000000851';b.w.tenantContactsDirectory={openNative:(id,options)=>calls.push([id,options.isCurrent()])};
+ b.f.native[0]={...b.f.native[0],contact_card_id:contact,contact_name:'Client',phone:'+994000000000',deal_readable:true,company_name:'Example company'};
  await b.w.tenantTaskFlow.refreshSource('native');
- const link=b.d.querySelector('#nativeTasksList [data-task-deal-open]');assert(link);link.click();
- assert.deepEqual(calls,[['deal',b.f.native[0].deal_id]]);assert.equal(b.d.querySelector('#taskFlowCard.show'),null);
- b.f.native[0].deal_readable=false;await b.w.tenantTaskFlow.refreshSource('native');assert.equal(b.d.querySelector('#nativeTasksList [data-task-deal-open]'),null);
+ const link=b.d.querySelector('#nativeTasksList [data-task-contact-open]');assert(link);link.click();
+ assert.deepEqual(calls,[[contact,true]]);assert.equal(b.d.querySelector('#taskFlowCard.show'),null);
+ assert.equal(b.d.querySelector('#nativeTasksList [data-task-company-name]').textContent,'Example company');
+ delete b.f.native[0].contact_card_id;await b.w.tenantTaskFlow.refreshSource('native');assert.equal(b.d.querySelector('#nativeTasksList [data-task-contact-open]'),null);
+ b.d.querySelector('#nativeTasksList [data-task-open-surface]').click();await settle();assert(b.d.querySelector('#taskFlowCard.show'));
  assert.match(el(b,'nativeTasksList').textContent,/Client/);assert.equal(posts(b).length,0);
  }finally{b.w.close();}
 });

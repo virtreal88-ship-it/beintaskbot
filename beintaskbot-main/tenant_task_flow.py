@@ -197,6 +197,7 @@ def _native_where(profile):
 
 
 def _rows(cur, profile, source, *, task_id=None, request_id=None, limit=None, search=None, status=None, type_ids=(), offset=0, recent=False, deal_filter=None):
+    binding=None
     if source == 'native':
         where, args = _native_where(profile)
         if task_id:
@@ -248,8 +249,8 @@ def _rows(cur, profile, source, *, task_id=None, request_id=None, limit=None, se
         from tenant_kommo_local_state import enabled, join
         where, args = task_filters(tenant_id=profile['tenant_id'], scope=TenantPolicy(profile).kommo_task_scope())
         completed, local_join, local_columns = 'saas_crm_tasks.completed', '', ''
-        binding = current_binding(cur, profile['tenant_id'], lock=False) if enabled(profile['tenant_id']) else None
-        if binding:
+        binding = current_binding(cur, profile['tenant_id'], lock=False)
+        if binding and enabled(profile['tenant_id']):
             local_join, local_args = join('tasks', binding, 'saas_crm_tasks')
             args = [*local_args, *args]
             where = 'saas_crm_tasks.' + where
@@ -296,10 +297,12 @@ def _rows(cur, profile, source, *, task_id=None, request_id=None, limit=None, se
     cur.execute(sql, args)
     selected_rows = cur.fetchall()
     from tenant_kommo_board_provenance import revisions
-    proof = revisions(cur,profile['tenant_id'],'tasks',[row['kommo_task_id'] for row in selected_rows],expected_raw={str(row['kommo_task_id']):row.get('raw') for row in selected_rows}) if source=='kommo' else {}
+    proof = revisions(cur,profile['tenant_id'],'tasks',[row['kommo_task_id'] for row in selected_rows],binding=binding,expected_raw={str(row['kommo_task_id']):row.get('raw') for row in selected_rows}) if source=='kommo' and binding else {}
     result = []
+    companies=_task_company_names(cur,profile,source,selected_rows,proof,binding=binding)
     for row in selected_rows:
         row = dict(row)
+        row['company_name']=companies.get(str(row.get('id') if source=='native' else row.get('kommo_task_id')),'')
         if source == 'kommo':
             row.update(id=str(row['kommo_task_id']), status='completed' if row['completed'] else 'open')
             if row.get('local_result_text'):
@@ -332,6 +335,50 @@ def _rows(cur, profile, source, *, task_id=None, request_id=None, limit=None, se
     from tenant_task_customer import project as project_customer
     project_customer(cur,profile,source,result,detail=bool(task_id))
     return result
+
+
+def _task_company_names(cur, profile, source, rows, proof, *, binding=None):
+    if not rows:
+        return {}
+    tenant=profile['tenant_id']
+    refs={}
+    names={}
+    if source=='native':
+        ids=list({row['company_id'] for row in rows if row.get('company_id')})
+        if ids:
+            predicate,args=scoped_sql(profile,'companies','view','c')
+            cur.execute(f'''SELECT c.id,c.name FROM saas_crm_native_companies c
+              WHERE c.tenant_id=%s::uuid AND c.id=ANY(%s::uuid[]) AND c.archived_at IS NULL AND ({predicate})''',
+              [tenant,ids,*args])
+            local={str(company['id']):company['name'] for company in cur.fetchall()}
+            names={str(row['id']):local[str(row['company_id'])] for row in rows if str(row.get('company_id')) in local}
+        refs={str(row['id']):row['operator_company_ref'] for row in rows if row.get('operator_company_ref')}
+        if not refs:
+            return names
+    elif not proof:
+        return names
+    from tenant_native_task_context import operator_company_scope,operator_company_projection
+    scope=operator_company_scope(cur,tenant,profile)
+    if not scope:
+        return names
+    if source=='kommo':
+        from tenant_crm_relation_identity import current_binding
+        if not binding or current_binding(cur,tenant,lock=False)!=binding:
+            return names
+        cur.execute("SELECT to_regclass('saas_operator_kommo_task_accounts') AS table_name")
+        if not (cur.fetchone() or {}).get('table_name'):
+            return names
+        cur.execute('''SELECT kommo_task_id,company_ref FROM saas_operator_kommo_task_accounts
+          WHERE tenant_id=%s::uuid AND account_id=%s AND connection_generation=%s AND kommo_task_id=ANY(%s::bigint[])''',
+          [tenant,binding.account_id,binding.connection_generation,[int(key) for key in proof]])
+        refs={str(row['kommo_task_id']):row['company_ref'] for row in cur.fetchall()}
+        if current_binding(cur,tenant,lock=False)!=binding:
+            return names
+    for ident,ref in refs.items():
+        company=operator_company_projection(ref,scope)
+        if company:
+            names[ident]=company['account']
+    return names
 
 
 def _task_customers(cur, profile, source, rows):
@@ -380,6 +427,9 @@ def _task_customers(cur, profile, source, rows):
         if customer:
             row['contact_name'] = customer.get('contact_name') or ''
             row['phone'] = customer.get('phone') or ''
+            if source == 'native':
+                row['contact_card_id'] = str(customer['id'])
+                row['contact_card_phone'] = customer.get('phone') or ''
             if source == 'kommo':
                 row['deal_readable'] = True
                 row['deal_title'] = customer.get('deal_title') or ''

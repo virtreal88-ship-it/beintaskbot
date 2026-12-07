@@ -512,10 +512,11 @@ function TasksTable({ rows = [], settings = {} }) {
             {settings.onOpen ? <Button variant="plain" h="auto" minH="44px" p="0" maxW="100%" whiteSpace="normal" textAlign="start" justifyContent="start" data-task-flow-open={id} onClick={event => {event.stopPropagation();settings.onOpen(id,task);}}>
               <Text data-task-title="" fontWeight="400" color="app.ink" overflowWrap="anywhere">{String(task.display_title || task.text || '').replace(/\n?\[CRM:[a-f0-9]{32}\]/g, '')}</Text>
             </Button> : <Text data-task-title="" fontWeight="400" color="app.ink">{String(task.display_title || task.text || '').replace(/\n?\[CRM:[a-f0-9]{32}\]/g, '')}</Text>}
-            {clientText && (settings.canOpenDeal?.(task) && settings.onOpenDeal ?
-              <Button data-task-client="" data-task-deal-open={id} type="button" variant="plain" minH="44px" h="auto" p="0" maxW="100%" whiteSpace="normal" textAlign="start" justifyContent="start" style={{color:"var(--app-accent, #0369a1)"}} textDecoration="none" title={labels.deal} onClick={event=>{event.stopPropagation();settings.onOpenDeal(id,task);}} onPointerDown={event=>event.stopPropagation()} draggable={false}>
+            {clientText && (settings.canOpenContact?.(task) && settings.onOpenContact ?
+              <Button as="a" href="#nativeEntityCard" data-task-client="" data-task-contact-open={id} variant="plain" minH="44px" h="auto" p="0" maxW="100%" whiteSpace="normal" textAlign="start" justifyContent="start" style={{color:"var(--app-accent, #0369a1)"}} textDecoration="none" onClick={event=>{event.preventDefault();event.stopPropagation();settings.onOpenContact(id,task);}} onPointerDown={event=>event.stopPropagation()} draggable={false}>
                 <Text as="span" fontSize="sm" style={{color:"inherit"}} fontWeight="500" overflowWrap="anywhere">{clientText}</Text>
               </Button> : <Text data-task-client="" fontSize="sm" color="app.ink">{clientText}</Text>)}
+            {task.company_name && <Text data-task-company-name="" fontSize="sm" color="app.muted" overflowWrap="anywhere">{task.company_name}</Text>}
             {task.responsible_name && <Text fontSize="sm" color="app.muted">{task.responsible_name}</Text>}
             <Text fontSize="sm" color="app.muted">{labels.due}: {task.due_at ? formatDate(task.due_at) : labels.none}</Text>
           </Box>

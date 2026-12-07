@@ -93,11 +93,11 @@
       const permitted=await loadSources(true);
       if(keyFor(identity())!==owner||context&&!context.isCurrent())return;
       const allowedChannels=Array.isArray(context?.channelIds)?new Set(context.channelIds.map(String)):null;
-      const available=context?permitted.filter(source=>source.owned_by_me===true&&(!context.channelId||source.channel_id===context.channelId)&&(!allowedChannels||allowedChannels.has(String(source.channel_id)))):permitted;
+      const available=context?permitted.filter(source=>(!context.ticketId||source.owned_by_me===true)&&(!context.channelId||source.channel_id===context.channelId)&&(!allowedChannels||allowedChannels.has(String(source.channel_id)))):permitted;
       if(!available.length)throw Error(c.noSource);
       const node=ensureDialog();localize(node);const select=node.querySelector('[data-field=source]');
       select.replaceChildren(...available.map(source=>{const option=document.createElement('option');option.value=source.channel_id;option.textContent=source.name||'WhatsApp';return option;}));
-      const key=context?owner+':case:'+context.ticketId+':'+context.phone:owner;
+      const key=context?owner+(context.ticketId?':case:'+context.ticketId:':task:'+context.taskId)+':'+context.phone:owner;
       let saved=null;try{saved=JSON.parse(sessionStorage.getItem(key)||'null')}catch{}
       const eligible=saved&&saved.request_id&&(!context||context.phone===saved.phone)&&available.some(source=>source.channel_id===saved.channel_id);
       if(context&&saved?.submitted&&!eligible)throw Error(c.unknown);
@@ -119,7 +119,7 @@
       ||formState.context&&!formState.context.isCurrent())return;
     const node=dialog,c=language(),button=node.querySelector('[data-new-chat-send]'),status=node.querySelector('[role=status]'),member=identity();
     const flow=formState,context=flow.context;
-    const payload={channel_id:node.querySelector('[data-field=source]').value,phone:node.querySelector('[data-field=phone]').value.trim(),text:node.querySelector('[data-field=text]').value,request_id:formState.requestId,...(context?{case_ticket_id:context.ticketId}:{})};
+    const payload={channel_id:node.querySelector('[data-field=source]').value,phone:node.querySelector('[data-field=phone]').value.trim(),text:node.querySelector('[data-field=text]').value,request_id:formState.requestId,...(context?.ticketId?{case_ticket_id:context.ticketId}:context?.taskId?{task_id:context.taskId}:{})};
     if(!payload.channel_id||!/^\+[1-9]\d{5,14}$/.test(payload.phone)||!payload.text.trim()||context&&(payload.phone!==context.phone||context.channelId&&payload.channel_id!==context.channelId||Array.isArray(context.channelIds)&&!context.channelIds.includes(payload.channel_id))){status.textContent=c.error;return;}
     formState.submitting=true;formState.submitted=true;button.disabled=true;button.textContent=c.sending;status.textContent='';
     for(const field of node.querySelectorAll('[data-field]'))field.disabled=true;
@@ -189,6 +189,16 @@
   document.addEventListener('tenant-profile',()=>{if(formState&&formState.owner!==keyFor(identity())){dialog?.close();formState=null;}void install();});
   document.addEventListener('tenant-language',()=>{const button=document.getElementById('operatorNewChat');if(button)localizeButton(button);if(dialog?.isConnected)localize(dialog);});
   window.tenantDialogNewChat={
+    async sourcesForTask(){
+      if(!window.tenantOperator?.hasRight?.('dialogs'))return [];
+      return loadSources();
+    },
+    openForTask(context){
+      if(!/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(context?.taskId||'')||
+         !/^\+[1-9]\d{5,14}$/.test(context.phone||'')||!context.isCurrent?.()||
+         !window.tenantOperator?.hasRight?.('dialogs'))return false;
+      return open(context);
+    },
     async sourcesForCase(){
       return (await loadSources()).filter(source=>source.owned_by_me===true);
     },
