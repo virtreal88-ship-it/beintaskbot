@@ -2578,6 +2578,11 @@ body[data-app-ui=kwid] .app-avatar-button{position:relative;border-radius:50%}
   #view-tasks [data-task-kanban]:not(:has(>[data-task-column]:nth-child(5))){gap:clamp(8px,1vw,16px);min-width:0;width:100%;box-sizing:border-box}
   #view-tasks [data-task-kanban]:not(:has(>[data-task-column]:nth-child(5)))>[data-task-column]{flex:1 1 0!important;width:0!important;min-width:0!important;overflow-wrap:anywhere}
 }
+/* Match Kommo editor spacing; keep the native creator line compact. */
+#nativeDealInlineForm .deal-info-metadata>label:is(.deal-info-metadata-row,.deal-info-description-row){margin-block:0}
+#nativeDealInlineForm .deal-info-edit-grid{margin-block-end:4px}
+#nativeDealInfoPanel:has(#nativeDealInlineForm){padding-block:12px}
+#nativeDealInlineForm .deal-info-metadata>.deal-info-metadata-row:not(label):has(+ .deal-info-metadata-row [data-deal-created-at]){padding-block:4px}
 #crmRecordRemoval{position:fixed;inset:0;margin:auto;box-sizing:border-box;width:min(420px,calc(100% - 32px));max-height:calc(100dvh - 32px);overflow:auto;padding:20px;border:1px solid var(--line);border-radius:14px;background:var(--card,#fff);color:var(--ink)}
 #crmRecordRemoval::backdrop{background:#0005}
 #crmRecordRemoval h2{margin:0 0 12px;font-size:18px}
