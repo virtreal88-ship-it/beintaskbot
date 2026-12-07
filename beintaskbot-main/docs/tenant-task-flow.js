@@ -1195,7 +1195,9 @@
         if(!isCurrent()||saving||!window.tenantDealCreate.canCreate())return;
         closeSearch();
         let confirmed=null;
-        void window.tenantDealCreate.open({dialogPhone:'',taskBindingOrigin:true,
+        const contact=state.task.related_contact;
+        const initialContact=contact?.id&&contact.ordinary_read===true?{id:contact.id,label:[contact.name,state.task.contact_card_phone].filter(Boolean).join(' · ')}:null;
+        void window.tenantDealCreate.open({taskBindingOrigin:true,initialContact,
           createRelated:async(kind,id,values)=>{
             if(!isCurrent()||kind!=='deal')throw Error(words[5]);
             const result=await requestDeal('PUT',{}, {revision:model.revision,new_deal:{...values,id}});

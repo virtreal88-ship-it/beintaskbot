@@ -179,8 +179,11 @@ def create_linked(profile,source,ident,payload):
     if set(payload)!={'new_deal','revision'} or not isinstance(payload['new_deal'],dict):
         raise TaskFlowError('task_invalid_query')
     fields=payload['new_deal']
-    if set(fields)!={'id','title','pipeline_id','stage_id','description','responsible_id'}:
+    required={'id','title','pipeline_id','stage_id','description','responsible_id'}
+    if not required <= set(fields) or set(fields) - required - {'contact_id'}:
         raise TaskFlowError('task_invalid_query')
+    explicit_contact='contact_id' in fields
+    contact_id=_uuid(fields['contact_id']) if explicit_contact else None
     deal_id=_uuid(fields['id'])
 
     def operation(cur,current,_):
@@ -190,6 +193,7 @@ def create_linked(profile,source,ident,payload):
             raise TaskFlowError('task_forbidden',403)
         task,binding=_task(cur,current,source,ident,write=True)
         model=task['task_deal_binding']
+        deal_contact=contact_id if explicit_contact else task.get('contact_card_id')
         if model['linked']:
             link=model.get('link')
             if link and link['source']=='native' and link['id']==deal_id:
@@ -199,7 +203,7 @@ def create_linked(profile,source,ident,payload):
                               str(fields['stage_id'] or '').strip(),str(fields['description'] or '').strip(),
                               str(fields['responsible_id'] or actor))
                     received=tuple(str(row.get(k) or '') for k in ('title','pipeline_id','stage_id','description','responsible_id'))
-                    if received==expected:
+                    if received==expected and (not explicit_contact or str(row.get('contact_id') or '')==contact_id):
                         return {'deal':row,'binding':model}
             raise TaskFlowError('task_stale',409)
         if model['revision']!=payload['revision']:
@@ -208,7 +212,7 @@ def create_linked(profile,source,ident,payload):
         if cur.fetchone():
             raise TaskFlowError('task_stale',409)
         row=create_deal(tenant,fields['title'],fields['pipeline_id'],fields['stage_id'],
-                        description=fields['description'],contact_id=task.get('contact_card_id'),
+                        description=fields['description'],contact_id=deal_contact,standard_form=explicit_contact,
                         responsible_id=fields['responsible_id'],deal_id=deal_id,actor_id=actor,connection=cur.connection)
         target=_target(cur,current,'native',deal_id,binding)
         if not target:

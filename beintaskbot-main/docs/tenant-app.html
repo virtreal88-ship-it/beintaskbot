@@ -1687,11 +1687,11 @@ body[data-app-ui=kwid] .app-avatar-button{position:relative;border-radius:50%}
       return accounts.map(({account})=>({account,search:term,label:account.startsWith('@')?account:'@'+account}));
     },item=>draft.operatorCompany=item?{account:item.account,search:item.search}:null,canReadOperator);
   }
-  function setupStandaloneDealCustomer(){
+  function setupStandaloneDealCustomer(taskDraft=null){
     const member=state.me;if(!member||!nativeAction('customers','view'))return;
     const host=$('nativeDealContactLookup'),control=$('nativeDealContact'),labels=dealFormLabels();
     const identity={expected_tenant_id:member.tenant_id,expected_user_id:String(member.telegram_id)};
-    const active=()=>$('nativeDealModal').classList.contains('show')&&!dialogDealDraft&&!$('nativeDealId').value&&host.dataset.searchSession===session
+    const active=()=>$('nativeDealModal').classList.contains('show')&&dialogDealDraft===taskDraft&&!$('nativeDealId').value&&host.dataset.searchSession===session
       &&state.me?.tenant_id===identity.expected_tenant_id&&String(state.me?.telegram_id)===identity.expected_user_id
       &&nativeAction('customers','view')&&nativeAction('deals','create');
     const session=crypto.randomUUID();host.dataset.searchSession=session;
@@ -1702,10 +1702,10 @@ body[data-app-ui=kwid] .app-avatar-button{position:relative;border-radius:50%}
         return (result.contacts||[]).map(row=>({id:row.id,label:[row.display_name,row.phone].filter(Boolean).join(' · ')}));
       },row=>{
         if(row&&!Array.from(control.options).some(option=>option.value===row.id))control.add(new Option(row.label,row.id));
-        control.value=row?.id||'';$('nativeDealForm').dataset.dirty='true';storeNativeCreateDraft();
+        control.value=row?.id||'';$('nativeDealForm').dataset.dirty='true';if(!taskDraft)storeNativeCreateDraft();
       },active)};
   }
-  async function openNativeDealCreate({title='',dialogPhone,sourceTaskId=null,salesTaskVersion=null,onSaved=null,onClose=null,createRelated=null,restoring=null,taskBindingOrigin=false}={}){
+  async function openNativeDealCreate({title='',dialogPhone,sourceTaskId=null,salesTaskVersion=null,onSaved=null,onClose=null,createRelated=null,restoring=null,taskBindingOrigin=false,initialContact=null}={}){
     if(!nativeAction('deals','create')||$('nativeDealModal').classList.contains('show'))return;
     resetNativeDealForm();
     const past=restoring?.form,modal=$('nativeDealModal');
@@ -1713,9 +1713,14 @@ body[data-app-ui=kwid] .app-avatar-button{position:relative;border-radius:50%}
     $('nativeDealTitle').value=String(past?.title??title).trimStart().slice(0,240);
     $('nativeDealDescription').value=String(past?.description||'').slice(0,12000);
     localizeNativeDealForm();
-    const fromDialog=dialogPhone!==undefined,standalone=!fromDialog&&!sourceTaskId&&!createRelated;
-    if(standalone){
-      modal.dataset.standaloneCreate=dealDraftIdentity();
+    const fromDialog=!taskBindingOrigin&&dialogPhone!==undefined,standalone=!taskBindingOrigin&&!fromDialog&&!sourceTaskId&&!createRelated;
+    if(taskBindingOrigin){
+      dialogDealDraft={taskBindingOrigin:true,id:crypto.randomUUID(),onSaved,onClose,createRelated,
+        context:{expected_tenant_id:state.me?.tenant_id,expected_user_id:String(state.me?.telegram_id||'')},
+        contactsAllowed:nativeAction('customers','view')};
+    }
+    if(standalone||taskBindingOrigin){
+      if(standalone)modal.dataset.standaloneCreate=dealDraftIdentity();
       $('nativeDealContactSelect').hidden=true;
       const lookup=$('nativeDealContactLookup');lookup.hidden=false;
       lookup.querySelector('input').disabled=true;lookup.querySelector('input').value='';
@@ -1724,7 +1729,7 @@ body[data-app-ui=kwid] .app-avatar-button{position:relative;border-radius:50%}
       lookup.querySelector('.native-deal-results').replaceChildren();lookup.querySelector('.native-deal-choice').hidden=true;
     }
     if(fromDialog||sourceTaskId)setupDialogDealDraft(dialogPhone||'');
-    if(sourceTaskId||createRelated){
+    if(!taskBindingOrigin&&(sourceTaskId||createRelated)){
       Object.assign(dialogDealDraft,{sourceTaskId,salesTaskVersion,onSaved,onClose,createRelated});
       $('nativeDealContactLookup').hidden=$('nativeDealOperatorLookup').hidden=$('nativeDealPhoneField').hidden=true;
     }
@@ -1741,6 +1746,12 @@ body[data-app-ui=kwid] .app-avatar-button{position:relative;border-radius:50%}
       responsible.value=creator;
     }
     if(draft===dialogDealDraft)save.disabled=Boolean(error)||!$('nativeDealStageCombined').value;
+    if(!error&&taskBindingOrigin&&draft===dialogDealDraft&&modal.classList.contains('show')&&nativeAction('customers','view')){
+      $('nativeDealContactLookup').querySelector('input').disabled=false;
+      const lookup=setupStandaloneDealCustomer(draft);
+      if(lookup?.active()&&initialContact?.id)lookup.select(initialContact,false);
+      $('nativeDealForm').dataset.dirty='false';
+    }
     if(!error&&standalone&&modal.classList.contains('show')&&modal.dataset.standaloneCreate===dealDraftIdentity()){
       if(past){
         const stage=$('nativeDealStageCombined');
@@ -1790,15 +1801,16 @@ body[data-app-ui=kwid] .app-avatar-button{position:relative;border-radius:50%}
       if(name!==(x.client_name_override??x.contact_name??''))body.client_name_override=name;
       if(phone!==(x.client_phone_override??(x.dialog_phone||x.contact_phone||'')))body.client_phone_override=phone;
     }
-    if(draft){
+    if(draft&&!draft.taskBindingOrigin){
       if(draft.sourceTaskId)Object.assign(body,{id:draft.id,source_task_id:draft.sourceTaskId,contact_id:null,...(draft.salesTaskVersion?{expected_source_task_updated_at:draft.salesTaskVersion}:{})});
       else{
         Object.assign(body,{id:draft.id,dialog_phone:draft.phone,contact_id:draft.contact});
         if(draft.operatorCompany)body.operator_company=draft.operatorCompany;
       }
     }
-        if(!id&&!draft?.sourceTaskId&&!draft?.createRelated){
-      body.standard_form=true;
+        if(!id&&(!draft?.sourceTaskId&&!draft?.createRelated||draft?.taskBindingOrigin)){
+      if(!draft?.taskBindingOrigin)body.standard_form=true;
+      else if(!body.title.trim())body.title=nativeDealCreateLabel();
       if(!body.contact_id||!body.stage_id){
         const language=window.tenantI18n?.language,warning=({ru:'Выберите этап и клиента.',en:'Select a stage and a customer.',az:'Mərhələni və müştərini seçin.'})[language]||'Mərhələni və müştərini seçin.';
         showCrmModalError('nativeDealModalError',{message:warning});button.disabled=false;delete button.dataset.saving;return;
@@ -1809,9 +1821,9 @@ body[data-app-ui=kwid] .app-avatar-button{position:relative;border-radius:50%}
       expected_tenant_id:nativeDealRelationContext.expected_tenant_id,expected_user_id:nativeDealRelationContext.expected_user_id
     }:null);
     const path='/api/platform/crm/native/deals'+(id?'/'+id:'')+(submitContext?'?'+new URLSearchParams(submitContext):'');
-    try{const previous=draft?'':$('nativeDealCompany').dataset.current||'',selected=draft?'':$('nativeDealCompany').value;if(selected!==previous&&!nativeDealCompanyRelationAllowed(!selected,nativeDealRelationContext||nativeDealOptions))throw new Error('Şirkət əlaqəsini dəyişmək üçün icazə yoxdur.');const saved=draft?.createRelated?{deal:await draft.createRelated('deal',draft.id,{
+    try{const useCompany=!draft||draft.taskBindingOrigin;const previous=useCompany?$('nativeDealCompany').dataset.current||'':'',selected=useCompany?$('nativeDealCompany').value:'';if(selected!==previous&&!nativeDealCompanyRelationAllowed(!selected,nativeDealRelationContext||nativeDealOptions))throw new Error('Şirkət əlaqəsini dəyişmək üçün icazə yoxdur.');const saved=draft?.createRelated?{deal:await draft.createRelated('deal',draft.id,{
       title:body.title,pipeline_id:body.pipeline_id,stage_id:body.stage_id,description:body.description,
-      responsible_id:body.responsible_id?Number(body.responsible_id):null})}:await api(path,{method:'POST',body:JSON.stringify(body)});if(draft&&draft!==dialogDealDraft)return;window.tenantCrmSaveReceipt?.show(['dealFeedSyncReceipt','nativeDealSyncReceipt'],saved.deal?.sync);const savedId=id||saved.deal?.id;const previousCompany=draft?'':$('nativeDealCompany').dataset.current||'',selectedCompany=draft?'':$('nativeDealCompany').value;if(!id&&savedId)$('nativeDealId').value=savedId;if(selectedCompany!==previousCompany)await changeNativeDealCompany({...nativeDealOptions,...nativeDealRelationContext,id:savedId},selectedCompany||previousCompany,!selectedCompany);$('nativeDealCompany').dataset.current=selectedCompany;$('nativeDealForm').dataset.dirty='false';
+      responsible_id:body.responsible_id?Number(body.responsible_id):null,...(draft.taskBindingOrigin?{contact_id:body.contact_id}:{})})}:await api(path,{method:'POST',body:JSON.stringify(body)});if(draft&&draft!==dialogDealDraft)return;window.tenantCrmSaveReceipt?.show(['dealFeedSyncReceipt','nativeDealSyncReceipt'],saved.deal?.sync);const savedId=id||saved.deal?.id;const previousCompany=previous,selectedCompany=selected;if(!id&&savedId)$('nativeDealId').value=savedId;if(selectedCompany!==previousCompany)await changeNativeDealCompany({...nativeDealOptions,...nativeDealRelationContext,id:savedId},selectedCompany||previousCompany,!selectedCompany);$('nativeDealCompany').dataset.current=selectedCompany;$('nativeDealForm').dataset.dirty='false';
       if(savedId){
         window.tenantCrmSaveFeedback?.saved();
         if(draft?.onSaved)nativeDealSavedExit=()=>draft.onSaved(savedId);
@@ -2644,6 +2656,11 @@ body[data-app-ui=kwid] .app-avatar-button{position:relative;border-radius:50%}
 #nativeEntityCard[data-contacts-directory-owner] .crm-relation-tabs button{max-width:100%;white-space:normal}
 [data-crm-header] .modal-head h2{min-width:0;overflow:hidden;text-overflow:ellipsis}
 .crm-header-actions{display:flex;align-items:center;justify-content:flex-end;gap:10px;margin-inline-start:auto;flex-shrink:0}
+ :is(#nativeDealInlineForm,#kommoDealInlineForm) select[name=responsible_id],#nativeDealResponsible{
+   appearance:none!important;padding-inline-end:34px!important;
+   background-position:right 12px center!important;background-repeat:no-repeat!important;background-size:12px 12px!important;
+   background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12'%3E%3Cpath d='m2.5 4.5 3.5 3.5 3.5-3.5' fill='none' stroke='%23677380' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E")!important;
+ }
 .crm-header-actions [hidden],.crm-header-original{display:none!important}
 .crm-header-actions button{width:auto;min-width:44px;min-height:44px;padding:8px 14px;border-radius:11px;white-space:nowrap}
 #nativeTaskModal #nativeTaskText{box-sizing:border-box;height:92px;min-height:68px;resize:vertical}
