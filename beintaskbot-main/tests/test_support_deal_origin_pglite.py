@@ -131,3 +131,27 @@ def test_native_deal_budget_and_note_feed(db,monkeypatch):
     content=notes.notes(A,11,deal)
     event=next(e for e in content['events'] if e['kind']=='note_created')
     assert event['note_id']==content['notes'][0]['id']==note_id and event['actor']=='Owner'
+
+
+def test_task_create_deal_commits_one_exact_link_and_replay_is_idempotent(db,monkeypatch):
+    import tenant_task_flow as flow
+    import tenant_task_deal_binding as binding
+    from tenant_task_flow import TaskFlowError
+    monkeypatch.setattr(flow,'_connect',lambda:db)
+    task,ident,new_id=(str(uuid4()) for _ in range(3))
+    db.execute("INSERT INTO saas_tenant_pipelines(tenant_id,pipeline_id) VALUES(%s::uuid,'p')",(A,))
+    db.execute("INSERT INTO saas_tenant_pipeline_stages(tenant_id,pipeline_id,stage_id) VALUES(%s::uuid,'p','s')",(A,))
+    db.execute("INSERT INTO saas_crm_native_tasks(tenant_id,id,text,responsible_id,created_by,due_at) VALUES(%s::uuid,%s::uuid,'Task',11,11,now())",(A,task))
+    with db.cursor() as cur:
+        binding.migrate(cur)
+    db.commit()
+    model=flow.read(PROFILE,source='native',task_id=task)['task']['task_deal_binding']
+    payload={'new_deal':dict(id=ident,title='From task',pipeline_id='p',stage_id='s',description='',responsible_id=11),'revision':model['revision']}
+    first=binding.create_linked(PROFILE,'native',task,payload)
+    assert str(first['deal']['id'])==ident
+    assert first['binding']['link']['id']==ident
+    assert binding.create_linked(PROFILE,'native',task,payload)['binding']==first['binding']
+    with pytest.raises(TaskFlowError) as err:
+        binding.create_linked(PROFILE,'native',task,{**payload,'new_deal':{**payload['new_deal'],'id':new_id}})
+    assert err.value.status==409
+    assert db.query("SELECT id::text FROM saas_crm_native_deals WHERE tenant_id=%s::uuid",(A,))==[{'id':ident}]

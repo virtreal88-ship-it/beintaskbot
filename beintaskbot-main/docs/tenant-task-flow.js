@@ -1151,6 +1151,31 @@
     const clear=node('button','×');clear.type='button';clear.className='task-deal-search-clear';clear.hidden=true;
     clear.setAttribute('aria-label',({ru:'Очистить поиск сделки',az:'Sövdələşmə axtarışını təmizlə',en:'Clear deal search'})[lang]||'Clear deal search');
     field.insertBefore(clear,list);
+    if(window.tenantDealCreate?.canCreate?.()){
+      const createLabel=({ru:'Создать сделку',az:'Sövdələşmə yarat',en:'Create deal'})[lang]||'Create deal';
+      const create=node('button','+');create.type='button';create.className='task-deal-create';
+      create.setAttribute('aria-label',createLabel);create.title=createLabel;
+      field.insertBefore(create,list);
+      create.onclick=()=>{
+        if(!isCurrent()||saving||!window.tenantDealCreate.canCreate())return;
+        closeSearch();
+        let confirmed=null;
+        void window.tenantDealCreate.open({dialogPhone:'',taskBindingOrigin:true,
+          createRelated:async(kind,id,values)=>{
+            if(!isCurrent()||kind!=='deal')throw Error(words[5]);
+            const result=await requestDeal('PUT',{}, {revision:model.revision,new_deal:{...values,id}});
+            if(!isCurrent()||String(result.deal?.id)!==id||result.binding?.link?.id!==id||result.binding.link.source!=='native')throw Error(words[5]);
+            confirmed=result.binding;
+            return result.deal;
+          },onSaved:()=>{
+            if(!isCurrent()||!confirmed)return;
+            state.task.task_deal_binding=confirmed;
+            state.task.related_deal_id=confirmed.link.id;
+            state.task.related_kommo_deal_id=null;
+            mountTaskDealBinding(state,box);box.querySelector('[role=status]').textContent=words[2];
+          }});
+      };
+    }
     clear.onpointerdown=event=>event.preventDefault();
     clear.onclick=()=>{if(!isCurrent()||saving)return;search.value='';search.focus();searchLater(0);};
     field.addEventListener('task-deal-search-close',closeSearch);

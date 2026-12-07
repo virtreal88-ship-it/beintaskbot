@@ -131,6 +131,26 @@ def search(profile, source, ident, term):
     return _attempt(profile,op)
 
 
+def _save_link(cur,current,source,ident,target,binding):
+    tenant=current['tenant_id']
+    scope=_scope(binding if source=='kommo' else None)
+    target_scope=_scope(binding if target and target['source']=='kommo' else None)
+    cur.execute("""INSERT INTO saas_crm_task_deal_bindings
+      (tenant_id,task_source,task_ref,task_account,task_generation,revision,
+       deal_source,deal_ref,deal_account,deal_generation,changed_by)
+      VALUES (%s::uuid,%s,%s,%s,%s,%s::uuid,%s,%s,%s,%s,%s)
+      ON CONFLICT (tenant_id,task_source,task_ref,task_account,task_generation) DO UPDATE
+      SET revision=EXCLUDED.revision,deal_source=EXCLUDED.deal_source,deal_ref=EXCLUDED.deal_ref,
+          deal_account=EXCLUDED.deal_account,deal_generation=EXCLUDED.deal_generation,
+          changed_by=EXCLUDED.changed_by,changed_at=now()""",
+      (tenant,source,ident,*scope,str(uuid4()),target and target['source'],target and target['id'],
+       *target_scope,current['telegram_id']))
+    if source=='native':
+        cur.execute("""UPDATE saas_crm_native_tasks SET deal_id=%s::uuid,updated_at=now()
+           WHERE tenant_id=%s::uuid AND id=%s::uuid""",
+           (target['id'] if target and target['source']=='native' else None,tenant,ident))
+
+
 def change(profile, source, ident, payload):
     if set(payload)!={'deal','revision'}:
         raise TaskFlowError('task_invalid_query')
@@ -145,28 +165,55 @@ def change(profile, source, ident, payload):
         target=_target(cur,current,deal['source'],deal['id'],binding) if deal else None
         if deal and not target:
             raise TaskFlowError('deal_unavailable',404)
-        tenant=current['tenant_id']
-        scope=_scope(binding if source=='kommo' else None)
-        target_scope=_scope(binding if target and target['source']=='kommo' else None)
-        cur.execute("""INSERT INTO saas_crm_task_deal_bindings
-          (tenant_id,task_source,task_ref,task_account,task_generation,revision,
-           deal_source,deal_ref,deal_account,deal_generation,changed_by)
-          VALUES (%s::uuid,%s,%s,%s,%s,%s::uuid,%s,%s,%s,%s,%s)
-          ON CONFLICT (tenant_id,task_source,task_ref,task_account,task_generation) DO UPDATE
-          SET revision=EXCLUDED.revision,deal_source=EXCLUDED.deal_source,deal_ref=EXCLUDED.deal_ref,
-              deal_account=EXCLUDED.deal_account,deal_generation=EXCLUDED.deal_generation,
-              changed_by=EXCLUDED.changed_by,changed_at=now()""",
-          (tenant,source,ident,*scope,str(uuid4()),target and target['source'],target and target['id'],
-           *target_scope,current['telegram_id']))
-        if source=='native':
-            cur.execute("""UPDATE saas_crm_native_tasks SET deal_id=%s::uuid,updated_at=now()
-               WHERE tenant_id=%s::uuid AND id=%s::uuid""",
-               (target['id'] if target and target['source']=='native' else None,tenant,ident))
+        _save_link(cur,current,source,ident,target,binding)
         rows=_rows(cur,current,source,task_id=ident)
         if not rows:
             raise TaskFlowError('task_not_found',404)
         return rows[0]['task_deal_binding']
     return _attempt(profile,op)
+
+
+def create_linked(profile,source,ident,payload):
+    from tenant_crm_native_deals import create_deal, read_deal
+    from tenant_policy import TenantPolicy
+    if set(payload)!={'new_deal','revision'} or not isinstance(payload['new_deal'],dict):
+        raise TaskFlowError('task_invalid_query')
+    fields=payload['new_deal']
+    if set(fields)!={'id','title','pipeline_id','stage_id','description','responsible_id'}:
+        raise TaskFlowError('task_invalid_query')
+    deal_id=_uuid(fields['id'])
+
+    def operation(cur,current,_):
+        tenant,actor=current['tenant_id'],current['telegram_id']
+        policy=TenantPolicy(current)
+        if not policy.allows_action('deals','create') or not policy.allows_action('deals','view'):
+            raise TaskFlowError('task_forbidden',403)
+        task,binding=_task(cur,current,source,ident,write=True)
+        model=task['task_deal_binding']
+        if model['linked']:
+            link=model.get('link')
+            if link and link['source']=='native' and link['id']==deal_id:
+                row=read_deal(cur,tenant,deal_id,actor_id=actor)
+                if row:
+                    return {'deal':row,'binding':model}
+            raise TaskFlowError('task_stale',409)
+        if model['revision']!=payload['revision']:
+            raise TaskFlowError('task_stale',409)
+        cur.execute("SELECT 1 FROM saas_crm_native_deals WHERE tenant_id=%s::uuid AND id=%s::uuid",(tenant,deal_id))
+        if cur.fetchone():
+            raise TaskFlowError('task_stale',409)
+        row=create_deal(tenant,fields['title'],fields['pipeline_id'],fields['stage_id'],
+                        description=fields['description'],contact_id=task.get('contact_card_id'),
+                        responsible_id=fields['responsible_id'],deal_id=deal_id,actor_id=actor,connection=cur.connection)
+        target=_target(cur,current,'native',deal_id,binding)
+        if not target:
+            raise TaskFlowError('deal_unavailable',404)
+        _save_link(cur,current,source,ident,target,binding)
+        result=_rows(cur,current,source,task_id=ident)
+        if not result:
+            raise TaskFlowError('task_not_found',404)
+        return {'deal':row,'binding':result[0]['task_deal_binding']}
+    return _attempt(profile,operation,lock_tenant=True)
 
 
 def handler(member, origin, logger):
@@ -198,7 +245,11 @@ def handler(member, origin, logger):
                 payload=json.loads(raw)
                 if not isinstance(payload,dict):
                     raise TaskFlowError('task_invalid_query')
-                data={'binding':await record_read_io.run(change,profile,source,ident,payload)}
+                data=(await record_read_io.run(create_linked,profile,source,ident,payload) if 'new_deal' in payload
+                      else {'binding':await record_read_io.run(change,profile,source,ident,payload)})
+                if 'deal' in data:
+                    from tenant_crm_native_deal_api import _jsonable
+                    data=_jsonable(data)
             return web.json_response({'success':True,**data},headers={'Cache-Control':'no-store'})
         except CapacityUnavailable:
             raise

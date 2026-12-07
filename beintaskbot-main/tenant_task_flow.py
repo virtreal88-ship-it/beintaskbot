@@ -137,7 +137,7 @@ def _profiles(cur, tenant, actor, *, everyone=False):
     return profile, profiles
 
 
-def _attempt(profile, operation, *, everyone=False):
+def _attempt(profile, operation, *, everyone=False, lock_tenant=False):
     tenant, actor = _uuid(profile.get('tenant_id')), int(_actor(profile.get('telegram_id'), profile))
     for attempt in range(2):
         try:
@@ -145,6 +145,9 @@ def _attempt(profile, operation, *, everyone=False):
                 conn.execute('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ')
                 _require_schema(conn)
                 with conn.cursor() as cur:
+                    if lock_tenant:
+                        from tenant_crm_scalar_store import lock_admission
+                        lock_admission(cur,tenant,actor)
                     current, profiles = _profiles(cur, tenant, actor, everyone=everyone)
                     if actor < 0 and not reviewer_profile_allowed(current):
                         raise TaskFlowError('task_forbidden', 403)

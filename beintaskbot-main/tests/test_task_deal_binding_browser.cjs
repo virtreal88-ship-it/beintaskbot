@@ -17,6 +17,7 @@ const native='f3f50296-96c2-4f4a-b9d3-39c7752d979c',kommo='78788011',task='90071
     row.task_deal_binding={link:deals[1],linked:true,editable:true,revision:'before'};
     for(let id=42;id<47;id++)deals.push({source:'kommo',id:String(id),name:'Another deal '+id});
     let calls=0;
+    window.tenantDealCreate={canCreate:()=>true,open:opts=>{window.syntheticCreate=opts;}};
     const original=window.fetch;
     window.fetch=async (url,opt={})=>{
       if(!String(url).includes('/tasks/deal-binding?'))return original(url,opt);
@@ -26,6 +27,12 @@ const native='f3f50296-96c2-4f4a-b9d3-39c7752d979c',kommo='78788011',task='90071
       const msg=JSON.parse(opt.body);
       if(msg.revision!==row.task_deal_binding.revision)return Response.json({success:false},{status:409});
       calls++;
+      if(msg.new_deal){
+        const link={source:'native',id:msg.new_deal.id,name:msg.new_deal.title};
+        row.task_deal_binding={link,linked:true,editable:true,revision:String(calls)};
+        window.dealBindingWrites=calls;
+        return Response.json({success:true,deal:{id:link.id,title:link.name},binding:row.task_deal_binding});
+      }
       const link=msg.deal&&deals.find(d=>d.id===msg.deal.id&&d.source===msg.deal.source);
       row.task_deal_binding={link,linked:!!link,editable:true,revision:String(calls)};
       window.dealBindingWrites=calls;
@@ -71,7 +78,20 @@ const native='f3f50296-96c2-4f4a-b9d3-39c7752d979c',kommo='78788011',task='90071
    await page.evaluate(({source,id})=>window.tenantTaskFlow.open(source,id,{push:false}),{source,id});
    await field.getByRole('link',{name:'#F3F50296',exact:true}).waitFor();
    assert.equal(await page.locator('#taskFlowCard.show').isVisible(),true);
-   assert.equal(await page.locator('[data-task-create-deal]').count(),0);
+   assert.equal(await field.getByRole('button',{name:'Создать сделку'}).count(),0);
+   await field.getByRole('button',{name:'Открепить'}).click();
+   await field.getByRole('searchbox').click();
+   await field.locator('.task-deal-results button').first().waitFor();
+   assert.equal(await field.locator('.task-deal-results').evaluate(el=>getComputedStyle(el).backgroundColor),'rgb(255, 255, 255)');
+   await field.getByRole('button',{name:'Создать сделку'}).click();
+   await page.evaluate(async id=>{
+     const opts=window.syntheticCreate;
+     if(!opts?.taskBindingOrigin)throw Error('not from task');
+     await opts.createRelated('deal',id,{title:'New from task',pipeline_id:'p',stage_id:'s',description:'',responsible_id:null});
+     opts.onSaved();
+   },'a3f50296-96c2-4f4a-b9d3-39c7752d979c');
+   await field.getByRole('link',{name:'#A3F50296',exact:true}).waitFor();
+   assert.equal(await page.evaluate(()=>window.dealBindingWrites),4);
    await context.close();
    console.log('PASS '+source+' task: detach, search, attach, stable card and restore');
   }

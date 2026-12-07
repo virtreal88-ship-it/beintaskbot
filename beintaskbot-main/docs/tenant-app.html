@@ -956,7 +956,7 @@ body[data-app-ui=kwid] .app-avatar-button{position:relative;border-radius:50%}
       return false;
     }
     if(!force&&form?.dataset.dirty==='true'&&!confirm('Saxlanılmamış dəyişikliklər var. Pəncərə bağlansın?'))return false;
-    modal?.classList.remove('show');modal?.removeAttribute('data-task-deal-overlay');modal?.removeAttribute('data-deal-link-editor');
+    modal?.classList.remove('show');modal?.removeAttribute('data-task-deal-overlay');modal?.removeAttribute('data-deal-link-editor');modal?.removeAttribute('data-task-deal-create-overlay');
     if(id==='nativeDealModal'){if(modal.dataset.standaloneCreate){clearNativeCreateDraft();if($('nativeDealId').value)forgetDealCard('native');delete modal.dataset.standaloneCreate;}const onSaved=nativeDealSavedExit;nativeDealSavedExit=null;if(onSaved)onSaved();else if(dialogDealDraft?.sourceTaskId)dialogDealDraft.onClose?.();}
     return true};
   document.addEventListener('input',e=>{const form=e.target.closest('.crm-modal form')||(e.target.form?.closest('.crm-modal')?e.target.form:null);if(form){form.dataset.dirty='true';if(form.id==='nativeDealForm')storeNativeCreateDraft();}});document.addEventListener('change',e=>{const form=e.target.closest('.crm-modal form')||(e.target.form?.closest('.crm-modal')?e.target.form:null);if(form){form.dataset.dirty='true';if(form.id==='nativeDealForm')storeNativeCreateDraft();}});
@@ -1705,10 +1705,11 @@ body[data-app-ui=kwid] .app-avatar-button{position:relative;border-radius:50%}
         control.value=row?.id||'';$('nativeDealForm').dataset.dirty='true';storeNativeCreateDraft();
       },active)};
   }
-  async function openNativeDealCreate({title='',dialogPhone,sourceTaskId=null,salesTaskVersion=null,onSaved=null,onClose=null,createRelated=null,restoring=null}={}){
+  async function openNativeDealCreate({title='',dialogPhone,sourceTaskId=null,salesTaskVersion=null,onSaved=null,onClose=null,createRelated=null,restoring=null,taskBindingOrigin=false}={}){
     if(!nativeAction('deals','create')||$('nativeDealModal').classList.contains('show'))return;
     resetNativeDealForm();
     const past=restoring?.form,modal=$('nativeDealModal');
+    if(taskBindingOrigin)modal.setAttribute('data-task-deal-create-overlay','');
     $('nativeDealTitle').value=String(past?.title??title).trimStart().slice(0,240);
     $('nativeDealDescription').value=String(past?.description||'').slice(0,12000);
     localizeNativeDealForm();
@@ -1773,7 +1774,7 @@ body[data-app-ui=kwid] .app-avatar-button{position:relative;border-radius:50%}
   };
   let nativeDealSavedExit=null;
   const resetNativeDealForm=()=>{
-    nativeDealSavedExit=null;delete $('nativeDealForm').dataset.exitAfterSave;delete $('nativeDealModal').dataset.standaloneCreate;
+    nativeDealSavedExit=null;$('nativeDealModal').removeAttribute('data-task-deal-create-overlay');delete $('nativeDealForm').dataset.exitAfterSave;delete $('nativeDealModal').dataset.standaloneCreate;
     configureEditorDeletion('nativeDealModal','deal',null,false);
     dialogDealDraft=null;
     $('nativeDealClientNameField').hidden=$('nativeDealClientPhoneField').hidden=true;
@@ -2636,6 +2637,13 @@ body[data-app-ui=kwid] .app-avatar-button{position:relative;border-radius:50%}
  #taskFlowCardBody .task-deal-binding-empty .task-deal-search-clear:hover{background:var(--paper);color:var(--ink)}
  #taskFlowCardBody .task-deal-binding-current .task-deal-detach{margin-inline-start:auto;flex:none}
  #taskFlowCardBody .task-deal-binding-current a{color:var(--app-accent,#007fbd)}
+ #nativeDealModal[data-task-deal-create-overlay]{z-index:10035!important}
+ #taskFlowCardBody .task-deal-binding-empty:has(.task-deal-create) input{padding-inline-end:40px}
+ #taskFlowCardBody .task-deal-binding-empty:has(.task-deal-create):has(.task-deal-search-clear:not([hidden])) input{padding-inline-end:72px}
+ #taskFlowCardBody .task-deal-binding-empty:has(.task-deal-create) .task-deal-search-clear{inset-inline-end:37px}
+ #taskFlowCardBody .task-deal-binding-empty .task-deal-create{position:absolute;inset-inline-end:6px;top:7px;width:30px;height:30px;min-height:0;padding:0;border:0;box-shadow:none;background:none;color:var(--app-accent,#007fbd);font-size:21px;line-height:1}
+ #taskFlowCardBody .task-deal-binding-empty .task-deal-create:hover{background:var(--paper)}
+ html:not([data-app-theme=dark]) #taskFlowCardBody .task-deal-results:not([hidden]){background:#fff}
  #taskFlowCardBody [data-task-deal-binding]>small{display:block;margin-top:4px;color:var(--muted)}
  #taskFlowCardBody [data-task-deal-binding]>small:empty{display:none}
  #taskFlowCard #taskFlowCardBody .task-detail-fields:has(>[data-task-deal-binding])>.task-detail-field{display:flex;flex-direction:column;align-self:start;gap:0;margin:0}
