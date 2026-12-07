@@ -23,17 +23,17 @@ def enabled(env):
     return configured_scope(env) if env.get(FLAG)=="1" else None
 
 
-def _selection(cur, profile, scope, thread, revision, work_revision):
-    if profile.get("role")=="owner" or str(profile.get("tenant_id"))!=scope.tenant_id:
+def _selection(cur, profile, scope, thread, revision, work_revision, *, allow_owner=False):
+    if (profile.get("role")=="owner" and not allow_owner) or str(profile.get("tenant_id"))!=scope.tenant_id:
         raise TenantLinearError("dialog_unavailable",404)
-    subject, latest, _ = _claim(cur,profile,scope,thread,revision,work_revision)
+    subject, latest, _ = _claim(cur,profile,scope,thread,revision,work_revision,allow_owner=allow_owner)
     return subject.actor,latest["platform_message_id"]
 
 
-def _agent(cur, profile, scope, thread, revision, work_revision, actor):
+def _agent(cur, profile, scope, thread, revision, work_revision, actor, *, allow_owner=False):
     def authority(check, tenant, current_actor, source):
         return (str(tenant),str(current_actor),source)==(scope.tenant_id,str(actor),scope.source_id) and (
-            _selection(check,profile,scope,thread,revision,work_revision)[0]==actor)
+            _selection(check,profile,scope,thread,revision,work_revision,allow_owner=allow_owner)[0]==actor)
     return _context(cur,profile,scope.source_id,dialog_authority=authority)
 
 

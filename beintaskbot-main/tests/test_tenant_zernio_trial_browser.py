@@ -266,7 +266,7 @@ def test_owner_reads_both_existing_panes_and_never_polls_old_gateway(width,actio
 
 
 @pytest.mark.parametrize("width",[1366,390])
-@pytest.mark.parametrize("offer",[False,True,"pilot","pilot-timeout","reply","reply-timeout","reply-stale","contact","company","draft","image","read-no-reply-proof"])
+@pytest.mark.parametrize("offer",[False,True,"pilot","pilot-timeout","reply","reply-timeout","reply-stale","contact","company","draft","review","image","read-no-reply-proof"])
 def test_staff_work_hints_and_revocation(width,offer):
     async def browser_test():
         docs=ROOT/"docs"
@@ -278,7 +278,10 @@ def test_staff_work_hints_and_revocation(width,offer):
         contacts=[]
         phone=None
         pilot=offer in ("pilot","pilot-timeout")
-        reply=offer in ("reply","reply-timeout","reply-stale","draft","image")
+        reply=offer in ("reply","reply-timeout","reply-stale","draft","review","image")
+        review_state={"action":"enable","revision":0,"eligible":False}
+        review_posts=[]
+        reviewed=asyncio.Event()
         work_revision=2
         ai_calls=[]
         draft_gate=asyncio.Event()
@@ -328,6 +331,20 @@ def test_staff_work_hints_and_revocation(width,offer):
                         if offer=="pilot-timeout":
                             return await route.abort()
                         return await route.fulfill(json={"state":"accepted","request_id":pilot_payload["request_id"]})
+                    if paths==TRIAL+"dialogs/review" and offer=="review" and claimed and not revoked:
+                        data=req.post_data_json
+                        assert data["expected_review_revision"]==review_state["revision"]
+                        assert "text" not in data and data["expected_work_revision"]==2
+                        action=data["action"]
+                        review_posts.append(action)
+                        if action=="draft":
+                            assert data["inbound_id"]=="review-inbound"
+                            reviewed.set()
+                            await draft_gate.wait()
+                            return await route.fulfill(json={"revision":1,"inbound_id":"review-inbound","text":"AI fixture draft"})
+                        review_state.update(action="resume" if action=="pause" else "pause",
+                                            revision=review_state["revision"]+1,eligible=False)
+                        return await route.fulfill(json={"revision":review_state["revision"],"active":action!="pause"})
                     if paths==TRIAL+"dialogs/draft" and offer=="draft" and claimed and not revoked:
                         assert req.method=="POST"
                         data=req.post_data_json
@@ -384,7 +401,8 @@ def test_staff_work_hints_and_revocation(width,offer):
                             **({"contact":{"phone":phone,"revision":int(bool(phone)),"can_edit":claimed}}
                                 if offer=="contact" else {}),
                             **({"can_reply":True} if offer=="read-no-reply-proof" else {}),
-                            **({"can_reply":True,"manual_reply":{"version":1,"work_revision":work_revision,"draft":offer=="draft","image":offer=="image"}} if reply and claimed else {}),
+                            **({"can_reply":True,"manual_reply":{"version":1,"work_revision":work_revision,"draft":offer=="draft","image":offer=="image",
+                                **({"review":review_state} if offer=="review" else {})}} if reply and claimed else {}),
                             "work":{"state":"accepted" if claimed or not offer else "waiting",
                                     "revision":work_revision if claimed or not offer else 1},
                             "work_actions":["close" if claimed or not offer else "accept"]})
@@ -440,6 +458,23 @@ def test_staff_work_hints_and_revocation(width,offer):
                     "thread":THREAD,"expected_source_revision":REV,"expected_work_revision":2,
                     "request_id":pilot_payload["request_id"],"text":pilot_payload["text"]}
                 assert not await send_button.is_visible()
+            elif offer=="review":
+                composer=inbox.locator("[data-zernio-reply] textarea")
+                control=inbox.locator("[data-zernio-ai-review]")
+                await control.click()
+                await inbox.get_by_role("button",name="Приостановить ИИ-черновики").wait_for()
+                assert review_posts==["enable"]
+                review_state.update(eligible=True,inbound_id="review-inbound")
+                await page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+                await asyncio.wait_for(reviewed.wait(),8)
+                draft_gate.set()
+                await page.wait_for_function("document.querySelector('[data-zernio-reply] textarea').value==='AI fixture draft'")
+                await control.click()
+                await inbox.get_by_role("button",name="Возобновить ИИ",exact=True).wait_for()
+                await control.click()
+                await inbox.get_by_role("button",name="Приостановить ИИ-черновики").wait_for()
+                assert review_posts==["enable","draft","pause","resume"]
+                assert not sends and await composer.input_value()=="AI fixture draft"
             elif offer=="draft":
                 composer=inbox.locator("[data-zernio-reply] textarea")
                 ai_button=inbox.locator("[data-external-draft]")
@@ -519,7 +554,7 @@ def test_staff_work_hints_and_revocation(width,offer):
             await row.wait_for(state="hidden")
             assert seen and all(method=="GET" and resource==TRIAL+"dialogs/staff"
                 and q["expected_tenant_id"]==TENANT and q["expected_user_id"]=="31" and q["channel_id"]==SOURCE
-                and ("thread" not in q or q["expected_revision"]==REV) for method,resource,q in seen if resource not in {TRIAL+"dialogs/work",TRIAL+"dialogs/send",TRIAL+"dialogs/reply",TRIAL+"dialogs/draft",TRIAL+"dialogs/contact",TRIAL+"dialogs/company"})
+                and ("thread" not in q or q["expected_revision"]==REV) for method,resource,q in seen if resource not in {TRIAL+"dialogs/work",TRIAL+"dialogs/send",TRIAL+"dialogs/reply",TRIAL+"dialogs/draft",TRIAL+"dialogs/review",TRIAL+"dialogs/contact",TRIAL+"dialogs/company"})
             assert len(writes)==int(bool(offer))
             await browser.close()
     asyncio.run(browser_test())

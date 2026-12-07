@@ -47,10 +47,16 @@ def _update(connection,profile,cfg,payload,*,staff_enabled=False,reopen_env=None
             if payload["action"]=="start" and reopen_env is not None:
                 from tenant_zernio_staff_reply import can_reopen
                 reopen=lambda c,a,t,row:can_reopen(c,a,cfg,t,row,reopen_env)
-            return {**apply_work(cur,subject,thread,expected_revision=revision,action=payload["action"],
-                                expected_work_revision=payload["expected_work_revision"],reopen=reopen),
-                    "staff_work":True,"can_reply":False}
+            result=apply_work(cur,subject,thread,expected_revision=revision,action=payload["action"],
+                              expected_work_revision=payload["expected_work_revision"],reopen=reopen)
+            if reopen_env is not None:
+                from tenant_zernio_review_state import freeze
+                freeze(cur,cfg,thread,reopen_env)
+            return {**result,"staff_work":True,"can_reply":False}
         result=transition(cur,profile,cfg,thread,payload["action"],payload["expected_work_revision"])
+        if reopen_env is not None:
+            from tenant_zernio_review_state import freeze
+            freeze(cur,cfg,thread,reopen_env)
         return {"work":result,"work_actions":allowed_actions(result,profile["telegram_id"]),"can_reply":False}
 
 
