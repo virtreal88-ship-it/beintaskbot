@@ -2,7 +2,7 @@
 (() => {
   const byId = id => document.getElementById(id);
   const el = (tag, cls) => { const node=document.createElement(tag); if(cls)node.className=cls; return node; };
-  const host=el('div'); host.style.display='contents';
+  const host=el('div'); host.style.display='contents';host.dataset.instagramDialogRows='';
   const copy = {
     ru:['Запрос на переписку','Сообщение','Отправить','Результат отправки неизвестен','Чат временно недоступен','Предыдущие сообщения','Назад','Ответ доступен в течение 24 часов после сообщения клиента.','Meta отклонила отправку.'],
     az:['Mesaj sorğusu','Mesaj','Göndər','Göndərmə nəticəsi məlum deyil','Dialoq müvəqqəti əlçatan deyil','Əvvəlki mesajlar','Geri','Müştərinin mesajından sonra 24 saat ərzində cavab verə bilərsiniz.','Meta mesajı qəbul etmədi.'],
@@ -131,8 +131,6 @@
     const parent=byId('operatorRows');
     if(host.parentNode!==parent)parent.append(host);
     if(host.childElementCount){
-      const placeholder=parent.querySelector(':scope > .operator-conversation-placeholder');
-      if(placeholder)placeholder.hidden=true;
       [...parent.querySelectorAll('button.operator-row')].sort((a,b)=>(Date.parse(b.dataset.listMessageAt)||0)-(Date.parse(a.dataset.listMessageAt)||0))
         .forEach((node,index)=>node.style.order=index);
     }
@@ -619,7 +617,16 @@
         if(!previous||row.work?.source_revision!==previous.work?.source_revision||
             row.work?.revision>=previous.work?.revision)byThread.set(row.id,row);
       }
-      if(offset===0)comments=page.comments_summary||null;
+      if(offset===0){
+        comments=page.comments_summary||null;
+        // A cold queue can show its authorized first page immediately. Leave
+        // snapshot readiness, watched revisions and unread/sound untouched
+        // until all pages are loaded. Refreshes keep the prior complete list.
+        if(!ctx.loaded&&!ctx.rows.length&&Number.isSafeInteger(page.next_offset)&&page.next_offset>0){
+          ctx.rows=[...byThread.values()];
+          draw(ctx);
+        }
+      }
       if(!Number.isSafeInteger(page.next_offset)||page.next_offset<=offset)break;
       offset=page.next_offset;
     }
