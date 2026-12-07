@@ -44,8 +44,9 @@ def join(resource, binding, table_alias):
 
 
 def audit(cur, binding, actor, action, resource, ident, payload):
+    event_id=uuid.uuid4()
     cur.execute("""INSERT INTO saas_tenant_audit_events
        (id,tenant_id,actor_telegram_id,action,entity_type,entity_id,payload)
        VALUES (%s,%s::uuid,%s,%s,%s,%s,%s::jsonb)""",
-       (uuid.uuid4(), binding.tenant_id, actor, action, resource, str(ident), json.dumps(payload)))
-
+       (event_id, binding.tenant_id, actor, action, resource, str(ident), json.dumps(payload)))
+    return str(event_id)

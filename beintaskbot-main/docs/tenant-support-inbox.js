@@ -1310,7 +1310,7 @@
     card.focus({preventScroll:true});card.scrollIntoView?.({block:'center'});if(!current()||document.activeElement!==card)return false;
     return Object.freeze({notification_id:context.notification_id,case_id:context.case_id,event_key:context.event_key});
   }
-  window.tenantSupportInbox={openNotification,openCaseNotification,openLinked:async id=>{
+  window.tenantSupportInbox={openNotification,openCaseNotification,mountDealComposer,openLinked:async id=>{
     if(!allowed()||!notificationUuid(id))return false;
     window.tenantAppNavigate?.('support',false);install();
     return open(id,{pushRoute:true});
@@ -1373,35 +1373,90 @@
       if(version===epoch&&!modalOpen)notice(deleteCopy('done'));
     }catch(error){if(current()){notice(error.message);button.disabled=false;}}
   }
-  function mountDealSupport(host,source,guard,picker){
-    const actions=host?.querySelector('[data-deal-tab-actions]');
-    if(!actions)return;
-    actions.querySelector('[data-deal-support-action]')?.remove();
-    if((!source&&!picker)||!member||!allowed())return;
-    const version=epoch,valid=()=>version===epoch&&button.isConnected&&guard();
-    const button=document.createElement('button');button.type='button';button.className='outline';button.dataset.dealSupportAction='';button.id='supportCreateFromChat';
-    button.textContent=t('createTicket');button.title=t('createTicket');button.setAttribute('aria-label',t('createTicket'));
-    actions.append(button);
-    button.onclick=async()=>{if(button.disabled||!valid())return;if(!source){picker();return;}button.disabled=true;
-      try{const operator=await ensureManualCaseUI();if(!valid())return;
-        if(!operator.hasRight('support')||!operator.hasRight('dialogs'))throw Error(t('noAccess'));
-        button.disabled=false;await operator.openManualCaseCreate(source,button,valid);
-      }catch(error){if(valid()){button.disabled=false;notice(error.message);}}
+  function mountDealComposer(view,ref,guard){
+    // Deal-origin cases are CRM records, not operator replies. Dialog rights
+    // and matching customer phone numbers cannot substitute for authorization.
+    const user=member,scope=identity(user),version=epoch;
+    const permittedCreate=()=>!supportAuthPending&&!!member&&member.active!==false&&
+      (accessCapabilities.actions?.support?.create??(member.role==='owner'||member.permissions?.includes('support')))===true;
+    const valid=()=>version===epoch&&identity(member)===scope&&guard()&&view.feedComposer.form.isConnected;
+    if(!user||!view?.feedComposer||!['kommo','native'].includes(ref.source))return;
+    const copy=({
+      ru:['Обращение','Описание обращения','Проверить сохранение','Обращение создано','Результат не подтверждён. Можно повторно проверить тот же запрос.'],
+      az:['Müraciət','Müraciətin təsviri','Yaddaşı yoxla','Müraciət yaradıldı','Nəticə təsdiqlənmədi. Eyni sorğunu yenidən yoxlaya bilərsiniz.'],
+      en:['Case','Case description','Check save','Case created','The save is unconfirmed. You can check the same request again.']
+    })[i18n.language]||['Case','Case description','Check save','Case created','The save is unconfirmed.'];
+    const key='deal-case:'+scope+':'+ref.source+':'+ref.id;
+    let pending=null;
+    try{const saved=JSON.parse(sessionStorage.getItem(key));if(notificationUuid(saved?.id)&&typeof saved?.text==='string'&&saved.text.length<=1000)pending=saved;}catch{}
+    const inserted=new Set(),scopeMatches=proof=>proof?.tenant_id===String(user.tenant_id)&&
+      proof?.actor_id===String(user.telegram_id)&&proof?.deal_source===ref.source&&proof?.deal_id===ref.id;
+    const words=({
+      ru:{open:'Открыть обращение',creator:'Создал',unknown:'Не указан',remove:'Удалить обращение',confirm:'Удалить это обращение из CRM? Сделка останется.'},
+      az:{open:'Müraciəti aç',creator:'Yaradan',unknown:'Göstərilməyib',remove:'Müraciəti sil',confirm:'Bu müraciət CRM-dən silinsin? Sövdələşmə saxlanacaq.'},
+      en:{open:'Open case',creator:'Created by',unknown:'Not available',remove:'Delete case',confirm:'Delete this case from the CRM? The deal will be kept.'}
+    })[i18n.language]||{open:'Open case',creator:'Created by',unknown:'Not available',remove:'Delete case',confirm:'Delete this case from the CRM? The deal will be kept.'};
+    const paint=ticket=>{
+      if(!valid()||!notificationUuid(ticket?.id)||inserted.has(ticket.id))return;
+      const row=document.createElement('article'),header=document.createElement('header'),label=document.createElement('a');
+      const meta=document.createElement('small'),description=document.createElement('p'),status=document.createElement('span');
+      row.className='kommo-related-card deal-feed-case';row.dataset.dealCaseId=ticket.id;
+      label.textContent=ticket.title||words.open;label.title=words.open;
+      label.href='/app?'+new URLSearchParams({view:'support',support_ticket_id:ticket.id});
+      const eventLabel=({ru:'Обращение создано',az:'Müraciət yaradıldı',en:'Case created'})[i18n.language]||'Case created';
+      meta.textContent=[eventLabel,ticket.creator_name||words.unknown,ticket.created_at?i18n.date(ticket.created_at):''].filter(Boolean).join(' · ');
+      header.append(meta);
+      description.textContent=ticket.description||'—';
+      status.setAttribute('role','status');status.className='deal-feed-case-status';
+      if(ticket.can_delete===true&&member.role==='owner'){
+        const menu=document.createElement('details'),trigger=document.createElement('summary'),remove=document.createElement('button');
+        menu.className='deal-feed-case-menu';trigger.textContent='⋯';trigger.setAttribute('aria-label',words.remove);
+        remove.type='button';remove.className='outline';remove.textContent=words.remove;
+        remove.onclick=async()=>{
+          if(!valid()||!row.isConnected||remove.disabled||!window.confirm(words.confirm))return;
+          remove.disabled=true;status.textContent='';
+          try{
+            const result=await api('/'+encodeURIComponent(ticket.id),'DELETE',{});
+            if(!valid()||!row.isConnected)return;
+            if(result?.deleted!==true||result.id!==ticket.id)throw Error(t('error'));
+            inserted.delete(ticket.id);row.replaceChildren(document.createTextNode(deleteCopy('done')));
+            row.className='deal-feed-system';row.removeAttribute('data-deal-case-id');
+          }catch(error){if(valid()&&row.isConnected)status.textContent=error.message||t('error');}
+          finally{if(valid()&&row.isConnected)remove.disabled=false;}
+        };
+        menu.append(trigger,remove);header.append(menu);
+      }
+      row.append(header,label,description,status);inserted.add(ticket.id);
+      view.entry(row,ticket.created_at);
     };
+    if(permittedCreate())view.feedComposer.register('case',{
+      title:copy[0],hint:copy[1],canSubmit:()=>!!pending,pendingText:()=>pending?.text,
+      label:()=>pending?copy[2]:null,
+      async submit(value){
+        if(!valid()||!permittedCreate())throw Error(t('noAccess'));
+        if(!pending){pending={id:crypto.randomUUID(),text:value};sessionStorage.setItem(key,JSON.stringify(pending));}
+        const command=pending;
+        try{
+          const result=await api('','POST',{from_deal:ref,description:command.text,request_id:command.id});
+          const receipt=result?.create_receipt;
+          if(receipt?.request_id!==command.id||!scopeMatches(receipt)||typeof result.readable!=='boolean'||
+             result.readable&&!notificationUuid(result.ticket?.id))throw Error(copy[4]);
+          sessionStorage.removeItem(key);pending=null;
+          if(!valid())return;
+          if(result.readable)paint(result.ticket);
+          return {clear:true,message:copy[3]};
+        }catch(error){
+          if([400,403,404,422].includes(error.status)&&!pending?.unknown){sessionStorage.removeItem(key);pending=null;throw error;}
+          command.unknown=true;try{sessionStorage.setItem(key,JSON.stringify(command));}catch{}
+          throw Error(error.status===409?error.message:copy[4]);
+        }
+      }
+    });
+    if(allowed()){
+      const params=scopedParams();params.set('deal_cases','1');params.set('deal_source',ref.source);params.set('deal_id',ref.id);
+      void api('?'+params).then(data=>{if(valid()&&scopeMatches(data?.deal_scope)&&Array.isArray(data.tickets))data.tickets.forEach(paint);}).catch(()=>{});
+    }
   }
-  document.addEventListener('tenant-chat-open',event=>{
-    const data=event.detail||{};
-    if(!data.lead_id||data.surface==='operator'||data.surface==='native-deal')return;
-    const host=$('modalContent');
-    if(!host?.querySelector('[data-deal-tab-actions]'))return;
-    mountDealSupport(host,{provider:'connect',lead_id:data.lead_id,
-      ...(data.channel_id?{channel_id:data.channel_id}:{}),...(data.conversation_id?{conversation_id:data.conversation_id}:{})},
-      ()=>host.closest('.modal')?.classList.contains('show'));
-  });
-  document.addEventListener('tenant-deal-support-route',event=>{
-    const {host,source,current,picker}=event.detail||{};
-    if(host?.isConnected&&typeof current==='function')mountDealSupport(host,source,current,picker);
-  });
   function clearSupport(){epoch++;supportPreferenceLoaded=false;supportPreferenceFlight=null;supportPreferenceSave=Promise.resolve();listRevision++;detailRevision++;listSnapshot=null;listFlight=null;listDirty=false;lastListMarkup='';directTicketKey='';pendingQueueRoute=null;selected=null;disposeDetail();drafts.clear();caseTabs.clear();rows=[];members=[];channels=[];nextOffset=null;
     if($('supportRows')){
       $('supportRows').replaceChildren();$('supportCount').textContent='';$('supportMore').hidden=true;

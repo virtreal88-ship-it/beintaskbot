@@ -448,7 +448,7 @@ function installCardFixture(){
    await page.locator('#dealModal').getByText(/Сделка недоступна/).waitFor();
    await page.locator('#dealModal :is([data-crm-header-close],#closeModal):visible').click();
    assert.deepEqual(await page.evaluate(()=>notificationCaseFixture.openedRecords),[
-     '/api/platform/crm/native/deals/native-id','/api/platform/crm/deal?lead_id=42'
+     '/api/platform/crm/native/deals/native-id?feed=1','/api/platform/crm/deal?feed=1&lead_id=42'
    ]);
    await page.locator('#operatorCompanyTab-main').click();
    await page.locator('#supportTab-overview').click();

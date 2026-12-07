@@ -6,7 +6,7 @@ const settle=()=>new Promise(resolve=>setImmediate(resolve));
  const dealTemplate=read('tenant-app.html').split('async function openDeal(id,')[1].split('const profileCopy=')[0];
  assert(!dealTemplate.includes('<div class="meta">'),'Info does not repeat client, phone, stage or internal ID');
  assert(!dealTemplate.includes('data-duplicate-search'),'duplicate search removed');
- const dom=new JSDOM(read('tenant-app.html'),{url:'https://fixture.test/app?view=deals&lang=ru',runScripts:'outside-only'}),w=dom.window,d=w.document,calls=[],errors=[],manual=[];
+ const dom=new JSDOM(read('tenant-app.html'),{url:'https://fixture.test/app?view=deals&lang=ru',runScripts:'outside-only'}),w=dom.window,d=w.document,calls=[],errors=[];
  try{
  w.addEventListener('error',e=>errors.push(e.error));w.alert=()=>{};w.confirm=()=>false;
  const profile={success:true,member:{tenant_id:'fixture',telegram_id:11,role:'manager',active:true,permissions:['deals','support','dialogs']},capabilities:{modules:{deals:true,support:true,dialogs:true}}};
@@ -21,15 +21,16 @@ const settle=()=>new Promise(resolve=>setImmediate(resolve));
  d.dispatchEvent(new w.CustomEvent('tenant-chat-open',{detail:{lead_id:7,channel_id:'channel',conversation_id:'conversation'}}));
  }
  open();await settle();
- const info=d.getElementById('dealInfoPanel'),support=d.getElementById('supportCreateFromChat'),complete=[...host.querySelectorAll('button')].find(b=>b.textContent==='Sövdələşməni tamamla'),chat=d.querySelector('[data-deal-pane=dialog]'),data=d.querySelector('[data-deal-pane=data]');
- assert.equal(complete,undefined);assert(support);assert.equal(support.parentElement.className,'deal-card-tab-actions');assert.equal(support.textContent,'Создать обращение');assert.equal(support.getAttribute('aria-label'),'Создать обращение');assert.equal(support.title,'Создать обращение');assert.equal(info.hidden,true);assert.equal(host.querySelector(':scope > button'),null);
+ const info=d.getElementById('dealInfoPanel'),support=host.querySelector('[data-feed-mode=case]'),complete=[...host.querySelectorAll('button')].find(b=>b.textContent==='Sövdələşməni tamamla'),chat=d.querySelector('[data-deal-pane=dialog]'),data=d.querySelector('[data-deal-pane=data]');
+ assert.equal(complete,undefined);assert(support&&!support.hidden);assert.equal(support.textContent,'Обращение');assert.equal(d.getElementById('supportCreateFromChat'),null);assert.equal(info.hidden,true);assert.equal(host.querySelector(':scope > button'),null);
+ support.click();
+ assert.equal(support.getAttribute('aria-pressed'),'true');
+ assert.equal(support.closest('form').querySelector('textarea').getAttribute('aria-label'),'Описание обращения');
  const input=d.getElementById('chatText');input.value='Unsent draft';data.click();assert.equal(info.hidden,false);assert.equal(d.querySelector('.deal-linked-dialog').hidden,true);
-
- w.tenantOperator={hasRight:()=>true,openManualCaseCreate:async(...args)=>manual.push(args)};support.click();await settle();assert.equal(manual.length,1);assert.deepEqual(JSON.parse(JSON.stringify(manual[0][0])),{provider:'connect',lead_id:7,channel_id:'channel',conversation_id:'conversation'});assert.equal(manual[0][1],support);assert.equal(manual[0][2](),true);
- chat.click();assert.equal(info.hidden,true);assert.equal(input.value,'Unsent draft');assert.equal(d.querySelector('.deal-linked-dialog').hidden,false);assert.equal(calls.filter(c=>c.method!=='GET').length,0,'opening Info and cancelled completion never writes');
- open();assert.equal(d.querySelectorAll('#supportCreateFromChat').length,1,'reopening does not duplicate header action');assert.equal(support.isConnected,false);assert.equal(manual[0][2](),false,'old opener invalidated on navigation');
- open(false);assert.equal(d.getElementById('supportCreateFromChat'),null,'no orphan create button without deal layout');
- delete w.tenantOperator;profile.capabilities.modules={};d.dispatchEvent(new w.CustomEvent('tenant-profile',{detail:profile}));open();assert.equal(d.getElementById('supportCreateFromChat'),null);assert.equal([...host.querySelectorAll('button')].some(b=>b.textContent==='Sövdələşməni tamamla'),false,'existing capability gates preserved');
- assert.deepEqual(errors,[]);console.log('PASS deal actions and header plus: hidden initially, toggle, draft, handlers, no writes, legacy fallback and capability gates');
+ chat.click();assert.equal(info.hidden,true);assert.equal(input.value,'Unsent draft');assert.equal(d.querySelector('.deal-linked-dialog').hidden,false);assert.equal(calls.filter(c=>c.method!=='GET').length,0,'choosing tabs or opening composer never writes');
+ open();assert.equal(host.querySelectorAll('[data-feed-mode=case]').length,1,'reopening does not duplicate the composer');assert.equal(support.isConnected,false);
+ open(false);assert.equal(host.querySelector('[data-feed-mode=case]'),null,'no orphan composer without deal layout');
+ profile.capabilities={actions:{support:{create:false}},modules:{}};d.dispatchEvent(new w.CustomEvent('tenant-profile',{detail:profile}));open();const denied=host.querySelector('[data-feed-mode=case]');assert(denied && (denied.hidden || denied.closest('form').hidden));assert.equal([...host.querySelectorAll('button')].some(b=>b.textContent==='Sövdələşməni tamamla'),false,'existing capability gates preserved');
+ assert.deepEqual(errors,[]);console.log('PASS deal info and case composer: exact current layout, draft, no writes and capability gates');
  }finally{w.close();}
 })().catch(error=>{console.error(error);process.exitCode=1;});
