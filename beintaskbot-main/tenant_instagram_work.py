@@ -189,7 +189,11 @@ def controls(current,w,dialog,online,can_update,now=None,*,direct_only=False):
         reason='outside_window'
     return {'work':{'state':state,'operator':str(operator) if operator is not None else None,
                     'employee_name':w.get('employee_name'),'revision':w.get('revision',0),
-                    'last_incoming':inbound,'no_reply_marked':marked,'available_actions':actions},
+                    'last_incoming':inbound,'no_reply_marked':marked,'available_actions':actions,
+                    # A list does not evaluate the agent's current pause state.
+                    # This field only lets the UI discard a prior detail grant
+                    # immediately when the current actor loses route authority.
+                    'may_check_resume_ai':state in {'accepted','closed'} and own and allowed(current,'direct_text')},
             'can_reply':reason is None,'can_comment':can_update and own and state=='accepted',
             'send_block_reason':reason}
 

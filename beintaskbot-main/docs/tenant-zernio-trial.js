@@ -316,7 +316,6 @@
     const taskStatus=el('p','','operator-ai-context');taskStatus.hidden=true;taskStatus.setAttribute('role','status');
     const earlier=button(words()[2],()=>readHistory(view,'before'));
     earlier.hidden=true;
-    const refresh=button(words()[1],()=>readHistory(view,view.tail?'after':'latest'));
     const workBar=el('div','','operator-accept-action'); workBar.hidden=true;
     const workButton=button('',()=>void runWork(view));
     workButton.hidden=true; workButton.dataset.zernioWork='';
@@ -327,7 +326,7 @@
     const workStatus=el('span','','operator-ai-context');
     workStatus.setAttribute('role','status'); workStatus.hidden=true;
     workBar.append(workButton);
-    tools.append(status,workBadge,workStatus,taskButton,taskStatus,pilotButton,earlier,refresh); scroll.append(log); main.append(workBar,tools,scroll); body.append(main); shell.append(body); content.replaceChildren(shell);
+    tools.append(status,workBadge,workStatus,taskButton,taskStatus,pilotButton,earlier); scroll.append(log); main.append(workBar,tools,scroll); body.append(main); shell.append(body); content.replaceChildren(shell);
     id('operatorWorkspace').dataset.selected='true'; id('operatorDialogs').dataset.conversationOpen='true';
     const contact=el('details','','zernio-contact'); contact.hidden=true;
     contact.dataset.zernioContact='';
@@ -342,7 +341,7 @@
     main.append(reply);
     const draftKey=JSON.stringify([ctx.key,row.thread,row.journal_source_revision]);
     const view=chat={ctx,row,route,exactRoute,peer,header,profile,shell,log,scroll:log,status,earlier,workBar,workButton,workBadge,workStatus,pilotButton,
-      reply,contact,company,companyLabel,companySummary,companyBody,taskButton,taskStatus,draftKey,abort:new AbortController(),nodes:new Map(),messages:[]};
+      reply,contact,company,companyLabel,companySummary,companyBody,taskButton,taskStatus,draftKey,abort:new AbortController(),nodes:new Map(),messages:[],localReplies:new Map()};
     for(const panel of [contact,company]){
       let leaveLayer;
       panel.addEventListener('toggle',()=>{
@@ -401,6 +400,28 @@
       item.querySelector('.operator-message-meta').before(hint);
     }
     return item;
+  }
+  const sendingLabel=()=>({ru:'Отправляется…',az:'Göndərilir…',en:'Sending…'}[window.tenantI18n?.language]||'Sending…');
+  function syncLocalReplies(view) {
+    for(const [key,item] of view.localReplies){
+      if(item.providerId&&view.nodes.has(item.providerId)){
+        view.nodes.get(item.providerId).append(item.label);
+        item.node.remove();view.localReplies.delete(key);continue;
+      }
+      view.log.append(item.node);
+    }
+  }
+  function addLocalReply(view,requestId,text,file){
+    const item=renderMessage(view,{id:'pending:'+requestId,direction:'outgoing',author_type:'operator',
+      author_name:words()[10],happened_at:new Date().toISOString(),body:text||(file?({ru:'Фото',az:'Şəkil',en:'Photo'}[window.tenantI18n?.language]||'Photo'):''),message_type:'text'});
+    item.querySelector('[data-copy-message]')?.remove();
+    item.dataset.zernioLocalReply=requestId;
+    const label=el('small',sendingLabel(),'operator-message-caption');
+    label.setAttribute('role','status');item.append(label);
+    const pending={node:item,label,providerId:null};
+    view.localReplies.set(requestId,pending);syncLocalReplies(view);
+    view.scroll.scrollTop=view.scroll.scrollHeight;
+    return pending;
   }
   function showWork(view, data) {
     const work=data?.work, offered=data?.work_actions;
@@ -624,6 +645,7 @@
     }
     view.mutating=true; unconfirmed.add(view.draftKey); updateReplyButton(view); clearTimeout(view.refresh);
     let status=1;
+    const pending=addLocalReply(view,requestId,value,file);
     try{
       const response=await fetch(prefix+'dialogs/reply',{method:'POST',credentials:'same-origin',cache:'no-store',
         redirect:'error',signal:view.abort.signal,...wire});
@@ -631,6 +653,7 @@
       if([401,403,404].includes(response.status)){if(chat===view)hideHistory(view);return;}
       if(result?.request_id===requestId&&result.state==='accepted'){
         status=0;unconfirmed.delete(view.draftKey);drafts.delete(view.draftKey);view.replyImage=null;
+        if(typeof result.provider_message_id==='string'&&result.provider_message_id)pending.providerId=result.provider_message_id;
         if(chat===view)view.replyInput.value='';
       }else if(result?.request_id===requestId&&result.state==='not_sent'){
         status=2;unconfirmed.delete(view.draftKey);
@@ -638,11 +661,9 @@
     }catch{/* Preserve draft and do not repeat after an uncertain POST. */}
     finally{
       view.mutating=false;
+      setText(pending.label,replyWords()[status]);
       if(chat===view&&still(ctx)&&!document.hidden){
         updateReplyButton(view);
-        if(view.grantedUntil>Date.now()){
-          setText(view.workStatus,replyWords()[status]);view.workStatus.hidden=false;
-        }
         void readHistory(view,view.tail?'after':'latest');
       }
     }
@@ -694,8 +715,14 @@
         redirect:'error',signal:view.abort.signal,headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)});
       if(chat!==view||!still(ctx)||Date.now()>=(view.grantedUntil||0))return;
       if(!response.ok){
-        if([401,403,404].includes(response.status))hideHistory(view);
-        else setText(view.phoneStatus,contactWords()[3]);
+        const payload=await response.json().catch(()=>null);
+        if(chat!==view||!still(ctx)||Date.now()>=(view.grantedUntil||0))return;
+        if([401,403,404].includes(response.status)&&payload?.error!=='contact_permission_denied')hideHistory(view);
+        else{
+          const language=window.tenantI18n?.language;
+          const reasons={ru:{contact_permission_denied:'Нет права изменять контакт в CRM.',invalid_phone:'Укажи номер в формате +994… или 050…',contact_revision_changed:'Номер уже изменился. Проверь новое значение и попробуй снова.',work_revision_changed:'Состояние диалога изменилось. Открой его заново.'},az:{contact_permission_denied:'CRM-də əlaqəni dəyişmək icazəsi yoxdur.',invalid_phone:'Nömrəni +994… və ya 050… formatında daxil edin.',contact_revision_changed:'Nömrə dəyişib. Yeni məlumatı yoxlayıb yenidən cəhd edin.',work_revision_changed:'Dialoqun vəziyyəti dəyişib. Yenidən açın.'},en:{contact_permission_denied:'You do not have permission to edit the CRM contact.',invalid_phone:'Use an international number or a local Azerbaijani number.',contact_revision_changed:'The number changed. Check the current number and try again.',work_revision_changed:'The conversation changed. Reopen it.'}};
+          if(chat===view&&still(ctx))setText(view.phoneStatus,reasons[language]?.[payload?.error]||contactWords()[3]);
+        }
         return;
       }
       const result=await response.json();
@@ -789,7 +816,7 @@
       if (chat!==view || !still(view.ctx)) return;
       if (Date.now()-started>=15000 || page.thread!==view.row.thread
           || page.journal_source_revision!==view.row.journal_source_revision || page.read_only!==true
-          || view.ctx.staff&&page.can_reply!==false&&replyRevision(page)===null) {
+          || !Array.isArray(page.messages)) {
         hideHistory(view); return;
       }
       const prevHeight=view.scroll.scrollHeight, prevTop=view.scroll.scrollTop;
@@ -816,6 +843,7 @@
         view.nodes.set(message.id,article); added.append(article);
       }
       if(older)view.log.prepend(added);else view.log.append(added);
+      syncLocalReplies(view);
       // Reveal a jump only once the exact referenced message is loaded.
       // Add only the missing quote node; don't replace existing articles.
       if(fresh.length){

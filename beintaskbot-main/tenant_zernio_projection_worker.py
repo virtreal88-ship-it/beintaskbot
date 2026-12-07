@@ -11,7 +11,7 @@ log = logging.getLogger(__name__)
 ENABLED = "ZERNIO_TIKTOK_PROJECTION_ENABLED"
 
 
-def batch(connection, receiver, *, direct_info=False, direct_work=False):
+def batch(connection, receiver, *, direct_info=False, direct_work=False, direct_contact=False):
     # Commit claims before work. A crash releases unfinished items by lease.
     scope = receiver.scope
     with connection() as conn, conn.cursor() as cur:
@@ -34,7 +34,12 @@ def batch(connection, receiver, *, direct_info=False, direct_work=False):
                     if work_ready(cur):
                         def observe_live(c,e,r):
                             if r.live_observation and e.kind == "message.received":
-                                observe(c,receiver,e.item.conversation_id,e.item.platform_message_id)
+                                observed=observe(c,receiver,e.item.conversation_id,e.item.platform_message_id)
+                                if observed and direct_contact:
+                                    from tenant_zernio_contact import materialize_observed
+                                    item=e.item
+                                    label=item.participant_name or ("@"+item.participant_username if item.participant_username else None)
+                                    materialize_observed(c,receiver,item.conversation_id,label)
                         hooks.append(observe_live)
                 def after_projection(c,e,r):
                     for hook in hooks:
@@ -67,8 +72,10 @@ async def deliver(*, env=None, connection=None):
     try:
         from tenant_zernio_direct_info import info_enabled
         from tenant_zernio_direct_work import enabled as work_enabled
+        from tenant_zernio_contact import enabled as contact_enabled
         result = await asyncio.to_thread(batch,connection,receiver,
-                                       direct_info=info_enabled(env),direct_work=work_enabled(env))
+                                       direct_info=info_enabled(env),direct_work=work_enabled(env),
+                                       direct_contact=contact_enabled(env))
         if result["failed"]:
             # Webhook 204 proves durable receipt, not projection. Warn once
             # per batch after committed terminal failures, with no payload,

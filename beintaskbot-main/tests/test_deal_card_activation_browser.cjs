@@ -33,10 +33,10 @@ const fs=require('node:fs'),assert=require('node:assert/strict');
          status_id:Number(payload.stage_id),updated_at:1001,source_revision:'b'.repeat(64)})};
      }
      if(options.method && options.method!=='GET'){window.writes.push(url);throw Error('Unexpected write');}
-     return {ok:true,json:async()=>({success:true,catalog:[{pipeline_id:10,name:'Fixture',stages:[{stage_id:100,name:'New'},{stage_id:101,name:'Working'},{stage_id:102,name:'Done'}]}],hidden_stage_keys:[],move_stage_targets:[{pipeline_id:10,stage_id:100},{pipeline_id:10,stage_id:101}],move_stage_sources:[{pipeline_id:10,stage_id:100}],move_context:{tenant_id:'fixture',user_id:'7'}})};
+     return {ok:true,json:async()=>({success:true,catalog:[{pipeline_id:10,name:'Fixture',stages:[{stage_id:100,name:'New'},{stage_id:101,name:'Working'},{stage_id:102,name:'Done'}]}],hidden_stage_keys:[],move_stage_targets:[{pipeline_id:10,stage_id:100},{pipeline_id:10,stage_id:101}],move_stage_sources:[{pipeline_id:10,stage_id:100},{pipeline_id:10,stage_id:101}],move_context:{tenant_id:'fixture',user_id:'7'}})};
     };
    },kind);
-   await page.addScriptTag({content:fs.readFileSync('docs/tenant-chakra-ui.js','utf8')});
+   await page.addScriptTag({content:fs.readFileSync(process.env.DEAL_ACTIVATION_BUNDLE||'docs/tenant-chakra-ui.js','utf8')});
    await page.waitForFunction(()=>typeof window.tenantChakraCRM?.renderNativeDeals==='function'&&typeof window.tenantChakraCRM?.renderDeals==='function').catch(error=>{throw new Error('CRM fixture boot failed: '+errors.join('; ')+'; '+error.message);});
    assert.deepEqual(errors,[],kind+' bundle initializes without browser errors');
    await page.evaluate(kind=>{
@@ -62,6 +62,13 @@ const fs=require('node:fs'),assert=require('node:assert/strict');
     assert.equal(await count(),3,'edit does not also open');
     await card.getByRole('button',{name:'Open',exact:true}).click();
     assert.equal(await count(),4,'nested open fires exactly once');
+   }
+   if(kind==='kommo'){
+    const wrapper=card.locator('select').locator('xpath=../..');
+    // On the empty space next to the stage selector, hit the actual wrapper.
+    const bounds=await wrapper.boundingBox(),ordinary=await count();
+    await page.mouse.click(bounds.x+bounds.width-3,bounds.y+bounds.height/2);
+    assert.equal(await count(),ordinary+1,'non-interactive stage wrapper opens on the first click');
    }
    const before=await count();
    // Actual Chromium drag gesture released outside all drop targets.
@@ -91,6 +98,35 @@ const fs=require('node:fs'),assert=require('node:assert/strict');
    await column.locator(kind==='native'?'[data-native-deal-card]':'[data-deal-open-surface]').waitFor();
    assert.deepEqual(await page.evaluate(()=>window.writes.map(String)),['101']);
    assert.equal(await count(),before,kind+' successful drop does not open the card');
+   if(kind==='kommo'){
+    await page.evaluate(()=>{
+     document.getElementById('kommoDealSourcePanel').hidden=false;
+     window.repaintDeal=(pipeline,id='fixture-repaint')=>window.tenantChakraCRM.renderDealFeed([],
+       (source,id)=>window.opened.push(source+'|'+id),
+       {sources:['native'],mode:'kanban',nativeRows:[{id,title:'Repaint test',pipeline_id:pipeline,stage_id:'stage'}],
+        nativeWorkflows:[{pipeline_id:pipeline,pipeline_name:'Board',stage_id:'stage',stage_name:'Stage'}]});
+     window.repaintDeal('initial');
+    });
+    const now=page.locator('[data-deal-open-surface="fixture-repaint"]');
+    await now.waitFor();
+    const old=await now.elementHandle(),r=await now.boundingBox();
+    await page.mouse.move(r.x+8,r.y+8);await page.mouse.down();
+    await page.evaluate(()=>window.repaintDeal('replacement'));
+    await page.waitForFunction(el=>!el.isConnected,old);
+    const replacement=await now.boundingBox();
+    assert(Math.abs(replacement.x-r.x)<2&&Math.abs(replacement.y-r.y)<2,'fixture replaces the card under the pointer');
+    await page.mouse.up();
+    assert.equal(await page.evaluate(()=>window.opened.at(-1)),'native|fixture-repaint');
+    assert.equal(await count(),before+1,'same deal across an async repaint opens exactly once');
+    await page.mouse.move(replacement.x+8,replacement.y+8);await page.mouse.down();
+    await page.evaluate(()=>window.repaintDeal('another','new-other-id'));
+    const other=page.locator('[data-deal-open-surface="new-other-id"]');
+    await other.waitFor();
+    await page.mouse.up();
+    assert.equal(await count(),before+1,'an unrelated replacement is never opened');
+    await other.click({position:{x:8,y:8}});
+    assert.equal(await count(),before+2,'the next intentional click opens normally');
+   }
    await cdp.detach();await page.close();
   }
   console.log('PASS real Chromium deal surface/keyboard/nested controls, authorized stage drops, drag cancellation and mobile swipe');

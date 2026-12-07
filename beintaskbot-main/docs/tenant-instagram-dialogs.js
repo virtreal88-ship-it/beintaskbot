@@ -275,6 +275,7 @@
   async function loadHistory(view,earlier){
     try{
       const ctx=context,first=view.items[0],revision=view.route.source_revision;
+      const resumeDenial=view.resumeDenial;
       const access=view.readAccess;
       const limit=access&&!earlier&&!first?'10':'50';
       const page=await request(ctx,{thread:view.row.id,limit,source_revision:revision,...(earlier&&first&&{before:first.id})},null,view.abort.signal);
@@ -291,7 +292,12 @@
       if(view.work&&page.work.revision<view.work.revision)return;
       view.panelButton.disabled=page.read_only===true;
       if(view.panelButton.disabled&&view.panel.open)view.panel.close();
-      view.work=page.work;view.canReply=page.can_reply===true;view.canComment=page.can_comment===true;view.sendReason=page.send_block_reason;
+      // A detail request that started before an explicit queue denial must
+      // not restore a now stale resume control.
+      const staleResume=view.resumeDenial!==resumeDenial&&
+        page.work.available_actions?.includes('resume_ai');
+      view.work=staleResume?{...page.work,available_actions:page.work.available_actions.filter(action=>action!=='resume_ai')}:page.work;
+      view.canReply=page.can_reply===true;view.canComment=page.can_comment===true;view.sendReason=page.send_block_reason;
       if(!earlier){
         view.canTranscribe=!page.read_only&&page.can_transcribe===true;
         view.canSendTemplates=page.can_send_templates===true;
@@ -299,7 +305,7 @@
         view.canMessageAction=page.can_message_action===true;
       }
       const listRow=ctx.rows.find(r=>r.id===view.row.id);
-      if(listRow)Object.assign(listRow,{work:page.work,can_reply:page.can_reply,can_comment:page.can_comment,send_block_reason:page.send_block_reason});
+      if(listRow)Object.assign(listRow,{work:view.work,can_reply:page.can_reply,can_comment:page.can_comment,send_block_reason:page.send_block_reason});
       view.account.textContent=page.account_username?'@'+page.account_username:'Instagram';
       view.accountLabel.textContent=page.account_username?'Instagram · @'+page.account_username:'Instagram';
       renderWork(view);paintPermissions(view);
@@ -596,7 +602,20 @@
     }
     const changed=row.work.revision!==view.work?.revision||row.last_incoming!==before.get(row.id)?.last_incoming;
     if(row.work.revision>=(view.work?.revision??-1)){
-      view.work=row.work;view.canReply=row.can_reply===true;view.canComment=row.can_comment===true;view.sendReason=row.send_block_reason;
+      const detailedWork=view.work;
+      if(row.work.may_check_resume_ai===false)view.resumeDenial={};
+      // Only the full history evaluates resume_ai eligibility. A queue poll
+      // cannot retract that detail result simply by omitting the action.
+      // Never carry it across a new owner, work revision or denied permission.
+      const keepResume=row.work.may_check_resume_ai===true&&
+        row.work.source_revision===detailedWork?.source_revision&&row.work.revision===detailedWork.revision&&
+        row.work.state===detailedWork.state&&row.work.operator===detailedWork.operator&&
+        String(row.work.operator)===String(ctx.member.telegram_id)&&
+        detailedWork.available_actions?.includes('resume_ai');
+      view.work=keepResume
+        ?{...row.work,available_actions:[...new Set([...(row.work.available_actions||[]),'resume_ai'])]}
+        :row.work;
+      view.canReply=row.can_reply===true;view.canComment=row.can_comment===true;view.sendReason=row.send_block_reason;
       renderWork(view);paintPermissions(view);
     }
     // Confirmed AI tool actions do not necessarily change the inbox row.

@@ -90,7 +90,7 @@ def _read(connection,profile,cfg,detail,args,info_enabled,work_enabled=False,con
             data["zernio_company"]=True
         if detail and contact_enabled:
             from tenant_zernio_contact import view as contact_view
-            if (contact:=contact_view(cur,cfg,data["thread"],can_edit="close" in data.get("work_actions",[]))) is not None:
+            if (contact:=contact_view(cur,cfg,data["thread"],can_edit="close" in data.get("work_actions",[]),actor=profile["telegram_id"])) is not None:
                 data["contact"]=contact
         return data
 
@@ -201,7 +201,7 @@ def staff_worker_route(*,member,canonical_origin,env=None,connection=None):
                     data["zernio_company"]=True
                 from tenant_zernio_contact import enabled as contact_enabled, view as contact_view
                 if contact_enabled(env):
-                    contact=contact_view(cur,cfg,data["thread"],can_edit="close" in data.get("work_actions",[]))
+                    contact=contact_view(cur,cfg,data["thread"],can_edit="close" in data.get("work_actions",[]),actor=profile["telegram_id"])
                     if contact is not None:
                         data["contact"]=contact
             return data
