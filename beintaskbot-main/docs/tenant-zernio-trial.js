@@ -926,7 +926,7 @@
     return wrap;
   }
   function mountComments(member,source,signal,panel) {
-    if(!valid(member,source) || signal.aborted)return;
+    if(!valid(member,source,member?.role!=='owner') || signal.aborted)return;
     const ctx={member,source,abort:new AbortController()};
     signal.addEventListener('abort',()=>ctx.abort.abort(),{once:true});
     const scope=ctx.abort.signal;

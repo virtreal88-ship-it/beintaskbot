@@ -1,7 +1,10 @@
 # Zernio TikTok: manual public replies
 
-This slice extends the existing owner Comments pane. It does not reply
-automatically, open Direct, offer moderation, or grant new employee permissions.
+This slice extends the Comments pane for the owner and employees assigned to
+the exact TikTok source with existing Dialogues view permission. Posting a
+public reply also requires existing Dialogues update permission. A private
+Direct claim is not a prerequisite for the public inbox. This does not grant
+new employee permissions, reply automatically, open Direct, or offer moderation.
 Imported-only history remains read-only. Existing read flags continue to work
 without any of the write flags.
 

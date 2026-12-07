@@ -379,7 +379,8 @@ def handlers(context: AuthApiContext) -> dict[str, Callable]:
                     zernio_trial = await session_io.run(configured_capability, profile)
                     if zernio_trial:
                         capabilities["tiktok_zernio_read"] = zernio_trial
-            if os.getenv("ZERNIO_TIKTOK_STAFF_READ_ENABLED")=="1" and profile.get("role")!="owner":
+            if (profile.get("role")!="owner" and (os.getenv("ZERNIO_TIKTOK_STAFF_READ_ENABLED")=="1"
+                    or os.getenv("ZERNIO_TIKTOK_COMMENTS_READ_ENABLED")=="1")):
                 from tenant_zernio_trial_capability import staff_candidate, configured_staff_capability
                 if staff_candidate(profile):
                     zernio_staff=await session_io.run(configured_staff_capability,profile)

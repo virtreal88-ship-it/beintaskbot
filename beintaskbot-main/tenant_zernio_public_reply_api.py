@@ -1,4 +1,4 @@
-"""Opt-in one-shot public reply for the bound company owner.
+"""Opt-in one-shot public reply for authorized users of the bound TikTok source.
 
 Registration requires an exact trusted provider capability verifier and
 deployment-specific guarded dispatcher; an accepted request is not a send.
@@ -82,7 +82,7 @@ def worker_route(*,member,canonical_origin,env=None,connection=None,capability=N
             cur.execute("SET LOCAL statement_timeout='5s'")
             key,inc,current,hit=queue.inspect_target(cur,scope,profile,data["post"],data["comment"],
                                                     data["expected_source_revision"])
-            if not capability(cur,current,*key,inc,data["post"],data["comment"],hit["author_id"],hit["first_event_id"]):
+            if capability(cur,current,*key,inc,data["post"],data["comment"],hit["author_id"],hit["first_event_id"]) is not True:
                 raise TenantLinearError("public_reply_capability_unverified",409)
             return dict(hit)
 
@@ -109,8 +109,8 @@ def worker_route(*,member,canonical_origin,env=None,connection=None,capability=N
             if request.query_string:
                 _invalid()
             data=await _payload(request)
-            profile=await session_io.run(member,request,owner_only=True)
-            if (not profile or profile.get("role")!="owner" or profile.get("active") is False
+            profile=await session_io.run(member,request,owner_only=False)
+            if (not profile or profile.get("active") is False
                     or str(profile.get("tenant_id"))!=scope.tenant_id or data["channel_id"]!=scope.source_id):
                 return response({"error":"comments_unavailable"},404)
             _expected(data,profile)

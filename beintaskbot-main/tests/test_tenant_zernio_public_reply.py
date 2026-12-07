@@ -12,7 +12,7 @@ import tenant_zernio_inbox as inbox
 from tenant_zernio_webhook import Receiver
 import tenant_zernio_public_reply as queue
 
-OWNER = {"tenant_id":A,"telegram_id":11,"role":"owner","active":True,"tenant_status":"active"}
+OWNER = {"tenant_id":A,"telegram_id":11,"role":"owner","active":True,"tenant_status":"active","company_owner_id":11}
 STAFF = {**OWNER,"telegram_id":12,"role":"employee"}
 ALLOW = lambda *_:True
 
@@ -30,7 +30,8 @@ def fresh(db):
     db.commit()
     def current(c,t,who,**kw):
         return {(A,11):OWNER,(A,12):STAFF}.get((t,who))
-    with patch("tenant_scoped_access_store.read_access_profile",side_effect=current):
+    with patch("tenant_scoped_access_store.read_access_profile",side_effect=current), \
+         patch("tenant_zernio_staff_access.read_access_profile",side_effect=current):
         yield db,Receiver("a"*64,b"secret",A,CA,generation,ACCOUNT)
 
 
@@ -58,7 +59,7 @@ def test_confirmed_replays_once_and_reuse_changed_body_rejects(fresh):
     db,scope=fresh
     cmd=command(scope)
     verifier=lambda c,p,t,s,a,i,v,k,author,e: (
-        (p,t,s,a,i,v,k,author,e)==(OWNER,A,CA,ACCOUNT,scope.incarnation,"video-a","comment-1","native-author","e1"))
+        (p.actor,p.owner,t,s,a,i,v,k,author,e)==(11,True,A,CA,ACCOUNT,scope.incarnation,"video-a","comment-1","native-author","e1"))
     with db.cursor() as c:
         assert queue.enqueue(c,scope,OWNER,**cmd,capability=verifier)=="queued"
         assert queue.enqueue(c,scope,OWNER,**cmd,capability=verifier)=="queued"
@@ -83,7 +84,7 @@ def test_revocation_and_stale_binding_prevent_final_permit(fresh):
     with db.cursor() as c:
         assert queue.enqueue(c,scope,OWNER,**cmd,capability=ALLOW)=="queued"
     db.commit()
-    with patch("tenant_scoped_access_store.read_access_profile",return_value={**OWNER,"active":False}), \
+    with patch("tenant_zernio_staff_access.read_access_profile",return_value={**OWNER,"active":False}), \
          pytest.raises(TenantLinearError,match="dialog_unavailable"):
         queue.authorize_and_submit(lambda:db,scope,cmd["request_id"],capability=ALLOW)
     with pytest.raises(TenantLinearError,match="public_reply_capability_unverified"):
@@ -127,3 +128,60 @@ def test_fail_closed_for_own_unknown_ads_cross_post_and_forged_member(fresh):
                 queue.enqueue(c,scope,wrong,**command(scope),capability=ALLOW)
         with pytest.raises(TenantLinearError,match="public_reply_unavailable"):
             queue.enqueue(c,None,OWNER,**command(scope),capability=ALLOW)
+
+
+def test_employee_reply_uses_current_roster_and_dialogue_update_grant(setup):
+    from test_tenant_zernio_staff_access import _save_scopes
+    from tenant_tiktok_source import policy_key, save_external_source_members
+    db,scope,_=setup
+    actor={"tenant_id":A,"telegram_id":31,"role":"operator"}
+    cmd=command(scope,"public-video","comment-90")
+    with db.cursor() as c:
+        observe(c,scope.incarnation,90,"public-video",own=False)
+        queue.migrate(c)
+        for denied in (36,35,37):
+            with pytest.raises(TenantLinearError,match="unavailable"):
+                queue.enqueue(c,scope,{"tenant_id":A,"telegram_id":denied,"role":"owner"},**cmd,capability=ALLOW)
+        # A forged request role cannot expand the real staff grants and the
+        # authorized source need not have any particular Direct work claimant.
+        assert queue.enqueue(c,scope,actor,**cmd,capability=ALLOW)=="queued"
+    db.commit()
+    with db.cursor() as c:
+        _save_scopes(c,{31:{"view":"self","update":"none"}})
+    db.commit()
+    with pytest.raises(TenantLinearError,match="public_reply_unavailable"):
+        queue.authorize_and_submit(lambda:db,scope,cmd["request_id"],capability=ALLOW)
+    with db.cursor() as c:
+        _save_scopes(c,{31:{"view":"self","update":"self"}})
+        save_external_source_members(c,A,11,policy_key(CA),[32,33,34,35,36,37],1)
+    db.commit()
+    with pytest.raises(TenantLinearError,match="dialog_unavailable"):
+        queue.authorize_and_submit(lambda:db,scope,cmd["request_id"],capability=ALLOW)
+    with db.cursor() as c:
+        c.execute("SELECT state,submission_token FROM saas_zernio_tiktok_public_replies WHERE request_id=%s::uuid",
+                  (cmd["request_id"],))
+        assert c.fetchone()=={"state":"queued","submission_token":None}
+
+
+def test_employee_permit_is_exactly_once(setup):
+    db,scope,_=setup
+    cmd=command(scope,"public-video","comment-90")
+    actor={"tenant_id":A,"telegram_id":31}
+    seen=[]
+    def prove(c,subject,tenant,source,account,inc,post,comment,author,event):
+        assert subject.actor==31 and not subject.owner
+        assert subject.route==(tenant,source,account,inc)==(A,CA,ACCOUNT,scope.incarnation)
+        assert (post,comment,author,event)==("public-video","comment-90","native-author","e90")
+        seen.append(subject.actor)
+        return True
+    with db.cursor() as c:
+        observe(c,scope.incarnation,90,"public-video",own=False)
+        queue.migrate(c)
+        assert queue.enqueue(c,scope,actor,**cmd,capability=prove)=="queued"
+    db.commit()
+    assert queue.authorize_and_submit(lambda:db,scope,cmd["request_id"],capability=prove) is not None
+    assert queue.authorize_and_submit(lambda:db,scope,cmd["request_id"],capability=prove) is None
+    assert seen==[31,31]
+
+
+from test_tenant_zernio_staff_access import setup

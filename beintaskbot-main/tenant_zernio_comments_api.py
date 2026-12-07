@@ -1,4 +1,4 @@
-"""Opt-in reads of locally observed TikTok comments for the bound company owner."""
+"""Opt-in reads of locally observed TikTok comments for the bound TikTok source roster."""
 import json
 import os
 import re
@@ -10,6 +10,7 @@ from psycopg import Error as PostgresError
 from tenant_ai_agents_api import _expected
 from tenant_linear_policy import TenantLinearError
 from tenant_zernio_comments import _revision, comments, posts
+from tenant_zernio_comment_access import can_reply, principal
 import tenant_zernio_comment_recovery_view as recovery_view
 from tenant_zernio_webhook import configured_receiver
 from worker_crm_capacity import session_io, with_capacity_response
@@ -108,13 +109,26 @@ def worker_route(*, member, canonical_origin, env=None, connection=None):
             # recovery migration, validate provider shapes and observe recovery
             # and query cost. This GET never fetches provider data or migrates.
             # Without the table, keep the current signed-only response/cursors.
+            subject = None
+            if profile.get("role") != "owner":
+                subject = principal(cur,profile,scope)
             selected = reader
+            options = {}
             history = recovery_view.enabled(env) and recovery_view.ready(cur)
             if history:
                 selected = recovery_view.posts if reader is posts else recovery_view.comments
+                options["allow_history"] = True
+                if subject is not None:
+                    options["authorize_key"] = lambda *_: subject.route
+            elif subject is not None:
+                options["context"] = lambda *_,**__: (subject.route[:3], subject.incarnation, {"role":profile["role"]})
+                # Public comments belong to the assigned source, not a Direct claim.
+                options["authorize"] = lambda _cur,_current,tenant,source,account,inc,*_: (
+                    (tenant,source,account,inc)==subject.route)
             result = selected(cur, profile, scope.source_id, scope.account_id, scope.incarnation,
-                              fresh_scope=scope, **({"allow_history":True} if history else {}), **kwargs)
-            if reader is comments and env.get("ZERNIO_TIKTOK_PUBLIC_REPLY_ENABLED")=="1":
+                              fresh_scope=scope, **options, **kwargs)
+            if (reader is comments and (subject is None or can_reply(subject))
+                    and env.get("ZERNIO_TIKTOK_PUBLIC_REPLY_ENABLED")=="1"):
                 from tenant_zernio_public_reply_dispatch import approved_scope
                 from tenant_zernio_permanent_retirement import is_permanently_retired
                 if approved_scope(env)==scope and is_permanently_retired(cur,(*scope.scope,scope.account_id)):
@@ -143,8 +157,8 @@ def worker_route(*, member, canonical_origin, env=None, connection=None):
                 return error("invalid_request", 400)
             query=request.query
             reader, kwargs = _operation(query)
-            profile = await session_io.run(member, request, owner_only=True)
-            if (not profile or profile.get("role") != "owner" or profile.get("active") is False
+            profile = await session_io.run(member, request, owner_only=False)
+            if (not profile or profile.get("active") is False
                     or str(profile.get("tenant_id")) != scope.tenant_id
                     or query["channel_id"] != scope.source_id):
                 return error("comments_unavailable", 404)
