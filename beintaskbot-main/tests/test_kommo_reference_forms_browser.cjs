@@ -12,12 +12,15 @@ for(const width of [320,390,1440])for(const theme of ['light','dark']){
  await card.evaluate(async n=>{await Promise.all(n.getAnimations().map(animation=>animation.finished));});
  const box=await card.boundingBox();
  assert(box.x>=0&&box.x+box.width<=width+1,'native modal fits '+width);
- if(width<=600)assert(Math.abs(box.x)<1&&Math.abs(box.width-width)<1,'native full mobile width');else assert(box.width<=600,'desktop native width unchanged');
+ if(width<=600)assert(Math.abs(box.x)<1&&Math.abs(box.width-width)<1,'native full mobile width');else assert(Math.abs(box.width-680)<2,'desktop native width matches the two-column task card');
  assert(await card.evaluate(n=>n.scrollWidth<=n.clientWidth+1),'native has no horizontal overflow');
  if(width<=600){const actions=await page.locator('#nativeTaskModal .crm-modal-actions>button:visible').evaluateAll(ns=>ns.map(n=>{const b=n.getBoundingClientRect();return {y:b.y,width:b.width,height:b.height}}));for(let i=0;i<actions.length;i++){assert(actions[i].height>=44,'native touch target');assert(actions[i].width>=width-34,'native full-width action');if(i)assert(actions[i].y>=actions[i-1].y+actions[i-1].height,'native actions ordered');}}
- const fields=await page.locator('#nativeTaskDeal,#nativeTaskCustomerName,#nativeTaskCustomerPhone,#nativeTaskResponsible,#nativeTaskDue,#nativeTaskText').evaluateAll(nodes=>nodes.map(n=>{const b=n.getBoundingClientRect();const s=getComputedStyle(n);return {x:b.x,y:b.y,width:b.width,height:b.height,color:s.color,background:s.backgroundColor,border:s.borderTopStyle,radius:s.borderTopLeftRadius,font:s.fontFamily};}));
- for(let i=1;i<fields.length;i++){assert(fields[i].y>=fields[i-1].y+fields[i-1].height,'reference vertical order');assert(Math.abs(fields[i].width-fields[0].width)<1,'consistent field width');}
- const text=fields.at(-1),select=fields[0];assert.equal(text.border,'solid');assert.equal(text.radius,select.radius);assert.equal(text.font,select.font);assert.equal(text.color,select.color);assert.equal(text.background,select.background);
+ assert.equal(await page.locator('#nativeTaskDeal').getAttribute('type'),'hidden');
+ const fields=await page.locator('#nativeTaskCustomerName,#nativeTaskCustomerPhone,#nativeTaskResponsible,#nativeTaskDue,#nativeTaskPriority,#nativeTaskText').evaluateAll(nodes=>nodes.map(n=>{const b=n.getBoundingClientRect();const s=getComputedStyle(n);return {x:b.x,y:b.y,width:b.width,height:b.height,color:s.color,background:s.backgroundColor,border:s.borderTopStyle,radius:s.borderTopLeftRadius,font:s.fontFamily};}));
+ assert(fields[0].y<fields[2].y&&fields[1].y<fields[2].y,'customer fields are first');
+ if(width<640){for(let i=1;i<fields.length;i++){assert(fields[i].y>=fields[i-1].y+fields[i-1].height,'single-column order on mobile');assert(Math.abs(fields[i].width-fields[0].width)<1,'consistent field width');}}
+ else{assert(Math.abs(fields[0].y-fields[1].y)<1&&fields[0].x<fields[1].x,'customer fields share first desktop row');assert(fields.at(-1).width>2*fields[0].width,'description spans both columns');}
+ const text=fields.at(-1),select=fields[2];assert.equal(text.border,'solid');assert.equal(text.radius,select.radius);assert.equal(text.font,select.font);assert.equal(text.color,select.color);assert.equal(text.background,select.background);
  await page.locator('#nativeTaskText').scrollIntoViewIfNeeded();await page.screenshot({path:path.join(__dirname,`artifacts/kommo-native-task-${width}-${theme}.png`)});await page.close();
 }
 // Conversation-first deal uses one history scroller, with details available on demand.

@@ -1203,6 +1203,68 @@ def test_external_completion_local_updates_card_and_filters_without_provider(tas
     assert not f['provider'].calls
 
 
+def test_native_task_phone_lookup_and_explicit_customer_binding(task_flow):
+    f = task_flow
+    with f['factory']() as conn:
+        conn.execute("UPDATE saas_crm_native_contacts SET phone='+994 (50) 111-22-33' WHERE id=%s::uuid", (CONTACT,))
+    tenant_cookie = f['session'].issue(A, 11)
+    other_cookie = f['session'].issue(B, 22)
+    route = '/api/platform/crm/native/tasks'
+    payload = dict(text='Call the selected customer', responsible_id='11', deal_id=None,
+                   customer_contact_id=CONTACT, request_id=_uuid('select-customer-task'))
+
+    async def scenario():
+        async with TestClient(TestServer(_app(f))) as http:
+            async def search(cookie, tenant, actor, number):
+                async with http.get(route, params={**_identity(tenant, actor), 'customer_search': number},
+                                    headers={'Cookie': f'{COOKIE_NAME}={cookie}'}) as response:
+                    return response.status, await response.json()
+            status, result = await search(tenant_cookie, A, 11, '0501112233')
+            assert status == 200
+            assert [row['id'] for row in result['customers']] == [CONTACT]
+            assert result['can_create_customer'] is True
+            status, result = await search(other_cookie, B, 22, '0501112233')
+            assert status == 200 and result['customers'] == []
+            status, response = await _post(http, tenant_cookie, payload, path=route, query=_identity())
+            assert status == 200 and response['task']['deal_id'] is None
+            ident = response['task']['id']
+            status, card = await _get(http, tenant_cookie, extra={'task_id': ident})
+            assert status == 200 and card['task']['related_contact']['id'] == CONTACT
+            assert card['task']['customer_name'] == 'Synthetic task client'
+            assert card['task']['customer_phone'] == '+994 (50) 111-22-33'
+            wrong = {**payload, 'customer_contact_id': _uuid('not-a-contact'), 'request_id': _uuid('no-contact-link')}
+            status, _ = await _post(http, tenant_cookie, wrong, path=route, query=_identity())
+            assert status == 404
+    asyncio.run(scenario())
+    assert not f['provider'].calls
+
+
+def test_external_completion_local_preserves_large_task_id(task_flow, monkeypatch):
+    f = task_flow
+    monkeypatch.setenv('KOMMO_LOCAL_ACTION_TENANTS', A)
+    task_id = 9007199254740993
+    crm.upsert_crm_tasks(tenant_id=A, tasks=[{'kommo_task_id': task_id, 'kommo_lead_id': 101,
+        'text': 'Large cached task', 'raw': {'id': task_id}, 'due_at': DUE,
+        'responsible_id': 999, 'completed': False}])
+    _task_local_observe(f, A, task_id)
+    cookie = f['session'].issue(A, 11)
+    query = {'flow': '1', 'source': 'kommo', **_identity()}
+    command = {'task_id': str(task_id), 'request_id': _uuid('local-large-completion'), 'result_text': 'CRM result'}
+
+    async def scenario():
+        async with TestClient(TestServer(_app(f))) as http:
+            async def complete():
+                return await _post(http, cookie, command, path='/api/platform/crm/tasks/complete', query=query)
+            expected = (200, {'success': True, 'task_id': str(task_id), 'completed': True, 'local_only': True})
+            assert await complete() == expected
+            assert await complete() == expected
+            status, card = await _get(http, cookie, 'kommo', extra={'task_id': str(task_id)})
+            assert status == 200 and card['task']['id'] == str(task_id)
+            assert card['task']['status'] == 'completed' and card['task']['completed_locally'] is True
+    asyncio.run(scenario())
+    assert not f['provider'].calls
+
+
 def test_external_completion_local_approval_and_rollback_never_dispatch(task_flow, monkeypatch):
     f = task_flow
     monkeypatch.setenv('KOMMO_LOCAL_ACTION_TENANTS', A)

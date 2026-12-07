@@ -305,9 +305,9 @@ async function checkCreateDealFromDialog(browser,{width,limited=false}){
     }
     await createTask.click();
     await taskModal.waitFor();
-    await taskModal.locator('#nativeTaskDeal option').first().waitFor({state:'attached'});
+    await taskModal.locator('#nativeTaskDealLink').waitFor({state:'visible'});
     assert.equal(await taskModal.locator('h2').textContent(),'Создать задачу');
-    assert.equal(await taskModal.locator('#nativeTaskDeal option:checked').textContent(),'Sales deal');
+    assert.equal(await taskModal.locator('#nativeTaskDealLink').getAttribute('title'),'Sales deal');
     assert(await page.evaluate(()=>dealProof.requests.some(r=>r.p==='/api/platform/crm/tasks'&&r.method==='GET'&&
       r.query.includes('source=native')&&r.query.includes('expected_user_id=11'))));
     await refreshCompany();

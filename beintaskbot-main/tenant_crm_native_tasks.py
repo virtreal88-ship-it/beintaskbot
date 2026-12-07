@@ -214,8 +214,30 @@ def _note(value):
     return value.strip()
 
 
+def find_task_customers(tenant_id, actor_id, phone):
+    import re
+    from tenant_crm_native_access import current_access, scoped_sql
+    if not isinstance(phone,str) or not re.fullmatch(r'[0-9]{4,18}',phone):
+        raise NativeTaskAccessError('task_invalid_customer',400)
+    patterns=['%'+phone+'%']
+    if phone.startswith('0'):patterns.append('%994'+phone[1:]+'%')
+    elif phone.startswith('994') and len(phone)>5:patterns.append('%0'+phone[3:]+'%')
+    with _connect() as conn:
+        _require_schema(conn)
+        with conn.cursor() as cur:
+            profile=current_access(cur,tenant_id,actor_id,'tasks','create')
+            policy=TenantPolicy(profile)
+            if not policy.allows_action('customers','view'):raise NativeTaskAccessError('task_contact_unavailable',403)
+            scope,params=scoped_sql(profile,'customers','view','c')
+            cur.execute(f"""SELECT c.id::text,c.display_name,c.phone FROM saas_crm_native_contacts c
+                WHERE c.tenant_id=%s::uuid AND c.archived_at IS NULL AND ({scope})
+                AND regexp_replace(COALESCE(c.phone,''),'[^0-9]','','g') LIKE ANY(%s)
+                ORDER BY c.display_name,c.id LIMIT 8""",[tenant_id,*params,patterns])
+            return {'customers':cur.fetchall(),'can_create_customer':policy.allows_action('customers','create')}
+
+
 def create_task(tenant_id,deal_id,text,responsible_id,*,due_at=None,created_by=None,idempotency_key=None,
-                actor_id=None,origin=None,creation_reason='',priority='normal',tiktok_thread=None,connection=None,route_proof=None, reject_existing=False,sales=None):
+                actor_id=None,origin=None,creation_reason='',priority='normal',tiktok_thread=None,connection=None,route_proof=None, reject_existing=False,sales=None,customer_name='',customer_phone='',customer_contact_id=None):
     deal_id=_id(deal_id,'deal id') if deal_id else None
     origin=normalize_origin(origin,deal_id)
     zernio=origin.get('provider')=='tiktok' and 'source_revision' in origin
@@ -245,6 +267,15 @@ def create_task(tenant_id,deal_id,text,responsible_id,*,due_at=None,created_by=N
         from tenant_sales_handoff import task_metadata
         sales=task_metadata(sales,tenant_id,origin)
         facts.append(sales)
+    customer_contact_id=_id(customer_contact_id,'contact id') if customer_contact_id is not None else None
+    if customer_contact_id:
+        if actor_id is None:raise NativeTaskAccessError('task_contact_unavailable',404)
+        facts.append({'customer_contact_id':customer_contact_id})
+    customer_values=('', '')
+    if customer_name != '' or customer_phone != '':
+        from tenant_task_customer import initial_values
+        customer_values=initial_values(customer_name,customer_phone)
+        if any(customer_values):facts.append({'customer':customer_values})
     fingerprint=hashlib.sha256(json.dumps(facts,sort_keys=True).encode()).hexdigest()
     from tenant_crm_transaction import transaction_connection
     with transaction_connection(_connect, connection) as conn:
@@ -278,7 +309,7 @@ def create_task(tenant_id,deal_id,text,responsible_id,*,due_at=None,created_by=N
             cur.execute("SELECT * FROM saas_crm_native_tasks WHERE tenant_id=%s::uuid AND idempotency_key=%s",(tenant_id,key))
             previous=cur.fetchone()
             if previous:
-                legacy_match=(not previous['creation_fingerprint'] and not reason and priority=='normal'
+                legacy_match=(not customer_contact_id and not any(customer_values) and not previous['creation_fingerprint'] and not reason and priority=='normal'
                     and origin=={'kind':'deal','id':deal_id}
                     and (str(previous['deal_id']),previous['text'],previous['responsible_id'],
                          previous['due_at'],previous['created_by'])==(deal_id,text,assignee,due,created_by))
@@ -307,6 +338,15 @@ def create_task(tenant_id,deal_id,text,responsible_id,*,due_at=None,created_by=N
                         if len(ids)==1:context[kind+'_id']=ids[0]
                 else:
                     context=inherit(cur,tenant_id,actor_id,origin,deal,tiktok_thread=tiktok_thread)
+                if customer_contact_id:
+                    from tenant_crm_native_access import scoped_sql
+                    contact_profile=_profiles(cur,tenant_id,company,[actor_id])[actor_id]
+                    contact_scope,contact_args=scoped_sql(contact_profile,'customers','view','c')
+                    cur.execute(f"""SELECT c.id FROM saas_crm_native_contacts c WHERE c.tenant_id=%s::uuid
+                        AND c.id=%s::uuid AND c.archived_at IS NULL AND ({contact_scope}) FOR SHARE OF c""",
+                        [tenant_id,customer_contact_id,*contact_args])
+                    if not cur.fetchone():raise NativeTaskAccessError('task_contact_unavailable',404)
+                    context['contact_id']=customer_contact_id
                 task_id=str(uuid.uuid4())
                 cur.execute("""INSERT INTO saas_crm_native_tasks
                   (id,tenant_id,deal_id,contact_id,company_id,channel_id,conversation_id,text,due_at,
@@ -318,6 +358,9 @@ def create_task(tenant_id,deal_id,text,responsible_id,*,due_at=None,created_by=N
                    json.dumps(context['operator_company_ref']) if context['operator_company_ref'] else None,
                    json.dumps(sales['summary']) if sales else None,sales['route_key'] if sales else None,
                    sales['evidence_key'] if sales else None,sales['rule_id'] if sales else None))
+                if any(customer_values):
+                    from tenant_task_customer import insert_native
+                    insert_native(cur,tenant_id,task_id,customer_values)
                 if route_id is not None:
                     from tenant_external_dialog_documents import link_route_task
                     link_route_task(cur,tenant_id,actor_id,route_id,task_id)

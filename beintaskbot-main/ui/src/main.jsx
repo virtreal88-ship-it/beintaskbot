@@ -523,8 +523,8 @@ function TasksTable({ rows = [], settings = {} }) {
             {settings.source === 'all' && <Badge data-task-source-label='' colorPalette='gray'>{source === 'kommo' ? 'Kommo' : 'Beintaskbot'}</Badge>}
             <StatusBadge tone={status === 'completed' ? 'gray' : 'green'}>{labels[status]}</StatusBadge>
             {settings.pendingMove?.(task) && <Button minH="44px" variant="outline" onClick={event=>{event.stopPropagation();settings.onCheckMove?.(id,task);}}>{labels.check || 'Check original request'}</Button>}
-            {!native && status === 'open' && (settings.canComplete ? settings.canComplete(task) === true : settings.complete !== false) && Number.isSafeInteger(Number(id)) && <Button minH="44px" colorPalette="brand" variant="outline" data-task-complete={id}>{labels.complete}</Button>}
-            {!native && status === 'open' && !Number.isSafeInteger(Number(id)) && <Text fontSize="sm">{labels.unsafeComplete}</Text>}
+            {!native && status === 'open' && (settings.canComplete ? settings.canComplete(task) === true : settings.complete !== false) && (settings.completionId ? settings.completionId(id)!==null : Number.isSafeInteger(Number(id))) && <Button minH="44px" colorPalette="brand" variant="outline" data-task-complete={id}>{labels.complete}</Button>}
+            {!native && status === 'open' && !(settings.completionId ? settings.completionId(id)!==null : Number.isSafeInteger(Number(id))) && <Text fontSize="sm">{labels.unsafeComplete}</Text>}
           </Flex>
           {!native && String(task.text || '').replace(/\n?\[CRM:[a-f0-9]{32}\]/g, '').trim() && <Text data-task-description="" w="100%" fontSize="sm" fontWeight="400" color="app.ink" whiteSpace="pre-wrap" overflowWrap="anywhere">{String(task.text || '').replace(/\n?\[CRM:[a-f0-9]{32}\]/g, '')}</Text>}
         </Flex>;

@@ -154,6 +154,19 @@ def _input(value, *, phone=False):
     return value
 
 
+def initial_values(name, phone):
+    return (_input(name), _input(phone, phone=True))
+
+
+def insert_native(cur, tenant, task_id, values):
+    if not any(values):
+        return
+    cur.execute("""INSERT INTO saas_crm_task_customer_overrides
+        (tenant_id, source, task_ref, customer_name, customer_phone, edit_revision)
+        VALUES (%s::uuid,'native',%s,%s,%s,%s)""",
+        (tenant, task_id, values[0] or None, values[1] or None, uuid4()))
+
+
 def _kommo_write_scope(cur, profile, binding, ident, *, lock=False):
     policy=TenantPolicy(profile)
     scope=policy.kommo_task_scope()

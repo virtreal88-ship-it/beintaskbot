@@ -67,6 +67,12 @@ def handler(member_from_request,origin,logger):
             params=flow_query(request,profile)
             if request.method=='GET':
                 _expected(request.query,tenant,actor)
+                if not task_id and 'customer_search' in request.query:
+                    if not {'expected_tenant_id','expected_user_id'} <= request.query.keys():
+                        raise NativeTaskAccessError('task_context_changed',409)
+                    from tenant_crm_native_tasks import find_task_customers
+                    found=await record_read_io.run(find_task_customers,tenant,actor,request.query['customer_search'])
+                    return web.json_response({'success':True,**_jsonable(found)},headers={'Cache-Control':'no-store'})
                 if task_id and request.query.get('sales_deals')=='1' and not linked_read:
                     if not {'expected_tenant_id','expected_user_id'} <= request.query.keys():
                         raise NativeTaskAccessError('task_context_changed',409)
@@ -139,7 +145,7 @@ def handler(member_from_request,origin,logger):
             if (data.get('action')!='complete' or not scoped_access_enabled()) and not policy.allows_action('tasks',permission_action):
                 return web.json_response({'success':False,'error':'forbidden'},status=403,headers={'Cache-Control':'no-store'})
             if not task_id:
-                if set(data)-{'deal_id','text','responsible_id','due_at','request_id','origin','creation_reason','priority','sales_callback'}:return web.json_response({'success':False,'error':'invalid_fields'},status=400)
+                if set(data)-{'deal_id','text','responsible_id','due_at','request_id','origin','creation_reason','priority','sales_callback','customer_name','customer_phone','customer_contact_id'}:return web.json_response({'success':False,'error':'invalid_fields'},status=400)
                 responsible=int(data.get('responsible_id') or actor)
                 if not policy.privileged and responsible!=actor:return web.json_response({'success':False,'error':'forbidden_assignment'},status=403)
                 if not policy.privileged and policy.requires_task_approval(creator_id=actor,executor_id=responsible):return web.json_response({'success':False,'error':'approval_required'},status=403)
@@ -167,7 +173,8 @@ def handler(member_from_request,origin,logger):
                     route_proof=await verify(profile,{'provider':source['provider'],'lead_id':0,
                         'channel_id':source.get('channel_id'),'conversation_id':source.get('conversation_id')})
                 row=await asyncio.to_thread(create_task,tenant,data.get('deal_id'),data.get('text'),responsible,due_at=data.get('due_at'),created_by=actor,idempotency_key=data.get('request_id'),actor_id=actor,origin=data.get('origin'),
-                    creation_reason=data.get('creation_reason',''),priority=data.get('priority','normal'),route_proof=route_proof)
+                    creation_reason=data.get('creation_reason',''),priority=data.get('priority','normal'),route_proof=route_proof,
+                    customer_name=data.get('customer_name',''),customer_phone=data.get('customer_phone',''),customer_contact_id=data.get('customer_contact_id'))
             else:
                 if data.get('action')=='link_sales_deal':
                     if not expected_context or not version:
