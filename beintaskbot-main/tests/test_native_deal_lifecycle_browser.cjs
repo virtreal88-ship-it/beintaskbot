@@ -24,12 +24,16 @@ const evidence=html.slice(html.indexOf('  async function mountNativeDealEvidence
      const path=new URL(raw,'https://fixture.test');
      const earlier=path.searchParams.has('before');
      if(earlier&&window.delay)await new Promise(done=>window.finishRead=done);
+     if(!earlier)await new Promise(done=>window.finishFirstRead=done);
      return {events:[{id:earlier?'second':'first',kind:earlier?'created':'stage_changed',at:'2026-12-05T08:00:00Z'},
        {kind:'untrusted_text',title:'Do not display'}],next_before:earlier?null:next};
     };
     const mount=new Function('state','api',code+';return mountNativeDealLifecycle;')(state,api);
     mount(document.querySelector('main'),'deal-uuid',()=>window.scope);
    },section);
+   await page.waitForFunction(()=>window.finishFirstRead);
+   assert.equal(await page.locator('[data-deal-lifecycle]').isVisible(),false,'headings are not visible while data is pending');
+   await page.evaluate(()=>window.finishFirstRead());
    const list=page.locator('[data-deal-lifecycle] li');
    await list.first().waitFor();
    assert.equal(await list.count(),1);

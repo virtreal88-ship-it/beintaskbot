@@ -1074,7 +1074,7 @@ body[data-app-ui=kwid] .app-avatar-button{position:relative;border-radius:50%}
       {title:'Sövdələşmə dəyişiklikləri',created:'Sövdələşmə yaradıldı',stage_changed:'Mərhələ dəyişdi',responsible_changed:'Məsul əməkdaş dəyişdi',empty:'Hələ yeni dəyişiklik yoxdur.',more:'Daha əvvəl',again:'Yenidən yoxla',error:'Dəyişikliklər yüklənmədi.'});
     const section=document.createElement('section'),title=document.createElement('h3'),list=document.createElement('ol');
     const notice=document.createElement('p'),button=document.createElement('button');
-    title.textContent=c.title;section.dataset.dealLifecycle='';notice.className='sub';notice.setAttribute('role','status');
+    title.textContent=c.title;section.hidden=true;section.dataset.dealLifecycle='';notice.className='sub';notice.setAttribute('role','status');
     button.type='button';button.className='outline';button.textContent=c.more;button.hidden=true;
     section.append(title,list,notice,button);parent.append(section);let before=null,busy=false;
     const load=async()=>{
@@ -1099,7 +1099,7 @@ body[data-app-ui=kwid] .app-avatar-button{position:relative;border-radius:50%}
         if(response.next_before===before&&before)throw Error('invalid_lifecycle_cursor');
         before=typeof response.next_before==='string'&&/^[0-9a-f-]{36}$/i.test(response.next_before)?response.next_before:null;
         button.hidden=!before;button.textContent=c.more;
-      }catch{if(current()&&section.isConnected){notice.textContent=c.error;button.hidden=true;}}
+      }catch{if(current()&&section.isConnected){notice.textContent=c.error;button.hidden=true;section.hidden=!list.children.length;}}
       finally{busy=false;button.disabled=false;}
     };
     button.onclick=load;void load();
@@ -1110,7 +1110,7 @@ body[data-app-ui=kwid] .app-avatar-button{position:relative;border-radius:50%}
       en:{title:'Linked conversations',partial:'Some sources are not listed. Check channel availability.',widget:'Website widget'}}[window.tenantI18n?.language]||
       {title:'Sövdələşmə üzrə yazışmalar',partial:'Bütün mənbələr göstərilmir. Kanalları yoxlayın.',widget:'Sayt vidceti'});
     const section=document.createElement('section'),title=document.createElement('h3'),status=document.createElement('p'),choices=document.createElement('div');
-    title.textContent=c.title;status.setAttribute('role','status');status.className='sub';status.textContent='…';
+    title.textContent=c.title;status.setAttribute('role','status');status.className='sub';section.hidden=true;
     section.dataset.dealHistorySources='';section.append(title,choices,status);parent.append(section);
     const member=state.me,identity={expected_tenant_id:String(member?.tenant_id),expected_user_id:String(member?.telegram_id)};
     const valid=()=>current()&&section.isConnected&&String(state.me?.tenant_id)===identity.expected_tenant_id&&String(state.me?.telegram_id)===identity.expected_user_id;
@@ -1157,7 +1157,7 @@ body[data-app-ui=kwid] .app-avatar-button{position:relative;border-radius:50%}
     };
     const lang=window.tenantI18n?.language||'az',c=copies[lang]||copies.az;
     const section=document.createElement('section'),title=document.createElement('h3'),list=document.createElement('ol'),status=document.createElement('p');
-    title.textContent=c.title;status.className='sub';status.setAttribute('role','status');status.textContent='…';
+    title.textContent=c.title;status.className='sub';status.setAttribute('role','status');section.hidden=true;
     section.dataset.dealHistoryEvidence='';section.append(title,list,status);parent.append(section);
     const scope={expected_tenant_id:String(state.me?.tenant_id),expected_user_id:String(state.me?.telegram_id)};
     const valid=()=>section.isConnected&&current()&&scope.expected_tenant_id===String(state.me?.tenant_id)&&scope.expected_user_id===String(state.me?.telegram_id);
@@ -1283,7 +1283,7 @@ body[data-app-ui=kwid] .app-avatar-button{position:relative;border-radius:50%}
       };
       sections.push({key:'tasks',label:labels.tasks,node,load:async()=>{
         if(loaded)return;
-        loaded=true;node.textContent='…';
+        loaded=true;
         try{
           const flow=window.tenantTaskFlow;
           const [linked,options]=await Promise.all([
