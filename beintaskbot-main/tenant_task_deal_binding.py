@@ -183,7 +183,7 @@ def create_linked(profile,source,ident,payload):
     if not required <= set(fields) or set(fields) - required - {'contact_id'}:
         raise TaskFlowError('task_invalid_query')
     explicit_contact='contact_id' in fields
-    contact_id=_uuid(fields['contact_id']) if explicit_contact else None
+    contact_id=_uuid(fields['contact_id']) if explicit_contact and fields['contact_id'] is not None else None
     deal_id=_uuid(fields['id'])
 
     def operation(cur,current,_):
@@ -203,7 +203,7 @@ def create_linked(profile,source,ident,payload):
                               str(fields['stage_id'] or '').strip(),str(fields['description'] or '').strip(),
                               str(fields['responsible_id'] or actor))
                     received=tuple(str(row.get(k) or '') for k in ('title','pipeline_id','stage_id','description','responsible_id'))
-                    if received==expected and (not explicit_contact or str(row.get('contact_id') or '')==contact_id):
+                    if received==expected and (not explicit_contact or str(row.get('contact_id') or '')==str(contact_id or '')):
                         return {'deal':row,'binding':model}
             raise TaskFlowError('task_stale',409)
         if model['revision']!=payload['revision']:

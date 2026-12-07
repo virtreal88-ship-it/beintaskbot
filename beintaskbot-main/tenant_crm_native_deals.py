@@ -85,8 +85,6 @@ def create_deal(tenant_id, title, pipeline_id, stage_id, *, contact_id=None, res
         raise ValueError('invalid dialog phone')
     if responsible_id in (None, '') and actor_id is not None:
         responsible_id = actor_id
-    if standard_form and not contact_id:
-        raise ValueError('contact_required')
     default_title=standard_form and not str(title or '').strip()
     fields = _fields('Sövdələşmə' if default_title else title, pipeline_id, stage_id, contact_id=contact_id, responsible_id=responsible_id,
                      channel_id=channel_id, conversation_id=conversation_id, description=description)
@@ -150,7 +148,7 @@ def create_deal(tenant_id, title, pipeline_id, stage_id, *, contact_id=None, res
                 fields = (*fields[:3],contact,fields[4],task['channel_id'],task['conversation_id'],fields[7])
             _related(cur, tenant_id, fields, profile=profile, from_dialog=from_dialog or bool(source_task_id),
                      authorized_task_route=bool(source_task_id))
-            if standard_form:
+            if standard_form and fields[3]:
                 contact=locked_resource(cur,profile,'customers','view','saas_crm_native_contacts',tenant_id,fields[3])
                 if not contact:
                     raise CRMAccessError('contact_unavailable',404)

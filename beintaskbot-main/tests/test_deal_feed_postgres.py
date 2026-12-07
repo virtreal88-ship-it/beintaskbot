@@ -14,11 +14,10 @@ def test_inline_native_deal_task_inherits_and_persists_exact_relation(task_flow,
     monkeypatch.setattr(tenant_native_task_links,'_connect',f['factory'])
     cookie=f['session'].issue(A,11)
     from tenant_crm_native_deals import create_deal
-    import pytest
     draft=create_deal(A,'','10','101',contact_id=CONTACT,actor_id=11,standard_form=True)
     assert (str(draft['contact_id']),draft['title'])==(CONTACT,'Synthetic task client')
-    with pytest.raises(ValueError,match='contact_required'):
-        create_deal(A,'','10','101',actor_id=11,standard_form=True)
+    unlinked=create_deal(A,'','10','101',actor_id=11,standard_form=True)
+    assert unlinked['contact_id'] is None and unlinked['title']
     command={'from_deal':{'source':'native','id':DEALS[0]},'text':'Inline fixture task','due_at':DUE,
              'request_id':str(uuid.uuid4()),**_identity()}
     async def scenario():

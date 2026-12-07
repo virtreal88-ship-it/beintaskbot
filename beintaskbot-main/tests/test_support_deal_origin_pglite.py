@@ -133,7 +133,8 @@ def test_native_deal_budget_and_note_feed(db,monkeypatch):
     assert event['note_id']==content['notes'][0]['id']==note_id and event['actor']=='Owner'
 
 
-def test_task_create_deal_commits_one_exact_link_and_replay_is_idempotent(db,monkeypatch):
+@pytest.mark.parametrize('select_contact',[True,False])
+def test_task_create_deal_commits_one_exact_link_and_replay_is_idempotent(db,monkeypatch,select_contact):
     import tenant_task_flow as flow
     import tenant_task_deal_binding as binding
     from tenant_task_flow import TaskFlowError
@@ -147,10 +148,10 @@ def test_task_create_deal_commits_one_exact_link_and_replay_is_idempotent(db,mon
         binding.migrate(cur)
     db.commit()
     model=flow.read(PROFILE,source='native',task_id=task)['task']['task_deal_binding']
-    payload={'new_deal':dict(id=ident,title='From task',pipeline_id='p',stage_id='s',description='',responsible_id=11,contact_id=contact),'revision':model['revision']}
+    payload={'new_deal':dict(id=ident,title='From task',pipeline_id='p',stage_id='s',description='',responsible_id=11,contact_id=contact if select_contact else None),'revision':model['revision']}
     first=binding.create_linked(PROFILE,'native',task,payload)
     assert str(first['deal']['id'])==ident
-    assert str(first['deal']['contact_id'])==contact
+    assert first['deal']['contact_id']==(contact if select_contact else None)
     with pytest.raises(TaskFlowError):
         binding.create_linked(PROFILE,'native',task,{**payload,'new_deal':{**payload['new_deal'],'contact_id':other_contact}})
     assert first['binding']['link']['id']==ident
