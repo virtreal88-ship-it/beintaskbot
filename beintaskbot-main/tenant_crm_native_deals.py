@@ -35,7 +35,7 @@ def _fields(title, pipeline_id, stage_id, *, contact_id=None, responsible_id=Non
             _uuid(channel_id, 'channel id'), conversation_id, description)
 
 
-def _related(cur, tenant_id, values, *, profile=None, previous=None, from_dialog=False, authorized_task_route=False):
+def _related(cur, tenant_id, values, *, profile=None, previous=None, from_dialog=False, authorized_task_route=False, local_initial_selection=False):
     _, pipeline, stage, contact, responsible, channel, conversation, _ = values
     editing_existing = previous is not None
     previous = previous or {}
@@ -52,7 +52,7 @@ def _related(cur, tenant_id, values, *, profile=None, previous=None, from_dialog
         if not locked_resource(cur, profile, 'customers', 'view',
                 'saas_crm_native_contacts', tenant_id, contact):
             raise CRMAccessError('contact_unavailable', 404)
-        if scoped_initial_contact:
+        if scoped_initial_contact and not local_initial_selection:
             require_local_relation(cur, tenant_id, 'deal')
     if not authorized_task_route and (str(channel or ''), conversation) != (str(previous.get('channel_id') or ''), previous.get('conversation_id') or ''):
         require_defined_relation(profile, 'deals', 'dialogs')
@@ -146,8 +146,10 @@ def create_deal(tenant_id, title, pipeline_id, stage_id, *, contact_id=None, res
                         raise CRMAccessError('company_unavailable',404)
                 contact = sales_keys['contact'] if sales_keys is not None else task['contact_id']
                 fields = (*fields[:3],contact,fields[4],task['channel_id'],task['conversation_id'],fields[7])
+            local_initial_selection = bool(standard_form and fields[3] and profile is not None
+                and any(TenantPolicy(profile).has_scoped_access(module) for module in ('deals', 'customers')))
             _related(cur, tenant_id, fields, profile=profile, from_dialog=from_dialog or bool(source_task_id),
-                     authorized_task_route=bool(source_task_id))
+                     authorized_task_route=bool(source_task_id), local_initial_selection=local_initial_selection)
             if standard_form and fields[3]:
                 contact=locked_resource(cur,profile,'customers','view','saas_crm_native_contacts',tenant_id,fields[3])
                 if not contact:
@@ -220,7 +222,8 @@ def create_deal(tenant_id, title, pipeline_id, stage_id, *, contact_id=None, res
             else:
                 from tenant_crm_native_tasks import maybe_create_stage_task
                 maybe_create_stage_task(cur,tenant_id,row,event_key='deal-created:'+str(row['id']))
-            sync = queue_edit(cur, tenant_id, actor_id, profile, 'deal', row, None, action='create')
+            sync = queue_edit(cur, tenant_id, actor_id, profile, 'deal', row, None, action='create',
+                              local_only=local_initial_selection)
             if sync is not None: row = {**row, 'sync': sync}
         conn.commit()
     return public_row(row)

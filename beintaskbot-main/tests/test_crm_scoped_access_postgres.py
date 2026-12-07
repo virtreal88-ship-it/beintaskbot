@@ -388,6 +388,21 @@ def test_scoped_initial_contact_selection_requires_contact_view(native):
         deals.create_deal(A, 'New', 'p', 's', contact_id=native['ids']['customers']['self'], actor_id=81)
 
 
+def test_standard_deal_selected_contact_saves_locally_without_outbound_sync(native):
+    set_scopes(native,81,{'deals':{'create':'self'},'customers':{'view':'self'}})
+    contact = native['ids']['customers']['self']
+    with native['factory']() as conn:
+        conn.execute('''INSERT INTO saas_crm_provider_settings
+            (tenant_id,entity_type,provider,mode,primary_provider,sync_direction,allowed_fields)
+            VALUES(%s::uuid,'deal','kommo','selective','kommo','bidirectional','["title"]'::jsonb)''',(A,))
+    row=deals.create_deal(A,'Local with contact','p','s',contact_id=contact,actor_id=81,standard_form=True)
+    assert (str(row['contact_id']),row['sync']['state'])==(contact,'local_only')
+    with native['factory']() as conn:
+        for table in ('saas_crm_scalar_outbox','saas_crm_sync_outbox'):
+            assert not conn.execute(f'SELECT 1 FROM {table} WHERE tenant_id=%s::uuid AND internal_id=%s::uuid',(A,row['id'])).fetchone()
+        assert conn.execute('SELECT 1 FROM saas_crm_scalar_heads WHERE tenant_id=%s::uuid AND internal_id=%s::uuid',(A,row['id'])).fetchone()
+
+
 @pytest.mark.parametrize('scope,allowed', [('none',set()),('self',{'self'}),('department',{'self','peer'}),('all',{'self','peer','other','system'})])
 def test_contact_company_link_uses_only_contact_update_scope(native, scope, allowed):
     # Every companies cell and the contact C/R/D cells are explicitly denied.

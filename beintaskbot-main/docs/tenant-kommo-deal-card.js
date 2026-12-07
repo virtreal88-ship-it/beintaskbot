@@ -1502,5 +1502,5 @@
     }
     return view;
   }
-  window.tenantKommoDealCard={budgetSaveError,bindStageAutosave,taskFeedActivity,primeFeed,mount,layout,overview,copy,activity,mountFields,mountDealLinks,hideEditableSummary,showReadOnlyCompany};
+  window.tenantKommoDealCard={personMarkup,budgetSaveError,bindStageAutosave,taskFeedActivity,primeFeed,mount,layout,overview,copy,activity,mountFields,mountDealLinks,hideEditableSummary,showReadOnlyCompany};
 })();

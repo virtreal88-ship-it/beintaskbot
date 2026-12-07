@@ -162,3 +162,23 @@ def test_task_create_deal_commits_one_exact_link_and_replay_is_idempotent(db,mon
         binding.create_linked(PROFILE,'native',task,{**payload,'new_deal':{**payload['new_deal'],'id':new_id}})
     assert err.value.status==409
     assert db.query("SELECT id::text FROM saas_crm_native_deals WHERE tenant_id=%s::uuid",(A,))==[{'id':ident}]
+
+
+def test_deal_with_selected_client_stays_local_when_kommo_sync_is_configured(db,monkeypatch):
+    import tenant_crm_native_deals as deals
+    monkeypatch.setenv('TENANT_SCOPED_ACCESS_ENABLED','true')
+    monkeypatch.setattr(deals,'_connect',lambda:db)
+    contact=str(uuid4())
+    db.execute("UPDATE saas_tenants SET modules=%s::jsonb WHERE id=%s::uuid",(json.dumps({'customers':True,'deals':True}),A))
+    db.execute("INSERT INTO saas_tenant_workflow_policies(tenant_id,policy_key,value) VALUES(%s::uuid,'members',%s::jsonb)",(A,json.dumps({'11':{'access_scopes':{'deals':{'create':'self'},'customers':{'view':'self'}}}})))
+    db.execute("INSERT INTO saas_crm_native_contacts(tenant_id,id,display_name,access_responsible_id) VALUES(%s::uuid,%s::uuid,'Local customer',11)",(A,contact))
+    db.execute("INSERT INTO saas_tenant_pipelines(tenant_id,pipeline_id) VALUES(%s::uuid,'p')",(A,))
+    db.execute("INSERT INTO saas_tenant_pipeline_stages(tenant_id,pipeline_id,stage_id) VALUES(%s::uuid,'p','s')",(A,))
+    db.execute("INSERT INTO saas_crm_provider_settings(tenant_id,entity_type,provider,mode,primary_provider,sync_direction,allowed_fields) VALUES(%s::uuid,'deal','kommo','selective','kommo','bidirectional','[\"title\"]'::jsonb)",(A,))
+    db.commit()
+    deal=deals.create_deal(A,'','p','s',contact_id=contact,actor_id=11,standard_form=True)
+    assert str(deal['contact_id'])==contact
+    assert deal['sync']['state']=='local_only'
+    for table in ('saas_crm_scalar_outbox','saas_crm_sync_outbox'):
+        assert db.query(f'SELECT 1 FROM {table} WHERE tenant_id=%s::uuid AND internal_id=%s::uuid',(A,deal['id']))==[]
+    assert db.query('SELECT 1 FROM saas_crm_scalar_heads WHERE tenant_id=%s::uuid AND internal_id=%s::uuid',(A,deal['id']))
