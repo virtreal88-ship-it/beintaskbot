@@ -12,7 +12,7 @@ import {taskColumns, taskBoardLabels} from "./task-columns.js";
 import {dealColumns,visibleDealColumns,dealDropStage} from "./deal-columns.js";
 import {stageStyle} from "./deal-stage-style.js";
 import {DealStageBadge, DealStageSelect} from "./deal-stage-badge.jsx";
-import {BoardColumnTools, useBoardColumnTools} from "./board-column-tools.jsx";
+import {BoardColumnTools,BoardPipelineTools, useBoardColumnTools} from "./board-column-tools.jsx";
 import { AIDashboard } from "./ai-dashboard.jsx";
 import { WhatsAppIntegration } from "./whatsapp-integration.jsx";
 import { InstagramConnection } from "./instagram-connection.jsx";
@@ -952,8 +952,11 @@ function DealsView({ rows = [], customer = false, onOpen, feed }) {
             const pipeline=native?{...p,pipeline_id:p.original_pipeline_id}:p;
             const matches=stage=>[p.name,stage.name].some(value=>String(value||'').toLocaleLowerCase().includes(stageQuery.trim().toLocaleLowerCase()));
             if(native&&p.can_manage_columns!==true||!(p.stages||[]).some(matches))return null;
-            return <Box key={String(p.pipeline_id)} borderBottomWidth="1px" borderColor="app.line" pb="2">
-              <Text fontWeight="600" fontSize="sm" mb="1">{p.name}</Text>
+            return <Box key={String(p.pipeline_id)} data-pipeline-settings-id={String(pipeline.pipeline_id)} borderBottomWidth="1px" borderColor="app.line" pb="2">
+              <Flex align="center" justify="space-between" gap="2" mb="1">
+                <Text fontWeight="600" fontSize="sm">{p.name}</Text>
+                {p.can_manage_columns&&<BoardPipelineTools tools={tools} pipeline={pipeline} source={native?'native':'kommo'}/>}
+              </Flex>
               {(p.stages||[]).map((stage,index)=>{
                 if(!matches(stage))return null;
                 const key=String(p.pipeline_id)+':'+stage.stage_id,appearance=stageStyle(stage.color||stage.stage_color,index);

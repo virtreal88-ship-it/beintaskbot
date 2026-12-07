@@ -31,7 +31,9 @@ const submit=(b,id)=>b.d.getElementById(id).dispatchEvent(new b.w.Event('submit'
    for(const [state,extra,expected]of [['pending',{},/queued.*not confirmed/],['needs_verification',{},/not sent.*needs verification/],['conflict',{},/conflict.*Review/],['pending',{review_required:true,superseded_unsent_event_ids:['hidden-event']},/previous value.*not sent/]]){
     b.f.syncReceipt=receipt(state,extra);b.d.querySelector('[data-contact-edit]').click();await until(()=>!b.d.getElementById('nativeContactName').disabled);
     formInput(b,'nativeContactName','Saved contact '+(++count));submit(b,'nativeContactForm');
-    await until(()=>!b.d.getElementById('nativeContactModal').classList.contains('show'));await settle();
+    await until(()=>b.d.getElementById('nativeContactForm').dataset.dirty==='false');
+    assert(b.d.getElementById('nativeContactModal').classList.contains('show'),'saving does not close the editor');
+    b.d.querySelector('#nativeContactModal [data-crm-close]').click();await settle();
     const node=b.d.getElementById('contactsSyncReceipt');assert(node.classList.contains('show'));assert.match(node.textContent,/Saved in Beintaskbot/);assert.match(node.textContent,expected);
     assert.equal(writes(b).length,count,'receipt display must not issue a retry or recovery write');assert(!node.textContent.includes('hidden-event'));
    }
@@ -46,15 +48,23 @@ const submit=(b,id)=>b.d.getElementById(id).dispatchEvent(new b.w.Event('submit'
   const deal='10000000-0000-4000-8000-000000000901';
   const b=await mount({view:'deals',language:'ru',syncReceipt:receipt('needs_verification'),dealRows:[{id:deal,title:'Deal',pipeline_id:'p',stage_id:'s',contact_id:null,description:''}],dealOptions:{workflows:[{pipeline_id:'p',pipeline_name:'P',stage_id:'s',stage_name:'S'}],contacts:[],companies:[],members:[]}});
   try{
-   await until(()=>b.d.querySelector('[data-native-edit="deal:'+deal+'"]'));
+   await until(()=>b.d.querySelector('[data-feed-deal="'+deal+'"]'));
+   b.d.querySelector('[data-feed-deal="'+deal+'"]').click();
+   await until(()=>b.d.querySelector('[data-native-deal-inline-form]'));
+   const form=b.d.querySelector('[data-native-deal-inline-form]');
    for(const [state,extra,expected]of [['needs_verification',{},/не отправлены.*требуется проверка/],['pending',{review_required:true},/Предыдущее значение.*не было отправлено/]]){
-    b.f.syncReceipt=receipt(state,extra);b.d.querySelector('[data-native-edit="deal:'+deal+'"]').click();await until(()=>b.d.getElementById('nativeDealModal').classList.contains('show'));
-    formInput(b,'nativeDealTitle','Deal '+state);submit(b,'nativeDealForm');await until(()=>!b.d.getElementById('nativeDealModal').classList.contains('show'));await settle();
-    const node=b.d.getElementById('nativeDealsSyncReceipt');assert.match(node.textContent,/Сохранено в Beintaskbot/);assert.match(node.textContent,expected);assert(node.classList.contains('show'));
+    b.f.syncReceipt=receipt(state,extra);
+    const title=form.ownerDocument.querySelector('#nativeEntityTitle input');
+    title.value='Deal '+state;
+    title.dispatchEvent(new b.w.Event('input',{bubbles:true}));
+    form.dispatchEvent(new b.w.Event('submit',{cancelable:true,bubbles:true}));
+    await until(()=>b.d.getElementById('nativeDealInlineSyncReceipt').classList.contains('show')&&form.querySelector('button[type=submit]').disabled===false);
+    const node=b.d.getElementById('dealFeedSyncReceipt');assert.match(node.textContent,/Сохранено в Beintaskbot/);assert.match(node.textContent,expected);assert(node.classList.contains('show'));
+    assert.equal(form,b.d.querySelector('[data-native-deal-inline-form]'),'the saved deal stays mounted');
    }
    assert.equal(writes(b).length,2);assert(writes(b).every(row=>row.path==='/api/platform/crm/native/deals/'+deal));
-   b.w.tenantI18n.setLanguage('en');await settle();assert.match(b.d.getElementById('nativeDealsSyncReceipt').textContent,/previous value.*not sent/);assert.equal(writes(b).length,2);
-   b.d.dispatchEvent(new b.w.CustomEvent('tenant-auth-pending'));assert.equal(b.d.getElementById('nativeDealsSyncReceipt').textContent,'');assert.deepEqual(b.errors,[]);
+   b.w.tenantI18n.setLanguage('en');await settle();assert.match(b.d.getElementById('dealFeedSyncReceipt').textContent,/previous value.*not sent/);assert.equal(writes(b).length,2);
+   b.d.dispatchEvent(new b.w.CustomEvent('tenant-auth-pending'));assert.equal(b.d.getElementById('dealFeedSyncReceipt').textContent,'');assert.deepEqual(b.errors,[]);
   }finally{b.close()}
  }
  console.log('PASS real deal save uses the same receipt helper and never retries or calls verification endpoints');

@@ -1180,7 +1180,10 @@ body[data-app-ui=kwid] .app-avatar-button{position:relative;border-radius:50%}
       contact_id:x.contact_id,company_id:x.company_id,responsible_id:x.responsible_id??x.created_by,labels:{pipeline_id:nativeDealLabels(x.pipeline_id,x.stage_id).pipeline,stage_id:x.stage_name||nativeDealLabels(x.pipeline_id,x.stage_id).stage,responsible_id:x.responsible_name||x.created_by_name}};
     const editor=card.mountFields(form,initial,$('nativeEntityTitle')),button=document.createElement('button'),status=document.createElement('p');
     button.type='submit';button.className='primary';button.dataset.nativeDealInlineSave='';button.textContent=labels;
-    status.setAttribute('role','status');form.append(button,status);
+    status.setAttribute('role','status');
+    const syncReceipt=document.createElement('p');syncReceipt.id='nativeDealInlineSyncReceipt';syncReceipt.className='notice';
+    syncReceipt.setAttribute('role','status');syncReceipt.setAttribute('aria-live','polite');
+    form.append(button,status,syncReceipt);
     general.querySelector('[data-deal-customer-read]').replaceChildren(form);stage.hidden=true;card.hideEditableSummary(general);
     let clean=editor.read(),linkBusy=false;
     const check=()=>form.dataset.dirty=String(JSON.stringify(editor.read())!==JSON.stringify(clean));
@@ -1217,6 +1220,7 @@ body[data-app-ui=kwid] .app-avatar-button{position:relative;border-radius:50%}
         if(!alive())return;
         if(!result.deal||String(result.deal.id)!==String(x.id))throw Error('Invalid deal save');
         Object.assign(x,result.deal);editor.fields.title.value=x.title;
+        window.tenantCrmSaveReceipt?.show(['dealFeedSyncReceipt','nativeDealInlineSyncReceipt'],result.deal.sync);
         clean=editor.read();check();saved=true;status.textContent='';window.tenantCrmSaveFeedback?.saved();modal.dispatchEvent(new Event('deal-feed-refresh'));void loadNativeDeals();
       }catch(error){if(alive())status.textContent=nativeRelationError(error);}
       finally{if(alive()){controls.forEach(input=>input.disabled=false);button.disabled=false;delete button.dataset.saving;form.dispatchEvent(new CustomEvent('crm-customer-settled',{detail:{saved}}));}}

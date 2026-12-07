@@ -108,6 +108,32 @@ export function useBoardColumnTools(source, onSaved) {
   return {busy,error,save,startDrag,clearDrag,dropProps,moveRelative};
 }
 
+export function BoardPipelineTools({pipeline, source, tools}) {
+  const [open,setOpen]=useState(false),[name,setName]=useState('');
+  const trigger=useRef(null),c=copy();
+  const title=({ru:'Настроить воронку',en:'Pipeline settings',az:'Vərəq ayarları'})[document.documentElement.lang]||'Vərəq ayarları';
+  const closeAfter=async action=>{if(await action)setOpen(false);};
+  return <>
+    <button type="button" className="outline" ref={trigger} disabled={tools.busy} title={title} aria-label={title}
+      aria-expanded={open} onClick={()=>{setName(pipeline.name);setOpen(true);}}>⋯</button>
+    <Dialog.Root open={open} onOpenChange={event=>{if(!tools.busy)setOpen(event.open);}} finalFocusEl={()=>trigger.current} placement="center" size="sm">
+      <Portal><Dialog.Backdrop/><Dialog.Positioner><Dialog.Content bg="app.surface" color="app.ink" borderRadius="lg">
+        <Dialog.Header><Dialog.Title>{title}</Dialog.Title></Dialog.Header>
+        <Dialog.Body>
+          <form onSubmit={event=>{event.preventDefault();void closeAfter(tools.save(pipeline.pipeline_id,{action:'rename_pipeline',name}));}}>
+            <Stack gap="2"><label>{c.pipeline}<input value={name} required maxLength={180} onChange={event=>setName(event.target.value)}/></label>
+              <Button type="submit" disabled={tools.busy||!name.trim()||name.trim()===pipeline.name.trim()}>{c.save}</Button></Stack>
+          </form>
+          {source==='kommo'&&pipeline.has_column_overrides&&<Button variant="outline" mt="3" height="auto" minH="44px" whiteSpace="normal"
+            disabled={tools.busy} onClick={()=>void closeAfter(tools.save(pipeline.pipeline_id,{action:'reset'}))}>{c.reset}</Button>}
+          {tools.error&&<p role="alert">{tools.error}</p>}
+        </Dialog.Body>
+        <Dialog.Footer><Button variant="outline" disabled={tools.busy} onClick={()=>setOpen(false)}>{c.cancel}</Button></Dialog.Footer>
+      </Dialog.Content></Dialog.Positioner></Portal>
+    </Dialog.Root>
+  </>;
+}
+
 export function BoardColumnTools({tools, pipeline, stage, appearance, source, previous, next, inline=false, children}) {
   const [open,setOpen] = useState(false);
   const [pipelineName,setPipelineName] = useState('');

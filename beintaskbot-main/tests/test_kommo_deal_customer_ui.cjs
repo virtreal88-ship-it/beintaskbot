@@ -6,7 +6,7 @@ const dom=new JSDOM('<body><div id="dealModal" class="modal show"><div class="mo
 const w=dom.window,d=w.document,host=d.getElementById('modalContent'),tick=()=>new Promise(r=>setTimeout(r,30));
 w.matchMedia=()=>({matches:false,addEventListener(){},removeEventListener(){}});
 w.tenantI18n={language:'en'};
-w.tenantTaskFlow={capture:()=>({}),identity:()=>({expected_tenant_id:'synthetic-company',expected_user_id:'7'}),sourceActions:()=>({view:false})};
+w.tenantTaskFlow={capture:()=>({}),identity:()=>({expected_tenant_id:'synthetic-company',expected_user_id:'7'}),sourceActions:()=>({view:false}),api:async()=>({notes:[],events:[]}),current:()=>true};
 w.eval(fs.readFileSync('docs/tenant-kommo-deal-card.js','utf8'));
 const active=()=>true;
 const base={kommo_lead_id:'42',name:'Synthetic deal',contact_name:'Provider name',contact_phone:'+994501234567',customer_revision:'a'.repeat(64)};

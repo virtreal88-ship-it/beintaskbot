@@ -501,10 +501,15 @@ assert(origin && mode && actor && nativeId, 'Required isolated HTTP fixture is m
         await settled();
         await open('native:'+newId);
         await page.locator('#nativeEntityBody').filter({hasText:'Browser isolated edited'}).waitFor();
-        const archiveReceipt=page.waitForResponse(response=>response.request().method()==='POST' && new URL(response.url()).pathname==='/api/platform/crm/native/contacts/'+newId);
-        await page.locator('#nativeEntityCard .crm-header-menu > button').click();
-        await page.locator('#nativeEntityCard .crm-header-menu-panel > button').click();
-        const archived=await archiveReceipt;
+        const exactCard=page.locator('#nativeEntityCard.show[data-id="'+newId+'"]');
+        await exactCard.locator('#nativeContactName:enabled').waitFor();
+        await exactCard.locator('.crm-header-menu > button').click();
+        const action=exactCard.locator('.crm-header-menu-panel > button:visible');
+        await action.waitFor();
+        const [archived]=await Promise.all([
+          page.waitForResponse(response=>response.request().method()==='POST' && new URL(response.url()).pathname==='/api/platform/crm/native/contacts/'+newId),
+          action.click()
+        ]);
         assert.equal(archived.status(),200);
         assert.deepEqual(archived.request().postDataJSON(),{action:'archive'});
         await page.waitForFunction(()=>!document.getElementById('nativeEntityCard').classList.contains('show'));

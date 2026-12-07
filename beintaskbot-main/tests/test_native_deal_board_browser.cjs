@@ -39,8 +39,9 @@ async function checkColumnSettings(browser,source){
     if(native){
      const workflows=catalog.flatMap(p=>p.stages.map(s=>({pipeline_id:p.pipeline_id,pipeline_name:p.name,stage_id:s.stage_id,
        stage_name:s.name,color:s.color,can_manage_columns:true})));
-     tenantChakraCRM.renderNativeDeals([{id:'kept',title:'Same deal',pipeline_id:'10',stage_id:'100'}],
-      {tenantId:'workspace',userId:11,workflows,onColumnsSaved:()=>renderBoard()});
+     tenantChakraCRM.renderDealFeed([],()=>{},{
+      sources:['native'],mode:'kanban',nativeRows:[{id:'kept',title:'Same deal',pipeline_id:'10',stage_id:'100'}],
+      nativeWorkflows:workflows,onNativeColumnsSaved:()=>renderBoard()});
     }else{
      tenantChakraCRM.renderDeals('dealsList',[{kommo_lead_id:55,name:'Same deal',pipeline_id:'10',status_id:'100'}],false,()=>{});
     }
@@ -49,7 +50,11 @@ async function checkColumnSettings(browser,source){
   await page.addScriptTag({content:fs.readFileSync('docs/tenant-chakra-ui.js','utf8')});
   await page.evaluate(()=>renderBoard());
   const column=stage=>page.locator(native?`[data-native-stage="${stage}"]`:`[data-kommo-stage-key="${stage==='200'?'20':'10'}:${stage}"]`);
-  const settings=column('100').getByRole('button',{name:'Stage settings'});
+  assert.equal(await column('100').getByRole('button',{name:'Stage settings'}).count(),0,'stage tools are not on the board');
+  await page.getByRole('button',{name:'Columns',exact:true}).click();
+  const panel=page.getByRole('dialog',{name:'Columns',exact:true});
+  const settingsRow=stage=>panel.locator('[data-stage-settings-id="'+stage+'"]');
+  const settings=settingsRow('100').getByRole('button',{name:'Stage settings'});
   await settings.click();
   let dialog=page.getByRole('dialog',{name:'Stage settings'});
   await dialog.getByLabel('Stage name').fill('Renamed column');
@@ -60,22 +65,24 @@ async function checkColumnSettings(browser,source){
   await dialog.waitFor({state:'hidden'});
   assert.match(await column('100').locator('[data-deal-stage-header]').innerText(),/Renamed column/);
   assert.equal(await column('100').locator('[data-deal-stage-header]').evaluate(n=>getComputedStyle(n).borderBottomColor),'rgb(17, 34, 51)');
-  await settings.click();
+  const pipelineSettings=panel.locator('[data-pipeline-settings-id="10"]').getByRole('button',{name:'Pipeline settings'});
+  await pipelineSettings.click();
+  dialog=page.getByRole('dialog',{name:'Pipeline settings'});
   await dialog.getByLabel('Pipeline name').fill('Renamed pipeline');
   await dialog.getByLabel('Pipeline name').locator('xpath=ancestor::form').getByRole('button',{name:'Save'}).click();
   await dialog.waitFor({state:'hidden'});
   assert.match(await column('101').locator('[data-deal-stage-header]').innerText(),/Renamed pipeline/);
 
-  const handle=column('100').getByRole('button',{name:'Drag stage'});
+  const handle=settingsRow('100').getByRole('button',{name:'Drag stage'});
   const transfer=await page.evaluateHandle(()=>new DataTransfer());
   await handle.dispatchEvent('dragstart',{dataTransfer:transfer});
-  await column('101').locator('xpath=self::*[@data-column-drop-target]').waitFor();
-  assert.equal(await column('200').getAttribute('data-column-drop-target'),null);
-  await column('200').dispatchEvent('drop',{dataTransfer:transfer});
+  await settingsRow('101').locator('xpath=self::*[@data-column-drop-target]').waitFor();
+  assert.equal(await settingsRow('200').getAttribute('data-column-drop-target'),null);
+  await settingsRow('200').dispatchEvent('drop',{dataTransfer:transfer});
   assert.equal(await page.evaluate(()=>writes.length),2);
   await handle.dispatchEvent('dragstart',{dataTransfer:transfer});
-  const anchor=await column('101').boundingBox();
-  await column('101').dispatchEvent('drop',{dataTransfer:transfer,clientX:anchor.x+anchor.width-5});
+  const anchor=await settingsRow('101').boundingBox();
+  await settingsRow('101').dispatchEvent('drop',{dataTransfer:transfer,clientY:anchor.y+anchor.height-3});
   const stageIds=()=>page.locator(native?'[data-native-stage]':'[data-kommo-stage-key]').evaluateAll(nodes=>
    nodes.map(n=>n.dataset.nativeStage||n.dataset.kommoStageKey.split(':')[1]));
   await page.waitForFunction(({native})=>document.querySelector(native?'[data-native-stage]':'[data-kommo-stage-key]')
@@ -88,7 +95,7 @@ async function checkColumnSettings(browser,source){
   assert.deepEqual(commands[2].payload,{source,pipeline_id:'10',action:'move_stage',stage_id:'100',anchor_id:'101',position:'after'});
   assert(commands.every(({url})=>url.includes('/board-columns?expected_tenant_id=workspace&expected_user_id=11')));
   if(!native){
-   await settings.click();await dialog.getByRole('button',{name:'Restore pipeline settings from Kommo'}).click();
+   await pipelineSettings.click();await dialog.getByRole('button',{name:'Restore pipeline settings from Kommo'}).click();
    await dialog.waitFor({state:'hidden'});
    assert.deepEqual(await stageIds(),['100','101','102','200']);
    assert.match(await column('100').innerText(),/Original pipeline/);

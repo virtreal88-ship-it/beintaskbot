@@ -16,12 +16,14 @@ const getOrigin=provider=>({kind:'dialog',provider,channel_id:channel,conversati
    const modal=page.locator('#nativeTaskModal'),open=options=>page.evaluate(options=>window.tenantTaskBridge.openCreate(options),options);
    const field=modal.locator('#nativeTaskSalesCallbackField'),toggle=modal.locator('#nativeTaskSalesCallback');
    const product=modal.locator('#nativeTaskSalesProduct'),business=modal.locator('#nativeTaskSalesBusiness'),request=modal.locator('#nativeTaskSalesRequest');
-   const close=modal.locator('button.close[data-crm-close]');
+   const close=modal.locator(':is([data-crm-header-close], button.close[data-crm-close]):visible');
    const writes=()=>page.evaluate(()=>window.taskFlowFixture.calls.filter(call=>call.method==='POST'&&call.path==='/api/platform/crm/native/tasks').map(call=>call.body));
    async function waitForOptions(){await modal.waitFor();await page.waitForFunction(()=>!document.getElementById('nativeTaskResponsible').disabled);}
-   async function prepare(text){await waitForOptions();await modal.locator('#nativeTaskResponsible').selectOption('22');await modal.locator('#nativeTaskText').fill(text);}
+   async function prepare(text){await waitForOptions();await modal.locator('#nativeTaskResponsible').selectOption('22');await modal.locator('#nativeTaskText').fill(text);await modal.locator('#nativeTaskDue').fill('2031-01-01T10:30');}
    async function clear(){
     if(await modal.isVisible())await close.click();
+    const discard=page.locator('#tenantUnsavedDialog [data-unsaved-action=discard]');
+    if(await discard.isVisible())await discard.click();
     const card=page.locator('#taskFlowCard.show :is([data-crm-header-close],[data-task-card-close]):visible');
     if(await card.count())await card.click();
    }
@@ -38,7 +40,7 @@ const getOrigin=provider=>({kind:'dialog',provider,channel_id:channel,conversati
    await waitForOptions();assert(!await field.isVisible());await clear();
    const connect=getOrigin('connect');
    assert(await open({origin:connect}));await prepare('Ordinary dialog task');
-   await modal.locator(':is(#nativeTaskModal [data-crm-header-save],#nativeTaskSave):visible').click();await modal.waitFor({state:'hidden'});
+   await modal.locator(':is([data-crm-header-save],#nativeTaskSave):visible').click();await modal.waitFor({state:'hidden'});
    let posted=await writes();assert.equal(posted.length,1);assert.equal(posted[0].sales_callback,undefined);
    await clear();
    const source=getOrigin('instagram');
@@ -48,14 +50,14 @@ const getOrigin=provider=>({kind:'dialog',provider,channel_id:channel,conversati
    await product.fill('  Retail CRM  ');await business.fill('Retail');
    await request.selectOption('demo');
    await page.evaluate(()=>window.taskFlowFixture.dropNextWrite=true);
-   await modal.locator(':is(#nativeTaskModal [data-crm-header-save],#nativeTaskSave):visible').click();
+   await modal.locator(':is([data-crm-header-save],#nativeTaskSave):visible').click();
    await modal.locator('#nativeTaskCheckSave:not([hidden])').waitFor();
    posted=await writes();assert.equal(posted.length,2);
    assert.deepEqual(posted[1].sales_callback,{product:'Retail CRM',business_type:'Retail',contact_request:'demo'});
    assert.deepEqual(posted[1].origin,source);
    assert.equal(posted[1].deal_id,null);
    assert(!Object.keys(posted[1].sales_callback).some(key=>key.includes('phone')));
-   await close.click();
+   await clear();
    assert(await open({origin:source}));await modal.waitFor();await modal.locator('#nativeTaskCheckSave:not([hidden])').waitFor();
    assert(await toggle.isChecked());assert(await toggle.isDisabled());
    assert.equal(await request.inputValue(),'demo');assert.equal(await product.inputValue(),'Retail CRM');
