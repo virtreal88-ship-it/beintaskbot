@@ -83,6 +83,8 @@ def create_deal(tenant_id, title, pipeline_id, stage_id, *, contact_id=None, res
     if dialog_phone and (len(dialog_phone) > 40 or not re.fullmatch(r'\+?[0-9][0-9 ()\-.]*', dialog_phone)
                          or not 7 <= len(re.sub(r'[^0-9]', '', dialog_phone)) <= 15):
         raise ValueError('invalid dialog phone')
+    if responsible_id in (None, '') and actor_id is not None:
+        responsible_id = actor_id
     fields = _fields(title, pipeline_id, stage_id, contact_id=contact_id, responsible_id=responsible_id,
                      channel_id=channel_id, conversation_id=conversation_id, description=description)
     ident = _uuid(deal_id, 'deal id') if deal_id else str(uuid.uuid4())
@@ -246,12 +248,19 @@ def read_deal(cur, tenant_id, deal_id, *, actor_id=None):
         d.dialog_phone,c.phone AS contact_phone,c.email AS contact_email,
         d.client_name_override,d.client_phone_override,
         d.company_id,co.name AS company_name,co.phone AS company_phone,co.email AS company_email,
-        d.responsible_id,m.display_name AS responsible_name,
+        d.responsible_id,m.display_name AS responsible_name,creator.actor_telegram_id AS created_by,author.display_name AS created_by_name,
         d.channel_id,d.conversation_id,d.description,d.created_at,d.updated_at {columns}
         FROM saas_crm_native_deals d LEFT JOIN saas_crm_native_contacts c
           ON c.tenant_id=d.tenant_id AND c.id=d.contact_id
         LEFT JOIN saas_crm_native_companies co ON co.tenant_id=d.tenant_id AND co.id=d.company_id
         LEFT JOIN saas_tenant_members m ON m.tenant_id=d.tenant_id AND m.telegram_id=d.responsible_id
+        LEFT JOIN LATERAL (
+          SELECT a.actor_telegram_id FROM saas_tenant_audit_events a
+          WHERE d.responsible_id IS NULL AND a.tenant_id=d.tenant_id AND a.entity_type='native_deal'
+            AND a.entity_id=d.id::text AND a.action='deal_lifecycle_recorded' AND a.payload->>'kind'='created'
+          ORDER BY a.created_at,a.id LIMIT 1
+        ) creator ON TRUE
+        LEFT JOIN saas_tenant_members author ON author.tenant_id=d.tenant_id AND author.telegram_id=creator.actor_telegram_id
         WHERE d.tenant_id=%s::uuid AND d.id=%s::uuid AND d.archived_at IS NULL AND ({where})""",
         [*action_params, tenant_id, ident, *params])
     return public_deal(cur.fetchone(), profile)
@@ -403,6 +412,33 @@ def update_deal(tenant_id, deal_id, title, pipeline_id, stage_id, *, contact_id=
                 if sync is not None: row = {**row, 'sync': sync}
         conn.commit()
     return row
+
+
+def set_deal_contact(tenant_id, deal_id, contact_id, expected_contact_id, *, actor_id):
+    """Bind an existing CRM contact without creating or copying a customer."""
+    deal=_uuid(deal_id,'deal id')
+    target=_uuid(contact_id,'contact id')
+    expected=_uuid(expected_contact_id,'expected contact id')
+    with _connect() as conn:
+        _ensure_schema(conn)
+        with conn.cursor() as cur:
+            from tenant_crm_writer_fence import lock_card
+            lock_card(cur,tenant_id,'deal',deal)
+            lock_admission(cur,tenant_id,actor_id)
+            profile=current_access(cur,tenant_id,actor_id,'deals','update')
+            row=locked_resource(cur,profile,'deals','update','saas_crm_native_deals',tenant_id,deal)
+            if not row:
+                return None
+            if str(row.get('contact_id') or '') not in (str(expected or ''),str(target or '')):
+                raise CRMAccessError('deal_contact_changed',409)
+            if target and not locked_resource(cur,profile,'customers','view','saas_crm_native_contacts',tenant_id,target):
+                raise CRMAccessError('contact_unavailable',404)
+            cur.execute("""UPDATE saas_crm_native_deals SET contact_id=%s::uuid,updated_at=clock_timestamp()
+                WHERE tenant_id=%s::uuid AND id=%s::uuid AND archived_at IS NULL
+                RETURNING id,contact_id,updated_at""",(target,tenant_id,deal))
+            result=cur.fetchone()
+        conn.commit()
+    return result
 
 
 def archive_deal(tenant_id, deal_id, *, actor_id=None):

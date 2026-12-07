@@ -114,7 +114,7 @@ def handler(member_from_request,origin,logger,*,company_relation=False):
             # Resolve a valid operation before choosing its permission. An
             # item-only archive on the collection must never fall through to
             # create under a delete grant.
-            allowed_actions = (None, 'update', 'archive', 'move_stage') if deal_id else (None, 'create')
+            allowed_actions = (None, 'update', 'archive', 'move_stage', 'set_contact') if deal_id else (None, 'create')
             if action not in allowed_actions:
                 return web.json_response({'success': False, 'error': 'invalid_action'}, status=400)
             permission_action='delete' if action=='archive' else ('create' if not deal_id else 'update')
@@ -123,6 +123,15 @@ def handler(member_from_request,origin,logger,*,company_relation=False):
             if data.get('action')=='archive' and deal_id:
                 result=await asyncio.to_thread(archive_deal,tenant_id,deal_id,actor_id=actor)
                 return web.json_response({'success':True,'archived':result})
+            if action == 'set_contact':
+                from tenant_crm_native_deals import set_deal_contact
+                if set(data)!={'action','contact_id','expected_contact_id'} or any(value is not None and not isinstance(value,str) for value in (data['contact_id'],data['expected_contact_id'])):
+                    raise ValueError('invalid relation fields')
+                if not {'expected_tenant_id','expected_user_id'} <= set(request.query):
+                    raise CRMContextError('contacts_context_changed',409)
+                result=await asyncio.to_thread(set_deal_contact,tenant_id,deal_id,data['contact_id'],data['expected_contact_id'],actor_id=actor)
+                if not result:return web.json_response({'success':False,'error':'not_found'},status=404)
+                return web.json_response({'success':True,'deal':_jsonable(result)},headers={'Cache-Control':'no-store'})
             if action == 'move_stage':
                 if set(data) != {'action', 'stage_id', 'expected_updated_at'}:
                     raise ValueError('invalid stage fields')

@@ -39,10 +39,10 @@ def test_authorized_kommo_customer_edit_is_local_and_generation_fenced(task_flow
                         headers={'Cookie':COOKIE_NAME+'='+owner}) as r:
                     assert r.status==200
                     return (await r.json())['deal']
-            async def edit(rev,name,phone,*,cookie=owner,tenant=A,actor=11,origin=ORIGIN,fields=None):
+            async def edit(rev,name,phone,*,cookie=owner,tenant=A,actor=11,origin=ORIGIN,fields=None,relation=None):
                 async with http.put('/api/platform/crm/deals/customer',params=_identity(tenant,actor),
                     headers={'Cookie':COOKIE_NAME+'='+cookie,'Origin':origin},
-                    json=dict(lead_id='101',contact_name=name,contact_phone=phone,expected_customer_revision=rev,**({'fields':fields} if fields is not None else {}))) as r:
+                    json=dict(lead_id='101',contact_name=name,contact_phone=phone,expected_customer_revision=rev,**({'fields':fields} if fields is not None else {}),**({'relation':relation} if relation is not None else {}))) as r:
                     return r.status,await r.json()
             row=await detail()
             assert row['contact_name']=='Provider Buyer' and row['contact_phone']=='+994501234567'
@@ -68,6 +68,16 @@ def test_authorized_kommo_customer_edit_is_local_and_generation_fenced(task_flow
             assert (await detail())['form_details']==fields
             assert (await detail())['name']=='Edited locally'
             assert (await edit(row['customer_revision'],'','',fields=fields))[0]==409
+            contact_id='10000000-0000-4000-8000-000000000888'
+            with f['factory']() as conn:
+                conn.execute("INSERT INTO saas_crm_native_contacts(id,tenant_id,display_name,phone) VALUES(%s::uuid,%s::uuid,'Canonical buyer','+994501000000')",(contact_id,A))
+            current=await detail()
+            status,receipt=await edit(current['customer_revision'],'','',relation={'field':'contact_id','id':contact_id})
+            assert status==200 and receipt['customer']['form_details']['contact_id']==contact_id
+            current=await detail()
+            assert current['form_details']['contact_id']==contact_id
+            status,receipt=await edit(current['customer_revision'],'','',relation={'field':'contact_id','id':None})
+            assert status==200 and (await detail())['form_details']['contact_id'] is None
             with f['factory']() as conn:
                 stored=conn.execute("SELECT contact_name,phone,raw FROM saas_crm_deals WHERE tenant_id=%s::uuid AND kommo_lead_id=101",(A,)).fetchone()
                 assert stored==dict(contact_name='Provider Buyer',phone='+994501234567',raw=original)

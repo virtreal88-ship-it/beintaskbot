@@ -10,6 +10,7 @@ import { createPortal } from "react-dom";
 import "./app-shell.js";
 import {taskColumns, taskBoardLabels} from "./task-columns.js";
 import {dealColumns,visibleDealColumns,dealDropStage} from "./deal-columns.js";
+import {stageStyle} from "./deal-stage-style.js";
 import {DealStageBadge, DealStageSelect} from "./deal-stage-badge.jsx";
 import {BoardColumnTools, useBoardColumnTools} from "./board-column-tools.jsx";
 import { AIDashboard } from "./ai-dashboard.jsx";
@@ -847,7 +848,7 @@ function DealKanban({ rows = [], catalog = [], hidden = [], onOpen, moveTargets 
                   <Text fontSize="sm" color="app.muted">
                     {deal.phone || "Telefon yoxdur"}{feed&&<span> · {dealSourceName(deal)}</span>}
                   </Text>
-                  {!!dealCardPreview(deal) && <Text data-deal-preview="" mt="2" fontSize="xs" color="app.muted" lineClamp="2">
+                  {!!dealCardPreview(deal) && dealCardPreview(deal)!==(deal.contact_name||dealCardPreview({...deal,last_message:''})) && <Text data-deal-preview="" mt="2" fontSize="xs" color="app.muted" lineClamp="2">
                     {dealCardPreview(deal)}
                   </Text>}
                   <Flex
@@ -2938,6 +2939,7 @@ function NotificationPreferencesHub() {
 }
 
 window.tenantChakraCRM = {
+  stageStyle,
   renderDealFeed: (rows, onOpen, feed) => mount('dealsList', <DealsView rows={rows} onOpen={onOpen} feed={feed} />),
   renderNativeDeals: (rows, settings = {}) => mount("nativeDealsList", <NativeDealBoard rows={rows} settings={settings} />),
   renderTasks: (rows, settings = {}) => mount(settings.target || "tasksList", <TasksView rows={rows} settings={settings} />),

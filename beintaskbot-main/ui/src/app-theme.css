@@ -391,3 +391,13 @@ body[data-app-ui=kwid] button.connect-number-add,.connect-number-add{background:
 
 /* Deadline confirmation after a task is moved between calendar columns. */
 dialog[data-task-move-dialog]::backdrop {background:#0005}
+
+
+/* A focused CRM text field gets the same navy border without reflow. */
+body[data-app-ui="kwid"]{--app-field-focus:#16477e}
+html[data-app-theme=dark] body[data-app-ui="kwid"]{--app-field-focus:#38679d}
+body[data-app-ui="kwid"] :is(input:not([type=checkbox],[type=radio],[type=hidden],[type=button],[type=submit],[type=reset],[type=range],[type=color]),select,textarea):focus:not([readonly],[disabled]){
+  border-color:var(--app-field-focus)!important;
+  outline:0!important;
+  box-shadow:inset 0 0 0 .5px var(--app-field-focus)!important
+}

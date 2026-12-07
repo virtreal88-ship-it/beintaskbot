@@ -131,6 +131,8 @@ def display(binding, ident, raw_proof, profile, original, effective, overlay):
     effective={**effective,**fields,'can_edit_customer':can_edit(profile,original,effective)}
     if effective['can_edit_customer']:
         effective['form_details']=_editor_fields(effective,overlay)
+    elif TenantPolicy(profile).allows_action('customers','view'):
+        effective['linked_contact_id']=((overlay or {}).get('deal_fields') or {}).get('contact_id')
     if 'phone' in fields['customer_local_fields']:
         effective['phone']=fields['contact_phone']
     return effective
@@ -154,9 +156,12 @@ def _phone(value):
 def update(profile,data):
     baseline={'lead_id','contact_name','contact_phone','expected_customer_revision'}
     keys={'title','description','pipeline_id','stage_id','contact_id','company_id','responsible_id'}
-    if not isinstance(data,dict) or set(data) not in (baseline,baseline|{'fields'}):
+    if not isinstance(data,dict) or set(data) not in (baseline,baseline|{'fields'},baseline|{'relation'}):
         raise TaskFlowError('deal_invalid_customer')
     patch=data.get('fields')
+    relation=data.get('relation')
+    if 'relation' in data and (not isinstance(relation,dict) or set(relation)!={'field','id'} or relation['field']!='contact_id'):
+        raise TaskFlowError('deal_invalid_fields')
     if 'fields' in data and (not isinstance(patch,dict) or set(patch)!=keys):
         raise TaskFlowError('deal_invalid_fields')
     if not isinstance(data['lead_id'],str):
@@ -188,8 +193,27 @@ def update(profile,data):
                     phone=raw_phone if raw_phone==fields['contact_phone'] else _phone(raw_phone))
         previous={key:local.get(key) for key in values}
         next_values={key:previous[key] if values[key]==fields['contact_'+key] else values[key] or None for key in values}
-        next_overlay,changed=(_edit_details(cur,current,original,effective,overlay,patch)
-                              if patch is not None else (dict(overlay or {}),[]))
+        if relation is not None:
+            from tenant_crm_native_access import locked_resource
+            field=relation['field']
+            target=relation['id']
+            if target is not None:
+                try:
+                    target=str(UUID(target))
+                except (ValueError,TypeError,AttributeError):
+                    raise TaskFlowError('deal_invalid_fields') from None
+                module,table=('customers','saas_crm_native_contacts') if field=='contact_id' else ('companies','saas_crm_native_companies')
+                if not locked_resource(cur,current,module,'view',table,tenant,target):
+                    raise TaskFlowError('deal_related_record_unavailable',404)
+            next_overlay=dict(overlay or {})
+            local_fields=dict(next_overlay.get('deal_fields') or {})
+            changed=[field] if local_fields.get(field)!=target else []
+            if changed:
+                local_fields[field]=target
+                next_overlay['deal_fields']=local_fields
+        else:
+            next_overlay,changed=(_edit_details(cur,current,original,effective,overlay,patch)
+                                  if patch is not None else (dict(overlay or {}),[]))
         changed.extend(key for key in values if next_values[key]!=previous[key])
         if changed:
             next_overlay['customer']={**next_values,'revision':str(uuid4())}
@@ -197,7 +221,7 @@ def update(profile,data):
             audit(cur,binding,actor,'kommo_deal_customer_local','kommo_lead',ident,{'updated_fields':changed})
             fields,_=_parts(binding,ident,proof,original,next_overlay)
         result={**fields,'can_edit_customer':True}
-        if patch is not None:
+        if patch is not None or relation is not None:
             result['form_details']=_editor_fields(project(original,next_overlay,proof),next_overlay)
         return result
     return _attempt(profile,save)

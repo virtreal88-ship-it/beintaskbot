@@ -49,7 +49,7 @@ def snapshot_fields(deal):
         if label and values:
             fields.append({'label': label, 'value': ', '.join(str(value)[:500] for value in values)})
     return {
-        'responsible_id': positive_id(raw.get('responsible_user_id')),
+        'responsible_id': positive_id(raw.get('responsible_user_id')) or positive_id(raw.get('created_by')),
         'responsible_name': '',
         'company_linked': bool(company),
         'company_name': _text(company.get('name')),

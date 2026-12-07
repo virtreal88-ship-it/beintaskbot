@@ -684,16 +684,16 @@ async function checkDealDialogueRecovery(browser){
         }
         if(native){
           if(width<900)await modal.locator('[data-deal-pane=data]').click();
-          const stage=modal.locator('[data-deal-edit-field=stage_id]'),save=modal.locator('[data-crm-header-save]');
+          const stage=modal.locator('[data-deal-stage-selection]'),save=modal.locator('[data-crm-header-save]');
           await page.evaluate(()=>{dealProof.rejectMove=true;});
-          await stage.selectOption('3');
+          await stage.selectOption(await stage.locator('option[data-stage="3"]').getAttribute('value'));
           await save.click();
           await modal.getByText('Смена этапа отклонена',{exact:true}).waitFor();
-          assert.equal(await stage.inputValue(),'3','failed save keeps the requested value');
+          assert.equal(JSON.parse(await stage.inputValue())[1],'3','failed save keeps the requested value');
           await page.evaluate(()=>{dealProof.rejectMove=false;});
           await save.click();
           await page.locator('#crmSaveSuccess:visible').waitFor();
-          assert.equal(await stage.inputValue(),'3');
+          assert.equal(JSON.parse(await stage.inputValue())[1],'3');
           const title=modal.locator('#nativeEntityTitle input');
           assert.equal(await title.inputValue(),'Подключение кассового модуля');
           assert.equal(await modal.locator('form [data-deal-edit-field=title]').count(),0,'the single title input lives in the heading');
@@ -701,7 +701,7 @@ async function checkDealDialogueRecovery(browser){
           await modal.locator('[data-crm-header-close]').click();
           await open(page,true);
           if(width<900)await modal.locator('[data-deal-pane=data]').click();
-          assert.equal(await stage.inputValue(),'3');
+          assert.equal(JSON.parse(await stage.inputValue())[1],'3');
         }else{
           await modal.locator('#chatText').fill('Черновик');
           await modal.getByRole('tab',{name:'Лента'}).click();

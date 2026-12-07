@@ -10,6 +10,29 @@
   <link rel="preload" as="script" fetchpriority="high" href="/assets/tenant-request-coordinator.js">
   <link rel="preload" as="script" fetchpriority="high" href="/assets/tenant-dialog-online-cache.js">
   <link rel="preload" as="script" fetchpriority="high" href="/assets/tenant-operator-dialogs.js">
+  <script>
+  (()=>{try{
+    const route=new URL(location.href).searchParams.get('view');
+    if(route&&route!=='deals')return;
+    const card=JSON.parse(sessionStorage.getItem('crm:open-deal-card:v1')||'null');
+    if(card?.tenant&&card?.actor&&['native','kommo'].includes(card.source)&&card.id)
+      document.documentElement.dataset.dealResumeScreen='';
+  }catch{}})();
+  </script>
+  <style>
+    html[data-deal-resume-screen] body::before,html[data-deal-resume-screen] body::after{
+      content:'';position:fixed;inset:0;z-index:17000;pointer-events:auto
+    }
+    html[data-deal-resume-screen] body::before{
+      background:linear-gradient(var(--card,#fff) 0 63px,var(--line,#e6e6e6) 63px 64px,var(--paper,#f7f7f7) 64px);
+    }
+    html[data-deal-resume-screen] body::after{
+      inset:76px 12px 12px;border:1px solid var(--line,#e6e6e6);border-radius:12px;
+      background:linear-gradient(90deg,var(--card,#fff) 0 35.8%,var(--line,#e6e6e6) 35.8% 36%,var(--paper,#f7f7f7) 36%);
+    }
+    @media(max-width:899px){html[data-deal-resume-screen] body::after{background:var(--card,#fff)}}
+    :is(#dealModal,#nativeEntityCard)[data-deal-restoring] > .modal-card{animation:none!important}
+  </style>
   <link rel="modulepreload" href="/assets/tenant-chakra-ui.js">
   <script src="/assets/tenant-search-inputs.js"></script>
   <link rel="stylesheet" href="/assets/tenant-agent-library.css">
@@ -221,6 +244,7 @@
 <style>
  .crm-record-name{padding:0;min-height:32px;background:transparent;color:inherit;font:inherit;font-weight:650;text-align:start;overflow-wrap:anywhere}
  .crm-record-name:hover,.crm-record-name:focus-visible{text-decoration:underline}
+ :is(#nativeContactModal,#nativeCompanyModal)[data-deal-link-editor].show{z-index:10003}
  #nativeEntityCard [data-native-card-edit]{display:none}
  /* Compact the outer gutters of the CRM directories without widening boards or cards. */
 main { --crm-table-gutter-savings: clamp(6px, 2vw, 26px); }
@@ -780,6 +804,7 @@ body[data-app-ui=kwid] .app-avatar-button{position:relative;border-radius:50%}
   }
   const dealCardResumeKey='crm:open-deal-card:v1';
   let dealCardStartupPending=true;
+  const clearDealResumeScreen=()=>document.documentElement.removeAttribute('data-deal-resume-screen');
   function rememberDealCard(source,id){
     if(state.view!=='deals'||state.me?.active!==true)return;
     try{sessionStorage.setItem(dealCardResumeKey,JSON.stringify({source,id:String(id),tenant:String(state.me.tenant_id),actor:String(state.me.telegram_id)}));}catch{}
@@ -794,15 +819,21 @@ body[data-app-ui=kwid] .app-avatar-button{position:relative;border-radius:50%}
   function restoreDealCard(){
     if(!dealCardStartupPending||state.me?.active!==true||dealAccessState!=='ready')return;
     dealCardStartupPending=false;
-    if(state.view!=='deals')return;
-    try{
+    if(state.view==='deals')try{
       const saved=JSON.parse(sessionStorage.getItem(dealCardResumeKey)||'null');
-      if(!saved||saved.tenant!==String(state.me.tenant_id)||saved.actor!==String(state.me.telegram_id))return;
-      if(saved.source==='native'&&dealFeedAllowed('native')&&/^[a-f0-9-]{36}$/i.test(saved.id))void openNativeEntityCard('deal',saved.id);
-      if(saved.source==='kommo'&&dealFeedAllowed('kommo')&&/^[1-9][0-9]{0,18}$/.test(saved.id))void openDeal(saved.id,{editCustomer:true});
+      if(saved&&saved.tenant===String(state.me.tenant_id)&&saved.actor===String(state.me.telegram_id)){
+        if(saved.source==='native'&&dealFeedAllowed('native')&&/^[a-f0-9-]{36}$/i.test(saved.id)){
+          void openNativeEntityCard('deal',saved.id,{restoring:true}).finally(clearDealResumeScreen);return;
+        }
+        if(saved.source==='kommo'&&dealFeedAllowed('kommo')&&/^[1-9][0-9]{0,18}$/.test(saved.id)){
+          void openDeal(saved.id,{editCustomer:true,restoring:true}).finally(clearDealResumeScreen);return;
+        }
+      }
     }catch{}
+    clearDealResumeScreen();
   }
-  document.addEventListener('tenant-view',event=>{if(event.detail?.view==='deals')revisitDeals(true);});
+  document.addEventListener('tenant-auth-invalid',clearDealResumeScreen);
+  document.addEventListener('tenant-view',event=>{if(event.detail?.view==='deals')revisitDeals();});
 
   $('dealFeedSource').onchange=()=>{const source=$('dealFeedSource').value;if(dealPrefBusy||!(source==='all'||dealFeedAllowed(source)))return;dealPreferred=source;renderDealFeeds();revisitDeals();void dealPreference(source)};
   const dealProfileFingerprint=data=>JSON.stringify([data.member,data.capabilities,data.role_permissions,(Array.isArray(data.integrations)?data.integrations.map(({updated_at,...binding})=>binding):data.integrations)]);
@@ -870,7 +901,7 @@ body[data-app-ui=kwid] .app-avatar-button{position:relative;border-radius:50%}
       return false;
     }
     if(!force&&form?.dataset.dirty==='true'&&!confirm('Saxlanılmamış dəyişikliklər var. Pəncərə bağlansın?'))return false;
-    modal?.classList.remove('show');modal?.removeAttribute('data-task-deal-overlay');
+    modal?.classList.remove('show');modal?.removeAttribute('data-task-deal-overlay');modal?.removeAttribute('data-deal-link-editor');
     if(id==='nativeDealModal'&&dialogDealDraft?.sourceTaskId)dialogDealDraft.onClose?.();
     return true};
   document.addEventListener('input',e=>{const form=e.target.closest('.crm-modal form');if(form)form.dataset.dirty='true'});document.addEventListener('change',e=>{const form=e.target.closest('.crm-modal form');if(form)form.dataset.dirty='true'});
@@ -878,6 +909,11 @@ body[data-app-ui=kwid] .app-avatar-button{position:relative;border-radius:50%}
   document.querySelectorAll('.crm-modal').forEach(m=>m.onclick=e=>{if(e.target===m)closeCrmModal(m.id)});
   document.addEventListener('keydown',e=>{
     if(e.key!=='Escape'||window.tenantUnsavedClose.active())return;
+    const linkedEditor=document.querySelector(':is(#nativeContactModal,#nativeCompanyModal)[data-deal-link-editor].show');
+    if(linkedEditor){
+      if(linkedEditor.id==='nativeContactModal')return;
+      e.preventDefault();e.stopImmediatePropagation();closeCrmModal(linkedEditor.id);return;
+    }
     const contextualDeal=document.querySelector('.show[data-task-deal-overlay]:not(#nativeDealModal)');
     if(contextualDeal){
       e.preventDefault();e.stopImmediatePropagation();
@@ -1091,53 +1127,51 @@ body[data-app-ui=kwid] .app-avatar-button{position:relative;border-radius:50%}
   }
   function mountNativeDealInline(general,x,current,modal,stage){
     if(!nativeAction('deals','update')||x.actions?.update===false)return false;
-    const card=window.tenantKommoDealCard,c=card.copy(),locale=window.tenantI18n?.language;
-    const labels=({ru:{name:'Имя',phone:'Телефон',save:'Сохранить'},en:{name:'Name',phone:'Phone',save:'Save'},az:{name:'Ad',phone:'Telefon',save:'Saxla'}})[locale]||{name:'Ad',phone:'Telefon',save:'Saxla'};
+    const card=window.tenantKommoDealCard,locale=window.tenantI18n?.language;
+    const labels=({ru:'Сохранить',en:'Save',az:'Saxla'})[locale]||'Saxla';
     const form=document.createElement('form');form.className='kommo-customer-editor';form.dataset.nativeDealInlineForm='';form.dataset.dirty='false';
-    const add=(key,text,type,value,max)=>{const label=document.createElement('label'),input=document.createElement('input');
-      input.name=key;input.type=type;input.value=value||'';input.maxLength=max;label.append(text,input);form.append(label);return input;};
-    const name=add('contact_name',labels.name,'text',x.client_name_override??x.contact_name,180);
-    const phone=add('contact_phone',labels.phone,'tel',x.client_phone_override??(x.dialog_phone||x.contact_phone),49);
-    const history={title:x.title,description:x.description||'',pipeline_id:String(x.pipeline_id),stage_id:String(x.stage_id),
-      contact_id:x.contact_id,company_id:x.company_id,responsible_id:x.responsible_id,labels:{pipeline_id:nativeDealLabels(x.pipeline_id,x.stage_id).pipeline,stage_id:x.stage_name||nativeDealLabels(x.pipeline_id,x.stage_id).stage,contact_id:x.contact_name,company_id:x.company_name,responsible_id:x.responsible_name}};
-    const editor=card.mountFields(form,history,$('nativeEntityTitle')),button=document.createElement('button'),status=document.createElement('p');
-    editor.mergeAfterStage(name.parentElement,phone.parentElement);
-    button.type='submit';button.className='primary';button.dataset.nativeDealInlineSave='';button.textContent=labels.save;
+    const initial={title:x.title,description:x.description||'',pipeline_id:String(x.pipeline_id),stage_id:String(x.stage_id),
+      contact_id:x.contact_id,company_id:x.company_id,responsible_id:x.responsible_id??x.created_by,labels:{pipeline_id:nativeDealLabels(x.pipeline_id,x.stage_id).pipeline,stage_id:x.stage_name||nativeDealLabels(x.pipeline_id,x.stage_id).stage,responsible_id:x.responsible_name||x.created_by_name}};
+    const editor=card.mountFields(form,initial,$('nativeEntityTitle')),button=document.createElement('button'),status=document.createElement('p');
+    button.type='submit';button.className='primary';button.dataset.nativeDealInlineSave='';button.textContent=labels;
     status.setAttribute('role','status');form.append(button,status);
-    const existing=general.querySelector('[data-deal-customer-read]');existing.replaceChildren(form);stage.hidden=true;
-    let clean={fields:editor.read(),name:name.value,phone:phone.value};
-    const check=()=>form.dataset.dirty=String(JSON.stringify({fields:editor.read(),name:name.value,phone:phone.value})!==JSON.stringify(clean));
+    general.querySelector('[data-deal-customer-read]').replaceChildren(form);stage.hidden=true;card.hideEditableSummary(general);
+    let clean=editor.read(),linkBusy=false;
+    const check=()=>form.dataset.dirty=String(JSON.stringify(editor.read())!==JSON.stringify(clean));
     form.addEventListener('input',check);form.addEventListener('change',check);
     const tenant=state.me?.tenant_id,actor=String(state.me?.telegram_id||'');
     const context=new URLSearchParams({expected_tenant_id:tenant,expected_user_id:actor});
     const alive=()=>current()&&form.isConnected&&state.me?.tenant_id===tenant&&String(state.me?.telegram_id)===actor;
-    void Promise.allSettled([api('/api/platform/crm/native/deals?options=1&'+context),
-      nativeCompanyAction('view')?api('/api/platform/crm/native/companies'):Promise.resolve(null)]).then(([options,companies])=>{
+    card.mountDealLinks(editor,{api,identity:context,current:alive,initial,open:(...args)=>window.tenantDealLinkCards.open(...args),
+      saveLink:async(key,id,old)=>{
+        if(linkBusy||button.disabled||!alive())throw Error('save_in_progress');
+        linkBusy=true;button.disabled=true;
+        try{
+          if(key!=='contact_id')throw Error('invalid_relation');
+          const result=await api('/api/platform/crm/native/deals/'+encodeURIComponent(x.id)+'?'+context,
+            {method:'POST',body:JSON.stringify({action:'set_contact',contact_id:id,expected_contact_id:old})});
+          if(String(result.deal?.id)!==String(x.id)||String(result.deal.contact_id||'')!==String(id||''))throw Error('invalid_relation_receipt');
+          Object.assign(x,result.deal);
+        }finally{linkBusy=false;if(alive())button.disabled=false;}
+      },changed:(key,id)=>{clean[key]=id;check();void loadNativeDeals();}});
+    void api('/api/platform/crm/native/deals?options=1&'+context).then(options=>{
       if(!alive())return;
       const workflow=new Map();
-      for(const row of options.value?.workflows||[]){const id=String(row.pipeline_id);if(!workflow.has(id))workflow.set(id,{id,name:row.pipeline_name,stages:[]});workflow.get(id).stages.push([row.stage_id,row.stage_name]);}
-      editor.fill({pipelines:[...workflow.values()],contacts:options.value?.contacts?.map(row=>[row.id,row.display_name]),companies:companies.value?.companies?.map(row=>[row.id,row.name]),
-        members:options.value?.members?.map(row=>[row.telegram_id,row.display_name]),allowCompany:nativeDealCompanyRelationAllowed(false,x)||nativeDealCompanyRelationAllowed(true,x)});
-    });
+      for(const row of options.workflows||[]){const id=String(row.pipeline_id);if(!workflow.has(id))workflow.set(id,{id,name:row.pipeline_name,stages:[]});const stages=workflow.get(id).stages;stages.push([row.stage_id,row.stage_name,row.color||row.stage_color,stages.length]);}
+      editor.fill({pipelines:[...workflow.values()],members:options.members?.map(row=>[row.telegram_id,row.display_name])});
+    }).catch(()=>{});
     form.onsubmit=async event=>{
-      event.preventDefault();if(button.disabled||!alive()||!nativeAction('deals','update'))return;
-      const fields=editor.read(),previousCompany=String(x.company_id||''),selected=fields.company_id||'',changedCompany=selected!==previousCompany;
-      if(changedCompany&&!nativeDealCompanyRelationAllowed(!selected,x)){status.textContent=nativeRelationError({status:403});return;}
-      let saved=false;
-      const controls=[name,phone,...Object.values(editor.fields)].filter(input=>!input.disabled);controls.forEach(input=>input.disabled=true);
-      button.disabled=true;button.dataset.saving='true';status.textContent='…';
+      event.preventDefault();if(button.disabled||linkBusy||!alive()||!nativeAction('deals','update'))return;
+      const controls=[editor.chooser,editor.trigger,...Object.values(editor.fields)].filter(input=>!input.disabled);controls.forEach(input=>input.disabled=true);
+      button.disabled=true;button.dataset.saving='true';let saved=false;
       try{
-        const {company_id,...body}=fields;
+        const {company_id,...body}=editor.read();
         Object.assign(body,{channel_id:x.channel_id||null,conversation_id:x.conversation_id||''});
-        if(name.value!==clean.name)body.client_name_override=name.value.trim();
-        if(phone.value!==clean.phone)body.client_phone_override=phone.value.trim();
         const result=await api('/api/platform/crm/native/deals/'+encodeURIComponent(x.id)+'?'+context,{method:'POST',body:JSON.stringify(body)});
         if(!alive())return;
         if(!result.deal||String(result.deal.id)!==String(x.id))throw Error('Invalid deal save');
-        Object.assign(x,result.deal);
-        if(changedCompany){await changeNativeDealCompany(x,selected||previousCompany,!selected);if(!alive())return;x.company_id=selected||null;}
-        editor.fields.title.value=body.title;clean={fields:editor.read(),name:name.value,phone:phone.value};check();saved=true;
-        status.textContent='';window.tenantCrmSaveFeedback?.saved();void loadNativeDeals();
+        Object.assign(x,result.deal);editor.fields.title.value=x.title;
+        clean=editor.read();check();saved=true;status.textContent='';window.tenantCrmSaveFeedback?.saved();void loadNativeDeals();
       }catch(error){if(alive())status.textContent=nativeRelationError(error);}
       finally{if(alive()){controls.forEach(input=>input.disabled=false);button.disabled=false;delete button.dataset.saving;form.dispatchEvent(new CustomEvent('crm-customer-settled',{detail:{saved}}));}}
     };
@@ -1162,6 +1196,7 @@ body[data-app-ui=kwid] .app-avatar-button{position:relative;border-radius:50%}
     };
     let relationPending=false;
     for(const [key,relation] of Object.entries(relationActions)){
+      if(key==='company'&&nativeAction('deals','update')&&x.actions?.update===true)continue;
       const unlink=key==='company'?nativeDealCompanyRelationAllowed(true,x):relation.allowed();
       if(!relation.allowed()&&(!unlink||!relation.id))continue;
       const node=document.createElement('section');
@@ -1267,8 +1302,8 @@ body[data-app-ui=kwid] .app-avatar-button{position:relative;border-radius:50%}
     const view=card.layout({host:body,deal:x,sections,stage,isCurrent:current});
     const inline=mountNativeDealInline(general,x,current,modal,stage);
     bindDealDialogue(view,'native',x.id,current,modal);
-    if(state.capabilities?.deal_operator_company===true)window.tenantDialogueCompany?.attachDeal({
-      host:view.companyHost,source:'native',id:x.id,member:state.me,isCurrent:current});
+    if(inline)view.companyHost.hidden=true;
+    else card.showReadOnlyCompany({host:view.companyHost,contactId:x.contact_id,identity:{expected_tenant_id:state.me.tenant_id,expected_user_id:String(state.me.telegram_id)},api,current});
     if(!inline)void loadNativeDealBoardCatalog().then(()=>{
       if(!current()||!guard.current())return;
       const stages=nativeDealBoardCatalog.workflows.filter(row=>String(row.pipeline_id)===String(x.pipeline_id));
@@ -1301,7 +1336,7 @@ body[data-app-ui=kwid] .app-avatar-button{position:relative;border-radius:50%}
     if(type==='deal'&&chatController)closeDeal();
     if(type==='task'&&window.tenantTaskFlow)return window.tenantTaskFlow.openFromLink('native',id);
     window.tenantContactsDirectory?.leaveCard();
-    const historyContext=window.tenantCrmSyncHistory?.capture();const modal=ensureNativeEntityCard();modal.toggleAttribute('data-task-deal-overlay',type==='deal'&&options?.fromTask===true);delete modal.dataset.contactsDirectoryOwner;modal.dataset.type=type;modal.dataset.id=id;const revision=String(Number(modal.dataset.revision||0)+1);modal.dataset.revision=revision;const profileKey=dealProfileKey;if(type==='deal')modal.dataset.dealProfile=profileKey;else delete modal.dataset.dealProfile;const current=()=>modal.classList.contains('show')&&!modal.dataset.contactsDirectoryOwner&&modal.dataset.type===type&&modal.dataset.id===String(id)&&modal.dataset.revision===revision&&profileKey===dealProfileKey;const body=$('nativeEntityBody'),head=modal.querySelector('.modal-head');head.prepend($('nativeEntityTitle'));head.querySelectorAll('[data-deal-header-extra]').forEach(node=>node.remove());modal.classList.remove('deal-conversation');body.classList.remove('deal-card-layout');$('nativeEntityTitle').removeAttribute('aria-label');$('nativeEntityTitle').classList.remove('deal-editable-heading');$('nativeEntityTitle').textContent='';stopNativeDealChat();const status=modal.querySelector('[data-native-card-status]'),archive=modal.querySelector('[data-native-card-archive]');status.hidden=true;status.textContent='';archive.disabled=false;archive.hidden=true;archive.textContent=type==='company'?companyDeletionCopy().delete:crmRecordDeletionCopy().delete;delete modal.dataset.updatedAt;body.innerHTML='<div class="empty">Yüklənir…</div>';modal.classList.add('show');
+    const historyContext=window.tenantCrmSyncHistory?.capture();const modal=ensureNativeEntityCard();modal.toggleAttribute('data-task-deal-overlay',type==='deal'&&options?.fromTask===true);modal.toggleAttribute('data-deal-restoring',type==='deal'&&options?.restoring===true);delete modal.dataset.contactsDirectoryOwner;modal.dataset.type=type;modal.dataset.id=id;const revision=String(Number(modal.dataset.revision||0)+1);modal.dataset.revision=revision;const profileKey=dealProfileKey;if(type==='deal')modal.dataset.dealProfile=profileKey;else delete modal.dataset.dealProfile;const current=()=>modal.classList.contains('show')&&!modal.dataset.contactsDirectoryOwner&&modal.dataset.type===type&&modal.dataset.id===String(id)&&modal.dataset.revision===revision&&profileKey===dealProfileKey;const body=$('nativeEntityBody'),head=modal.querySelector('.modal-head');head.prepend($('nativeEntityTitle'));head.querySelectorAll('[data-deal-header-extra]').forEach(node=>node.remove());modal.classList.remove('deal-conversation');body.classList.remove('deal-card-layout');$('nativeEntityTitle').removeAttribute('aria-label');$('nativeEntityTitle').classList.remove('deal-editable-heading');$('nativeEntityTitle').textContent='';stopNativeDealChat();const status=modal.querySelector('[data-native-card-status]'),archive=modal.querySelector('[data-native-card-archive]');status.hidden=true;status.textContent='';archive.disabled=false;archive.hidden=true;archive.textContent=type==='company'?companyDeletionCopy().delete:crmRecordDeletionCopy().delete;delete modal.dataset.updatedAt;body.innerHTML='<div class="empty">Yüklənir…</div>';modal.classList.add('show');
     try{let x,title='';if(type==='company'){x=(await api('/api/platform/crm/native/companies/'+id)).company;if(!current())return;title=x.name;nativeCardCompanyId=id;await renderNativeCompanyCard(x,historyContext)}else if(type==='deal'){x=(await api('/api/platform/crm/native/deals/'+id)).deal;if(!current())return;title=x.title;if(!options?.fromTask)rememberDealCard('native',id);renderNativeDealCard(x,current,historyContext)}else{x=(await api('/api/platform/crm/native/tasks/'+id)).task;if(!current())return;title=x.text;body.innerHTML=`<div class="crm-relation-tabs"><button class="active" data-task-tab="general">Ümumi</button><button data-task-tab="related">Əlaqəli qeydlər</button></div><section data-task-panel="general"><div class="meta"><div><b>Son tarix</b>${esc(x.due_at?date(x.due_at):'Təyin edilməyib')}</div><div><b>Status</b>${esc(x.status==='completed'?'Tamamlandı':'Açıq')}</div><div><b>Məsul əməkdaş</b>${esc(x.responsible_name||'—')}</div></div></section><section data-task-panel="related" hidden><div class="meta"><div><b>Sövdələşmə</b><span data-native-open="deal:${esc(x.deal_id)}">${esc(x.deal_title||'—')}</span></div><div><b>Müştəri</b>${esc(x.contact_name||'—')}</div><div><b>Mənbə</b>${x.channel_id&&x.conversation_id?'Connect dialoqu tapşırığa bağlıdır.':'Dialoq bağlı deyil.'}</div></div><p class="sub">Tapşırığı başqa sövdələşməyə keçirmək hazırkı API-də mövcud deyil.</p></section>`;body.querySelectorAll('[data-task-tab]').forEach(b=>b.onclick=()=>{body.querySelectorAll('[data-task-tab]').forEach(q=>q.classList.toggle('active',q===b));body.querySelectorAll('[data-task-panel]').forEach(panel=>panel.hidden=panel.dataset.taskPanel!==b.dataset.taskTab)})}if(!current())return;if(!$('nativeEntityTitle').querySelector('.deal-heading-input'))$('nativeEntityTitle').textContent=title||'Kart';const privileged=['owner','admin','manager'].includes(state.me?.role);modal.dataset.updatedAt=x.updated_at||'';const canArchive=type==='deal'?(x.actions?.archive??privileged):(x.capabilities?.delete??(privileged||Number(x.created_by)===Number(state.me?.telegram_id)));modal.querySelector('[data-native-card-archive]').hidden=type==='company'?!(x.actions?.delete??nativeCompanyAction('delete')):!nativeAction(type==='deal'?'deals':'tasks','delete')||!canArchive;modal.querySelector('[data-native-card-edit]').hidden=type==='company'?!nativeCompanyAction('update'):!nativeAction(type==='deal'?'deals':'tasks','update')||type==='deal'&&x.actions?.update===false}
     catch(e){if(current())body.innerHTML=`<div class="notice show">${esc((type==='deal'?dealOpenError(e):e.message)||'Kartı yükləmək mümkün olmadı.')}</div>`}
     if(current()&&['company','deal'].includes(type))void window.tenantInstagramCrm?.origins(body,type,String(id),current,()=>modal.classList.remove('show'));
@@ -1416,8 +1451,8 @@ body[data-app-ui=kwid] .app-avatar-button{position:relative;border-radius:50%}
     $('nativeDealClientPhone').value=x.client_phone_override??(x.dialog_phone||x.contact_phone||'');
     $('nativeDealTitle').value=x.title;$('nativeDealPipeline').value=x.pipeline_id;fillNativeStages(x.stage_id);if(x.contact_id&&![...$('nativeDealContact').options].some(o=>o.value===String(x.contact_id))){const option=document.createElement('option');option.value=x.contact_id;option.textContent=x.contact_name||'Əlaqə';$('nativeDealContact').appendChild(option)}$('nativeDealContact').value=x.contact_id||'';if(x.company_id&&![...$('nativeDealCompany').options].some(o=>o.value===String(x.company_id))){const option=document.createElement('option');option.value=x.company_id;option.textContent=x.company_name||'Şirkət';$('nativeDealCompany').appendChild(option)}$('nativeDealCompany').value=x.company_id||'';$('nativeDealCompany').dataset.current=x.company_id||'';$('nativeDealResponsible').value=x.responsible_id||'';$('nativeDealChannel').value=x.channel_id||'';$('nativeDealConversation').value=x.conversation_id||'';$('nativeDealDescription').value=x.description||'';localizeNativeDealForm();notice('nativeDealModalError','');window.tenantCrmSaveReceipt?.clear('nativeDealSyncReceipt');openCrmModal('nativeDealModal')}catch(e){notice('nativeDealsNotice',e.message)}}
   function editNativeContact(id){return window.tenantContactsDirectory?.edit(id)}
-  let companyEditorRead=0;
-  async function editNativeCompany(id){
+  let companyEditorRead=0,companyEditorSaved=null;
+  async function editNativeCompany(id,onSaved){
     if(!nativeCompanyAction('view'))return;
     const read=++companyEditorRead,scope=nativeCompaniesScope;
     const current=()=>read===companyEditorRead&&scope===nativeCompaniesScope&&!nativeCompaniesPaused;
@@ -1438,10 +1473,16 @@ body[data-app-ui=kwid] .app-avatar-button{position:relative;border-radius:50%}
       $('nativeCompanyForm').dataset.readonly=String(!editable);
       for(const field of ['nativeCompanyName','nativeCompanyPhone','nativeCompanyEmail','nativeCompanyDescription'])$(field).readOnly=!editable;
       $('nativeCompanySave').hidden=!editable;
-      $('nativeCompanyModalTitle').textContent=x.name;
+      companyEditorSaved=onSaved||null;$('nativeCompanyModalTitle').textContent=x.name;
       notice('nativeCompanyModalError','');openCrmModal('nativeCompanyModal');
     }catch(e){if(current())notice('nativeCompaniesNotice',e.message);}
   }
+  window.tenantDealLinkCards={open(kind,id,refresh){
+    const host=[...document.querySelectorAll('#dealModal.show,#nativeEntityCard.show[data-type=deal]')].find(modal=>modal.contains(document.activeElement));
+    const isCurrent=()=>Boolean(host?.classList.contains('show'));
+    if(kind==='customer')return window.tenantContactsDirectory?.editFromDeal(id,{isCurrent,onSaved:refresh});
+    if(kind==='company'){$('nativeCompanyModal').setAttribute('data-deal-link-editor','');return editNativeCompany(id,refresh);}
+  }};
   const nativeDealCreateLabel=()=>({az:'Sövdələşmə yarat',ru:'Создать сделку',en:'Create deal'})[window.tenantI18n?.language]||'Sövdələşmə yarat';
   const nativeDealFieldLabels={
     az:{title:'Ad',pipeline:'Satış xətti',stage:'Mərhələ',nativeCompany:'Şirkət',responsible:'Məsul əməkdaş',noContact:'Əlaqəsiz',noCompany:'Şirkət seçilməyib',unassigned:'Təyin edilməyib',cancel:'Ləğv et',save:'Yadda saxla',close:'Bağla',edit:'Sövdələşməni redaktə et',contact:'Əlaqə',searchContact:'Ad, telefon və ya e-poçt',company:'Operator şirkəti',searchCompany:'Operator-da şirkət axtar',phone:'Müştərinin telefonu',description:'Təsvir',clear:'Seçimi sil',empty:'Nəticə tapılmadı.',error:'Axtarış mümkün olmadı.'},
@@ -1550,6 +1591,11 @@ body[data-app-ui=kwid] .app-avatar-button{position:relative;border-radius:50%}
     openCrmModal('nativeDealModal');
     const draft=dialogDealDraft;
     const error=await loadNativeDealOptions({fromDialog:fromDialog||Boolean(sourceTaskId)});
+    const responsible=$('nativeDealResponsible'),creator=String(state.me?.telegram_id||'');
+    if(!error&&$('nativeDealModal').classList.contains('show')&&draft===dialogDealDraft&&!responsible.value&&creator){
+      if(![...responsible.options].some(option=>option.value===creator))responsible.add(new Option(state.me.display_name||creator,creator));
+      responsible.value=creator;
+    }
     if((fromDialog||sourceTaskId)&&draft===dialogDealDraft)save.disabled=Boolean(error);
     if(error&&$('nativeDealModal').classList.contains('show'))showCrmModalError('nativeDealModalError',error);
   }
@@ -1635,7 +1681,7 @@ body[data-app-ui=kwid] .app-avatar-button{position:relative;border-radius:50%}
   $('nativeCompaniesPrevious').onclick=()=>loadNativeCompanies($('companySearch').value,nativeCompaniesPage-1);
   $('nativeCompaniesNext').onclick=()=>loadNativeCompanies($('companySearch').value,nativeCompaniesPage+1);
   window.addEventListener('operator-company-import-finished',()=>{nativeCompaniesRead=null;if(state.view==='companies')void loadNativeCompanies($('companySearch').value)});
-  const resetNativeCompanyForm=()=>{$('nativeCompanyForm').reset();delete $('nativeCompanyForm').dataset.readonly;for(const id of ['nativeCompanyName','nativeCompanyPhone','nativeCompanyEmail','nativeCompanyDescription'])$(id).readOnly=false;$('nativeCompanySave').hidden=false;showNativeCompanyAccount(null);configureEditorDeletion('nativeCompanyModal','company',null,false);$('nativeCompanyId').value='';$('nativeCompanyForm').dataset.dirty='false'};$('nativeCompanyForm').onsubmit=async e=>{e.preventDefault();const form=e.currentTarget,button=$('nativeCompanySave');if(button.disabled||form.dataset.readonly==='true')return;button.disabled=true;button.dataset.saving='true';const id=$('nativeCompanyId').value;const body={name:$('nativeCompanyName').value,phone:$('nativeCompanyPhone').value,email:$('nativeCompanyEmail').value,description:$('nativeCompanyDescription').value,responsible_id:$('nativeCompanyResponsible').value||null};try{const result=await api('/api/platform/crm/native/companies'+(id?'/'+id:''),{method:'POST',body:JSON.stringify(id?{action:'update',...body}:body)});if(!$('nativeCompanyModal').classList.contains('show')||$('nativeCompanyId').value!==id)return;window.tenantCrmSaveFeedback?.saved();$('nativeCompanyForm').dataset.dirty='false';closeCrmModal('nativeCompanyModal');resetNativeCompanyForm();await loadNativeCompanies($('companySearch').value)}catch(e){notice('nativeCompaniesNotice',e.message);showCrmModalError('nativeCompanyModalError',e)}finally{button.disabled=false;delete button.dataset.saving;}};
+  const resetNativeCompanyForm=()=>{companyEditorSaved=null;$('nativeCompanyForm').reset();delete $('nativeCompanyForm').dataset.readonly;for(const id of ['nativeCompanyName','nativeCompanyPhone','nativeCompanyEmail','nativeCompanyDescription'])$(id).readOnly=false;$('nativeCompanySave').hidden=false;showNativeCompanyAccount(null);configureEditorDeletion('nativeCompanyModal','company',null,false);$('nativeCompanyId').value='';$('nativeCompanyForm').dataset.dirty='false'};$('nativeCompanyForm').onsubmit=async e=>{e.preventDefault();const form=e.currentTarget,button=$('nativeCompanySave');if(button.disabled||form.dataset.readonly==='true')return;button.disabled=true;button.dataset.saving='true';const id=$('nativeCompanyId').value;const body={name:$('nativeCompanyName').value,phone:$('nativeCompanyPhone').value,email:$('nativeCompanyEmail').value,description:$('nativeCompanyDescription').value,responsible_id:$('nativeCompanyResponsible').value||null};try{const result=await api('/api/platform/crm/native/companies'+(id?'/'+id:''),{method:'POST',body:JSON.stringify(id?{action:'update',...body}:body)});if(!$('nativeCompanyModal').classList.contains('show')||$('nativeCompanyId').value!==id)return;window.tenantCrmSaveFeedback?.saved();companyEditorSaved?.();$('nativeCompanyForm').dataset.dirty='false';closeCrmModal('nativeCompanyModal');resetNativeCompanyForm();await loadNativeCompanies($('companySearch').value)}catch(e){notice('nativeCompaniesNotice',e.message);showCrmModalError('nativeCompanyModalError',e)}finally{button.disabled=false;delete button.dataset.saving;}};
   async function loadTasks(refresh=false){if(window.tenantTaskFlow)return window.tenantTaskFlow.refreshSource('kommo');const b=$('tasksRefresh');if(refresh)setLoading(b,true);try{const d=await api('/api/platform/crm/tasks'+(refresh?'?refresh=1':''));state.tasks=d.tasks||[];if(window.tenantChakraCRM?.renderTasks)window.tenantChakraCRM.renderTasks(state.tasks);else $('tasksList').innerHTML=state.tasks.length?state.tasks.map(t=>`<div class="row"><div><div class="deal-title">${esc((t.text||'Tapşırıq').replace(/\n?\[CRM:[a-f0-9]{32}\]/g,''))}</div><div class="sub">${t.kommo_lead_id?'Sövdələşmə #'+esc(t.kommo_lead_id):'Sövdələşməsiz'}</div>${!t.completed?`<button type="button" class="outline" style="margin-top:8px" data-task-complete="${esc(t.kommo_task_id)}">Tamamla</button>`:''}</div><div class="hide-mobile sub">Tapşırıq #${esc(t.kommo_task_id)}</div><div class="hide-mobile"><span class="badge">${t.completed?'Tamamlandı':'Açıq'}</span></div><div class="sub">${date(t.due_at)}</div></div>`).join(''):'<div class="empty">Açıq tapşırıq yoxdur.</div>';notice('tasksNotice',d.warning);if(refresh&&!d.warning)window.tenantCrmSyncWatch?.()}catch(e){notice('tasksNotice',e.message)}finally{setLoading(b,false)}}
   let nativeTaskOptions=null,nativeTaskOptionsSerial=0,nativeTaskFormEpoch=0,nativeTaskSaving=false,nativeTaskPaused=false,nativeTaskDetailLoading=false,nativeTaskContactContext=null;
   let nativeTaskProfile=null,nativeTaskProfileKey='',nativeTaskStatus='loading',nativeTaskError='',nativeTaskDesiredResponsible='',nativeTaskReturnFocus=null,nativeTaskVersion='',nativeTaskHold='',nativeTaskFeedback='',nativeTaskReplayAllowed=false;
@@ -2074,7 +2120,8 @@ body[data-app-ui=kwid] .app-avatar-button{position:relative;border-radius:50%}
       stopNativeDealChat();modal.classList.remove('show');$('nativeEntityBody').replaceChildren();
     }
   });
-  async function openDeal(id,{fromTask=false,editCustomer=false}={}){
+  async function openDeal(id,{fromTask=false,editCustomer=false,restoring=false}={}){
+    $('dealModal').toggleAttribute('data-deal-restoring',restoring);
     $('dealModal').toggleAttribute('data-task-deal-overlay',fromTask);
     stopDealDialogue();
     stopNativeDealChat();if($('nativeEntityCard')?.dataset.type==='deal')$('nativeEntityCard').classList.remove('show');
@@ -2097,8 +2144,7 @@ body[data-app-ui=kwid] .app-avatar-button{position:relative;border-radius:50%}
       const view=window.tenantKommoDealCard.mount({host,deal:x,api,isCurrent:active,editCustomer});
       bindDealDialogue(view,'kommo',x.kommo_lead_id,current,$('dealModal'));
       mountDealChat({id:x.kommo_lead_id,box:host.querySelector('#chatRows'),controller,current,first});
-      if(state.capabilities?.deal_operator_company===true)window.tenantDialogueCompany?.attachDeal({
-        host:view.companyHost,source:'kommo',id:x.kommo_lead_id,member:state.me,isCurrent:current});
+
     }catch(e){if(current()){controller.abort();$('modalContent').setAttribute('role','status');$('modalContent').textContent=dealOpenError(e);}}
   }
   const profileCopy={az:{eyebrow:'ŞƏXSİ HESAB',title:'Profil',intro:'Girişiniz və şirkətdəki rolunuz.',company:'Şirkət',role:'Rol',telegram:'Telegram hesabı',connected:'Qoşulub',status:'Giriş vəziyyəti',active:'Aktiv',logoutTitle:'Sistemdən çıxış',logoutDescription:'Bu cihazda CRM Smart Assistant kabinetindən çıxacaqsınız. Yenidən daxil olmaq üçün Telegram təsdiqi lazımdır.',logout:'Çıxış et',notificationTitle:'Bildiriş ayarları',notificationDescription:'Yeni mesaj səsi və bu cihazda Push bildirişləri.',user:'İstifadəçi',roles:{owner:'Administrator',admin:'Administrator',manager:'Menecer',worker:'İcraçı'}},ru:{eyebrow:'ЛИЧНЫЙ КАБИНЕТ',title:'Профиль',intro:'Ваш вход и роль в компании.',company:'Компания',role:'Роль',telegram:'Учётная запись Telegram',connected:'Подключена',status:'Состояние входа',active:'Активен',logoutTitle:'Выход из системы',logoutDescription:'Вы выйдете из CRM Smart Assistant на этом устройстве. Для повторного входа потребуется подтверждение Telegram.',logout:'Выйти',notificationTitle:'Настройки уведомлений',notificationDescription:'Звук новых сообщений и push-уведомления на этом устройстве.',user:'Пользователь',roles:{owner:'Владелец',admin:'Администратор',manager:'Менеджер',worker:'Сотрудник'}},en:{eyebrow:'PERSONAL ACCOUNT',title:'Profile',intro:'Your sign-in and role in the company.',company:'Company',role:'Role',telegram:'Telegram account',connected:'Connected',status:'Sign-in status',active:'Active',logoutTitle:'Sign out',logoutDescription:'You will sign out of CRM Smart Assistant on this device. Telegram confirmation is required to sign in again.',logout:'Sign out',notificationTitle:'Notification settings',notificationDescription:'New message sound and push notifications on this device.',user:'User',roles:{owner:'Owner',admin:'Administrator',manager:'Manager',worker:'Employee'}}};const profileLanguage=()=>profileCopy[window.tenantI18n?.language]||profileCopy.az;function translateProfile(){const c=profileLanguage();$('profileEyebrow').textContent=c.eyebrow;$('profilePageTitle').textContent=c.title;$('profilePageIntro').textContent=c.intro;const labels=$('view-profile').querySelectorAll('.meta b');[c.company,c.role,c.telegram,c.status].forEach((label,index)=>{if(labels[index])labels[index].textContent=label});$('profileTelegramLabel').textContent=c.connected;$('profileStatusLabel').textContent=c.active;$('profileLogoutTitle').textContent=c.logoutTitle;$('profileLogoutDescription').textContent=c.logoutDescription;$('profileLogoutLabel').textContent=c.logout;$('profileNotificationTitle').textContent=c.notificationTitle;$('profileNotificationDescription').textContent=c.notificationDescription}document.addEventListener('tenant-language',translateProfile);function renderProfile(member){if(!member)return;const c=profileLanguage();$('profileName').textContent=member.display_name||c.user;$('profileCompany').textContent=member.tenant_name||'—';$('profileRole').textContent=c.roles[member.role]||member.role||'—';$('company').textContent=member.tenant_name||'Şirkət';translateProfile()}
@@ -2429,11 +2475,15 @@ body[data-app-ui=kwid] .app-avatar-button{position:relative;border-radius:50%}
   };
   const ids=Object.keys(maps), panels=new WeakMap();
   let saveAlertTimer;
-  window.tenantCrmSaveFeedback={saved(){
+  window.tenantCrmSaveFeedback={saved(kind){
     let status=document.getElementById('crmSaveSuccess');
     if(!status){status=document.createElement('div');status.id='crmSaveSuccess';status.setAttribute('role','status');status.setAttribute('aria-live','polite');document.body.append(status);}
     clearTimeout(saveAlertTimer);status.hidden=false;
-    status.textContent=({ru:'Успешно сохранено',en:'Saved successfully',az:'Uğurla yadda saxlanıldı'})[window.tenantI18n?.language]||'Uğurla yadda saxlanıldı';
+    const strings={customer:{ru:'Клиент обновлён',en:'Customer updated',az:'Müştəri yeniləndi'},
+      dealCustomer:{ru:'Данные клиента в сделке сохранены',en:'Customer details saved in the deal',az:'Müştərinin məlumatları sövdələşmədə saxlanıldı'},
+      saved:{ru:'Успешно сохранено',en:'Saved successfully',az:'Uğurla yadda saxlanıldı'}};
+    const labels=strings[kind]||strings.saved;
+    status.textContent=labels[window.tenantI18n?.language]||labels.az;
     saveAlertTimer=setTimeout(()=>{status.hidden=true;status.textContent='';},3000);
   }};
   const words=()=>({ru:['Сохранить','Закрыть','Удалить','Действия'],en:['Save','Close','Delete','Actions'],az:['Yadda saxla','Bağla','Sil','Əməliyyatlar']}[window.tenantI18n?.language]||['Yadda saxla','Bağla','Sil','Əməliyyatlar']);

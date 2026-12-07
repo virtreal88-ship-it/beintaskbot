@@ -50,6 +50,36 @@
     .deal-card-layout .deal-info-panel{overflow:auto;padding:16px}
     .deal-fields-grid{display:grid;grid-template-columns:minmax(0,1fr);gap:8px;margin-block:0 14px}
     .deal-fields-grid label{display:grid;gap:5px;min-width:0}
+    .deal-stage-combined{position:relative;display:grid;gap:3px;min-height:58px;padding:8px 33px 9px 12px;box-sizing:border-box;border:1px solid var(--line);border-radius:8px;background:var(--app-accent-soft,var(--paper));color:var(--ink)}
+    .deal-stage-combined-trigger{position:absolute;inset:0;width:100%;padding:0;border:0;background:transparent;color:inherit;border-radius:inherit;cursor:pointer}
+    .deal-stage-combined-trigger:disabled{cursor:default}
+    .deal-stage-combined-trigger:not(:disabled)::after{content:'';position:absolute;right:14px;top:50%;width:7px;height:7px;border-right:1.5px solid currentColor;border-bottom:1.5px solid currentColor;transform:translateY(-75%) rotate(45deg)}
+    .deal-stage-combined-trigger:focus{outline:0}
+    .deal-stage-combined select[data-deal-stage-selection]{position:absolute;top:0;right:0;width:1px;height:1px;min-height:0;padding:0;opacity:0;pointer-events:none}
+    .deal-stage-combined:focus-within{border-color:var(--deal-input-focus,#16477e);box-shadow:inset 0 0 0 .5px var(--deal-input-focus,#16477e)}
+    .deal-stage-picker-anchor{position:relative}
+    .deal-stage-menu{position:absolute;z-index:4;inset:calc(100% + 5px) 0 auto;max-height:min(42dvh,340px);overflow:auto;border:1px solid var(--line);border-radius:9px;background:var(--card);padding:4px;box-shadow:0 4px 18px #0001}
+    .deal-stage-menu[hidden]{display:none!important}
+    .deal-stage-menu-group + .deal-stage-menu-group{border-top:1px solid var(--line);margin-top:4px;padding-top:4px}
+    .deal-stage-menu-heading{padding:7px 10px 5px;font-size:12px;color:var(--muted);font-weight:650}
+    .deal-stage-menu button{display:grid;grid-template-columns:10px minmax(0,1fr) auto;align-items:center;gap:8px;width:100%;min-height:38px;text-align:start;padding:5px 10px;border-radius:6px;color:var(--ink);background:transparent;font:inherit;overflow-wrap:anywhere}
+    .deal-stage-menu button:is(:hover,:focus-visible,[aria-selected=true]){background:var(--app-raised,var(--paper))}
+    .deal-stage-menu button[aria-selected=true]{font-weight:650}
+    .deal-entity-link-label{display:block;margin-bottom:4px}
+    .deal-entity-link-row{display:flex;position:relative;gap:6px;min-width:0}
+    .deal-entity-linked{flex:1;min-width:0;text-align:start;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--app-accent,var(--brand))}
+    .deal-entity-linked:not(:disabled):hover{text-decoration:underline}
+    .deal-entity-link [role=status]:empty{display:none}
+    .deal-entity-link [role=option]{display:block}
+    .deal-company-from-contact{display:block;min-height:44px;padding:10px 12px;border:1px solid var(--line);border-radius:8px;background:var(--app-raised,var(--paper));color:var(--muted);overflow-wrap:anywhere}
+    .deal-entity-link input[type=search]{min-height:44px;flex:1;min-width:0;width:100%;padding:8px;border:1px solid var(--line);border-radius:8px}
+    .deal-stage-menu .deal-stage-dot{width:8px;height:8px}
+    .deal-stage-menu [aria-selected=false] .deal-stage-menu-mark{visibility:hidden}
+    .deal-stage-combined-label{font-size:12px;color:var(--muted);overflow-wrap:anywhere}
+    .deal-stage-combined-value{font-weight:650;overflow-wrap:anywhere}
+    .deal-stage-position{height:3px;border-radius:3px;background:var(--line);overflow:hidden;margin-top:3px}
+    .deal-stage-position>span{display:block;height:100%;background:var(--deal-selected-stage-color,var(--brand))}
+
     .deal-fields-grid :is(input,select,textarea){width:100%;min-width:0;min-height:44px;padding:9px 12px;color:var(--ink);background:var(--card);border:1px solid var(--line);border-radius:8px;font:inherit}
     .deal-fields-grid [name=stage_id]{background:var(--app-accent-soft,var(--paper))}
     .deal-conversation .deal-chat-identity h2.deal-editable-heading{min-width:0;flex:1;display:block;overflow:visible;white-space:nowrap}
@@ -64,7 +94,7 @@
     :is(#dealModal,#nativeEntityCard[data-type=deal],#nativeDealModal)
       :is(input:not([type=checkbox],[type=radio],[type=hidden]),select,textarea):focus:not([readonly],[disabled]){
       border-color:var(--deal-input-focus)!important;outline:0!important;
-      box-shadow:inset 0 0 0 1px var(--deal-input-focus)!important
+      box-shadow:inset 0 0 0 .5px var(--deal-input-focus)!important
     }
     .deal-fields-grid textarea{min-height:95px;resize:vertical}
     .deal-fields-grid [disabled]{opacity:.65}
@@ -209,7 +239,7 @@
       '<div data-deal-customer-read>'+block(c.contact,[[l.name,deal.client_name_override??deal.contact_name,'data-deal-client-name'],[l.phone,phone,'data-deal-client-phone'],['Email',deal.contact_email]])+'</div>'+
       block(c.fields,[[c.pipeline,deal.pipeline_name||'—','data-deal-pipeline'],
       [c.responsible,assignee,'data-deal-assignee'],[c.amount,deal.price??deal.amount],
-      [c.description,deal.description],...extra])+
+      [c.description,deal.description,'data-deal-description-summary'],...extra])+
       '<div class="deal-card-data-actions"></div>';
   }
   function layout({host,deal,sections,chat,stage,isCurrent,actions=[]}){
@@ -360,6 +390,101 @@
     }
     return {dialog,chat,history,composer,entry,chatCalls,companyHost,select};
   }
+  function mountDealLinks(editor,{api,identity,current,initial,saveLink,mayLink={},open,changed}){
+    const c=copy(),locale=window.tenantI18n?.language;
+    const text=({ru:{customer:'Клиент',detach:'Открепить',clientSearch:'Имя или номер клиента',companySearch:'Найти компанию',empty:'Ничего не найдено',unavailable:'Карточка недоступна',failed:'Связь не сохранена',create:'Создать клиента'},en:{customer:'Customer',detach:'Unlink',clientSearch:'Customer name or phone',companySearch:'Find company',empty:'No results',unavailable:'Record unavailable',failed:'Link was not saved',create:'Create customer'},az:{customer:'Müştəri',detach:'Ayır',clientSearch:'Müştərinin adı və ya nömrəsi',companySearch:'Şirkət axtar',empty:'Nəticə tapılmadı',unavailable:'Kart əlçatan deyil',failed:'Əlaqə saxlanılmadı',create:'Müştəri yarat'}})[locale]||{customer:c.customer,detach:'Ayır',clientSearch:'Müştəri axtar',companySearch:'Şirkət axtar',empty:'Nəticə tapılmadı',unavailable:'Kart əlçatan deyil',failed:'Əlaqə saxlanılmadı',create:'Müştəri yarat'};
+    const root=params=>new URLSearchParams({...Object.fromEntries(new URLSearchParams(identity)),...params});
+    const ignoredCompany=editor.fields.company_id;
+    const companyHost=document.createElement('div'),companyLabel=document.createElement('span'),companyOutput=document.createElement('output');
+    companyHost.className='deal-entity-link';companyHost.dataset.dealEntityLink='company';
+    companyLabel.className='deal-entity-link-label';companyLabel.textContent=c.company;companyLabel.id=editor.fields.title.getAttribute('form')+'CompanyLabel';
+    companyOutput.className='deal-company-from-contact';companyOutput.setAttribute('aria-labelledby',companyLabel.id);
+    companyOutput.setAttribute('aria-disabled','true');
+    const noCompany=({ru:'Не указана',en:'Not set',az:'Təyin edilməyib'})[locale]||'Təyin edilməyib';
+    companyOutput.textContent=noCompany;
+    ignoredCompany.replaceChildren(new Option('',String(initial.company_id||'')));ignoredCompany.hidden=true;
+    ignoredCompany.parentElement.replaceWith(companyHost);companyHost.append(companyLabel,companyOutput,ignoredCompany);
+    for(const key of ['contact_id']){
+      const customer=true,kind='customer',label=text.customer;
+      const field=editor.fields[key],host=document.createElement('div');
+      host.className='deal-entity-link';host.dataset.dealEntityLink=kind;
+      field.parentElement.replaceWith(host);field.hidden=true;field.tabIndex=-1;
+      let ref=String(initial[key]||''),record=null,serial=0,busy=false,timer;
+      const setValue=id=>{field.replaceChildren(new Option('',id));field.value=id;};
+      const endpoint='/api/platform/crm/native/'+(customer?'contacts':'companies');
+      const editAllowed=()=>mayLink[kind]!==false;
+      async function load(){
+        const id=ref,generation=++serial;record=null;companyOutput.textContent=noCompany;render();
+        if(!id)return;
+        try{
+          const result=await api(endpoint+'/'+encodeURIComponent(id)+'?'+root());
+          if(!current()||generation!==serial||id!==ref)return;
+          const row=customer?result.data:result.company;if(String(row?.id)===id){record=row;companyOutput.textContent=row.company_name||noCompany;render();}
+        }catch{}
+      }
+      async function link(id){
+        if(busy||!current()||!editAllowed()||String(id||'')===ref)return false;
+        busy=true;clearTimeout(timer);render();
+        try{
+          await saveLink(key,id||null,ref||null);
+          if(!current())return false;
+          ref=String(id||'');setValue(ref);changed?.(key,ref||null);
+          window.tenantCrmSaveFeedback?.saved();return true;
+        }catch{if(current()){const error=host.querySelector('[role=status]');if(error)error.textContent=text.failed;}return false;}
+        finally{busy=false;if(current()){const error=host.querySelector('[role=status]')?.textContent;
+          void load();if(error)host.querySelector('[role=status]').textContent=error;}}
+      }
+      function render(){
+        const caption=document.createElement('span');caption.textContent=label;caption.className='deal-entity-link-label';
+        const row=document.createElement('div'),status=document.createElement('span');row.className='deal-entity-link-row';status.setAttribute('role','status');
+        host.replaceChildren(caption,row,status,field);
+        if(ref){
+          const button=document.createElement('button');button.type='button';button.className='outline deal-entity-linked';
+          button.textContent=record?[record.display_name||record.name,customer?record.phone:''].filter(Boolean).join(' · '):text.unavailable;
+          button.disabled=!record||busy;
+          button.onclick=()=>open?.(kind,ref,()=>void load(),record);
+          row.append(button);
+          if(editAllowed()){
+            const detach=document.createElement('button');detach.type='button';detach.className='outline';detach.textContent=text.detach;detach.disabled=busy;
+            detach.onclick=()=>void link(null);row.append(detach);
+          }
+          return;
+        }
+        const search=document.createElement('input'),menu=document.createElement('div');search.type='search';search.placeholder=customer?text.clientSearch:text.companySearch;
+        search.setAttribute('aria-label',search.placeholder);search.disabled=busy||!editAllowed();
+        menu.className='deal-stage-menu';menu.hidden=true;menu.setAttribute('role','listbox');row.append(search,menu);
+        const lookup=()=>{
+          clearTimeout(timer);const value=search.value.trim(),generation=++serial;menu.hidden=true;if(value.length===1)return;
+          timer=setTimeout(async()=>{
+            try{
+              const query=root({search:value,...(customer?{listing:'1',source:'native',limit:'12'}:{})});
+              const result=await api(endpoint+'?'+query);
+              if(!current()||generation!==serial||!search.isConnected)return;
+              const rows=(customer?result.data:result.companies)||[];menu.replaceChildren();
+              for(const item of rows.slice(0,12)){
+                if(!/^[a-f0-9-]{36}$/i.test(String(item.id||'')))continue;
+                const option=document.createElement('button');option.type='button';option.setAttribute('role','option');
+                option.textContent=[item.display_name||item.name,customer?item.phone:''].filter(Boolean).join(' · ');
+                option.onclick=()=>void link(item.id);menu.append(option);
+              }
+              if(customer&&!menu.children.length&&result.actions?.create===true&&/^\+[1-9][0-9]{6,14}$/.test(value)&&window.tenantContactsDirectory?.createFromTask){
+                const create=document.createElement('button');create.type='button';create.textContent=text.create;
+                create.onclick=()=>{menu.hidden=true;void window.tenantContactsDirectory.createFromTask({phone:value,isCurrent:current,onSaved:record=>void link(record.id)});};
+                menu.append(create);
+              }
+              if(!menu.children.length){const hint=document.createElement('div');hint.className='deal-stage-menu-heading';hint.textContent=text.empty;menu.append(hint);}
+              menu.hidden=false;
+            }catch{if(current()&&generation===serial)status.textContent=text.unavailable;}
+          },value?180:0);
+        };
+        search.addEventListener('input',lookup);search.addEventListener('focus',lookup);
+        search.addEventListener('keydown',event=>{if(event.key==='Escape'&&!menu.hidden){event.stopPropagation();menu.hidden=true;}if(event.key==='ArrowDown'&&!menu.hidden){event.preventDefault();menu.querySelector('button')?.focus();}});
+        row.addEventListener('focusout',event=>{if(event.relatedTarget&&!row.contains(event.relatedTarget))menu.hidden=true;});
+      }
+      setValue(ref);void load();
+    }
+  }
+
   function mountFields(form, initial, heading){
     const c=copy(),l=detailsCopy(),locale=window.tenantI18n?.language;
     const title=({ru:'Название',en:'Title',az:'Sövdələşmənin adı'})[locale]||'Sövdələşmənin adı';
@@ -388,7 +513,68 @@
       heading.classList.add('deal-editable-heading');heading.setAttribute('aria-label',field.value);heading.replaceChildren(field);wrapper.remove();
       field.addEventListener('input',()=>{heading.setAttribute('aria-label',field.value);form.dispatchEvent(new Event('input'));});
     }
-    const mergeAfterStage=(...labels)=>fields.stage_id.parentElement.after(...labels);
+    const pair=(pipeline,stage)=>JSON.stringify([String(pipeline??''),String(stage??'')]);
+    const composite=document.createElement('div');composite.className='deal-stage-combined';
+    const pipelineLabel=document.createElement('span'),stageLabel=document.createElement('span'),progress=document.createElement('span'),fillProgress=document.createElement('span'),chooser=document.createElement('select');
+    pipelineLabel.className='deal-stage-combined-label';stageLabel.className='deal-stage-combined-value';
+    progress.className='deal-stage-position';progress.setAttribute('aria-hidden','true');progress.append(fillProgress);
+    chooser.dataset.dealStageSelection='';chooser.setAttribute('aria-label',({ru:'Воронка и этап',en:'Pipeline and stage',az:'Satış xətti və mərhələ'})[locale]||'Satış xətti və mərhələ');
+    chooser.disabled=true;composite.append(pipelineLabel,stageLabel,progress,chooser);
+    const stageWrapper=fields.stage_id.parentElement,pipelineWrapper=fields.pipeline_id.parentElement;
+    const picker=document.createElement('div'),trigger=document.createElement('button'),menu=document.createElement('div');
+    picker.className='deal-stage-picker-anchor';trigger.type='button';trigger.className='deal-stage-combined-trigger';trigger.disabled=true;
+    const pickerLabel=chooser.getAttribute('aria-label');
+    trigger.setAttribute('aria-label',pickerLabel);trigger.setAttribute('aria-haspopup','listbox');trigger.setAttribute('aria-expanded','false');
+    chooser.setAttribute('aria-hidden','true');chooser.tabIndex=-1;
+    menu.id=heading?.id==='nativeEntityTitle'?'nativeDealStageOptions':'kommoDealStageOptions';
+    menu.className='deal-stage-menu';menu.hidden=true;menu.setAttribute('role','listbox');menu.setAttribute('aria-label',pickerLabel);
+    trigger.setAttribute('aria-controls',menu.id);
+    composite.append(trigger);picker.append(composite,menu);stageWrapper.replaceWith(picker);
+    // Keep the two explicit identifiers in the submission without exposing
+    // separate controls or guessing one identifier from a matching label.
+    const pipelineId=document.createElement('input'),stageId=document.createElement('input');
+    pipelineId.type=stageId.type='hidden';pipelineId.value=String(initial.pipeline_id??'');stageId.value=String(initial.stage_id??'');
+    fields.pipeline_id=pipelineId;fields.stage_id=stageId;
+    pipelineWrapper.replaceWith(pipelineId,stageId);
+    let knownPipelines=[];
+    const displayColor=(value,index)=>{
+      const configured=String(value||'').trim();
+      return /^#[a-f0-9]{6}$/i.test(configured)?configured:window.tenantChakraCRM?.stageStyle?.('',index)?.color;
+    };
+    const labels=()=>{
+      const group=knownPipelines.find(p=>String(p.id)===pipelineId.value),choices=group?.stages||[],position=choices.findIndex(s=>String(s[0])===stageId.value);
+      pipelineLabel.textContent=group?.name||initial.labels?.pipeline_id||c.pipeline;
+      stageLabel.textContent=choices[position]?.[1]||initial.labels?.stage_id||stage;
+      progress.hidden=position<0;fillProgress.style.width=position<0?'0%':((position+1)*100/choices.length)+'%';
+      const chosen=choices[position],color=displayColor(chosen?.[2],chosen?.[3]??position);
+      if(color&&/^#[a-f0-9]{6}$/i.test(color))composite.style.setProperty('--deal-selected-stage-color',color);
+      else composite.style.removeProperty('--deal-selected-stage-color');
+
+    };
+    chooser.add(new Option(initial.labels?.stage_id||stage,pair(pipelineId.value,stageId.value)));
+    chooser.onchange=()=>{
+      const option=chooser.selectedOptions[0];
+      if(!option?.dataset.pipeline||!option.dataset.stage)return;
+      pipelineId.value=option.dataset.pipeline;stageId.value=option.dataset.stage;labels();
+      menu.querySelectorAll('[role=option]').forEach(node=>node.setAttribute('aria-selected',String(node.value===chooser.value)));
+    };
+    labels();
+    const closePicker=(focus=false)=>{menu.hidden=true;trigger.setAttribute('aria-expanded','false');if(focus)trigger.focus();};
+    const openPicker=()=>{
+      if(trigger.disabled)return;
+      menu.hidden=false;trigger.setAttribute('aria-expanded','true');
+      (menu.querySelector('[aria-selected=true]')||menu.querySelector('[role=option]'))?.focus();
+    };
+    trigger.onclick=()=>menu.hidden?openPicker():closePicker(true);
+    trigger.onkeydown=event=>{if(event.key==='ArrowDown'){event.preventDefault();openPicker();}};
+    menu.onkeydown=event=>{
+      const options=[...menu.querySelectorAll('[role=option]')],position=options.indexOf(document.activeElement);
+      if(event.key==='Escape'){event.preventDefault();event.stopPropagation();closePicker(true);return;}
+      const move={ArrowDown:Math.min(position+1,options.length-1),ArrowUp:Math.max(position-1,0),Home:0,End:options.length-1}[event.key];
+      if(move!==undefined){event.preventDefault();options[move]?.focus();}
+    };
+    picker.addEventListener('focusout',event=>{if(event.relatedTarget&&!picker.contains(event.relatedTarget))closePicker();});
+    const mergeAfterStage=(...nodes)=>picker.after(...nodes);
 
     const addOptions=(field,items,selected,allowed,fallback,allowEmpty=true)=>{
       if(!Array.isArray(items)||!allowed)return;
@@ -403,83 +589,110 @@
     };
     const fill=({pipelines,contacts,companies,members,allowCompany=true}={})=>{
       if(Array.isArray(pipelines)&&pipelines.length){
-        const stageValues=(pid,selected)=>{
-          const group=pipelines.find(p=>String(p.id)===pid),ids=group?.stages||[];
-          addOptions(fields.stage_id,ids,selected,Boolean(group),empty,false);
-          if(!fields.stage_id.value&&ids.length)fields.stage_id.value=String(ids[0][0]);
-          fields.stage_id.disabled=!group||ids.length<2;
-        };
-        addOptions(fields.pipeline_id,pipelines.map(p=>[p.id,p.name]),fields.pipeline_id.value,true,empty,false);
-        fields.pipeline_id.disabled=pipelines.length<2;
-        stageValues(fields.pipeline_id.value,fields.stage_id.value);
-        fields.pipeline_id.onchange=()=>stageValues(fields.pipeline_id.value,'');
+        knownPipelines=pipelines;
+        const initialPair=pair(pipelineId.value,stageId.value);
+        chooser.replaceChildren();menu.replaceChildren();
+        for(const row of pipelines){
+          const group=document.createElement('optgroup');group.label=row.name;
+          const section=document.createElement('div'),heading=document.createElement('div');
+          section.className='deal-stage-menu-group';section.setAttribute('role','group');section.setAttribute('aria-label',row.name);
+          heading.className='deal-stage-menu-heading';heading.textContent=row.name;section.append(heading);
+          for(const [id,name,color,index] of row.stages){
+            const value=pair(row.id,id),option=new Option(name,value);
+            option.dataset.pipeline=String(row.id);option.dataset.stage=String(id);group.append(option);
+            const item=document.createElement('button'),dot=document.createElement('span'),caption=document.createElement('span'),mark=document.createElement('span');
+            item.type='button';item.value=value;item.setAttribute('role','option');item.setAttribute('aria-selected',String(value===initialPair));
+            dot.className='deal-stage-dot';const stageColor=displayColor(color,index);
+            if(stageColor)dot.style.setProperty('--stage-color',stageColor);
+            caption.textContent=name;mark.setAttribute('aria-hidden','true');mark.className='deal-stage-menu-mark';mark.textContent='✓';
+            item.append(dot,caption,mark);section.append(item);
+            item.onclick=()=>{chooser.value=value;chooser.dispatchEvent(new Event('change',{bubbles:true}));closePicker(true);};
+          }
+          if(group.children.length){chooser.append(group);menu.append(section);}
+        }
+        if(!Array.from(chooser.options).some(o=>o.value===initialPair)){
+          const option=new Option(initial.labels?.stage_id||stage,initialPair);option.disabled=true;chooser.prepend(option);
+        }
+        chooser.value=initialPair;
+        chooser.disabled=!Array.from(chooser.options).some(o=>!o.disabled&&o.value!==initialPair);
+        trigger.disabled=chooser.disabled;
+        labels();
       }
       addOptions(fields.contact_id,contacts,fields.contact_id.value,true);
       addOptions(fields.company_id,companies,fields.company_id.value,allowCompany);
-      addOptions(fields.responsible_id,members,fields.responsible_id.value,true,l.unassigned);
+      addOptions(fields.responsible_id,members,fields.responsible_id.value,true,initial.labels?.responsible_id||l.unassigned);
     };
-    return {fields,fill,mergeAfterStage,read:()=>Object.fromEntries(ownKeys.map(key=>[key,['contact_id','company_id','responsible_id'].includes(key)?(fields[key].value||null):fields[key].value]))};
+    return {fields,fill,mergeAfterStage,chooser,trigger,read:()=>Object.fromEntries(ownKeys.map(key=>[key,['contact_id','company_id','responsible_id'].includes(key)?(fields[key].value||null):fields[key].value]))};
   }
 
-  function customerEditor({general,deal,api,current,view,autoOpen,identity}){
-    if(deal.can_edit_customer!==true||!identity?.expected_tenant_id||!identity?.expected_user_id||
-       !/^[a-f0-9]{64}$/.test(deal.customer_revision||''))return;
-    const host=general.querySelector('[data-deal-customer-read]'),l=detailsCopy();
-    const t=({ru:{edit:'Редактировать клиента',save:'Сохранить',saving:'Сохранение…',cancel:'Отмена',failed:'Не удалось сохранить клиента.',conflict:'Данные изменились. Откройте сделку заново.',saved:'Сохранено в CRM',local:'Изменения сохраняются только в нашей CRM.'},
-      az:{edit:'Müştərini redaktə et',save:'Saxla',saving:'Saxlanılır…',cancel:'İmtina',failed:'Müştəri saxlanılmadı.',conflict:'Məlumat dəyişib. Sövdələşməni yenidən açın.',saved:'CRM-də saxlanıldı',local:'Dəyişiklik yalnız bizim CRM-də saxlanılır.'},
-      en:{edit:'Edit customer',save:'Save',saving:'Saving…',cancel:'Cancel',failed:'Could not save customer.',conflict:'The data changed. Reopen the deal.',saved:'Saved in CRM',local:'Changes are saved in our CRM only.'}})[window.tenantI18n?.language]||
-      {edit:'Müştərini redaktə et',save:'Saxla',saving:'Saxlanılır…',cancel:'İmtina',failed:'Müştəri saxlanılmadı.',conflict:'Məlumat dəyişib. Sövdələşməni yenidən açın.',saved:'CRM-də saxlanıldı',local:'Dəyişiklik yalnız bizim CRM-də saxlanılır.'};
-    let busy=false;
-    const form=document.createElement('form');form.className='kommo-customer-editor';form.dataset.dealCustomerForm='';form.dataset.dirty='false';
-    const field=(text,value,type,max)=>{const label=document.createElement('label'),input=document.createElement('input');
-      input.type=type;input.value=value||'';input.maxLength=max;input.autocomplete='off';label.append(text,input);form.append(label);return input;};
-    const visiblePhone=()=>deal.customer_local_fields?.includes('phone')?deal.contact_phone:deal.dialog_phone||(deal.contact_phone??deal.phone);
-    const name=field(l.name,deal.contact_name,'text',180),phone=field(l.phone,visiblePhone(),'tel',49);name.name='contact_name';phone.name='contact_phone';
-    const save=document.createElement('button');save.type='submit';save.className='primary';save.textContent=t.save;save.dataset.crmKommoSave='';
-    const status=document.createElement('p');status.setAttribute('role','status');form.append(save,status);host.replaceChildren(form);
-    const initial=deal.form_details?{...deal.form_details,labels:{pipeline_id:deal.pipeline_name,stage_id:deal.stage_name,responsible_id:deal.responsible_name}}:null;
-    const editor=initial?mountFields(form,initial,document.getElementById('modalTitle')):null;
-    if(editor)editor.mergeAfterStage(name.parentElement,phone.parentElement);
-    const initialFields=editor?.read();
-    if(editor){
-      const modal=host.closest('#dealModal');modal.querySelector('.deal-stage-bar').hidden=true;
-      void Promise.allSettled([
-        api('/api/platform/crm/deal-board-preferences'),
-        api('/api/platform/crm/native/deals?options=1'),
-        api('/api/platform/crm/native/companies')
-      ]).then(([board,native,company])=>{
-        if(!stillCurrent())return;
-        const choices=board.value?.move_stage_targets||[];
-        const permittedSources=board.value?.move_stage_sources||[];
-        const permitted=permittedSources.some(x=>String(x.pipeline_id)===initial.pipeline_id&&String(x.stage_id)===initial.stage_id);
-        const pipelines=permitted?(board.value?.catalog||[]).map(row=>({id:String(row.pipeline_id),name:row.name,stages:(row.stages||[]).filter(stage=>choices.some(opt=>String(opt.pipeline_id)===String(row.pipeline_id)&&String(opt.stage_id)===String(stage.stage_id))).map(stage=>[stage.stage_id,stage.name])})).filter(row=>row.stages.length):[];
-        editor.fill({pipelines,contacts:native.value?.contacts?.map(row=>[row.id,row.display_name]),companies:company.value?.companies?.map(row=>[row.id,row.name]),members:native.value?.members?.map(row=>[row.telegram_id,row.display_name])});
-      });
+  function showReadOnlyCompany({host,contactId,identity,api,current}){
+    if(!host)return;
+    host.replaceChildren();
+    const label=document.createElement('h3'),value=document.createElement('output');
+    label.textContent=copy().company;value.className='deal-company-from-contact';value.setAttribute('aria-disabled','true');
+    value.textContent=({ru:'Не указана',en:'Not set',az:'Təyin edilməyib'})[window.tenantI18n?.language]||'Təyin edilməyib';
+    host.append(label,value);
+    if(!contactId||!identity)return;
+    void api('/api/platform/crm/native/contacts/'+encodeURIComponent(contactId)+'?'+new URLSearchParams(identity)).then(response=>{
+      if(current()&&host.contains(value)&&String(response.data?.id)===String(contactId)&&response.data.company_name)
+        value.textContent=response.data.company_name;
+    }).catch(()=>{});
+  }
+
+  function hideEditableSummary(general){
+    for(const key of ['pipeline','assignee','description-summary']){
+      const row=general.querySelector('[data-deal-'+key+']')?.parentElement;if(row)row.hidden=true;
+      const block=row?.closest('.deal-data-block');
+      if(block&&!block.querySelector('dl > div:not([hidden])'))block.hidden=true;
     }
+  }
+  function customerEditor({general,deal,api,current,view,identity}){
+    if(deal.can_edit_customer!==true||!identity?.expected_tenant_id||!identity?.expected_user_id||
+       !/^[a-f0-9]{64}$/.test(deal.customer_revision||'')||!deal.form_details)return;
+    const host=general.querySelector('[data-deal-customer-read]'),locale=window.tenantI18n?.language;
+    const words=({ru:{save:'Сохранить',error:'Не удалось сохранить сделку.',conflict:'Сделка уже изменилась. Откройте её заново.'},en:{save:'Save',error:'Could not save deal.',conflict:'The deal changed. Reopen it.'},az:{save:'Saxla',error:'Sövdələşmə saxlanılmadı.',conflict:'Sövdələşməni yenidən açın.'}})[locale]||{save:'Saxla',error:'Saxlanılmadı.',conflict:'Sövdələşməni yenidən açın.'};
+    const form=document.createElement('form'),save=document.createElement('button'),status=document.createElement('p');
+    form.className='kommo-customer-editor';form.dataset.dealCustomerForm='';form.dataset.dirty='false';
+    save.type='submit';save.className='primary';save.textContent=words.save;save.dataset.crmKommoSave='';
+    status.setAttribute('role','status');form.append(save,status);host.replaceChildren(form);
+    const initial={...deal.form_details,labels:{pipeline_id:deal.pipeline_name,stage_id:deal.stage_name,responsible_id:deal.responsible_name||(deal.responsible_id?'#'+deal.responsible_id:'')}};
+    const editor=mountFields(form,initial,document.getElementById('modalTitle'));hideEditableSummary(general);
+    const parent=host.closest('#dealModal');const stage=parent?.querySelector('.deal-stage-bar');if(stage)stage.hidden=true;if(view.companyHost)view.companyHost.hidden=true;
     const stillCurrent=()=>current()&&host.contains(form);
-    let cleanFields=initialFields;
-    const dirty=()=>{form.dataset.dirty=String(name.value!==(deal.contact_name||'')||phone.value!==(visiblePhone()||'')||(editor&&JSON.stringify(editor.read())!==JSON.stringify(cleanFields)));};
+    let clean=editor.read(),busy=false,linkBusy=false;
+    const dirty=()=>{form.dataset.dirty=String(JSON.stringify(editor.read())!==JSON.stringify(clean));};
     form.addEventListener('input',dirty);form.addEventListener('change',dirty);
-    if(autoOpen&&!editor){if(!window.matchMedia?.('(min-width:900px)')?.matches)view.select('data');name.focus();}
+    const write=async fields=>{
+      const result=await api('/api/platform/crm/deals/customer?'+new URLSearchParams(identity),{method:'PUT',body:JSON.stringify({
+        lead_id:String(deal.kommo_lead_id),contact_name:deal.contact_name||'',contact_phone:deal.contact_phone||'',
+        expected_customer_revision:deal.customer_revision,...fields})});
+      if(!result.customer?.form_details||!result.customer?.customer_revision)throw Error('invalid_deal_receipt');
+      Object.assign(deal,result.customer);return result.customer.form_details;
+    };
+    mountDealLinks(editor,{api,identity,current:stillCurrent,initial,open:(...args)=>window.tenantDealLinkCards?.open(...args),
+      saveLink:async(key,id)=>{
+        if(busy||linkBusy||!stillCurrent())throw Error('save_in_progress');
+        linkBusy=true;save.disabled=true;
+        try{const updated=await write({relation:{field:key,id}});if(String(updated[key]||'')!==String(id||''))throw Error('invalid_relation_receipt');}
+        finally{linkBusy=false;if(stillCurrent())save.disabled=false;}
+      },changed:(field,id)=>{clean[field]=id;dirty();}});
+    void Promise.allSettled([api('/api/platform/crm/deal-board-preferences'),api('/api/platform/crm/native/deals?options=1')]).then(([board,native])=>{
+      if(!stillCurrent())return;
+      const choices=board.value?.move_stage_targets||[],sources=board.value?.move_stage_sources||[];
+      const permitted=sources.some(x=>String(x.pipeline_id)===initial.pipeline_id&&String(x.stage_id)===initial.stage_id);
+      const pipelines=permitted?(board.value?.catalog||[]).map(row=>({id:String(row.pipeline_id),name:row.name,stages:(row.stages||[]).map((stage,index)=>[stage.stage_id,stage.name,stage.color,index]).filter(stage=>choices.some(opt=>String(opt.pipeline_id)===String(row.pipeline_id)&&String(opt.stage_id)===String(stage[0])))})).filter(row=>row.stages.length):[];
+      editor.fill({pipelines,members:native.value?.members?.map(row=>[row.telegram_id,row.display_name])});
+    });
     form.onsubmit=async event=>{
-      event.preventDefault();if(busy||!stillCurrent())return;busy=true;
-      const submittedName=name.value,submittedPhone=phone.value,fields=editor?.read();let saved=false;
-      const locked=Object.values(editor?.fields||{}).filter(input=>!input.disabled);locked.forEach(input=>input.disabled=true);
-      save.disabled=name.disabled=phone.disabled=true;save.dataset.saving='true';status.textContent=t.saving;
+      event.preventDefault();if(busy||linkBusy||!stillCurrent())return;busy=true;
+      const fields=editor.read(),locked=[...Object.values(editor.fields),editor.chooser,editor.trigger].filter(input=>!input.disabled);
+      locked.forEach(input=>input.disabled=true);save.disabled=true;save.dataset.saving='true';let saved=false;
       try{
-        const query=new URLSearchParams({expected_tenant_id:identity.expected_tenant_id,expected_user_id:identity.expected_user_id});
-        const result=await api('/api/platform/crm/deals/customer?'+query,{method:'PUT',body:JSON.stringify({
-          lead_id:String(deal.kommo_lead_id),contact_name:submittedName,contact_phone:submittedPhone,expected_customer_revision:deal.customer_revision,...(fields?{fields}:{})})});
-        if(!stillCurrent())return;
-        const customer=result?.customer;
-        if(!customer||!['contact_name','contact_phone'].every(k=>typeof customer[k]==='string')||
-           !/^[a-f0-9]{64}$/.test(customer.customer_revision||'')||!Array.isArray(customer.customer_local_fields))throw Error('invalid_customer_response');
-        Object.assign(deal,customer);name.value=deal.contact_name;phone.value=visiblePhone()||'';
-        if(editor&&customer.form_details){const title=customer.form_details.title;editor.fields.title.value=title;deal.name=title;}
-        cleanFields=editor?.read();dirty();window.tenantCrmSaveFeedback?.saved();
-        status.textContent=t.saved;saved=true;
-      }catch(error){if(stillCurrent())status.textContent=error.status===409?t.conflict:t.failed;}
-      finally{busy=false;if(stillCurrent()){delete save.dataset.saving;locked.forEach(input=>input.disabled=false);save.disabled=name.disabled=phone.disabled=false;form.dispatchEvent(new CustomEvent('crm-customer-settled',{detail:{saved}}));}}
+        const receipt=await write({fields});if(!stillCurrent())return;
+        editor.fields.title.value=receipt.title;deal.name=receipt.title;clean=editor.read();dirty();
+        status.textContent='';saved=true;window.tenantCrmSaveFeedback?.saved();
+      }catch(error){if(stillCurrent())status.textContent=error.status===409?words.conflict:words.error;}
+      finally{busy=false;if(stillCurrent()){delete save.dataset.saving;locked.forEach(input=>input.disabled=false);save.disabled=false;form.dispatchEvent(new CustomEvent('crm-customer-settled',{detail:{saved}}));}}
     };
   }
   function mount({host,deal,api=window.tenantTaskFlow?.api,isCurrent,editCustomer=false}){
@@ -512,9 +725,12 @@
     feedback.setAttribute('role','status');stageBar.append(trigger,feedback);
     const view=layout({host,deal,sections,chat,stage:stageBar,isCurrent,actions:duplicate?[duplicate]:[]});
     customerEditor({general,deal,api,current,view,autoOpen:editCustomer,identity:flow?.identity?.()});
+    if(!general.querySelector('[data-deal-customer-form]'))showReadOnlyCompany({host:view.companyHost,contactId:deal.form_details?.contact_id||deal.linked_contact_id,identity:flow?.identity?.(),api,current});
     if(deal.responsible_id&&flow?.api&&scope)void flow.api('/api/platform/crm/deal?details=1&lead_id='+encodeURIComponent(deal.kommo_lead_id),{scope}).then(result=>{
       if(!current()||!flow.current(scope)||!result.details?.responsible_name)return;
       general.querySelector('[data-deal-assignee]').textContent=result.details.responsible_name;
+      const selector=general.querySelector('[data-deal-customer-form] select[name=responsible_id]'),placeholder=[...(selector?.options||[])].find(option=>option.value==='');
+      if(placeholder)placeholder.textContent=result.details.responsible_name;
     }).catch(()=>{});
     const picker=document.createElement('div');picker.className='deal-stage-picker';picker.hidden=true;
     const sheet=document.createElement('section');sheet.className='deal-stage-sheet';sheet.setAttribute('role','listbox');sheet.setAttribute('aria-label',stageLabel);
@@ -661,5 +877,5 @@
     }
     return view;
   }
-  window.tenantKommoDealCard={mount,layout,overview,copy,activity,mountFields};
+  window.tenantKommoDealCard={mount,layout,overview,copy,activity,mountFields,mountDealLinks,hideEditableSummary,showReadOnlyCompany};
 })();
