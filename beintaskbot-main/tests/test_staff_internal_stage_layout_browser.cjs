@@ -30,21 +30,26 @@ function layoutFixture(){
   await page.route('**/*',r=>r.request().isNavigationRequest()?r.fulfill({contentType:'text/html',body:html()}):r.abort());
   await page.goto('https://fixture.test/app?view=deals&lang=en');
   await page.getByRole('button',{name:'Columns',exact:true}).click();
-  const stage=id=>page.locator('[data-stage-settings-row][data-stage-settings-id="'+id+'"]');
-  await stage('a').getByRole('button',{name:'Stage settings',exact:true}).click();
-  const dialog=page.getByRole('dialog',{name:'Stage settings',exact:true});
-  assert.equal(await dialog.getByText('Column color',{exact:true}).count(),0);
+  const outer=page.getByRole('dialog',{name:'Columns',exact:true});
+  assert.equal(await outer.locator('[draggable=true]').count(),0);
+  assert.equal(await outer.getByRole('button',{name:'Stage settings',exact:true}).count(),0);
+  await outer.getByRole('button',{name:'Pipeline settings',exact:true}).click();
+  const dialog=page.getByRole('dialog',{name:'Pipeline settings',exact:true});
+  const stage=id=>dialog.locator('[data-pipeline-stage-row][data-stage-settings-id="'+id+'"]');
+  assert.equal(await dialog.getByRole('button',{name:'Stage settings',exact:true}).count(),0);
+  assert.equal(await dialog.getByRole('textbox',{name:'Pipeline name',exact:true}).count(),0);
   assert.equal(await dialog.getByRole('button',{name:'Delete stage',exact:true}).count(),0);
-  await dialog.getByRole('textbox',{name:'Stage name',exact:true}).fill('Renamed stage');
-  await dialog.getByRole('button',{name:'Save',exact:true}).click();
-  await stage('a').getByText('Renamed stage',{exact:true}).waitFor();
+  await stage('a').getByRole('textbox',{name:'Stage name: First stage',exact:true}).fill('Renamed stage');
+  assert.deepEqual(await page.evaluate(()=>stageChanges),[]);
+  await stage('a').getByRole('button',{name:'Save',exact:true}).click();
+  await stage('a').getByRole('textbox',{name:'Stage name: Renamed stage',exact:true}).waitFor();
   await stage('b').getByRole('button',{name:'Drag stage',exact:true}).dragTo(stage('a'),{targetPosition:{x:4,y:3}});
   await page.waitForFunction(()=>stageChanges.length===2);
   assert.deepEqual(await page.evaluate(()=>stageChanges),[
    {source:'native',pipeline_id:'own',action:'edit_stage',stage_id:'a',name:'Renamed stage'},
    {source:'native',pipeline_id:'own',action:'move_stage',stage_id:'b',anchor_id:'a',position:'before'}
   ]);
-  assert.equal(await page.locator('[data-stage-settings-row]').first().getAttribute('data-stage-settings-id'),'b');
+  assert.equal(await dialog.locator('[data-pipeline-stage-row]').first().getAttribute('data-stage-settings-id'),'b');
   console.log('PASS employee can rename and physically drag stages without color or removal controls');
  }finally{await browser.close()}
 })().catch(e=>{console.error(e);process.exitCode=1});

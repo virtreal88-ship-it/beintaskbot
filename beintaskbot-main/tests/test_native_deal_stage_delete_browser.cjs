@@ -35,7 +35,9 @@ function removalFixture(){
       await page.goto('https://fixture.test/app?view=deals&lang=en');
       await page.getByRole('heading',{name:'Empty stage',exact:true}).waitFor();
       await page.getByRole('button',{name:'Columns',exact:true}).click();
-      const open=id=>page.locator('[data-stage-settings-row][data-stage-settings-id="'+id+'"]').getByRole('button',{name:'Stage settings',exact:true}).click();
+      await page.getByRole('dialog',{name:'Columns',exact:true}).getByRole('button',{name:'Pipeline settings',exact:true}).click();
+      const pipeline=page.getByRole('dialog',{name:'Pipeline settings',exact:true});
+      const open=id=>pipeline.locator('[data-pipeline-stage-row][data-stage-settings-id="'+id+'"]').getByRole('button',{name:'Stage settings',exact:true}).click();
       await open('empty');
       const dlg=page.getByRole('dialog',{name:'Stage settings',exact:true});
       await dlg.getByRole('button',{name:'Delete stage',exact:true}).click();

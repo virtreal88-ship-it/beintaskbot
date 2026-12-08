@@ -43,6 +43,7 @@ function extra(){
    await page.addInitScript('('+installFixture.toString()+')({});('+installDeals.toString()+')({});('+extra.toString()+')()');
    await page.route('**/*',r=>r.request().isNavigationRequest()?r.fulfill({contentType:'text/html',body:html()}):r.abort());
    await page.goto('https://fixture.test/app?view=deals&lang=ru');
+   if(width===390)await page.evaluate(()=>document.documentElement.dataset.appTheme='dark');
    const picker=page.getByRole('combobox',{name:'Воронка',exact:true});
    await picker.locator('option[value="native|1"]').waitFor({state:'attached'});
    await picker.selectOption('native|1');
@@ -56,6 +57,10 @@ function extra(){
    assert.equal(await groups.count(),1,'column settings follow the selected funnel');
    assert.equal(await columns.getByText('Kommo pipeline',{exact:true}).count(),0);
    assert.equal(await columns.getByText('Native pipeline',{exact:true}).count(),1);
+   assert.equal(await columns.locator('[draggable=true]').count(),0);
+   const row=groups.first().locator('[data-stage-settings-row]').first();
+   assert(await row.evaluate(node=>node.querySelector('[data-stage-color-dot]').getBoundingClientRect().x>
+     node.querySelector('label').getBoundingClientRect().x));
    await page.keyboard.press('Escape');
    await columns.waitFor({state:'hidden'});
    await page.reload();
@@ -106,8 +111,9 @@ function extra(){
    assert.equal(await columns.getByText('Kommo pipeline',{exact:true}).count(),0);
    await page.locator('[data-pipeline-settings-id^="native-"]').getByRole('button',{name:'Настроить воронку',exact:true}).click();
    const settings=page.getByRole('dialog',{name:'Настроить воронку',exact:true});
+   assert(await settings.evaluate(node=>{const box=node.getBoundingClientRect();return box.left>=0&&box.right<=innerWidth;}));
    await settings.getByRole('button',{name:'+ Добавить этап',exact:true}).click();
-   await settings.getByLabel('Название этапа').fill('Negotiate');
+   await settings.getByLabel('Название этапа',{exact:true}).fill('Negotiate');
    await settings.locator('form').last().getByRole('button',{name:'Сохранить',exact:true}).click();
    await page.waitForFunction(()=>pipelineFixture.writes.some(w=>w.action==='create_stage'&&w.name==='Negotiate'));
 

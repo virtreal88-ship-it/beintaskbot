@@ -13,7 +13,7 @@ import {cardDragFootprint, kanbanDropColumn} from "./kanban-drop.js";
 import {dealColumns,visibleDealColumns,dealDropStage,dealSettingsGroups} from "./deal-columns.js";
 import {stageStyle} from "./deal-stage-style.js";
 import {DealStageBadge, DealStageSelect} from "./deal-stage-badge.jsx";
-import {BoardColumnTools,BoardPipelineTools, useBoardColumnTools} from "./board-column-tools.jsx";
+import {BoardPipelineTools, useBoardColumnTools} from "./board-column-tools.jsx";
 import { AIDashboard } from "./ai-dashboard.jsx";
 import { WhatsAppIntegration } from "./whatsapp-integration.jsx";
 import { InstagramConnection } from "./instagram-connection.jsx";
@@ -1125,41 +1125,35 @@ function DealsView({ rows = [], customer = false, onOpen, feed }) {
             placeholder={language==='ru'?'Найти этап':language==='en'?'Find stage':'Mərhələ axtar'}
             aria-label={language==='ru'?'Найти этап':language==='en'?'Find stage':'Mərhələ axtar'}/>}
           <Stack maxH="55vh" overflowY="auto">
-          {settingsGroups.map(({pipeline:primary,entries})=>{
-            const primaryNative=!!primary.original_pipeline_id;
-            const primaryPipeline=primaryNative?{...primary,pipeline_id:primary.original_pipeline_id}:primary;
+          {settingsGroups.map(({pipeline:primary,pipelines,entries})=>{
+            const editable=(pipelines||[primary]).find(p=>p.can_manage_columns===true||
+              (!!p.original_pipeline_id&&p.stages.some(stage=>stage.can_edit_stage_layout===true)));
+            const native=!!editable?.original_pipeline_id;
+            const pipeline=native?{...editable,pipeline_id:editable.original_pipeline_id}:editable;
             const q=stageQuery.trim().toLocaleLowerCase();
             const matches=entry=>[primary.name,...(entry.aliases||[entry]).flatMap(alias=>[alias.pipelineRecord.name,alias.stageRecord.name])]
               .some(value=>String(value||'').toLocaleLowerCase().includes(q));
             if(!entries.some(matches))return null;
-            return <Box key={String(primary.pipeline_id)} data-pipeline-settings-id={String(primaryPipeline.pipeline_id)} borderBottomWidth="1px" borderColor="app.line" pb="2">
+            return <Box key={String(primary.pipeline_id)} data-pipeline-settings-id={String(primary.original_pipeline_id||primary.pipeline_id)} borderBottomWidth="1px" borderColor="app.line" pb="2">
               <Flex align="center" justify="space-between" gap="2" mb="1">
                 <Text fontWeight="600" fontSize="sm">{primary.name}</Text>
-                {primary.can_manage_columns&&<BoardPipelineTools tools={primaryNative?nativeColumnTools:kommoColumnTools} pipeline={primaryPipeline} source={primaryNative?'native':'kommo'}/>}
+                {pipeline&&<BoardPipelineTools tools={native?nativeColumnTools:kommoColumnTools} pipeline={pipeline} source={native?'native':'kommo'}/>}
               </Flex>
               {entries.filter(matches).map(entry=>{
-                const {pipelineRecord:p,stageRecord:stage,key,appearance}=entry;
-                const native=!!p.original_pipeline_id,tools=native?nativeColumnTools:kommoColumnTools;
-                const pipeline=native?{...p,pipeline_id:p.original_pipeline_id}:p;
-                const reorderable=p.can_manage_columns?p.stages:p.stages.filter(s=>s.can_edit_stage_layout===true);
-                const index=reorderable.indexOf(stage);
-                const mayEdit=p.can_manage_columns===true||native&&stage.can_edit_stage_layout===true;
+                const {stageRecord:stage,key,appearance}=entry;
                 const aliases=entry.aliases||[entry];
                 const kommoKeys=aliases.filter(x=>!x.pipelineRecord.original_pipeline_id).map(x=>x.key);
                 const nativeKeys=aliases.filter(x=>x.pipelineRecord.original_pipeline_id).map(x=>nativeStageKey(x.pipelineRecord,x.stageRecord));
                 const checked=!kommoKeys.some(x=>draft.includes(x))&&!nativeKeys.some(x=>nativeDraft.includes(x));
                 const apply=(keys,checked)=>previous=>checked?previous.filter(x=>!keys.includes(x)):[...new Set([...previous,...keys])];
-                const body=<Flex flex="1" gap="2" align="center" minW="0"><Box w="8px" h="8px" flexShrink="0" borderRadius="full" bg={appearance.color} title={appearance.color} data-stage-color-dot=""/>
+                return <Flex key={key} data-stage-settings-row="" data-stage-settings-id={String(stage.stage_id)}
+                    align="center" gap="2" justify="space-between" minW="0" borderRadius="md" px="2" py="1">
                   <PermissionCheckbox value={key} label={stage.name} checked={checked} disabled={saving} onChange={(_,next)=>{
                     if(kommoKeys.length)setDraft(apply(kommoKeys,next));
                     if(nativeKeys.length)setNativeDraft(apply(nativeKeys,next));
-                  }}/></Flex>;
-                return <Box key={key} data-stage-settings-row="" data-stage-settings-id={String(stage.stage_id)}
-                    borderRadius="md" px="1" py="1" css={{'&[data-column-drop-target]':{background:'var(--app-accent-soft)'}}}
-                    {...(mayEdit?tools.dropProps(pipeline.pipeline_id,stage.stage_id,'y'):{})}>
-                  {mayEdit?<BoardColumnTools inline tools={tools} pipeline={pipeline} stage={stage} appearance={appearance} source={native?'native':'kommo'}
-                    previous={reorderable[index-1]?.stage_id} next={reorderable[index+1]?.stage_id}>{body}</BoardColumnTools>:body}
-                </Box>;
+                  }}/>
+                  <Box w="8px" h="8px" flexShrink="0" borderRadius="full" bg={appearance.color} title={appearance.color} data-stage-color-dot=""/>
+                </Flex>;
               })}
             </Box>;
           })}
