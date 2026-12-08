@@ -1,6 +1,6 @@
 /* The deal owns selection and visibility. The operator pane owns the conversation. */
 (() => {
-  function mount({panel,chat,modal,source,id,member,api,current,legacyChat,openLegacyChat,selectDialog}){
+  function mount({panel,chat,modal,source,id,member,api,current,legacyChat,openLegacyChat,selectDialog,crmContact}){
     const c=({
       ru:{title:'Диалоги',loading:'Загружаем диалог…',empty:'К сделке не привязан доступный диалог.',error:'Не удалось загрузить диалог.',retry:'Повторить',choose:'Выберите диалог',back:'К выбору диалога',direct:'Напрямую',contact:'По контакту',company:'По компании',relationshipError:'Часть связей CRM временно недоступна.',responsible:'Ответственный'},
       az:{title:'Dialoqlar',loading:'Dialoq yüklənir…',empty:'Sövdələşməyə əlçatan dialoq bağlanmayıb.',error:'Dialoqu yükləmək mümkün olmadı.',retry:'Təkrar et',choose:'Dialoq seçin',back:'Dialoq seçiminə qayıt',direct:'Birbaşa',contact:'Əlaqəyə görə',company:'Şirkətə görə',relationshipError:'CRM əlaqələrinin bir qismi müvəqqəti əlçatan deyil.',responsible:'Məsul şəxs'},
@@ -91,9 +91,46 @@
       node.type='button';node.className='outline';node.textContent=label;node.onclick=callback;
       return node;
     }
-    const routeName=route=>route.customer_name||route.channel_name||(route.provider==='connect'?'WhatsApp':c.title);
-    const routeMeta=route=>[route.customer_phone,route.assignee_name,route.provider==='connect'?'WhatsApp':route.provider==='kommo'?'Kommo':'',route.channel_name]
-      .filter((part,index,all)=>part&&all.indexOf(part)===index).join(' · ');
+    const cleanName=value=>typeof value==='string'?value.trim().replace(/\s+/g,' '):'';
+    const sameName=(a,b)=>!!a&&!!b&&a.normalize('NFKC').toLowerCase()===b.normalize('NFKC').toLowerCase();
+    const canonicalPhone=value=>{
+      const text=typeof value==='string'?value.trim():'';
+      if(!/^\+?[0-9 ().-]+$/.test(text))return '';
+      const digits=text.replace(/\D/g,'');
+      // Keep the same canonical AZ national forms accepted by the CRM.
+      if(!text.startsWith('+')&&/^0?[1-9][0-9]{8}$/.test(digits))return '994'+digits.slice(-9);
+      return /^[1-9]\d{6,14}$/.test(digits)?digits:'';
+    };
+    function exactConnectPhone(route){
+      const idMatch=String(route.conversation_id||'').match(/^([1-9]\d{6,14})@(?:s\.whatsapp\.net|c\.us)$/);
+      const isDirectId=idMatch||/^[1-9]\d{5,22}@lid$/.test(String(route.conversation_id||''));
+      if(!isDirectId||route.customer_kind==='group'||route.conversation_kind==='group'||
+          route.identity_conflict||route.contact_identity_conflict)return '';
+      // A stored Deal/Connect link returns canonical identity, not a contact label.
+      const proof=route.canonical_phone??(route.deal_link_id?route.customer_phone:null);
+      const verified=typeof proof==='string'&&/^\+?[1-9]\d{6,14}$/.test(proof)?proof.replace(/^\+/,''):'';
+      if(proof&&(!verified||idMatch&&idMatch[1]!==verified))return '';
+      return verified||idMatch?.[1]||'';
+    }
+    function routeName(route){
+      if(route.provider!=='connect')return route.customer_name||route.channel_name||c.title;
+      const channel=cleanName(route.channel_name);
+      const known=[route.manual_display_name,route.customer_name].map(cleanName).find(name=>
+        name&&!sameName(name,channel)&&!/^[+0-9(). -]+$/.test(name)&&!/@(?:s\.whatsapp\.net|c\.us|g\.us|lid)$/i.test(name)&&
+        !['whatsapp','whatsapp contact','контакт whatsapp','whatsapp kontaktı'].includes(name.toLowerCase()));
+      if(known)return known;
+      const phone=exactConnectPhone(route);
+      if(phone){
+        const attached=crmContact?.();
+        const name=cleanName(attached?.name??attached?.display_name);
+        if(name&&canonicalPhone(attached?.phone)===phone)return name;
+        return '+'+phone;
+      }
+      return 'WhatsApp';
+    }
+    const routeChannel=route=>cleanName(route.channel_name)||(route.provider==='connect'?'WhatsApp':route.provider==='kommo'?'Kommo':'');
+    const routeMeta=(route,name)=>[route.customer_phone,route.assignee_name].map(cleanName)
+      .filter((part,index,all)=>part&&!sameName(part,name)&&!sameName(part,routeChannel(route))&&all.indexOf(part)===index).join(' · ');
     function routeIdentity(route){
       const name=routeName(route), avatar=document.createElement('span'), content=document.createElement('span'),
         title=document.createElement('strong'),meta=document.createElement('small');
@@ -103,8 +140,12 @@
       content.className='deal-dialogue-identity';
       title.textContent=name;
       content.append(title);
-      const details=routeMeta(route);
-      if(details&&details!==name){meta.textContent=details;content.append(meta);}
+      const channel=routeChannel(route);
+      if(channel){meta.dataset.dealDialogueChannel='';meta.textContent=channel;content.append(meta);}
+      const details=routeMeta(route,name);
+      if(details){
+        const secondary=document.createElement('small');secondary.textContent=details;content.append(secondary);
+      }
       return {avatar,content};
     }
     function showHeader(route){
@@ -365,7 +406,12 @@
           if(route.offline_composed_history?
               !page?.dialog?.offline_composed_history||routeKey(page.dialog)!==routeKey(route):
               page?.dialog?.deal_link_id!==route.deal_link_id)throw Error(c.error);
-          if(page.dialog.customer_name||page.dialog.customer_phone||page.dialog.assignee_name)showHeader({...route,...page.dialog});
+          if(routeKey(page.dialog)===routeKey(route)){
+            const refreshed={...route,...page.dialog};
+            const name=cleanName(page.dialog.customer_name);
+            if(!name||sameName(name,cleanName(refreshed.channel_name)))refreshed.customer_name=route.customer_name;
+            showHeader(refreshed);
+          }
           cursor=page.next_before;
           const height=transcript.scrollHeight,top=transcript.scrollTop;
           messages.unshift(...(page.messages||[]));
@@ -395,10 +441,62 @@
       message(c.loading);appendResponsible(route);
       await load();
     }
+    async function showSavedKommo(route){
+      const controller=new AbortController();
+      historyRequest=controller;
+      const still=()=>visible()&&selection===route&&!controller.signal.aborted;
+      const transcript=document.createElement('div');transcript.className='operator-chat-history deal-linked-transcript';
+      const seen=new Set();
+      showHeader(route);
+      async function page(cursor=''){
+        const query=new URLSearchParams({lead_id:String(id),limit:'40',
+          expected_tenant_id:member.tenant_id,expected_user_id:member.telegram_id});
+        if(cursor)query.set('cursor',cursor);
+        try{
+          const result=await api('/api/platform/crm/chat/history?'+query,{signal:controller.signal});
+          if(!still())return;
+          if(result?.source!=='cache'||!Array.isArray(result.messages))throw Error(c.error);
+          const fresh=document.createDocumentFragment();
+          for(const m of result.messages){
+            if(m?.channel!==route.archiveChannel||!['incoming','outgoing'].includes(m.direction)||
+               !m.external_id||seen.has(String(m.external_id)))continue;
+            seen.add(String(m.external_id));
+            const row=document.createElement('div'),meta=document.createElement('small'),body=document.createElement('div');
+            row.className='deal-message';row.dataset.direction=m.direction;
+            meta.className='deal-message-meta';
+            const when=new Date(m.happened_at||m.created_at||0);
+            meta.textContent=[m.author_name,when.valueOf()>0?when.toLocaleString():null].filter(Boolean).join(' · ');
+            body.textContent=m.body||(m.media_url?({ru:'Вложение',az:'Əlavə',en:'Attachment'}[window.tenantI18n?.language]||'Attachment'):'');
+            row.append(meta,body);fresh.append(row);
+          }
+          const prev=transcript.scrollHeight;
+          transcript.prepend(fresh);
+          if(!transcript.isConnected){body.replaceChildren(transcript);}
+          transcript.scrollTop=cursor?transcript.scrollHeight-prev:transcript.scrollHeight;
+          tools.replaceChildren();
+          const status=document.createElement('small');status.textContent=({ru:'Сохранённая история • только чтение',
+            az:'Saxlanmış tarixçə • yalnız oxumaq',en:'Saved history • read only'}[window.tenantI18n?.language]||'Saved history');
+          tools.append(status);
+          if(typeof result.next_cursor==='string'&&result.next_cursor&&result.next_cursor!==cursor){
+            const earlier=button(linkedCopy.earlier,()=>{earlier.disabled=true;void page(result.next_cursor);});
+            tools.append(earlier);
+          }
+          if(!seen.size)transcript.textContent=c.empty;
+          else if(transcript.firstChild?.nodeType===3)transcript.removeChild(transcript.firstChild);
+        }catch(error){
+          if(!still())return;
+          if([401,403,404,409].includes(error.status)){ transcript.replaceChildren();message(c.empty); }
+          else message(c.error,()=>page(cursor));
+        }
+      }
+      message(c.loading);
+      await page();
+    }
     async function show(route,full=false,draft=""){
       if(!visible())return;
       stopConversation();
       updateSelection(route);
+      if(route.savedKommo){await showSavedKommo(route);return;}
       if(route.legacy){
         showHeader(route);tools.replaceChildren();
         body.append(chat);
@@ -470,7 +568,7 @@
         const phone=response.result?.compose_phone;
         composePhone=typeof phone==='string'&&/^\+[1-9]\d{5,14}$/.test(phone)?phone:'';
         offlineReadOnly=response.result?.offline_read_only===true;
-        routes=offlineReadOnly?(response.result.dialogs||[]):mergeLegacy(response.result?.dialogs||[]);
+        routes=offlineReadOnly&&!legacy?.savedKommo?(response.result.dialogs||[]):mergeLegacy(response.result?.dialogs||[]);
         renderChoices();
         relationshipError=!!Object.keys(response.result?.source_errors||{}).length;
         canFindWhatsApp=response.result?.can_find_whatsapp===true;
@@ -483,8 +581,10 @@
         else message(c.empty);
       }catch(error){
         if(!visible()||controller.signal.aborted)return;
-        if([401,403,404].includes(error.status))message(c.empty);
-        else message(c.error,resolve);
+        if([401,403,404].includes(error.status)){
+          if(legacy?.savedKommo&&error.status===403){routes=[legacy];renderChoices();void show(legacy);}
+          else message(c.empty);
+        }else message(c.error,resolve);
       }finally{
         clearTimeout(timeout);
         if(request===controller)request=null;

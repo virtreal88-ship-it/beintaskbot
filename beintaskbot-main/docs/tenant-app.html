@@ -2498,11 +2498,11 @@ body[data-app-ui=kwid] .app-avatar-button{position:relative;border-radius:50%}
   }
   let dealDialogue=null;
   function stopDealDialogue(){dealDialogue?.dispose();dealDialogue=null;}
-  function bindDealDialogue(view,source,id,current,modal,legacyChat,openLegacyChat){
+  function bindDealDialogue(view,source,id,current,modal,legacyChat,openLegacyChat,crmContact){
     stopDealDialogue();
     window.tenantOperator?.parkConversation?.();
     dealDialogue=window.tenantDealDialogue?.mount({
-      panel:view.dialog,chat:view.chat,modal,source,id,member:state.me,api,current,legacyChat,openLegacyChat,selectDialog:()=>view.select('dialog')
+      panel:view.dialog,chat:view.chat,modal,source,id,member:state.me,api,current,legacyChat,openLegacyChat,crmContact,selectDialog:()=>view.select('dialog')
     });
   }
   function closeDeal(){delete $('dealModal').dataset.dealTaskCover;const owned=!!chatController&&!chatController.signal.aborted;chatRevision++;chatController?.abort();chatController=null;$('dealModal').classList.remove('show');$('dealModal').removeAttribute('data-task-deal-overlay');if(owned){stopDealDialogue();document.dispatchEvent(new CustomEvent('tenant-chat-close'));}$('modalContent').replaceChildren();}
@@ -2609,9 +2609,13 @@ body[data-app-ui=kwid] .app-avatar-button{position:relative;border-radius:50%}
         mountDealChat({id:x.kommo_lead_id,box:view.chat.querySelector('#chatRows'),controller,current,first});
       };
       installKommoDealArchive(x,host,current);
-      bindDealDialogue(view,'kommo',x.kommo_lead_id,current,$('dealModal'),kommoDealConnection()===true?{
-        customer_name:x.contact_name||x.name,customer_phone:x.contact_phone||x.phone,assignee_name:x.responsible_name||x.created_by_name,channel_name:'Kommo',relation:'direct'
-      }:null,openLegacyChat);
+      const contact=()=>{const item=x.offline_people?.contact||x.linked_contact_preview;return item?.display_name&&item?.phone?{name:item.display_name,phone:item.phone}:null;};
+      const direct={customer_name:contact()?.name||x.contact_name||x.name,customer_phone:contact()?.phone||x.contact_phone||x.phone,
+        assignee_name:x.responsible_name||x.created_by_name,channel_name:'Kommo',relation:'direct'};
+      const archiveChannel=typeof x.channel==='string'&&x.channel&&!x.channel.startsWith('connect:')?x.channel:'';
+      const archive=kommoDealConnection()===false&&x.native_placement&&archiveChannel&&x.last_message_at;
+      bindDealDialogue(view,'kommo',x.kommo_lead_id,current,$('dealModal'),kommoDealConnection()===true?direct:
+        (archive?{...direct,savedKommo:true,archiveChannel}:null),openLegacyChat,contact);
 
     }catch(e){if(current()){controller.abort();$('modalContent').setAttribute('role','status');$('modalContent').textContent=dealOpenError(e);}}
   }

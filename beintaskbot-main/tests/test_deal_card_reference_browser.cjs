@@ -430,7 +430,7 @@ async function checkMultichannelPilot(browser,width) {
   await modal.getByRole('tab',{name:'Диалог',exact:true}).click();
   const workspace=modal.locator('.deal-linked-dialog');
   const sidebar=modal.getByRole('complementary',{name:'Диалоги'});
-  const whatsapp=sidebar.getByRole('button',{name:/Test buyer.*WhatsApp · Test · …101/});
+  const whatsapp=sidebar.getByRole('button',{name:/Test buyer.*Test · …101/});
   const tiktok=sidebar.getByRole('button',{name:/TikTok/});
   const back=modal.getByRole('button',{name:'К выбору диалога',exact:true});
   if(width<900)await back.click();
@@ -495,7 +495,7 @@ async function checkNumberInTikTokMessage(browser, {width=1300,autoLink=false}={
       assert.equal(await page.evaluate(()=>dealProof.linked),false);
       await sources.selectOption({label:'Test source · …5105'});
     }
-    const label=scopedAuto?/WhatsApp · Test · …5105/:/WhatsApp · Test · …101/;
+    const label=scopedAuto?/Test · …5105/:/Test · …101/;
     if(width<900){
       await modal.locator('.deal-dialogue-choice').filter({hasText:label}).waitFor({state:'attached'});
       await modal.getByRole('button',{name:'К выбору диалога',exact:true}).click();
