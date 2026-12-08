@@ -462,7 +462,9 @@
       const controller=new AbortController();
       historyRequest=controller;
       const still=()=>visible()&&selection===route&&!controller.signal.aborted;
-      const transcript=document.createElement('div');transcript.className='operator-chat-history deal-linked-transcript';
+      const transcript=document.createElement('div');transcript.className='operator-chat-history deal-linked-transcript deal-archive-transcript';
+      transcript.setAttribute('role','log');
+      transcript.setAttribute('aria-label','Kommo');
       const seen=new Set();
       showHeader(route);
       async function page(cursor=''){
@@ -478,25 +480,46 @@
             if(m?.channel!==route.archiveChannel||!['incoming','outgoing'].includes(m.direction)||
                !m.external_id||seen.has(String(m.external_id)))continue;
             seen.add(String(m.external_id));
-            const row=document.createElement('div'),meta=document.createElement('small'),body=document.createElement('div');
-            row.className='deal-message';row.dataset.direction=m.direction;
-            meta.className='deal-message-meta';
-            const when=new Date(m.happened_at||m.created_at||0);
-            meta.textContent=[m.author_name,when.valueOf()>0?when.toLocaleString():null].filter(Boolean).join(' · ');
-            body.textContent=m.body||(m.media_url?({ru:'Вложение',az:'Əlavə',en:'Attachment'}[window.tenantI18n?.language]||'Attachment'):'');
-            row.append(meta,body);fresh.append(row);
+            const row=document.createElement('article'),signature=document.createElement('span'),
+              text=document.createElement('p'),footer=document.createElement('footer');
+            row.className='deal-archive-bubble';row.dataset.direction=m.direction;
+            const stamp=m.happened_at||m.created_at,when=new Date(stamp||''),lang=window.tenantI18n?.language||'az';
+            const copy=({ru:{customer:'Клиент',employee:'Сотрудник',attachment:'Вложение'},
+              az:{customer:'Müştəri',employee:'Əməkdaş',attachment:'Əlavə'},
+              en:{customer:'Customer',employee:'Staff',attachment:'Attachment'}})[lang]||{customer:'Müştəri',employee:'Əməkdaş',attachment:'Əlavə'};
+            signature.textContent=cleanName(m.author_name)||(m.direction==='incoming'?cleanName(route.customer_name)||copy.customer:copy.employee);
+            footer.append(signature);
+            if(Number.isFinite(+when)){
+              row.dataset.day=[when.getFullYear(),when.getMonth()+1,when.getDate()].join('-');
+              row.dataset.dayLabel=when.toLocaleDateString(lang,{day:'numeric',month:'long',year:'numeric'});
+              const time=document.createElement('time');
+              time.dateTime=when.toISOString();
+              time.textContent=when.toLocaleTimeString(lang,{hour:'2-digit',minute:'2-digit'});
+              footer.append(time);
+            }
+            text.textContent=m.body||(m.media_url?copy.attachment:'');
+            row.append(text,footer);fresh.append(row);
           }
-          const prev=transcript.scrollHeight;
+          const prev=transcript.scrollHeight,top=transcript.scrollTop;
           transcript.prepend(fresh);
-          if(!transcript.isConnected){body.replaceChildren(transcript);}
-          transcript.scrollTop=cursor?transcript.scrollHeight-prev:transcript.scrollHeight;
+          transcript.querySelectorAll('.deal-archive-day').forEach(node=>node.remove());
+          let priorDay='';
+          for(const row of transcript.querySelectorAll('.deal-archive-bubble')){
+            if(row.dataset.day&&row.dataset.day!==priorDay){
+              const day=document.createElement('div');
+              day.className='deal-archive-day';day.textContent=row.dataset.dayLabel;row.before(day);
+            }
+            priorDay=row.dataset.day||priorDay;
+          }
+          if(!transcript.isConnected)body.replaceChildren(transcript);
+          transcript.scrollTop=cursor?top+transcript.scrollHeight-prev:transcript.scrollHeight;
           tools.replaceChildren();
-          const status=document.createElement('small');status.textContent=({ru:'Сохранённая история • только чтение',
+          const status=document.createElement('small');status.className='deal-archive-status';status.textContent=({ru:'Сохранённая история • только чтение',
             az:'Saxlanmış tarixçə • yalnız oxumaq',en:'Saved history • read only'}[window.tenantI18n?.language]||'Saved history');
           tools.append(status);
           if(typeof result.next_cursor==='string'&&result.next_cursor&&result.next_cursor!==cursor){
             const earlier=button(linkedCopy.earlier,()=>{earlier.disabled=true;void page(result.next_cursor);});
-            tools.append(earlier);
+            earlier.classList.add('deal-history-earlier');tools.append(earlier);
           }
           if(!seen.size)transcript.textContent=c.empty;
           else if(transcript.firstChild?.nodeType===3)transcript.removeChild(transcript.firstChild);
@@ -665,5 +688,43 @@
     if(!panel.hidden){active=true;void resolve();}
     return {dispose};
   }
+  const archiveStyle=document.createElement('style');
+  archiveStyle.textContent=`
+    .deal-linked-dialog-body .deal-archive-transcript{
+      box-sizing:border-box;display:block;padding:12px 16px;
+      background-color:color-mix(in srgb,#6a98bf 13%,var(--card,#fff));
+      background-image:radial-gradient(circle at 2px 2px,color-mix(in srgb,#6a98bf 24%,transparent) 1px,transparent 1.2px);
+      background-size:20px 20px;
+    }
+    .deal-archive-transcript .deal-archive-bubble{
+      box-sizing:border-box;width:max-content;max-width:min(82%,580px);min-width:106px;
+      margin:5px 0;padding:7px 11px 6px;border:1px solid color-mix(in srgb,#7d9fbe 30%,var(--line,#dae1e7));
+      border-radius:12px 12px 12px 4px;background:var(--card,#fff);color:var(--ink,#182738);
+    }
+    .deal-archive-transcript .deal-archive-bubble[data-direction=outgoing]{
+      margin-inline-start:auto;border-radius:12px 12px 4px 12px;
+      background:color-mix(in srgb,#448de5 19%,var(--card,#fff));
+    }
+    .deal-archive-bubble p{margin:0;white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.4}
+    .deal-archive-bubble footer{
+      display:flex;justify-content:space-between;align-items:baseline;gap:4px 10px;
+      margin-top:3px;padding:0;border:0;background:transparent;color:var(--muted,#526475);font-size:11px;line-height:1.3;
+    }
+    .deal-archive-bubble footer span{min-width:0;overflow-wrap:anywhere}
+    .deal-archive-bubble footer time{flex:none;font-variant-numeric:tabular-nums}
+    .deal-archive-day{
+      display:block;width:fit-content;max-width:100%;margin:12px auto 8px;padding:3px 9px;
+      border:1px solid var(--line,#dae1e7);border-radius:14px;background:var(--card,#fff);
+      color:var(--muted,#526475);font-size:11px;text-align:center;
+    }
+    .deal-archive-day:first-child{margin-top:0}
+    .deal-linked-dialog-tools:has(>.deal-archive-status){padding:5px 12px;gap:3px 12px}
+    .deal-archive-status{color:var(--muted,#526475);font-size:11px}
+    @media(max-width:700px){
+      .deal-linked-dialog-body .deal-archive-transcript{padding:8px 10px}
+      .deal-archive-transcript .deal-archive-bubble{max-width:88%}
+    }
+  `;
+  document.head.append(archiveStyle);
   window.tenantDealDialogue={mount};
 })();
