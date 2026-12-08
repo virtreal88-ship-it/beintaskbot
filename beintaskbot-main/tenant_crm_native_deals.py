@@ -247,8 +247,15 @@ def get_deal(tenant_id, deal_id, *, actor_id=None, include_events=False):
             if row and include_events:
                 from tenant_sales_deal_events import feed_events
                 from tenant_native_task_links import deal_feed_linked_tasks
-                row={**row,'feed_events':feed_events(cur,tenant_id,'native_deal',deal_id),
-                     'feed_tasks':{'linked':deal_feed_linked_tasks(cur,tenant_id,deal_id)}}
+                from tenant_task_flow import _rows
+                profile=current_access(cur,tenant_id,actor_id,'deals','view')
+                tasks={'linked':deal_feed_linked_tasks(cur,tenant_id,deal_id)}
+                if TenantPolicy(profile).kommo_task_access():
+                    imported=_rows(cur,profile,'kommo',native_deal_filter=deal_id,limit=50)
+                    tasks['linked'].extend({key:item[key] for key in
+                        ('id','source','text','description','due_at','created_at','created_by_name','status','priority') if key in item}
+                        for item in imported)
+                row={**row,'feed_events':feed_events(cur,tenant_id,'native_deal',deal_id),'feed_tasks':tasks}
             return row
 
 

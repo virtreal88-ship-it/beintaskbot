@@ -1474,7 +1474,7 @@
     }
     const renderKommoTasks=(items,more)=>{
       if(!current()||!flow.current(scope))return;
-      const rows=items.filter(item=>String(item.kommo_lead_id)===ref.id);
+      const rows=items.filter(item=>String(item.feed_deal_id??item.kommo_lead_id)===ref.id);
       tasks.replaceChildren();
       if(more)tasks.insertAdjacentHTML('beforeend',`<p class="sub">${esc(c.limited)}</p>`);
       for(const item of rows){

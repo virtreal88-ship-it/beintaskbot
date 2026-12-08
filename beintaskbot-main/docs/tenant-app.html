@@ -1333,17 +1333,18 @@ body[data-app-ui=kwid] .app-avatar-button{position:relative;border-radius:50%}
       const node=document.createElement('section'),displayedTasks=new Set();let loaded=false;
       const addTask=task=>{
         const id=String(task.id);
-        if(displayedTasks.has(id))return;
-        displayedTasks.add(id);
+        const source=task.source==='kommo'?'kommo':'native',key=source+':'+id;
+        if(displayedTasks.has(key))return;
+        displayedTasks.add(key);
         const when=task.created_at||task.due_at;
         const entry=card.taskFeedActivity(task),button=document.createElement('button');
         button.type='button';button.className='outline';button.textContent=labels.open;
         button.dataset.dealLinkedTask=id;
-        button.onclick=()=>window.tenantTaskFlow?.openFromDeal('native',id,{current,button,dealSource:'native',dealId:String(x.id)},{kind:'deal',id:String(x.id)});
+        button.onclick=()=>window.tenantTaskFlow?.openFromDeal(source,id,{current,button,dealSource:'native',dealId:String(x.id)},source==='native'?{kind:'deal',id:String(x.id)}:null);
         const origin={current,button,dealSource:'native',dealId:String(x.id)};
         button.dataset.relatedTask=id;
         button.replaceChildren(...entry.childNodes);
-        view.taskEntry(button,{...task,source:'native'},when,button.onclick,task.capabilities?.delete===true?()=>window.tenantTaskFlow.archiveFromDeal(id,origin):undefined);
+        view.taskEntry(button,{...task,source},when,button.onclick,source==='native'&&task.capabilities?.delete===true?()=>window.tenantTaskFlow.archiveFromDeal(id,origin):undefined);
       };
       sections.push({key:'tasks',label:labels.tasks,node,load:async()=>{
         if(loaded)return;

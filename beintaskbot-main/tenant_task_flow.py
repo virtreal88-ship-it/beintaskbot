@@ -199,7 +199,7 @@ def _native_where(profile):
     return read_where(profile)
 
 
-def _rows(cur, profile, source, *, task_id=None, request_id=None, limit=None, search=None, status=None, type_ids=(), offset=0, recent=False, deal_filter=None):
+def _rows(cur, profile, source, *, task_id=None, request_id=None, limit=None, search=None, status=None, type_ids=(), offset=0, recent=False, deal_filter=None, native_deal_filter=None):
     binding=None
     if source == 'native':
         where, args = _native_where(profile)
@@ -261,9 +261,19 @@ def _rows(cur, profile, source, *, task_id=None, request_id=None, limit=None, se
             local_columns = ", local_kommo.value->>'result_text' AS local_result_text, local_kommo.value->>'text' AS local_task_text"
         if task_id:
             where += ' AND kommo_task_id=%s'; args.append(_positive(task_id))
-        if deal_filter:
-            where += ' AND kommo_lead_id=%s'
-            args.append(_positive(deal_filter))
+        if deal_filter or native_deal_filter:
+            from tenant_task_deal_binding import feed_match
+            if native_deal_filter:
+                if not binding:
+                    return []
+                match,values=feed_match(cur,'kommo','native',_uuid(native_deal_filter),binding,'FALSE',[])
+            elif binding:
+                ident=_positive(deal_filter)
+                match,values=feed_match(cur,'kommo','kommo',ident,binding,'saas_crm_tasks.kommo_lead_id=%s',[ident])
+            else:
+                match,values='saas_crm_tasks.kommo_lead_id=%s',[_positive(deal_filter)]
+            where += f' AND ({match})'
+            args.extend(values)
         if status:
             where += f' AND {completed}=%s'
             args.append(status == 'completed')
@@ -315,6 +325,10 @@ def _rows(cur, profile, source, *, task_id=None, request_id=None, limit=None, se
                 row.pop('local_result_text', None)
             row['kommo_task_id'] = str(row['kommo_task_id'])
             row['source_revision'] = proof.get(row['kommo_task_id'])
+            if not row['source_revision'] and (native_deal_filter or (deal_filter and str(row.get('kommo_lead_id')) != str(deal_filter))):
+                continue
+            if deal_filter:
+                row['feed_deal_id'] = str(deal_filter)
             local_text = row.pop('local_task_text', None)
             raw = row.get('raw') or {}
             if local_text is not None and row['source_revision']:
