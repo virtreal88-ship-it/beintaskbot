@@ -1,9 +1,11 @@
-"""Workspace-wide pipeline and stage presentation. No deal or provider writes."""
+"""Workspace-wide pipeline and stage management. Never writes to external providers."""
+from hashlib import sha256
+from hmac import compare_digest
 import os
 import re
 import uuid
 
-from tenant_crm_relation_identity import current_binding
+from tenant_crm_relation_identity import current_binding, kommo_connected
 from tenant_platform_core import _connect, _ensure_schema, _json
 from tenant_policy import TenantPolicy
 from tenant_workflow_store import _read_tenant_workflow
@@ -101,14 +103,16 @@ def normalize(command):
         raise ColumnError('invalid_column_change')
     fields = {
         'create_pipeline': {'name', 'initial_stage'}, 'create_stage': {'stage_id', 'name'}, 'rename_pipeline': {'name'}, 'edit_stage': {'stage_id', 'name', 'color'},
-        'move_stage': {'stage_id', 'anchor_id', 'position'}, 'delete_stage': {'stage_id'}, 'reset': set(),
+        'move_stage': {'stage_id', 'anchor_id', 'position'}, 'delete_stage': {'stage_id'},
+        'preview_delete_stage': {'stage_id'}, 'reset': set(),
     }
     action = command.get('action')
     if not isinstance(action, str) or action not in fields:
         raise ColumnError('invalid_column_change')
     provided = set(command) - {'source', 'pipeline_id', 'action'}
     valid_fields = provided == fields[action] or (
-        action == 'edit_stage' and {'stage_id'} < provided < fields[action])
+        action == 'edit_stage' and {'stage_id'} < provided < fields[action]) or (
+        action == 'delete_stage' and provided == {'stage_id', 'confirmation_token', 'confirm_move'})
     if 'pipeline_id' not in command or not valid_fields:
         raise ColumnError('invalid_column_change')
     result = dict(command)
@@ -134,7 +138,11 @@ def normalize(command):
             raise ColumnError('invalid_column_color')
     if action == 'move_stage' and result['position'] not in ('before', 'after'):
         raise ColumnError('invalid_column_position')
-    if action == 'delete_stage' and result['source'] != 'native':
+    if action in ('delete_stage', 'preview_delete_stage') and result['source'] != 'native':
+        raise ColumnError('invalid_column_change')
+    if 'confirmation_token' in result and (not isinstance(result['confirmation_token'], str)
+            or not re.fullmatch(r'[a-f0-9]{64}', result['confirmation_token'])
+            or type(result['confirm_move']) is not bool):
         raise ColumnError('invalid_column_change')
     if action == 'reset' and result['source'] != 'kommo':
         raise ColumnError('invalid_column_change')
@@ -228,59 +236,177 @@ def _native_pipeline(cur, tenant, pid):
     pipeline = cur.fetchone()
     if not pipeline:
         raise ColumnError('pipeline_unavailable', 404)
-    cur.execute("""SELECT stage_id,name,settings->>'color' AS color FROM saas_tenant_pipeline_stages
+    cur.execute("""SELECT stage_id,name,settings->>'color' AS color,
+          settings->'visible' IS DISTINCT FROM 'false'::jsonb AS visible FROM saas_tenant_pipeline_stages
         WHERE tenant_id=%s::uuid AND pipeline_id=%s ORDER BY sort_order,name,stage_id FOR UPDATE""", (tenant, pid))
     return {**pipeline, 'stages': cur.fetchall(), 'can_manage_columns': True}
 
 
-def _delete_native_stage(cur, tenant, actor, pipeline, sid):
-    pid = pipeline['pipeline_id']
-    if not any(stage['stage_id'] == sid for stage in pipeline['stages']):
-        raise ColumnError('stage_outside_pipeline', 409)
-    if len(pipeline['stages']) <= 1:
-        raise ColumnError('last_pipeline_stage', 409)
-
-    # Pipeline/stage rows are already locked. The native-deal FK serializes
-    # inserts and moves, and imported placements use a tenant write lock plus
-    # FOR SHARE on the destination stage. Check after obtaining these locks.
+def _check_stage_configuration(cur, tenant, pid, sid):
     scope = (tenant, pid, sid)
-    cur.execute('''SELECT EXISTS(
-        SELECT 1 FROM saas_crm_native_deals
-        WHERE tenant_id=%s::uuid AND pipeline_id=%s AND stage_id=%s
-        ) AS used''', scope)
-    if cur.fetchone()['used']:
-        raise ColumnError('stage_in_use', 409)
-    cur.execute("SELECT to_regclass('saas_crm_kommo_local_state') IS NOT NULL AS present")
-    if cur.fetchone()['present']:
-        # Include historical/archived overlays and all connection generations.
-        cur.execute('''SELECT EXISTS(
-            SELECT 1 FROM saas_crm_kommo_local_state
-            WHERE tenant_id=%s::uuid AND resource='leads'
-              AND value->'native_placement'->>'pipeline_id'=%s
-              AND value->'native_placement'->>'stage_id'=%s
-            ) AS used''', scope)
-        if cur.fetchone()['used']:
-            raise ColumnError('stage_in_use', 409)
-    cur.execute('''SELECT settings FROM saas_tenant_pipeline_stages
-        WHERE tenant_id=%s::uuid AND pipeline_id=%s AND stage_id=%s''', scope)
+    cur.execute("""SELECT settings FROM saas_tenant_pipeline_stages
+        WHERE tenant_id=%s::uuid AND pipeline_id=%s AND stage_id=%s""", scope)
     settings = cur.fetchone()['settings']
-    if set(settings) - {'color', 'visible'}:
+    if not isinstance(settings, dict) or set(settings) - {'color', 'visible'}:
         raise ColumnError('stage_has_configuration', 409)
     cur.execute("SELECT to_regclass('saas_ai_agents') IS NOT NULL AS present")
     if cur.fetchone()['present']:
-        cur.execute('''SELECT EXISTS(
+        # Serialize against save_agent's stage validation and configuration write.
+        cur.execute('SELECT pg_advisory_xact_lock(hashtextextended(%s,0))',
+                    ('ai-agent-config:'+str(tenant),))
+        cur.execute("""SELECT EXISTS(
             SELECT 1 FROM saas_ai_agents WHERE tenant_id=%s::uuid AND archived_at IS NULL
               AND scopes @> jsonb_build_array(jsonb_build_object('pipeline_id',%s::text,'stage_id',%s::text))
-            ) AS used''', scope)
+            ) AS used""", scope)
         if cur.fetchone()['used']:
             raise ColumnError('stage_has_configuration', 409)
-    cur.execute('''DELETE FROM saas_tenant_pipeline_stages
-        WHERE tenant_id=%s::uuid AND pipeline_id=%s AND stage_id=%s RETURNING name''', scope)
-    name = cur.fetchone()['name']
-    cur.execute('''INSERT INTO saas_tenant_audit_events
+
+
+def _stage_delete_plan(cur, tenant, actor, pipeline, sid):
+    """Return a version of the exact, locked cohort, without fetching contact details."""
+    from tenant_crm_native_access import CRMAccessError, current_access
+    from tenant_kommo_native_placement import native_placement, ready
+    from tenant_kommo_local_state import enabled
+    from tenant_kommo_board_provenance import digest
+
+    pid = pipeline['pipeline_id']
+    stages = pipeline['stages']
+    source = next((item for item in stages if item['stage_id'] == sid), None)
+    if not source:
+        raise ColumnError('stage_outside_pipeline', 409)
+    survivors = [item for item in stages if item['stage_id'] != sid
+                 and item['name'].strip().casefold() not in {'неразобранное', 'unsorted'}]
+    if not survivors:
+        raise ColumnError('last_pipeline_stage', 409)
+    _check_stage_configuration(cur, tenant, pid, sid)
+
+    # The tenant and both stages are already locked. Native moves into the
+    # source are fenced by its FK; local Kommo placement writers lock tenant
+    # first and share-lock the target stage before writing a new reference.
+    scope = (tenant, pid, sid)
+    cur.execute("""SELECT id::text AS id,updated_at,archived_at FROM saas_crm_native_deals
+        WHERE tenant_id=%s::uuid AND pipeline_id=%s AND stage_id=%s ORDER BY id FOR UPDATE""", scope)
+    native = cur.fetchall()
+    if any(row['archived_at'] is not None for row in native):
+        raise ColumnError('stage_in_use', 409)
+
+    cur.execute("SELECT to_regclass('saas_crm_kommo_local_state') IS NOT NULL AS present")
+    overlays = []
+    if cur.fetchone()['present']:
+        cur.execute("""SELECT external_id,account_id,connection_generation,value,updated_at
+            FROM saas_crm_kommo_local_state WHERE tenant_id=%s::uuid AND resource='leads'
+              AND value->'native_placement'->>'pipeline_id'=%s AND value->'native_placement'->>'stage_id'=%s
+            ORDER BY external_id,account_id,connection_generation FOR UPDATE""", scope)
+        overlays = cur.fetchall()
+
+    # Empty legacy deletion remains available with a hidden remaining stage,
+    # but an occupied stage can only move cards to a visible real destination.
+    target = next((stage for stage in survivors if stage['visible']), None)
+    if (native or overlays) and target is None:
+        raise ColumnError('stage_no_transfer_target', 409)
+    target = target or survivors[0]
+    if native or overlays:
+        try:
+            profile = current_access(cur, tenant, actor, 'deals', 'update')
+        except CRMAccessError as exc:
+            raise ColumnError(exc.code, exc.status) from exc
+        if profile.get('role') != 'owner':
+            raise ColumnError('column_owner_required', 403)
+
+    proofs = {}
+    if overlays:
+        # Do not reinterpret archived, historical or unverified placements:
+        # they block deletion instead of being discarded or rebound.
+        current_binding(cur, tenant)
+        policy = TenantPolicy(profile)
+        if not enabled(tenant) or kommo_connected(cur, tenant) or not ready(cur) or not policy.kommo_access():
+            raise ColumnError('stage_in_use', 409)
+        cur.execute("""SELECT d.tenant_id,d.kommo_lead_id,d.pipeline_id,d.status_id,d.raw,
+                b.account_id,b.connection_generation,b.source_revision,b.raw_digest
+            FROM saas_crm_deals d JOIN saas_crm_board_provenance b ON b.tenant_id=d.tenant_id
+                AND b.resource='leads' AND b.external_id=d.kommo_lead_id
+            WHERE d.tenant_id=%s::uuid AND d.kommo_lead_id=ANY(%s::bigint[]) AND d.deleted_at IS NULL
+            ORDER BY d.kommo_lead_id FOR SHARE OF d,b""",
+            (tenant, list(dict.fromkeys(row['external_id'] for row in overlays))))
+        proofs = {(row['kommo_lead_id'], row['account_id'], row['connection_generation']): row
+                  for row in cur.fetchall()}
+        for item in overlays:
+            key = (item['external_id'], item['account_id'], item['connection_generation'])
+            proof = proofs.get(key)
+            raw = (proof or {}).get('raw')
+            if (not native_placement(item['value']) or not isinstance(raw, dict)
+                    or raw.get('source') == 'connect' or not policy.can_access_kommo_deal(proof)
+                    or proof['raw_digest'] != digest(raw)):
+                raise ColumnError('stage_in_use', 409)
+
+    # Same count with different IDs, changed row revisions, and reordering or
+    # renaming any stage all invalidate the exact receipt without persisting it.
+    fingerprint = [
+        str(tenant), str(actor), pid, pipeline['name'], sid, target['stage_id'],
+        [(stage['stage_id'], stage['name'], stage['visible']) for stage in stages],
+        [(row['id'], str(row['updated_at'])) for row in native],
+        [(item['external_id'], item['account_id'], item['connection_generation'],
+          str(item['updated_at']), item['value']['native_placement']['revision'],
+          proofs[(item['external_id'], item['account_id'], item['connection_generation'])]['source_revision'])
+         for item in overlays],
+    ]
+    plan = {'stage_id': sid, 'target_stage_id': target['stage_id'], 'target_stage_name': target['name'],
+            'native_count': len(native), 'kommo_count': len(overlays), 'deal_count': len(native) + len(overlays),
+            'confirmation_token': sha256(_json(fingerprint).encode('utf-8')).hexdigest()}
+    return plan, native, overlays
+
+
+def _delete_native_stage(cur, tenant, actor, pipeline, command):
+    from tenant_crm_relation_contract import ProviderBinding
+    from tenant_kommo_local_state import audit, write
+    from tenant_sales_deal_events import record
+
+    pid, sid = pipeline['pipeline_id'], command['stage_id']
+    supplied = command.get('confirmation_token')
+    try:
+        plan, native, overlays = _stage_delete_plan(cur, tenant, actor, pipeline, sid)
+    except ColumnError as exc:
+        if supplied and exc.status == 409:
+            raise ColumnError('stage_delete_preview_changed', 409) from exc
+        raise
+    if not supplied:
+        if plan['deal_count']:
+            raise ColumnError('stage_in_use', 409)
+    elif (not compare_digest(supplied, plan['confirmation_token'])
+          or command['confirm_move'] != bool(plan['deal_count'])):
+        raise ColumnError('stage_delete_preview_changed', 409)
+    target = plan['target_stage_id']
+
+    # Only local placement changes, not stage-entry automation or any provider
+    # queue. Originals, assignments, notes, tasks and relationships remain intact.
+    if native:
+        cur.execute("""UPDATE saas_crm_native_deals SET stage_id=%s,updated_at=clock_timestamp()
+            WHERE tenant_id=%s::uuid AND pipeline_id=%s AND stage_id=%s AND id=ANY(%s::uuid[])
+            RETURNING id,pipeline_id,stage_id""", (target, tenant, pid, sid, [row['id'] for row in native]))
+        moved = cur.fetchall()
+        if len(moved) != len(native):
+            raise ColumnError('stage_delete_preview_changed', 409)
+        for row in moved:
+            record(cur, tenant, actor, row, {'pipeline_id': pid, 'stage_id': sid})
+    for row in overlays:
+        binding = ProviderBinding(str(tenant), 'kommo', row['account_id'], row['connection_generation'])
+        item = {**row['value'], 'native_placement': {**row['value']['native_placement'],
+            'pipeline_id': pid, 'stage_id': target, 'revision': str(uuid.uuid4())}}
+        write(cur, binding, 'leads', row['external_id'], item)
+        audit(cur, binding, actor, 'kommo_deal_native_placement', 'kommo_lead', row['external_id'], {
+            'from': {'pipeline_id': pid, 'stage_id': sid},
+            'to': {'pipeline_id': pid, 'stage_id': target},
+            'account_id': binding.account_id, 'connection_generation': binding.connection_generation})
+
+    cur.execute("""DELETE FROM saas_tenant_pipeline_stages
+        WHERE tenant_id=%s::uuid AND pipeline_id=%s AND stage_id=%s RETURNING name""", (tenant, pid, sid))
+    payload = {'pipeline_id': pid, 'name': cur.fetchone()['name']}
+    if plan['deal_count']:
+        payload.update(target_stage_id=target, native_count=len(native), kommo_count=len(overlays))
+    cur.execute("""INSERT INTO saas_tenant_audit_events
         (id,tenant_id,actor_telegram_id,action,entity_type,entity_id,payload)
-        VALUES(%s::uuid,%s::uuid,%s,'native_deal_stage_deleted','pipeline_stage',%s,%s::jsonb)''',
-        (str(uuid.uuid4()), tenant, actor, sid, _json({'pipeline_id': pid, 'name': name})))
+        VALUES(%s::uuid,%s::uuid,%s,'native_deal_stage_deleted','pipeline_stage',%s,%s::jsonb)""",
+        (str(uuid.uuid4()), tenant, actor, sid, _json(payload)))
 
 
 def _save_native(cur, tenant, command, *, actor=None):
@@ -300,8 +426,11 @@ def _save_native(cur, tenant, command, *, actor=None):
             raise ColumnError('pipeline_already_exists', 409)
         return pipeline
     pipeline = _native_pipeline(cur, tenant, pid)
+    if action == 'preview_delete_stage':
+        preview, _, _ = _stage_delete_plan(cur, tenant, actor, pipeline, command['stage_id'])
+        return {**pipeline, 'deletion_preview': preview}
     if action == 'delete_stage':
-        _delete_native_stage(cur, tenant, actor, pipeline, command['stage_id'])
+        _delete_native_stage(cur, tenant, actor, pipeline, command)
     elif action == 'rename_pipeline':
         cur.execute("""UPDATE saas_tenant_pipelines SET name=%s,updated_at=now()
             WHERE tenant_id=%s::uuid AND pipeline_id=%s""", (command['name'], tenant, pid))
@@ -389,7 +518,7 @@ def save(tenant, actor, command):
     with _connect() as conn:
         _ensure_schema(conn)
         with conn.cursor() as cur:
-            if command['action'] == 'delete_stage':
+            if command['action'] in ('delete_stage', 'preview_delete_stage'):
                 # Same first lock as Kommo placement. Prevent a new reference
                 # between the occupancy check and deletion.
                 cur.execute('SELECT id FROM saas_tenants WHERE id=%s::uuid FOR UPDATE', (tenant,))
