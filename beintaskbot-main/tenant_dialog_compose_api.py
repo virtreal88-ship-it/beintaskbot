@@ -172,6 +172,12 @@ def deal_contact(cur, profile, source, deal_id, *, update=False):
         if update and not allowed_kommo(TenantPolicy(profile),deal,update=True):
             return None
         contact=fields.get('contact_id')
+    return _contact_target(cur, profile, contact, binding, update=update)
+
+
+def _contact_target(cur, profile, contact, binding, *, update=False):
+    from tenant_crm_native_access import scoped_sql
+    tenant = profile['tenant_id']
     if not contact:
         return None
     predicate,args=scoped_sql(profile,'customers','view','c')
@@ -358,14 +364,153 @@ def _prepare(profile,payload):
     return {'route':route,'existing':False,'recover':False,'lifecycle':lifecycle}
 
 
-def _kommo_task_dialogs(profile, ident):
+def _offline_task_record(cur, profile, ident):
+    """Recheck exact task provenance, current CRM task and customer read grants."""
+    from tenant_crm_relation_contract import ProviderBinding
+    from tenant_crm_relation_identity import kommo_connected
+    from tenant_kommo_task_offline import _ready, _task_scope
+    from tenant_kommo_local_state import enabled
+    from tenant_policy import TenantPolicy
+    from tenant_task_flow import _rows
+    tenant = profile['tenant_id']
+    policy = TenantPolicy(profile)
+    if (not enabled(tenant) or kommo_connected(cur, tenant) or not policy.kommo_task_access()
+            or not _task_scope(policy, 'view', tenant) or not _ready(cur)):
+        return None
+    cur.execute("""SELECT account_id,connection_generation FROM saas_crm_board_provenance
+      WHERE tenant_id=%s::uuid AND resource='tasks' AND external_id=%s""", (tenant, int(ident)))
+    stamp = cur.fetchone()
+    if not stamp:
+        return None
+    try:
+        binding = ProviderBinding(str(tenant), 'kommo', **stamp)
+    except ValueError:
+        return None
+    rows = _rows(cur, profile, 'kommo', task_id=ident, historical_binding=binding, limit=1)
+    if not rows or not rows[0].get('source_revision'):
+        return None
+    return binding, rows[0]
+
+
+def _offline_task_target(cur, profile, ident, record):
+    from tenant_task_customer import _read_overrides
+    if not record:
+        return None
+    binding, _ = record
+    tenant = profile['tenant_id']
+    # The stored choice is scoped to the same task/account/generation. An
+    # explicit unlink remains an unlink, even if the original phone still matches.
+    cur.execute("SELECT to_regclass('saas_crm_task_customer_overrides') IS NOT NULL AS ready")
+    if not (cur.fetchone() or {}).get('ready'):
+        return None
+    override = _read_overrides(cur, tenant, 'kommo', [ident],
+                               (binding.account_id, binding.connection_generation)).get(ident, {})
+    contact = override.get('linked_contact_id') if override.get('contact_selected') else None
+    return _contact_target(cur, profile, contact, binding)
+
+
+def _matches_history(route, requested):
+    return (route['channel_id'] == requested.get('channel_id')
+            and route['conversation_id'] == requested.get('conversation_id')
+            and str(route['lead_id']) == requested.get('lead_id')
+            and route.get('task_deal_history_key') == requested.get('task_deal_history_key'))
+
+
+def _offline_composed_history(cur, tenant, routes, requested):
+    from tenant_linear_policy import identifier
+    from tenant_operator_dialogs import _message
+    route = next((row for row in routes if _matches_history(row, requested)), None)
+    if not route:
+        raise TenantLinearError('Диалог недоступен.', 404)
+    before = identifier(requested['before']) if requested.get('before') else None
+    channel = 'connect:' + route['channel_id']
+    lead = route['lead_id']
+    cur.execute("""WITH anchor AS (
+      SELECT COALESCE(happened_at,created_at) AS stamp,id FROM saas_crm_messages
+      WHERE tenant_id=%s::uuid AND channel=%s AND kommo_lead_id=%s AND id=%s::uuid
+        AND direction IN ('incoming','outgoing')
+    )
+    SELECT id,external_id,direction,channel,author_name,body,message_type,happened_at,created_at,raw,
+           kommo_lead_id AS source_lead_id
+    FROM saas_crm_messages WHERE tenant_id=%s::uuid AND channel=%s AND kommo_lead_id=%s
+      AND direction IN ('incoming','outgoing')
+      AND (%s OR (COALESCE(happened_at,created_at),id)<(SELECT stamp,id FROM anchor))
+    ORDER BY COALESCE(happened_at,created_at) DESC,id DESC LIMIT 51""",
+    (tenant, channel, lead, before, tenant, channel, lead, not before))
+    rows = cur.fetchall()
+    messages = []
+    for row in reversed(rows[:50]):
+        item = _message({**row, 'source_channel_id':route['channel_id'],
+                         'source_conversation_id':route['conversation_id']})
+        item.pop('quoted_provider_message_id', None)
+        messages.append(item)
+    return {'dialog':route, 'messages':messages, 'next_before':str(rows[49]['id']) if len(rows)>50 else None}
+
+
+def _kommo_task_dialogs(profile, ident, history=None):
+    from tenant_crm_relation_identity import current_binding, kommo_connected, lock_read_binding
     from tenant_deal_dialogs import composed_routes
     with _connect() as conn,conn.cursor() as cur:
         tenant,actor,policy=access(cur,profile,'dialogs')
+        live = lock_read_binding(cur, tenant)
+        if not live:
+            from tenant_deal_dialog_links import linked_history
+            from tenant_offline_task_deal_dialog import routes as deal_routes
+
+            def snapshot():
+                record = _offline_task_record(cur, policy.profile, ident)
+                target = _offline_task_target(cur, policy.profile, ident, record)
+                direct = [{**row, 'offline_task_history': True} for row in
+                          composed_routes(cur, policy, 'kommo_task', ident, target)]
+                deal, inherited = deal_routes(cur, tenant, policy, record)
+                direct_keys = {(row['channel_id'],row['conversation_id'],row['lead_id']) for row in direct}
+                return record, deal, [*direct, *(row for row in inherited if
+                       (row['channel_id'],row['conversation_id'],row['lead_id']) not in direct_keys)]
+
+            record, deal, routes = snapshot()
+            page = None
+            if history is not None:
+                selected = next((row for row in routes if _matches_history(row, history)), None)
+                if not selected:
+                    raise TenantLinearError('Диалог недоступен.', 404)
+                if selected.get('deal_link_id'):
+                    source, deal_ident, _ = deal
+                    binding = record[0] if source == 'kommo' else None
+                    page = linked_history(cur, tenant, policy, source, deal_ident, binding,
+                                          selected['deal_link_id'], history.get('before'), offline=True)
+                    page['dialog'] = selected
+                else:
+                    page = _offline_composed_history(cur, tenant, [selected], history)
+            fresh_record, fresh_deal, fresh_routes = snapshot()
+            if (current_binding(cur, tenant, lock=False) or kommo_connected(cur, tenant)
+                    or bool(record) != bool(fresh_record)
+                    or record and fresh_record and record[0] != fresh_record[0] or deal != fresh_deal
+                    or page and page['dialog'] not in fresh_routes):
+                raise TenantLinearError('Диалог недоступен.', 404)
+            return page if history is not None else {'dialogs': fresh_routes, 'compose_phone': ''}
+        if history is not None:
+            raise TenantLinearError('Диалог недоступен.', 404)
         target=deal_contact(cur,policy.profile,'kommo_task',ident)
         routes=composed_routes(cur,policy,'kommo_task',ident,target)
         return {'dialogs':routes,
                 'compose_phone':'+'+target[1] if target and policy.allows_action('dialogs','update') else ''}
+
+
+def _offline_deal_dialog_history(profile, ident, requested):
+    from tenant_crm_relation_identity import lock_read_binding
+    from tenant_deal_dialog_links import offline_deal_binding
+    from tenant_deal_dialogs import offline_composed_deal_routes
+    with _connect() as conn, conn.cursor() as cur:
+        tenant, _, policy = access(cur, profile, 'dialogs')
+        if lock_read_binding(cur, tenant):
+            raise TenantLinearError('Диалог недоступен.', 404)
+        binding = offline_deal_binding(cur, tenant, policy, ident)
+        routes = offline_composed_deal_routes(cur, policy, ident, binding)
+        page = _offline_composed_history(cur, tenant, routes, requested)
+        if (offline_deal_binding(cur, tenant, policy, ident) != binding
+                or page['dialog'] not in offline_composed_deal_routes(cur, policy, ident, binding)):
+            raise TenantLinearError('Диалог недоступен.', 404)
+        return page
 
 
 def handler(member_from_request,canonical_origin,request_provider,wait_slot,logger):
@@ -376,11 +521,18 @@ def handler(member_from_request,canonical_origin,request_provider,wait_slot,logg
             if not profile:raise TenantLinearError('Нет доступа.',403)
             if request.method=='GET':
                 _expected(request.query,profile)
-                if request.query.get('task_source')=='kommo':
-                    ident=request.query.get('task_id','')
+                query = request.query
+                history = {key:query.get(key) for key in ('channel_id','conversation_id','lead_id','before','task_deal_history_key')} if query.get('history') == '1' else None
+                if query.get('deal_source') == 'kommo' and history is not None and 'task_source' not in query:
+                    ident=query.get('deal_id','')
+                    if not re.fullmatch(r'[1-9][0-9]{0,18}',ident) or int(ident)>=2**63:
+                        raise TenantLinearError('Invalid deal.',400)
+                    result=await asyncio.to_thread(_offline_deal_dialog_history,profile,ident,history)
+                elif query.get('task_source')=='kommo':
+                    ident=query.get('task_id','')
                     if not re.fullmatch(r'[1-9][0-9]{0,18}',ident) or int(ident)>=2**63:
                         raise TenantLinearError('Invalid task.',400)
-                    result=await asyncio.to_thread(_kommo_task_dialogs,profile,ident)
+                    result=await asyncio.to_thread(_kommo_task_dialogs,profile,ident,history)
                 else:
                     result=await asyncio.to_thread(_channel_options,profile)
                 return web.json_response({'success':True,'result':result},headers=headers)

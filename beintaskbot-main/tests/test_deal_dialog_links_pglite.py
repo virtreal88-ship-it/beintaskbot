@@ -488,3 +488,111 @@ def test_saved_whatsapp_source_only_links_the_selected_chat_for_the_deal(sale):
     with pytest.raises(TenantLinearError) as locked:
         links.attach(PROFILE, {**select, 'channel_id':other[0], 'expected_revision':selected['revision']})
     assert locked.value.status == 409
+
+def test_disconnected_history_retains_exact_saved_association(sale, monkeypatch):
+    db, reference = sale
+    monkeypatch.setenv('KOMMO_LOCAL_ACTION_TENANTS', A)
+    from tenant_kommo_local_state import migrate as migrate_local
+    with db.cursor() as cur:
+        migrate_local(cur)
+    db.commit()
+    confirm_whatsapp(db)
+    consume(phone_event(reference))
+    attached = links.attach(PROFILE, command(open_phone(db)))
+    ident = attached['link_id']
+    kommo_deal(db, lead='918')
+    db.execute("UPDATE saas_tenant_integrations SET status='disconnected' WHERE tenant_id=%s::uuid AND provider='kommo'", (A,))
+    db.commit()
+    result = tenant_deal_dialogs.linked_dialogs(PROFILE, 'kommo', LEAD)
+    assert result['offline_read_only'] and not result.get('compose_phone')
+    assert [r['deal_link_id'] for r in result['dialogs']] == [ident]
+    assert result['dialogs'][0]['offline_read_only']
+    assert not tenant_deal_dialogs.linked_dialogs(PROFILE, 'kommo', '918')['dialogs']
+    page = links.history(PROFILE, 'kommo', LEAD, ident)
+    assert [item['body'] for item in page['messages']] == [TEXT]
+    monkeypatch.setenv('TENANT_SCOPED_ACCESS_ENABLED', 'true')
+    db.execute("""INSERT INTO saas_tenant_pipelines(tenant_id,pipeline_id,name,settings)
+      VALUES(%s::uuid,'18','Synthetic sales','{"provider":"kommo"}') ON CONFLICT DO NOTHING""", (A,))
+    for actor in (71,72):
+        db.execute("""INSERT INTO saas_tenant_members(tenant_id,telegram_id,role,display_name,permissions)
+          VALUES(%s::uuid,%s,'manager','Test manager','[]')""",(A,actor))
+    grants = {'deals':{'view':'all'},'dialogs':{'view':'self'},'customers':{'view':'all'}}
+    db.execute("""INSERT INTO saas_tenant_workflow_policies(tenant_id,policy_key,value)
+      VALUES(%s::uuid,'members',%s::jsonb) ON CONFLICT(tenant_id,policy_key) DO UPDATE SET value=EXCLUDED.value""",
+      (A,json.dumps({str(i):{'pipeline_ids':['18'],'access_scopes':grants} for i in (71,72)})))
+    db.execute("""INSERT INTO saas_dialog_source_members(tenant_id,provider,source_id,employee_id,updated_by)
+      VALUES(%s::uuid,'connect',%s::uuid,71,11)""", (A,CA))
+    db.commit()
+    manager = {'tenant_id':A,'telegram_id':71}
+    restricted = {'tenant_id':A,'telegram_id':72}
+    assert [row['deal_link_id'] for row in tenant_deal_dialogs.linked_dialogs(manager, 'kommo', LEAD)['dialogs']] == [ident]
+    assert [row['body'] for row in links.history(manager,'kommo',LEAD,ident)['messages']] == [TEXT]
+    assert not tenant_deal_dialogs.linked_dialogs(restricted, 'kommo', LEAD)['dialogs']
+    with pytest.raises(TenantLinearError):
+        links.history(restricted,'kommo',LEAD,ident)
+    with pytest.raises(TenantLinearError):
+        links.history(PROFILE, 'kommo', '918', ident)
+    db.execute("UPDATE saas_tenant_integrations SET status='connected',account_domain='replacement.kommo.com' WHERE tenant_id=%s::uuid AND provider='kommo'", (A,))
+    db.commit()
+    assert not tenant_deal_dialogs.linked_dialogs(PROFILE, 'kommo', LEAD)['dialogs']
+    with pytest.raises(TenantLinearError):
+        links.history(PROFILE, 'kommo', LEAD, ident)
+
+def test_disconnected_composed_history_rejects_unlinked_origin_and_reconnect(sale, monkeypatch):
+    import tenant_dialog_compose_api as compose
+    from tenant_kommo_local_state import migrate, write
+    from tenant_task_customer import migrate as migrate_customer
+    db, reference = sale
+    monkeypatch.setenv('KOMMO_LOCAL_ACTION_TENANTS', A)
+    monkeypatch.setattr(compose, '_connect', lambda: db)
+    confirm_whatsapp(db)
+    consume(phone_event(reference))
+    dialog = open_phone(db)['dialog']
+    route = {key:dialog[key] for key in ('lead_id','channel_id','conversation_id')}
+    request = {**route, 'lead_id':str(route['lead_id'])}
+    raws = [{'id':620}, {'id':621}]
+    with db.cursor() as cur:
+        migrate(cur)
+        migrate_customer(cur)
+        binding = current_binding(cur, A)
+        cur.execute("UPDATE saas_crm_native_contacts SET phone=%s WHERE tenant_id=%s::uuid AND id=%s::uuid",
+                    ('+'+PHONE,A,CONTACT))
+        write(cur, binding, 'leads', int(LEAD), {'deal_fields':{'contact_id':CONTACT}})
+        target = (CONTACT, PHONE, binding.account_id, binding.connection_generation)
+        compose._link_deal_dialog(cur, A, {'deal_source':'kommo','deal_id':LEAD}, target, route)
+        for raw in raws:
+            ident = str(raw['id'])
+            cur.execute("""INSERT INTO saas_crm_tasks(tenant_id,kommo_task_id,kommo_lead_id,text,raw)
+              VALUES(%s::uuid,%s,%s,'Synthetic task',%s::jsonb)""",(A,raw['id'],int(LEAD),json.dumps(raw)))
+            cur.execute("""INSERT INTO saas_crm_board_provenance
+              (tenant_id,resource,external_id,account_id,connection_generation,raw_digest,source_revision)
+              VALUES(%s::uuid,'tasks',%s,%s,%s,%s,%s)""",(A,raw['id'],binding.account_id,binding.connection_generation,digest(raw),
+              digest({'binding':vars(binding),'resource':'tasks','id':ident,'raw':digest(raw)})))
+            cur.execute("""INSERT INTO saas_crm_task_customer_overrides
+              (tenant_id,source,task_ref,account_id,connection_generation,edit_revision,contact_selected,linked_contact_id)
+              VALUES(%s::uuid,'kommo',%s,%s,%s,%s::uuid,TRUE,%s::uuid)""",
+              (A,ident,binding.account_id,binding.connection_generation,str(uuid.uuid4()),CONTACT))
+        compose._link_deal_dialog(cur, A, {'deal_source':'kommo_task','deal_id':'620'}, target, route)
+        cur.execute("UPDATE saas_tenant_integrations SET status='disconnected' WHERE tenant_id=%s::uuid AND provider='kommo'", (A,))
+    db.commit()
+
+    result = tenant_deal_dialogs.linked_dialogs(PROFILE,'kommo',LEAD)
+    assert [item['lead_id'] for item in result['dialogs'] if item['offline_composed_history']] == [route['lead_id']]
+    assert [item['body'] for item in compose._offline_deal_dialog_history(PROFILE, LEAD, request)['messages']] == [TEXT]
+    assert compose._kommo_task_dialogs(PROFILE,'620')['compose_phone'] == ''
+    assert compose._kommo_task_dialogs(PROFILE,'620')['dialogs'][0]['offline_task_history']
+    assert [item['body'] for item in compose._kommo_task_dialogs(PROFILE,'620',request)['messages']] == [TEXT]
+    assert not compose._kommo_task_dialogs(PROFILE,'621')['dialogs']
+    with pytest.raises(TenantLinearError):
+        compose._kommo_task_dialogs(PROFILE,'621',request)
+    with pytest.raises(TenantLinearError):
+        compose._kommo_task_dialogs(PROFILE,'620',{**request,'conversation_id':'other'})
+    db.execute("UPDATE saas_crm_task_customer_overrides SET linked_contact_id=NULL WHERE tenant_id=%s::uuid AND task_ref='620'", (A,))
+    db.commit()
+    assert not compose._kommo_task_dialogs(PROFILE,'620')['dialogs']
+    db.execute("UPDATE saas_tenant_integrations SET status='connected',account_domain='replacement.kommo.com' WHERE tenant_id=%s::uuid AND provider='kommo'", (A,))
+    db.commit()
+    with pytest.raises(TenantLinearError):
+        compose._offline_deal_dialog_history(PROFILE, LEAD, request)
+    with pytest.raises(TenantLinearError):
+        compose._kommo_task_dialogs(PROFILE,'620',request)

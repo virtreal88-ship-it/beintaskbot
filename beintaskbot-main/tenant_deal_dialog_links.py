@@ -8,7 +8,7 @@ import uuid
 from kommo_phone_duplicates import normalize_phone, variants
 from tenant_connect_direct_identity import direct_identity, verified_phone_jid
 from tenant_crm_native_access import scoped_sql
-from tenant_crm_relation_identity import current_binding
+from tenant_crm_relation_identity import current_binding, lock_read_binding
 from tenant_deal_dialog_candidates import allowed_kommo, choices, kommo_contact, kommo_scope, related_contact
 from tenant_dialog_access import require_source
 from tenant_kommo_board_provenance import revisions
@@ -586,7 +586,20 @@ def attach(profile, data, *, _expected_auto_source=None):
         return {'linked':True,'link_id':link_id}
 
 
-def _visible_route(cur, tenant, binding, policy, link):
+def offline_deal_binding(cur, tenant, policy, ident):
+    """Resolve only a proven snapshot, never an arbitrary saved link's binding."""
+    from tenant_crm_native_access import CRMAccessError
+    from tenant_kommo_offline_deal_feed import offline_target
+    if str(policy.profile.get('tenant_id')) != str(tenant):
+        return None
+    try:
+        binding, _, _ = offline_target(cur, policy.profile, ident)
+    except (CRMAccessError, ValueError):
+        return None
+    return binding
+
+
+def _visible_route(cur, tenant, binding, policy, link, *, offline=False):
     channel, conversation, lead = str(link['channel_id']), link['conversation_id'], link['lead_id']
     try:
         route = assert_route(cur, tenant, policy, 'connect', conversation, channel, lead,
@@ -601,6 +614,13 @@ def _visible_route(cur, tenant, binding, policy, link):
             or not _deal(cur, tenant, binding, policy, link['deal_source'], link['deal_id'], contact,
                          explicit_contact=link['kommo_contact_id'])):
         return None
+    if offline:
+        customer_view, args = scoped_sql(policy.profile, 'customers', 'view', 'c')
+        cur.execute(f"""SELECT 1 FROM saas_crm_native_contacts c WHERE
+          c.tenant_id=%s::uuid AND c.id=%s::uuid AND c.archived_at IS NULL AND ({customer_view})
+        """, (tenant, contact, *args))
+        if not cur.fetchone():
+            return None
     cur.execute("""
         SELECT name FROM saas_connect_channels WHERE tenant_id=%s::uuid AND connect_channel_id=%s::uuid
     """, (tenant, channel))
@@ -609,11 +629,12 @@ def _visible_route(cur, tenant, binding, policy, link):
         return None
     return {'provider':'connect','channel_id':channel,'conversation_id':conversation,'lead_id':lead,
             'channel_name':origin['name'] or 'WhatsApp','deal_link_id':str(link['id']),
+            **({'offline_read_only':True} if offline else {}),
             'customer_name':route.get('manual_display_name') or route.get('contact_name') or route.get('display_name'),
             'customer_phone':_route_number(cur,tenant,channel,conversation)}
 
 
-def routes(cur, tenant, policy, source, ident, binding):
+def routes(cur, tenant, policy, source, ident, binding, *, offline=False):
     if not enabled(tenant):
         return []
     scope = kommo_scope(binding) if source == 'kommo' else ('', '')
@@ -623,7 +644,7 @@ def routes(cur, tenant, policy, source, ident, binding):
           AND account_id=%s AND connection_generation=%s
         ORDER BY channel_id, conversation_id, lead_id, contact_id, created_at, id
     """, (tenant, source, ident, *scope))
-    return [route for link in cur.fetchall() if (route := _visible_route(cur, tenant, binding, policy, link))]
+    return [route for link in cur.fetchall() if (route := _visible_route(cur, tenant, binding, policy, link, offline=offline))]
 
 
 def history(profile, source, deal_id, link_id, before=None):
@@ -633,55 +654,79 @@ def history(profile, source, deal_id, link_id, before=None):
     ident = _deal_id(source, deal_id)
     with _connect() as conn, conn.cursor() as cur:
         tenant, _, policy = access(cur, profile)
-        binding = current_binding(cur, tenant, lock=False) if source == 'kommo' else None
-        scope = kommo_scope(binding) if source == 'kommo' else ('', '')
-        cur.execute("""
-            SELECT * FROM saas_crm_deal_dialog_links WHERE tenant_id=%s::uuid AND id=%s::uuid
-              AND deal_source=%s AND deal_id=%s AND account_id=%s AND connection_generation=%s
-        """, (tenant, identifier(link_id), source, ident, *scope))
-        link = cur.fetchone()
-        if not link or not (route := _visible_route(cur, tenant, binding, policy, link)):
+        live_binding = lock_read_binding(cur, tenant) if source == 'kommo' else None
+        offline = source == 'kommo' and not live_binding
+        binding = offline_deal_binding(cur, tenant, policy, ident) if offline else live_binding
+        if source == 'kommo' and not binding:
             raise _unavailable()
-        from tenant_dialog_lifecycle import enabled as lifecycle_enabled
-        # Older workspaces can link one observed message without lifecycle DDL.
-        episode_messages = """
-              UNION
-              SELECT e.message_id FROM links l JOIN saas_dialog_episode_messages e
-                ON e.tenant_id=%s::uuid AND e.episode_id=l.episode_id
-        """ if lifecycle_enabled(cur, tenant) else ""
-        episode_args = (tenant,) if episode_messages else ()
-        # Both the cursor and each selected row must belong to this deal's links
-        # on this exact route. No quote expansion, internal events or previews.
-        cur.execute("""
-            WITH links AS MATERIALIZED (
-              SELECT message_id,episode_id FROM saas_crm_deal_dialog_links
-              WHERE tenant_id=%s::uuid AND deal_source=%s AND deal_id=%s AND account_id=%s
-                AND connection_generation=%s AND channel_id=%s::uuid AND conversation_id=%s
-                AND lead_id=%s AND contact_id=%s::uuid
-            ), selected AS (
-              SELECT message_id FROM links WHERE message_id IS NOT NULL
-              """ + episode_messages + """
-            ), anchor AS (
-              SELECT COALESCE(m.happened_at,m.created_at) AS at,m.id
-              FROM saas_crm_messages m JOIN selected s ON s.message_id=m.id
-              WHERE m.tenant_id=%s::uuid AND m.channel=%s AND m.kommo_lead_id=%s AND m.id=%s::uuid
-                AND m.direction IN ('incoming','outgoing')
-            )
-            SELECT m.id,m.external_id,m.direction,m.channel,m.author_name,m.body,m.message_type,
-                   m.happened_at,m.created_at,m.raw,m.kommo_lead_id AS source_lead_id
-            FROM saas_crm_messages m JOIN selected s ON s.message_id=m.id
-            WHERE m.tenant_id=%s::uuid AND m.channel=%s AND m.kommo_lead_id=%s
-              AND m.direction IN ('incoming','outgoing')
-              AND (%s OR (COALESCE(m.happened_at,m.created_at),m.id)<(SELECT at,id FROM anchor))
-            ORDER BY COALESCE(m.happened_at,m.created_at) DESC,m.id DESC LIMIT 51
-        """, (tenant, source, ident, *scope, route['channel_id'], route['conversation_id'], route['lead_id'],
-              link['contact_id'], *episode_args, tenant, 'connect:'+route['channel_id'], route['lead_id'],
-              identifier(before) if before else None, tenant, 'connect:'+route['channel_id'],
-              route['lead_id'], not before))
-        rows = cur.fetchall()
-        if source == 'kommo' and binding != current_binding(cur, tenant, lock=False):
+        page = linked_history(cur, tenant, policy, source, ident, binding, link_id, before, offline=offline)
+        if source == 'kommo' and (
+                live_binding != current_binding(cur, tenant, lock=False)
+                or offline and offline_deal_binding(cur, tenant, policy, ident) != binding):
             raise _unavailable()
 
+    return page
+
+
+def linked_history(cur, tenant, policy, source, ident, binding, link_id, before=None, *, offline=False, presence=False):
+    """Read the attributed episode (or test for one stored message) under the proven source binding."""
+    if not enabled(tenant) or source == 'kommo' and not binding:
+        raise _unavailable()
+    scope = kommo_scope(binding) if source == 'kommo' else ('', '')
+    cur.execute("""
+        SELECT * FROM saas_crm_deal_dialog_links WHERE tenant_id=%s::uuid AND id=%s::uuid
+          AND deal_source=%s AND deal_id=%s AND account_id=%s AND connection_generation=%s
+    """, (tenant, identifier(link_id), source, ident, *scope))
+    link = cur.fetchone()
+    if not link or not (route := _visible_route(cur, tenant, binding, policy, link, offline=offline)):
+        raise _unavailable()
+    from tenant_dialog_lifecycle import enabled as lifecycle_enabled
+    # Older workspaces can link one observed message without lifecycle DDL.
+    episode_messages = """
+          UNION
+          SELECT e.message_id FROM links l JOIN saas_dialog_episode_messages e
+            ON e.tenant_id=%s::uuid AND e.episode_id=l.episode_id
+    """ if lifecycle_enabled(cur, tenant) else ""
+    episode_args = (tenant,) if episode_messages else ()
+    # Both the cursor and each selected row must belong to this deal's links
+    # on this exact route. No quote expansion, internal events or previews.
+    selected = """
+        WITH links AS MATERIALIZED (
+          SELECT message_id,episode_id FROM saas_crm_deal_dialog_links
+          WHERE tenant_id=%s::uuid AND deal_source=%s AND deal_id=%s AND account_id=%s
+            AND connection_generation=%s AND channel_id=%s::uuid AND conversation_id=%s
+            AND lead_id=%s AND contact_id=%s::uuid
+        ), selected AS (
+          SELECT message_id FROM links WHERE message_id IS NOT NULL
+          """ + episode_messages + """
+        )
+    """
+    exact = (tenant, source, ident, *scope, route['channel_id'], route['conversation_id'], route['lead_id'],
+             link['contact_id'], *episode_args)
+    message_scope = (tenant, 'connect:'+route['channel_id'], route['lead_id'])
+    if presence:
+        cur.execute(selected + """
+          SELECT 1 FROM saas_crm_messages m JOIN selected s ON s.message_id=m.id
+          WHERE m.tenant_id=%s::uuid AND m.channel=%s AND m.kommo_lead_id=%s
+            AND m.direction IN ('incoming','outgoing') LIMIT 1
+        """, (*exact, *message_scope))
+        return cur.fetchone() is not None
+    cur.execute(selected + """
+        , anchor AS (
+          SELECT COALESCE(m.happened_at,m.created_at) AS at,m.id
+          FROM saas_crm_messages m JOIN selected s ON s.message_id=m.id
+          WHERE m.tenant_id=%s::uuid AND m.channel=%s AND m.kommo_lead_id=%s AND m.id=%s::uuid
+            AND m.direction IN ('incoming','outgoing')
+        )
+        SELECT m.id,m.external_id,m.direction,m.channel,m.author_name,m.body,m.message_type,
+               m.happened_at,m.created_at,m.raw,m.kommo_lead_id AS source_lead_id
+        FROM saas_crm_messages m JOIN selected s ON s.message_id=m.id
+        WHERE m.tenant_id=%s::uuid AND m.channel=%s AND m.kommo_lead_id=%s
+          AND m.direction IN ('incoming','outgoing')
+          AND (%s OR (COALESCE(m.happened_at,m.created_at),m.id)<(SELECT at,id FROM anchor))
+        ORDER BY COALESCE(m.happened_at,m.created_at) DESC,m.id DESC LIMIT 51
+    """, (*exact, *message_scope, identifier(before) if before else None, *message_scope, not before))
+    rows = cur.fetchall()
     from tenant_operator_dialogs import _message
     messages = []
     for row in reversed(rows[:50]):

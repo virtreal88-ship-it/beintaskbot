@@ -230,3 +230,28 @@ test('task transcript uses the shared loader for photos, voice and files and rej
   assert.equal(host.querySelectorAll('img[data-media-preview=image], [data-media-preview=audio] audio, a[data-media-preview=file]').length,3);
   handle.release();dom.window.close();
 });
+
+test('offline Kommo task uses exact read-only history and has no provider send path',async()=>{
+  const requests=[];
+  const linked={...route,offline_task_history:true};
+  const {mount,host,dom}=fixture(async (url,options)=>{
+    const query=new URL(url,'https://crm.test').searchParams;
+    assert.equal(options.method,'GET');
+    requests.push(query);
+    const result=query.get('history')?{dialog:linked,messages:[{id:'m1',body:'Saved local message'}]}:
+      {dialogs:[linked],compose_phone:''};
+    return response({success:true,result});
+  },{mountConversation:()=>assert.fail('must not mount sending controls')});
+  dom.window.tenantProfileSnapshot={integrations:[]};
+  const handle=mount({source:'kommo',row:{id:'472',deal_readable:false}});
+  await flush();await flush();
+  assert.equal(requests.length,2);
+  assert.equal(requests[0].get('task_id'),'472');
+  assert.equal(requests[1].get('history'),'1');
+  assert.equal(requests[1].get('channel_id'),channel);
+  assert.equal(requests[1].get('conversation_id'),route.conversation_id);
+  assert.match(host.textContent,/Saved local message/);
+  assert.match(host.textContent,/read-only/);
+  assert.doesNotMatch(host.textContent,/Open full|Start a new chat/);
+  handle.release();dom.window.close();
+});
