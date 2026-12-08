@@ -1,6 +1,6 @@
 /* The deal owns selection and visibility. The operator pane owns the conversation. */
 (() => {
-  function mount({panel,chat,modal,source,id,member,api,current,legacyChat,openLegacyChat,selectDialog}){
+  function mount({panel,chat,modal,source,id,member,api,current,legacyChat,openLegacyChat,selectDialog,crmContact}){
     const c=({
       ru:{title:'Диалоги',loading:'Загружаем диалог…',empty:'К сделке не привязан доступный диалог.',error:'Не удалось загрузить диалог.',retry:'Повторить',choose:'Выберите диалог',back:'К выбору диалога',direct:'Напрямую',contact:'По контакту',company:'По компании',relationshipError:'Часть связей CRM временно недоступна.',responsible:'Ответственный'},
       az:{title:'Dialoqlar',loading:'Dialoq yüklənir…',empty:'Sövdələşməyə əlçatan dialoq bağlanmayıb.',error:'Dialoqu yükləmək mümkün olmadı.',retry:'Təkrar et',choose:'Dialoq seçin',back:'Dialoq seçiminə qayıt',direct:'Birbaşa',contact:'Əlaqəyə görə',company:'Şirkətə görə',relationshipError:'CRM əlaqələrinin bir qismi müvəqqəti əlçatan deyil.',responsible:'Məsul şəxs'},
@@ -91,9 +91,46 @@
       node.type='button';node.className='outline';node.textContent=label;node.onclick=callback;
       return node;
     }
-    const routeName=route=>route.customer_name||route.channel_name||(route.provider==='connect'?'WhatsApp':c.title);
-    const routeMeta=route=>[route.customer_phone,route.assignee_name,route.provider==='connect'?'WhatsApp':route.provider==='kommo'?'Kommo':'',route.channel_name]
-      .filter((part,index,all)=>part&&all.indexOf(part)===index).join(' · ');
+    const cleanName=value=>typeof value==='string'?value.trim().replace(/\s+/g,' '):'';
+    const sameName=(a,b)=>!!a&&!!b&&a.normalize('NFKC').toLowerCase()===b.normalize('NFKC').toLowerCase();
+    const canonicalPhone=value=>{
+      const text=typeof value==='string'?value.trim():'';
+      if(!/^\+?[0-9 ().-]+$/.test(text))return '';
+      const digits=text.replace(/\D/g,'');
+      // Keep the same canonical AZ national forms accepted by the CRM.
+      if(!text.startsWith('+')&&/^0?[1-9][0-9]{8}$/.test(digits))return '994'+digits.slice(-9);
+      return /^[1-9]\d{6,14}$/.test(digits)?digits:'';
+    };
+    function exactConnectPhone(route){
+      const idMatch=String(route.conversation_id||'').match(/^([1-9]\d{6,14})@(?:s\.whatsapp\.net|c\.us)$/);
+      const isDirectId=idMatch||/^[1-9]\d{5,22}@lid$/.test(String(route.conversation_id||''));
+      if(!isDirectId||route.customer_kind==='group'||route.conversation_kind==='group'||
+          route.identity_conflict||route.contact_identity_conflict)return '';
+      // A stored Deal/Connect link returns canonical identity, not a contact label.
+      const proof=route.canonical_phone??(route.deal_link_id?route.customer_phone:null);
+      const verified=typeof proof==='string'&&/^\+?[1-9]\d{6,14}$/.test(proof)?proof.replace(/^\+/,''):'';
+      if(proof&&(!verified||idMatch&&idMatch[1]!==verified))return '';
+      return verified||idMatch?.[1]||'';
+    }
+    function routeName(route){
+      if(route.provider!=='connect')return route.customer_name||route.channel_name||c.title;
+      const channel=cleanName(route.channel_name);
+      const known=[route.manual_display_name,route.customer_name].map(cleanName).find(name=>
+        name&&!sameName(name,channel)&&!/^[+0-9(). -]+$/.test(name)&&!/@(?:s\.whatsapp\.net|c\.us|g\.us|lid)$/i.test(name)&&
+        !['whatsapp','whatsapp contact','контакт whatsapp','whatsapp kontaktı'].includes(name.toLowerCase()));
+      if(known)return known;
+      const phone=exactConnectPhone(route);
+      if(phone){
+        const attached=crmContact?.();
+        const name=cleanName(attached?.name??attached?.display_name);
+        if(name&&canonicalPhone(attached?.phone)===phone)return name;
+        return '+'+phone;
+      }
+      return 'WhatsApp';
+    }
+    const routeChannel=route=>cleanName(route.channel_name)||(route.provider==='connect'?'WhatsApp':route.provider==='kommo'?'Kommo':'');
+    const routeMeta=(route,name)=>[route.customer_phone,route.assignee_name].map(cleanName)
+      .filter((part,index,all)=>part&&!sameName(part,name)&&!sameName(part,routeChannel(route))&&all.indexOf(part)===index).join(' · ');
     function routeIdentity(route){
       const name=routeName(route), avatar=document.createElement('span'), content=document.createElement('span'),
         title=document.createElement('strong'),meta=document.createElement('small');
@@ -103,8 +140,12 @@
       content.className='deal-dialogue-identity';
       title.textContent=name;
       content.append(title);
-      const details=routeMeta(route);
-      if(details&&details!==name){meta.textContent=details;content.append(meta);}
+      const channel=routeChannel(route);
+      if(channel){meta.dataset.dealDialogueChannel='';meta.textContent=channel;content.append(meta);}
+      const details=routeMeta(route,name);
+      if(details){
+        const secondary=document.createElement('small');secondary.textContent=details;content.append(secondary);
+      }
       return {avatar,content};
     }
     function showHeader(route){
@@ -365,7 +406,12 @@
           if(route.offline_composed_history?
               !page?.dialog?.offline_composed_history||routeKey(page.dialog)!==routeKey(route):
               page?.dialog?.deal_link_id!==route.deal_link_id)throw Error(c.error);
-          if(page.dialog.customer_name||page.dialog.customer_phone||page.dialog.assignee_name)showHeader({...route,...page.dialog});
+          if(routeKey(page.dialog)===routeKey(route)){
+            const refreshed={...route,...page.dialog};
+            const name=cleanName(page.dialog.customer_name);
+            if(!name||sameName(name,cleanName(refreshed.channel_name)))refreshed.customer_name=route.customer_name;
+            showHeader(refreshed);
+          }
           cursor=page.next_before;
           const height=transcript.scrollHeight,top=transcript.scrollTop;
           messages.unshift(...(page.messages||[]));
