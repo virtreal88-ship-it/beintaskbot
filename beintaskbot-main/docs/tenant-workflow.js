@@ -44,13 +44,13 @@
     </style>`);
     host.insertAdjacentHTML('beforeend', `<article class="panel owner-only wf-wide" id="workflowPanel">
       <h2>İş qaydaları</h2><p>Vərəqləri və şirkət qaydalarını buradan idarə edin.</p>
-      <button class="outline" id="wfLoad">Ayarları aç</button>
+      <button class="outline" id="wfLoad" type="button">Ayarları aç</button>
       <div id="wfEditor" hidden><div class="wf-tabs" role="tablist">
         <button class="outline" data-wf-tab="pipelines" role="tab" aria-selected="true">Vərəqlər və mərhələlər</button>
         <button class="outline" data-wf-tab="members" role="tab" aria-selected="false">Vərəqlərə giriş</button>
         <button class="outline" data-wf-tab="rules" role="tab" aria-selected="false">İş qaydaları</button>
       </div><div id="wf-pipelines" class="wf-pane"></div><div id="wf-members" class="wf-pane" hidden></div><div id="wf-rules" class="wf-pane" hidden></div><button class="outline" id="wfAddLocalPipeline" type="button">+ Beintaskbot vərəqi yarat</button>
-      <div class="wf-footer"><button class="primary" id="wfSave">Ayarları saxla</button><span class="wf-hint">Dəyişikliklər növbəti sorğudan etibarən tətbiq olunur.</span></div></div>
+      <div class="wf-footer"><button class="primary" id="wfSave" type="button">Ayarları saxla</button><span class="wf-hint">Dəyişikliklər növbəti sorğudan etibarən tətbiq olunur.</span></div></div>
       <div id="wfResult" class="wf-result" role="status" aria-live="polite"></div></article>`);
     const invite = $('inviteRole');
     if(invite && ![...invite.options].some(option => option.value === 'admin')) invite.insertAdjacentHTML('beforeend','<option value="admin">Administrator</option>');
@@ -163,12 +163,17 @@
       nextRules.notifications=flags($('wf-rules').querySelector('[data-notifications]'));
       const saved=await api('/api/platform/workflow',{pipelines:nextPipelines,stages:nextStages,policies:nextRules,member_pipeline_changes:memberPipelineChanges});
       if(revision!==epoch) return;
-      const me=await api('/api/platform/me');
-      if(revision!==epoch || ownerScope(me)!==scope) return;
-      config=saved; session=me;
+      // The POST already confirms persistence. Do not rely on another profile
+      // fetch or collapse every open pipeline to acknowledge this save.
+      const opened=new Set([...$('wf-pipelines').querySelectorAll('details[open][data-pipeline]')].map(node=>node.dataset.pipeline));
+      config=saved;
       render();
-      document.dispatchEvent(new CustomEvent('tenant-profile',{detail:session}));
+      $('wf-pipelines').querySelectorAll('details[data-pipeline]').forEach(node=>{node.open=opened.has(node.dataset.pipeline);});
       $('wfResult').textContent='Ayarlar saxlanıldı.';
+      try {
+        const me=await api('/api/platform/me');
+        if(revision===epoch&&ownerScope(me)===scope){session=me;document.dispatchEvent(new CustomEvent('tenant-profile',{detail:session}));}
+      } catch { /* A subsequent profile refresh does not undo the confirmed write. */ }
     } catch(error) { if(revision===epoch) $('wfResult').textContent='Saxlama tamamlanmadı: '+error.message; }
     finally {if(revision===epoch){loading=false;$('wfSave').disabled=false;$('wfSave').textContent='Ayarları saxla';}}
   }
