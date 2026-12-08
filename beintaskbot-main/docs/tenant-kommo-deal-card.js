@@ -1320,7 +1320,10 @@
       en:['Unassigned','Could not change the assignee.','Could not load employees.'],
       az:['Təyin edilməyib','Məsul əməkdaş dəyişdirilmədi.','Əməkdaşlar yüklənmədi.']})[language]||
       ['Unassigned','Could not change the assignee.','Could not load employees.'];
-    const responsible=general.querySelector('[data-deal-assignee]'),select=document.createElement('select'),status=document.createElement('span');
+    // Linking a CRM contact to a retained deal must not open assignment
+    // controls that were previously limited to deals placed on our stages.
+    const responsible=people.can_assign_responsible===true?general.querySelector('[data-deal-assignee]'):null,
+      select=document.createElement('select'),status=document.createElement('span');
     select.setAttribute('aria-label',copy().responsible);select.disabled=true;select.dataset.dealEditAction='';
     status.setAttribute('role','status');
     responsible?.replaceChildren(select,status);

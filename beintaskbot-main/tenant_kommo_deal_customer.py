@@ -253,17 +253,34 @@ def update(profile,data):
     return _attempt(profile,save)
 
 
+def _retained_contact_account(cur, binding):
+    # Normal disconnect clears credentials and account labels. Use a retained
+    # label if available, otherwise require unanimous cached Kommo provenance.
+    # Never choose an account from a lead ID or from the browser.
+    cur.execute("""SELECT DISTINCT account_domain AS account FROM saas_tenant_integrations
+      WHERE tenant_id=%s::uuid AND provider IN ('kommo','kommo_manual') AND account_domain<>''""",
+      (binding.tenant_id,))
+    hints = {row['account'] for row in cur.fetchall()}
+    if hints:
+        return hints == {binding.account_id}
+    cur.execute("""SELECT EXISTS(SELECT 1 FROM saas_crm_board_provenance p
+      JOIN saas_crm_deals d ON d.tenant_id=p.tenant_id AND d.kommo_lead_id=p.external_id
+      WHERE p.tenant_id=%s::uuid AND p.resource='leads' AND p.account_id<>%s) AS ambiguous""",
+      (binding.tenant_id,binding.account_id))
+    return cur.fetchone()['ambiguous'] is False
+
+
 def offline_people(cur, profile, row, binding, proof, overlay):
-    """Only verified deals already on an internal stage have this editor."""
+    """Verified retained deals may link a CRM client without changing placement."""
     from tenant_kommo_native_placement import native_placement
     policy = TenantPolicy(profile)
     from tenant_kommo_local_deal import project
-    if (not native_placement(overlay) or not proof
-            or not can_edit_offline(profile, row, project(row,overlay,proof))):
+    if not proof or not can_edit_offline(profile, row, project(row,overlay,proof)):
         return None
     fields = (overlay or {}).get('deal_fields') or {}
     contact = None
-    linkable = policy.allows_action('customers', 'view')
+    assignable = bool(native_placement(overlay))
+    linkable = policy.allows_action('customers', 'view') and _retained_contact_account(cur,binding)
     if fields.get('contact_id') and linkable:
         from tenant_crm_native_access import scoped_sql
         predicate, params = scoped_sql(profile, 'customers', 'view', 'c')
@@ -272,10 +289,14 @@ def offline_people(cur, profile, row, binding, proof, overlay):
                     [binding.tenant_id, str(fields['contact_id']), *params])
         contact = cur.fetchone()
         linkable = contact is not None
+    if not assignable and not linkable:
+        return None
     from tenant_kommo_board_provenance import digest
     return {'revision': digest(['offline_people', asdict(binding), str(row['kommo_lead_id']), proof,
-                                fields.get('people_revision'), fields.get('contact_id'), fields.get('responsible_id')]),
-            'contact': contact, 'can_link_contact': linkable, 'responsible_id': fields.get('responsible_id')}
+                                fields.get('people_revision'), fields.get('contact_id'), fields.get('responsible_id'),
+                                assignable, linkable]),
+            'contact': contact, 'can_link_contact': linkable, 'can_assign_responsible': assignable,
+            'responsible_id': fields.get('responsible_id') if assignable else None}
 
 
 def update_offline_people(profile, data):
@@ -330,7 +351,7 @@ def update_offline_people(profile, data):
             proof = revisions(cur, tenant, 'leads', [ident], binding, expected_raw={str(ident):row['raw']}).get(str(ident))
             overlay = read(cur,binding,'leads',ident) or {}
             visible = offline_people(cur,current,row,binding,proof,overlay)
-            if not visible or field=='contact_id' and not visible['can_link_contact']:
+            if not visible or not visible['can_link_contact' if field=='contact_id' else 'can_assign_responsible']:
                 raise TaskFlowError('kommo_deal_unavailable',404)
             if visible['revision'] != data['expected_people_revision']:
                 raise TaskFlowError('deal_customer_changed',409)
