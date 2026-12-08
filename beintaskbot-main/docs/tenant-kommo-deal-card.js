@@ -1415,7 +1415,9 @@
     feedback.setAttribute('role','status');stageBar.append(trigger,feedback);
     const view=layout({host,deal,sections,chat,stage:stageBar,isCurrent});
     if(Array.isArray(deal.feed_events))view.events(deal.feed_events);
-    window.tenantSupportInbox?.mountDealComposer?.(view,{source:'kommo',id:String(deal.kommo_lead_id)},isCurrent);
+    const integrations=window.tenantProfileSnapshot?.integrations;
+    const offline=Array.isArray(integrations)&&!integrations.some(row=>['kommo','kommo_manual'].includes(row.provider)&&row.status==='connected');
+    window.tenantSupportInbox?.mountDealComposer?.(view,{source:'kommo',id:String(deal.kommo_lead_id)},isCurrent,{offline});
     customerEditor({general,deal,api,current,view,autoOpen:editCustomer,identity:flow?.identity?.()});
     if(deal.offline_people)offlinePeopleEditor({general,deal,api,current,view,identity:flow?.identity?.()});
     if(!deal.offline_people?.can_link_contact&&!general.querySelector('[data-deal-customer-form]'))showReadOnlyCompany({host:view.companyHost,contactId:deal.form_details?.contact_id||deal.linked_contact_id,identity:flow?.identity?.(),api,current});
@@ -1636,9 +1638,32 @@
         notes.removeAttribute('aria-busy');
         for(const item of deal.feed_saved_notes)view.note(item,null,{local:true});
         view.reconcileLegacyNoteHeadings();
-        return;
       }
       const leadId=String(deal.kommo_lead_id),path='/api/platform/crm/deal/notes?local=1&lead_id='+encodeURIComponent(leadId);
+      if(offline){
+        const local=path+'&offline=1';
+        if(!scope||!flow?.api){notes.removeAttribute('aria-busy');return;}
+        void flow.api(local,{scope}).then(result=>{
+          if(!current()||!result||!Array.isArray(result.notes))return;
+          if(!Array.isArray(deal.feed_saved_notes))notes.replaceChildren();
+          const add=item=>view.note(item,null,{local:true});
+          result.notes.forEach(add);
+          if(result.can_create!==true||!(/^[a-f0-9]{64}$/).test(result.offline_revision||''))return;
+          const offline_revision=result.offline_revision;
+          window.tenantKommoDealNoteCreate?.mount({container:notesPanel,leadId,scope,current,canCreate:true,
+            namespace:'kommo-offline',onSaved:add,inline:view.feedComposer,flow:{api:async(url,options)=>{
+              if(!current())throw Error('deal_changed');
+              const id=options.body?.request_id||new URL(url,location.href).searchParams.get('request_id');
+              const receipt=options.method==='POST'?
+                await flow.api(local,{scope,method:'POST',body:{action:'add_note',request_id:id,text:options.body.text,offline_revision}}):
+                {note:(await flow.api(local,{scope})).notes?.find(item=>item.id===id)};
+              return receipt.note?{state:'confirmed',request_id:id,lead_id:leadId,note:receipt.note}:{state:'unknown'};
+            }}});
+        }).catch(()=>{if(current()&&!Array.isArray(deal.feed_saved_notes))notes.textContent=c.error;})
+          .finally(()=>notes.removeAttribute('aria-busy'));
+        return;
+      }
+      if(Array.isArray(deal.feed_saved_notes))return;
       const refreshEvents=()=>{if(current())void flow.api(path,{scope}).then(result=>{view.events(result.events);view.reconcileLegacyNoteHeadings();}).catch(()=>{});};
       modal.addEventListener('deal-feed-refresh',refreshEvents,{signal:feedLifecycle.signal});
       const change=async body=>{const receipt=await flow.api(path,{scope,method:'POST',body});refreshEvents();return receipt;};
