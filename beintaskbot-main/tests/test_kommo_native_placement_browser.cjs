@@ -1,4 +1,4 @@
-const assert=require('node:assert/strict');
+const assert=require('node:assert/strict'),fs=require('node:fs');
 const {chromium}=require('../.support-test-deps/node_modules/playwright');
 const {html,installFixture,installDeals}=require('./deal_source_picker_fixture.cjs');
 function placementFixture(){
@@ -13,13 +13,15 @@ function placementFixture(){
     if(p==='/api/platform/crm/deals/native-placement'){
       const command=JSON.parse(opts.body);
       placementWrites.push({command,actor:u.searchParams.get('expected_user_id')});
-      const placement={pipeline_id:'1',stage_id:'10',pipeline_name:'Native pipeline',stage_name:'Native stage',stage_color:null};
+      const placement={pipeline_id:'1',stage_id:command.stage_id,pipeline_name:'Native pipeline',stage_name:command.stage_id==='20'?'Second internal':'Native stage',stage_color:null};
       sessionStorage.setItem(storedKey,JSON.stringify(placement));
       return result({lead_id:command.lead_id,native_placement_revision:next,native_placement:placement});
     }
     if(p==='/api/platform/crm/deal'){
       placementOpens.push(u.searchParams.get('lead_id'));
-      return result({deal:{kommo_lead_id:1,name:'Kommo Alpha',native_placement:JSON.parse(sessionStorage.getItem(storedKey))}});
+      const moved=JSON.parse(sessionStorage.getItem(storedKey)), id=Number(u.searchParams.get('lead_id'));
+      return result({deal:{kommo_lead_id:id,name:id===1?'Kommo Alpha':'Kommo Beta',pipeline_id:'1',status_id:'10',stage_name:'New',
+        ...(id===1?{native_placement:moved,native_placement_revision:moved?next:rev}:{native_placement_unverified:true})}});
     }
     const response=await fetchBase(url,opts);
     if(p==='/api/platform/crm/deal-view-preferences'){
@@ -35,7 +37,7 @@ function placementFixture(){
     }
     if(p==='/api/platform/crm/native/deals'&&u.searchParams.has('options')){
       const data=await response.json();
-      return result({...data,workflows:data.workflows.map(row=>({...row,can_manage_columns:true}))});
+      return result({...data,workflows:[...data.workflows.map(row=>({...row,can_manage_columns:true})),{pipeline_id:'1',pipeline_name:'Native pipeline',stage_id:'20',stage_name:'Second internal',can_manage_columns:true}]});
     }
     return response;
   };
@@ -46,7 +48,9 @@ function placementFixture(){
    for(const width of [390,1440]){
     const page=await browser.newPage({viewport:{width,height:900}});
     await page.addInitScript('('+installFixture.toString()+')({});('+installDeals.toString()+')({});('+placementFixture.toString()+')()');
-    await page.route('**/*',r=>r.request().isNavigationRequest()?r.fulfill({contentType:'text/html',body:html()}):r.abort());
+    const cardScript=fs.readFileSync('docs/tenant-kommo-deal-card.js','utf8');
+    const shell=html().replace('</body>',()=>'<script>'+cardScript.replace(/<\/script/gi,'<\\/script')+'</script></body>');
+    await page.route('**/*',r=>r.request().isNavigationRequest()?r.fulfill({contentType:'text/html',body:shell}):r.abort());
     await page.goto('https://fixture.test/app?view=deals&lang=ru');
     const cols=page.locator('[data-native-pipeline="1"][data-native-stage="10"]');
     const target=cols.locator('[data-deal-source="kommo"][data-deal-open-surface="1"]');
@@ -69,6 +73,15 @@ function placementFixture(){
     await tableRow.getByText('Native stage',{exact:true}).waitFor();
     await tableRow.getByText('Kommo Alpha',{exact:true}).click();
     await page.waitForFunction(()=>placementOpens.includes('1'));
+    const card=page.locator('#dealModal');
+    const change=card.getByRole('button',{name:'Этап сделки',exact:true});
+    await change.click();
+    await card.getByRole('button',{name:'Second internal',exact:true}).click();
+    await card.getByText('Этап сохранён внутри CRM.',{exact:true}).waitFor();
+    assert.equal(await change.innerText(),'Second internal');
+    assert.deepEqual((await page.evaluate(()=>placementWrites)).at(-1).command,
+      {lead_id:'1',pipeline_id:'1',stage_id:'20',revision:'2'.repeat(64)});
+    assert.equal(await card.isVisible(),true);
     await page.close();
    }
    console.log('PASS: local move preserves one original card, pipeline filter, reload, original route and unverified status');
