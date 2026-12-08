@@ -1038,7 +1038,7 @@ function DealsView({ rows = [], customer = false, onOpen, feed }) {
   const nativeColumnTools=useBoardColumnTools('native',pipeline=>feed?.onNativeColumnsSaved?.(pipeline));
   const columnBusy=saving||kommoColumnTools.busy||nativeColumnTools.busy;
   const nativeCatalog = useMemo(()=>nativeDealCatalog(feed?.nativeWorkflows),[feed?.nativeWorkflows]);
-  const fullRows = useMemo(()=>feed?[...(offlineKommo?[]:rows),...feed.nativeRows.map(row=>nativeDealDisplay(row))]:rows,[rows,feed?.nativeRows,offlineKommo]);
+  const fullRows = useMemo(()=>feed?[...rows,...feed.nativeRows.map(row=>nativeDealDisplay(row)),...(feed.savedNative||[]).map(row=>nativeDealDisplay(row))]:rows,[rows,feed?.nativeRows,feed?.savedNative]);
   const click = key => feed?onOpen(String(key).slice(0,String(key).indexOf('|')),String(key).slice(String(key).indexOf('|')+1)):onOpen(key);
   const catalog = loadKommo ? data?.catalog || [] : [];
   const allCatalog=[...catalog,...nativeCatalog];
@@ -1056,7 +1056,7 @@ function DealsView({ rows = [], customer = false, onOpen, feed }) {
   const pipelineTarget=document.getElementById("dealPipelineControls");
 
   if (customer) return <DealTable rows={rows} customer onOpen={onOpen} />;
-  const hidden = data?.hidden_stage_keys || [];
+  const hidden = loadKommo ? data?.hidden_stage_keys || [] : [];
   const nativeHidden=feed?.nativeHiddenStages||[];
   const canChooseNative=Boolean(feed?.onNativeStageVisibility&&nativeCatalog.length);
   const nativeStageKey=(p,stage)=>JSON.stringify([String(p.original_pipeline_id),String(stage.stage_id)]);
@@ -1076,15 +1076,8 @@ function DealsView({ rows = [], customer = false, onOpen, feed }) {
     {controlsTarget ? createPortal(controls, controlsTarget) : controls}
     {pipelineTarget&&feed?.onPipeline&&createPortal(<DealPipelinePicker feed={feed} groups={groups} language={language} selected={selectedPipeline}/>,pipelineTarget)}
     {loadKommo&&error && <Box role="alert"><Text color="red.500">{error}</Text>{!open && <Button onClick={load}>{copy.retry}</Button>}</Box>}
+    {offlineKommo&&!chosen&&rows.length>0&&<Text data-offline-kommo-deals="" fontSize="sm" color="app.muted">{({ru:'Сделки Kommo показаны без синхронизации',az:'Kommo sövdələşmələri sinxronizasiya edilmədən göstərilir',en:'Kommo deals shown without sync'})[language]}</Text>}
     {mode === "kanban" ? <DealKanban rows={filteredRows} catalog={filteredCatalog} hidden={[...hidden,...nativeBoardHidden]} onOpen={click} feed={feed} moveTargets={data?.move_stage_targets || []} moveSources={data?.move_stage_sources || []} completionApproval={loadKommo&&data?.move_stage_completion_requires_approval===true} moveContext={loadKommo?data?.move_context:null}/> : <DealTable rows={visibleRows} onOpen={click} catalog={filteredCatalog} feed={!!feed}/>}
-    {offlineKommo&&!chosen&&rows.length>0&&<Box data-offline-kommo-deals="">
-      <Text fontWeight="600" mb="2">{({ru:'Сделки Kommo · без синхронизации',az:'Kommo sövdələşmələri · sinxronizasiya edilmir',en:'Kommo deals · not syncing'})[language]}</Text>
-      <DealTable rows={rows} onOpen={click} feed/>
-    </Box>}
-    {!chosen&&feed?.savedNative?.length>0&&<Box data-saved-native-deals="">
-      <Text fontWeight="600" mb="2">{({ru:'Сделки вне активных воронок',az:'Aktiv vərəqlərdən kənar sövdələşmələr',en:'Deals outside active pipelines'})[language]}</Text>
-      <DealTable rows={feed.savedNative.map(row=>nativeDealDisplay(row))} onOpen={click} feed/>
-    </Box>}
     <Dialog.Root finalFocusEl={() => columnTrigger.current} open={open} onOpenChange={e => {if (!columnBusy) setOpen(e.open);}} placement="center" size="sm">
       <Portal><Dialog.Backdrop/><Dialog.Positioner><Dialog.Content bg="app.surface" color="app.ink">
         <Dialog.Header><Dialog.Title>{copy.columns}</Dialog.Title></Dialog.Header>

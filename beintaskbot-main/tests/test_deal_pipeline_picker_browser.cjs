@@ -69,8 +69,15 @@ function extra(){
    assert.equal(await picker.locator('option[value^="kommo|"]').count(),0);
    assert.equal(await picker.locator('option:checked').textContent(),'Sales CRM');
    await picker.selectOption('all');
-   await page.locator('[data-offline-kommo-deals] [data-deal-source="kommo"]').first().waitFor();
-   assert.equal(await page.locator('[data-offline-kommo-deals] [data-deal-source="kommo"]').count(),2);
+   const cards=page.locator('[data-deal-kanban] [data-deal-source="kommo"]');
+   await cards.first().waitFor();
+   assert.equal(await cards.count(),2);
+   assert.equal(await page.locator('[data-deal-kanban]').count(),1);
+   await page.getByRole('button',{name:'Таблица',exact:true}).click();
+   await page.locator('tr[data-deal-source="kommo"]').first().waitFor();
+   assert.equal(await page.locator('tr[data-deal-source="kommo"]').count(),2);
+   await page.getByRole('button',{name:'Kanban',exact:true}).click();
+   await cards.first().waitFor();
    const sync=await page.evaluate(async()=>{
     const previous=window.fetch, requests=[];
     window.fetch=(input,options)=>{requests.push(new URL(input,location.href));return previous(input,options);};
