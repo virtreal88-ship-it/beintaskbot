@@ -375,8 +375,8 @@ def test_exact_pipeline_blocks_unverified_native_task_origin_without_deleting(co
     conn=Adapter(board)
     before=purge.prepare(conn,*args,key=KEY,exact_read_count=2,exact_message_count=1)
     assert not before['blockers']
-    board.execute("""INSERT INTO saas_crm_native_tasks(tenant_id,text,responsible_id,status,origin)
-        VALUES(%s::uuid,'Synthetic native task',11,'open',
+    board.execute("""INSERT INTO saas_crm_native_tasks(tenant_id,id,text,responsible_id,status,origin)
+        VALUES(%s::uuid,gen_random_uuid(),'Synthetic native task',11,'open',
         '{"kind":"kommo_deal","id":"78","account_id":"ambiguous.kommo.com"}')""",(A,))
     after=purge.prepare(conn,*args,key=KEY,exact_read_count=2,exact_message_count=1)
     assert after['blockers']=={'saas_crm_native_tasks.origin':1}

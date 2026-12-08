@@ -50,8 +50,8 @@ def test_real_pg_message_purge_and_writer_fence_do_not_interleave(cohort):
         holder.rollback()
         writer.rollback()
         writer.execute("SET LOCAL lock_timeout='125ms'")
-        holder.execute("""INSERT INTO saas_crm_native_tasks(tenant_id,text,responsible_id,status,origin)
-            VALUES(%s::uuid,'Synthetic native task',11,'open','{"kind":"kommo_deal","id":"78"}')""",(A,))
+        holder.execute("""INSERT INTO saas_crm_native_tasks(tenant_id,id,text,responsible_id,status,origin)
+            VALUES(%s::uuid,gen_random_uuid(),'Synthetic native task',11,'open','{"kind":"kommo_deal","id":"78"}')""",(A,))
         with pytest.raises(LockNotAvailable):
             purge._snapshot_locks(writer,A,exact_messages=True)
         holder.rollback()
