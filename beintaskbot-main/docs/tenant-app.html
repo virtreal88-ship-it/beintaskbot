@@ -1013,6 +1013,7 @@ body[data-app-ui=kwid] .app-avatar-button{position:relative;border-radius:50%}
     state.deals=state.deals.map(item=>String(item.kommo_lead_id)===result.lead_id?{...item,
       native_placement_revision:result.native_placement_revision,native_placement:result.native_placement}:item);
     dealFeeds.kommo=state.deals;renderDealFeeds();
+    window.tenantCrmSaveFeedback?.saved();
     void loadDeals(false);
     return result;
   }
@@ -1584,6 +1585,7 @@ body[data-app-ui=kwid] .app-avatar-button{position:relative;border-radius:50%}
       if(!current())throw Error('İstifadəçi konteksti dəyişib.');
       if(!result.deal||String(result.deal.id)!==String(row.id)||String(result.deal.pipeline_id)!==String(pipeline)||String(result.deal.stage_id)!==String(stage)||!result.deal.updated_at||Number.isNaN(Date.parse(result.deal.updated_at)))throw Error('Sövdələşmənin nəticəsi təsdiqlənmədi. Siyahını yeniləyin.');
       window.tenantCrmSaveReceipt?.show('dealFeedSyncReceipt',result.deal?.sync);
+      window.tenantCrmSaveFeedback?.saved();
       ++nativeDealsSerial;
       dealFeeds.native=dealFeeds.native.map(item=>String(item.id)===String(row.id)?{...item,...result.deal}:item);
       renderDealFeeds();
@@ -2615,7 +2617,12 @@ body[data-app-ui=kwid] .app-avatar-button{position:relative;border-radius:50%}
       const host=$('modalContent');
       host.innerHTML=`<div class="chat-placeholder"><div id="chatRows"></div>${dealChatMarkup({ai:true})}</div>`;
       const placementScope=nativeDealMoveScope();
-      const offlinePlacement=kommoDealConnection()===false&&nativeAction('deals','update')?{
+      const retained=kommoDealConnection()===false;
+      const retainedStages=async()=>{
+        await loadNativeDealBoardCatalog();
+        return current()&&placementScope.current()&&kommoDealConnection()===false?nativeDealBoardCatalog.workflows:[];
+      };
+      const offlinePlacement=retained&&nativeAction('deals','update')?{
         read:async()=>{
           await loadNativeDealBoardCatalog();
           if(!current()||!placementScope.current()||kommoDealConnection()!==false)return [];
@@ -2627,8 +2634,8 @@ body[data-app-ui=kwid] .app-avatar-button{position:relative;border-radius:50%}
           return moveKommoNativePlacement(row,target,placementScope);
         },
       }:null;
-      const view=window.tenantKommoDealCard.mount({host,deal:x,api,isCurrent:active,editCustomer,primed,offlinePlacement});
-      if(x.native_placement&&!offlinePlacement){
+      const view=window.tenantKommoDealCard.mount({host,deal:x,api,isCurrent:active,editCustomer,primed,offlinePlacement,retained,retainedStages});
+      if(!retained&&x.native_placement&&!offlinePlacement){
         const label=document.createElement('span');label.dataset.dealHeaderExtra='';
         label.className='sub';
         label.textContent=({ru:'Внутренний этап',en:'Internal stage',az:'Daxili mərhələ'}[window.tenantI18n?.language]||'Daxili mərhələ')+': '+x.native_placement.pipeline_name+' · '+x.native_placement.stage_name;
@@ -2963,7 +2970,7 @@ body[data-app-ui=kwid] .app-avatar-button{position:relative;border-radius:50%}
 /* Match Kommo editor spacing; keep the native creator line compact. */
 #nativeDealInlineForm .deal-info-metadata>label:is(.deal-info-metadata-row,.deal-info-description-row){margin-block:0}
 #nativeDealInlineForm .deal-info-edit-grid{margin-block-end:4px}
-#nativeDealInfoPanel:has(#nativeDealInlineForm){padding-block:12px}
+:is(#nativeDealInfoPanel:has(#nativeDealInlineForm),#dealInfoPanel:has(.deal-retained-data)){padding-block:12px}
 #nativeEntityCard.deal-conversation[data-type=deal][data-crm-header]>.modal-card>.crm-modal-actions{display:none}
 /* The native modal's general label styles must not override the shared composer. */
 #nativeEntityCard[data-type=deal] .deal-feed-compose-footer>.deal-feed-compose-due:not([hidden]){
@@ -2977,7 +2984,7 @@ body[data-app-ui=kwid] .app-avatar-button{position:relative;border-radius:50%}
 #crmRecordRemoval h2{margin:0 0 12px;font-size:18px}
 #crmRecordRemoval p{white-space:pre-line;overflow-wrap:anywhere}
 #crmRecordRemoval .crm-modal-actions{display:flex;gap:8px;justify-content:flex-end;margin:18px 0 0}
- :is(#nativeDealInlineForm,#kommoDealInlineForm) select[name=responsible_id],#nativeDealResponsible{
+ :is(#nativeDealInlineForm,#kommoDealInlineForm,.deal-retained-data) select[name=responsible_id],#nativeDealResponsible{
    appearance:none!important;padding-inline-end:34px!important;
    background-position:right 12px center!important;background-repeat:no-repeat!important;background-size:12px 12px!important;
    background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12'%3E%3Cpath d='m2.5 4.5 3.5 3.5 3.5-3.5' fill='none' stroke='%23677380' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E")!important;
@@ -3009,7 +3016,7 @@ body:has(#crmSaveSuccess:not([hidden])) :is(#nativeTaskModalError,#nativeDealMod
 body:has(#crmSaveSuccess:not([hidden])) :is(#nativeEntityCard,#dealModal,#taskFlowCard).show [role="alert"].notice:not([hidden]):not(:empty){
   top:max(68px,calc(env(safe-area-inset-top) + 56px))
 }
-#crmSaveSuccess{position:fixed;inset:12px auto auto 50%;transform:translateX(-50%);z-index:16000;max-width:calc(100vw - 24px);padding:10px 16px;border:1px solid var(--brand);border-radius:9px;background:var(--card);color:var(--ink);box-shadow:0 5px 24px #0003;pointer-events:none}
+#crmSaveSuccess{position:fixed;inset:12px auto auto 50%;transform:translateX(-50%);z-index:16000;max-width:calc(100vw - 24px);padding:10px 16px;border:1px solid var(--app-success-ink,#11865b);border-radius:9px;background:var(--card,#fff);background:color-mix(in srgb,var(--app-success-ink,#11865b) 10%,var(--card,#fff));color:var(--app-success-ink,#11865b);box-shadow:0 5px 24px #0003;pointer-events:none}
 /* Action warnings sit above CRM cards and never push their contents down. */
 :is(#nativeTaskModalError,#nativeDealModalError,#nativeCompanyModalError,#nativeContactModalError,
     #taskFeedPreferenceNotice,#dealFeedPreferenceNotice,#nativeTasksNotice,#nativeDealsNotice,#nativeCompaniesNotice,
@@ -3041,23 +3048,52 @@ body:has(.modal.show) :is(#nativeTasksNotice,#nativeDealsNotice,#nativeCompanies
     dealModal:['[data-crm-kommo-save]','#closeModal,[data-crm-kommo-close]','[data-crm-kommo-delete]'],
   };
   const ids=Object.keys(maps), panels=new WeakMap();
-  let saveAlertTimer;
+  let saveAlertTimer,saveAudio,lastChime=-Infinity,feedbackIdentity=null;
+  function armSaveChime(event){
+    if(!event.isTrusted)return;
+    try{
+      const Audio=window.AudioContext||window.webkitAudioContext;
+      if(!saveAudio&&Audio)saveAudio=new Audio();
+      if(saveAudio?.state==='suspended')void saveAudio.resume().catch(()=>{});
+    }catch{}
+  }
+  document.addEventListener('pointerup',armSaveChime,{capture:true,passive:true});
+  document.addEventListener('keydown',armSaveChime,{capture:true,passive:true});
+  function playSaveChime(){
+    if(document.visibilityState==='hidden'||saveAudio?.state!=='running'||performance.now()-lastChime<220)return;
+    try{
+      const note=saveAudio.createOscillator(),gain=saveAudio.createGain(),now=saveAudio.currentTime;
+      gain.gain.setValueAtTime(0.0001,now);gain.gain.exponentialRampToValueAtTime(.07,now+.012);
+      gain.gain.exponentialRampToValueAtTime(.0001,now+.19);
+      note.type='sine';note.frequency.setValueAtTime(660,now);note.frequency.setValueAtTime(880,now+.065);
+      note.connect(gain);gain.connect(saveAudio.destination);
+      note.onended=()=>{note.disconnect();gain.disconnect();};
+      note.start(now);note.stop(now+.2);lastChime=performance.now();
+    }catch{}
+  }
   window.tenantCrmSaveFeedback={clear(){
     clearTimeout(saveAlertTimer);const status=document.getElementById('crmSaveSuccess');
     if(status){status.hidden=true;status.textContent='';}
-  },saved(kind){
+    lastChime=-Infinity;
+  },saved(){
     let status=document.getElementById('crmSaveSuccess');
     if(!status){status=document.createElement('div');status.id='crmSaveSuccess';status.setAttribute('role','status');status.setAttribute('aria-live','polite');document.body.append(status);}
-    clearTimeout(saveAlertTimer);status.hidden=false;
-    const strings={deal:{ru:'Сделка сохранена',en:'Deal saved',az:'Sövdələşmə saxlanıldı'},customer:{ru:'Клиент обновлён',en:'Customer updated',az:'Müştəri yeniləndi'},
-      taskContactAttached:{ru:'Клиент привязан',en:'Customer linked',az:'Müştəri bağlandı'},
-      taskContactDetached:{ru:'Клиент откреплён',en:'Customer unlinked',az:'Müştəri ayrıldı'},
-      dealCustomer:{ru:'Данные клиента в сделке сохранены',en:'Customer details saved in the deal',az:'Müştərinin məlumatları sövdələşmədə saxlanıldı'},
-      saved:{ru:'Успешно сохранено',en:'Saved successfully',az:'Uğurla yadda saxlanıldı'}};
-    const labels=strings[kind]||strings.saved;
-    status.textContent=labels[window.tenantI18n?.language]||labels.az;
+    clearTimeout(saveAlertTimer);
+    const labels={ru:'Успешно сохранено в Beintaskbot.',en:'Successfully saved in Beintaskbot.',az:'uğurla beintaskbot da saxlanıldı.'};
+    const label=labels[window.tenantI18n?.language]||labels.az;
+    if(status.textContent!==label)status.textContent=label;
+    status.hidden=false;
+    playSaveChime();
     saveAlertTimer=setTimeout(()=>{status.hidden=true;status.textContent='';},3000);
   }};
+  document.addEventListener('tenant-auth-pending',()=>window.tenantCrmSaveFeedback.clear());
+  document.addEventListener('tenant-auth-invalid',()=>window.tenantCrmSaveFeedback.clear());
+  document.addEventListener('tenant-profile',event=>{
+    const member=event.detail?.member;
+    const next=member?.tenant_id&&member?.telegram_id?member.tenant_id+':'+member.telegram_id:null;
+    if(feedbackIdentity&&next!==feedbackIdentity)window.tenantCrmSaveFeedback.clear();
+    feedbackIdentity=next;
+  });
   const words=()=>({ru:['Сохранить','Закрыть','Удалить','Действия'],en:['Save','Close','Delete','Actions'],az:['Yadda saxla','Bağla','Sil','Əməliyyatlar']}[window.tenantI18n?.language]||['Yadda saxla','Bağla','Sil','Əməliyyatlar']);
   function refresh(modal){
     if(!modal?.classList.contains('show')){panels.get(modal)?.hide();return;}

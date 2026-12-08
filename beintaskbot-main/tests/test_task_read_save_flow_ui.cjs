@@ -146,7 +146,7 @@ test('task contact unlinks without deleting the customer and searching attaches 
   assert.equal(b.d.querySelector('[data-task-contact-search]'),null);
   assert.deepEqual([sent[1].expected_tenant_id,sent[1].expected_user_id],[b.f.A,'11']);
   assert.equal(sent.length,2);
-  assert.equal(el(b,'crmSaveSuccess').textContent,'Клиент привязан');
+  assert.equal(el(b,'crmSaveSuccess').textContent,'Успешно сохранено в Beintaskbot.');
   assert.doesNotMatch(el(b,'taskFlowCardNotice').textContent,/Текущий статус/);
   assert.equal(profileReads(),beforeProfileReads,'no profile reload on successful link or detach');
   assert.equal(b.w.location.href,url,'task stays open at the same URL');
@@ -190,7 +190,7 @@ test('Kommo task chooses and unlinks only a locally saved customer without navig
   b.d.querySelector('[data-task-contact-detach]').click();await settle();
   assert.equal(updates[1].contact_id,null);assert.equal(updates.length,2);assert.equal(b.w.location.href,url);
   assert.equal(b.d.querySelector('[data-task-contact-search]').value,'');
-  assert.equal(el(b,'crmSaveSuccess').textContent,'Клиент откреплён');
+  assert.equal(el(b,'crmSaveSuccess').textContent,'Успешно сохранено в Beintaskbot.');
   assert.equal(posts(b).length,0,'no Kommo endpoint is written');
   row.can_link_customer=false;await b.w.tenantTaskFlow.open('kommo',row.id,{push:false});
   assert.equal(b.d.querySelector('[data-task-contact-search]'),null);
@@ -389,16 +389,17 @@ test('a read-only selected source cannot fall through to a writable source',asyn
   assert.equal(posts(b).length,0);
  }finally{b.w.close();}
 });
-test('contact opens only its exact authorized contact card without opening task',async()=>{
+test('the customer display on the fallback list opens the enclosing task, not a contact card',async()=>{
  const b=await mount();try{
  const calls=[],contact='00000000-0000-4000-8000-000000000851';b.w.tenantContactsDirectory={openNative:(id,options)=>calls.push([id,options.isCurrent()])};
  b.f.native[0]={...b.f.native[0],contact_card_id:contact,contact_name:'Client',phone:'+994000000000',deal_readable:true,company_name:'Example company'};
  await b.w.tenantTaskFlow.refreshSource('native');
- const link=b.d.querySelector('#nativeTasksList [data-task-contact-open]');assert(link);link.click();
- assert.deepEqual(calls,[[contact,true]]);assert.equal(b.d.querySelector('#taskFlowCard.show'),null);
+ assert.equal(b.d.querySelector('#nativeTasksList [data-task-contact-open]'),null);
+ const customer=b.d.querySelector('#nativeTasksList [data-task-client]');
+ assert.equal(customer.querySelector('[data-card-client-name]').textContent,'Client');
+ assert.equal(customer.querySelector('[data-card-client-phone]').textContent,'+994000000000');customer.click();await settle();
+ assert.deepEqual(calls,[]);assert(b.d.querySelector('#taskFlowCard.show'));
  assert.equal(b.d.querySelector('#nativeTasksList [data-task-company-name]').textContent,'Example company');
- delete b.f.native[0].contact_card_id;await b.w.tenantTaskFlow.refreshSource('native');assert.equal(b.d.querySelector('#nativeTasksList [data-task-contact-open]'),null);
- b.d.querySelector('#nativeTasksList [data-task-open-surface]').click();await settle();assert(b.d.querySelector('#taskFlowCard.show'));
  assert.match(el(b,'nativeTasksList').textContent,/Client/);assert.equal(posts(b).length,0);
  }finally{b.w.close();}
 });
@@ -415,7 +416,7 @@ test('loaded-window filtering, true empty, no matches and stale failure are diff
  const b=await mount();try{el(b,'taskSearch').value='missing';el(b,'taskSearch').dispatchEvent(new b.w.Event('input'));assert.match(el(b,'nativeTasksList').textContent,/совпадений нет/);assert.match(el(b,'nativeTaskCount').textContent,/0.*1/);el(b,'taskSearch').value='';el(b,'taskSearch').dispatchEvent(new b.w.Event('input'));b.f.readErrors.native=true;await b.w.tenantTaskFlow.refreshSource('native');assert.match(el(b,'nativeTasksNotice').textContent,/ранее загруженный/);assert.match(el(b,'nativeTasksList').textContent,/PRIVATE task A/);b.f.readErrors.native=false;b.f.native=[];await b.w.tenantTaskFlow.refreshSource('native');assert.match(el(b,'nativeTasksList').textContent,/задач нет/);assert.equal(posts(b).length,0);}finally{b.w.close();}
 });
 test('native save validates and opens returned task ID, status and company-bound route',async()=>{
- const b=await mount({empty:true});try{await create(b,'native');el(b,'nativeTaskText').value='  Confirm exact task  ';el(b,'nativeTaskResponsible').value='22';el(b,'nativeTaskResponsible').dispatchEvent(new b.w.Event('change'));el(b,'nativeTaskDue').value='2031-01-01T10:00';el(b,'nativeTaskForm').requestSubmit();el(b,'nativeTaskForm').requestSubmit();await settle();assert.equal(posts(b).length,1);assert.equal(posts(b)[0].body.deal_id,null);assert.notEqual(posts(b)[0].body.request_id,b.f.task);assert.match(el(b,'taskSavedNotice').textContent,/сохранена.*Открыта/);assert.equal(el(b,'nativeTaskModal').classList.contains('show'),false);assert.equal(el(b,'taskFlowCard').classList.contains('show'),true);assert.equal(el(b,'taskFlowCardBody').querySelector('[data-task-description]').value,'Confirm exact task');const url=new URL(b.w.location.href);assert.equal(url.searchParams.get('task_id'),b.f.task);assert.equal(url.searchParams.get('task_tenant'),b.f.A);assert.equal(b.w.history.state.taskTenant,b.f.A);assert.deepEqual(b.errors,[]);}finally{b.w.close();}
+ const b=await mount({empty:true});try{await create(b,'native');el(b,'nativeTaskText').value='  Confirm exact task  ';el(b,'nativeTaskResponsible').value='22';el(b,'nativeTaskResponsible').dispatchEvent(new b.w.Event('change'));el(b,'nativeTaskDue').value='2031-01-01T10:00';el(b,'nativeTaskForm').requestSubmit();el(b,'nativeTaskForm').requestSubmit();await settle();assert.equal(posts(b).length,1);assert.equal(posts(b)[0].body.deal_id,null);assert.notEqual(posts(b)[0].body.request_id,b.f.task);assert.equal(el(b,'taskSavedNotice').hidden,true);assert.equal(el(b,'taskSavedNotice').textContent,'');assert.equal(el(b,'crmSaveSuccess').textContent,'Успешно сохранено в Beintaskbot.');assert.equal(el(b,'nativeTaskModal').classList.contains('show'),false);assert.equal(el(b,'taskFlowCard').classList.contains('show'),true);assert.equal(el(b,'taskFlowCardBody').querySelector('[data-task-description]').value,'Confirm exact task');const url=new URL(b.w.location.href);assert.equal(url.searchParams.get('task_id'),b.f.task);assert.equal(url.searchParams.get('task_tenant'),b.f.A);assert.equal(b.w.history.state.taskTenant,b.f.A);assert.deepEqual(b.errors,[]);}finally{b.w.close();}
 });
 test('ambiguous native create persists exact command across full reload; Check is GET only',async()=>{
  let b=await mount({empty:true}),snapshot;try{await create(b,'native');el(b,'nativeTaskText').value='Exact unknown';el(b,'nativeTaskResponsible').value='22';el(b,'nativeTaskResponsible').dispatchEvent(new b.w.Event('change'));b.f.rawWrite='{}';el(b,'nativeTaskForm').requestSubmit();await settle();assert.equal(posts(b).length,1);assert.equal(el(b,'nativeTaskText').readOnly,true);assert.equal(el(b,'nativeTaskSave').disabled,true);const storage=Object.fromEntries(Object.keys(b.w.sessionStorage).map(key=>[key,b.w.sessionStorage.getItem(key)]));snapshot={empty:true,storage,native:JSON.parse(JSON.stringify(b.f.native)),commands:JSON.parse(JSON.stringify(b.f.commands))};assert.equal(Object.keys(storage).filter(key=>key.startsWith('task-flow:')).length,1);}finally{b.w.close();}
