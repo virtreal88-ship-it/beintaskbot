@@ -8,6 +8,8 @@ const labels = {
   en:{settings:'Stage settings',drag:'Drag stage',pipeline:'Pipeline name',stage:'Stage name',color:'Column color',auto:'Default color',save:'Save',reset:'Restore pipeline settings from Kommo',cancel:'Close',error:'Could not save stage settings. Refresh the list and try again.',left:'Move left',right:'Move right'},
 };
 const copy = () => labels[document.documentElement.lang] || labels.az;
+const deleteLabels={"ru":{"title":"Удалить этап","confirm":"Удалить","cancel":"Отмена","body":"Можно удалить только пустой этап. Сделки не удаляются.","used":"Этап используется сделками или настройками. Удаление недоступно.","last":"Последний этап воронки удалить нельзя."},"az":{"title":"Mərhələni sil","confirm":"Sil","cancel":"Ləğv et","body":"Yalnız boş mərhələ silinə bilər. Sövdələşmələr silinmir.","used":"Mərhələ sövdələşmələrdə və ya ayarlarda istifadə olunur.","last":"Vərəqin son mərhələsini silmək olmaz."},"en":{"title":"Delete stage","confirm":"Delete","cancel":"Cancel","body":"Only an empty stage can be deleted. Deals are not deleted.","used":"This stage is in use by deals or settings.","last":"The last stage in a pipeline cannot be deleted."}};
+const eraseCopy=()=>deleteLabels[document.documentElement.lang]||deleteLabels.az;
 const scope = () => {
   const member = window.tenantProfileSnapshot?.member;
   return member?.active === true && member.role === 'owner' ? member : null;
@@ -52,19 +54,21 @@ export function useBoardColumnTools(source, onSaved) {
     const controller = new AbortController();
     const current = identity();
     request.current = controller;setBusy(true);setError('');
+    let deletionError='';
     const query = new URLSearchParams({expected_tenant_id:member.tenant_id,expected_user_id:String(member.telegram_id)});
     try {
       const response = await fetch('/api/platform/crm/board-columns?'+query,{method:'POST',credentials:'same-origin',
         signal:controller.signal,headers:{'Content-Type':'application/json'},
         body:JSON.stringify({source,pipeline_id:String(pipelineId),...change})});
       const result = await response.json();
+      if(change.action==='delete_stage'&&response.status===409){const d=eraseCopy();deletionError=result.error==='last_pipeline_stage'?d.last:d.used;}
       if(!response.ok||result.success!==true||String(result.pipeline?.pipeline_id)!==String(pipelineId)
-          ||!Array.isArray(result.pipeline.stages))throw Error();
+          ||!Array.isArray(result.pipeline.stages)||change.action==='delete_stage'&&result.pipeline.stages.some(stage=>String(stage.stage_id)===change.stage_id))throw Error();
       if(controller.signal.aborted||identity()!==current)return false;
       onSaved(result.pipeline);
       return true;
     } catch {
-      if(!controller.signal.aborted&&identity()===current)setError(copy().error);
+      if(!controller.signal.aborted&&identity()===current)setError(deletionError||copy().error);
       return false;
     } finally {
       if(request.current===controller){request.current=null;setBusy(false);}
@@ -148,7 +152,8 @@ export function BoardColumnTools({tools, pipeline, stage, appearance, source, pr
   const [stageName,setStageName] = useState('');
   const [color,setColor] = useState('');
   const [automatic,setAutomatic] = useState(false);
-  const c = copy(), trigger = useRef(null);
+  const [confirming,setConfirming]=useState(false);
+  const c = copy(), d=eraseCopy(), trigger = useRef(null);
   if(pipeline.can_manage_columns!==true)return null;
   const currentAutomatic=source==='kommo'?!stage.has_color_override:!stage.color;
   const nameChanged=stageName.trim()!==stage.name.trim();
@@ -160,7 +165,7 @@ export function BoardColumnTools({tools, pipeline, stage, appearance, source, pr
       setColor(appearance.color);
       setAutomatic(currentAutomatic);
     }
-    setOpen(nextOpen);
+    setConfirming(false);setOpen(nextOpen);
   };
   const closeAfter = async action => {if(await action)setOpen(false);};
   const editStage = () => tools.save(pipeline.pipeline_id,{
@@ -208,9 +213,16 @@ export function BoardColumnTools({tools, pipeline, stage, appearance, source, pr
       style={{padding:'4px 7px',...(inline?{border:0,background:'transparent',color:'var(--muted)'}:{})}} aria-expanded={open} onClick={()=>changeOpen(true)}>{inline?<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true"><path d="M14.5 5.5 18.5 9.5M4 20l4.6-1.1L20 7.5 16.5 4 5.1 15.4 4 20Z"/></svg>:'⋯'}</button>
     <Dialog.Root open={open} onOpenChange={event=>{if(!tools.busy)changeOpen(event.open);}} finalFocusEl={()=>trigger.current} placement="center" size="sm">
       <Portal><Dialog.Backdrop/><Dialog.Positioner><Dialog.Content bg="app.surface" color="app.ink" borderRadius="lg">
-        <Dialog.Header><Dialog.Title>{c.settings}</Dialog.Title></Dialog.Header>
-        <Dialog.Body px="5" py="3" css={{'& input[type="color"]::-webkit-color-swatch':{borderRadius:"4px",border:0}}}>{forms}</Dialog.Body>
-        <Dialog.Footer><Button variant="outline" disabled={tools.busy} onClick={()=>changeOpen(false)}>{c.cancel}</Button></Dialog.Footer>
+        <Dialog.Header><Dialog.Title>{confirming?d.title+': '+stage.name:c.settings}</Dialog.Title></Dialog.Header>
+        <Dialog.Body px="5" py="3" css={{'& input[type="color"]::-webkit-color-swatch':{borderRadius:"4px",border:0}}}>
+          {confirming?<Stack><Dialog.Description>{d.body}</Dialog.Description>{tools.error&&<p role="alert">{tools.error}</p>}</Stack>:forms}
+        </Dialog.Body>
+        <Dialog.Footer>
+          {confirming?<><Button type="button" variant="outline" disabled={tools.busy} onClick={()=>setConfirming(false)}>{d.cancel}</Button>
+            <Button type="button" colorPalette="red" loading={tools.busy} disabled={tools.busy} onClick={()=>void closeAfter(tools.save(pipeline.pipeline_id,{action:'delete_stage',stage_id:String(stage.stage_id)}))}>{d.confirm}</Button></>:
+            <>{source==='native'&&pipeline.stages?.length>1&&<Button type="button" variant="outline" colorPalette="red" disabled={tools.busy} onClick={()=>setConfirming(true)}>{d.title}</Button>}
+            <Button type="button" variant="outline" disabled={tools.busy} onClick={()=>changeOpen(false)}>{c.cancel}</Button></>}
+        </Dialog.Footer>
       </Dialog.Content></Dialog.Positioner></Portal>
     </Dialog.Root>
   </div>;
