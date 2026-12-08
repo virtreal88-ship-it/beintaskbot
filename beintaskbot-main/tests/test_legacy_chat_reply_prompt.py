@@ -13,11 +13,11 @@ ROOT = Path(__file__).resolve().parents[1]
 class HistoryReply(unittest.TestCase):
     def test_dedicated_model_ignores_global_mini_setting(self):
         with patch.dict('os.environ', {'OPENAI_MODEL': 'gpt-4o-mini'}, clear=True):
-            self.assertEqual(history_reply_model(), 'gpt-4.1-2025-04-14')
+            self.assertEqual(history_reply_model(), 'gpt-6-luna')
         with patch.dict('os.environ', {'OPENAI_HISTORY_REPLY_MODEL': '  gpt-4.1  '}, clear=True):
-            self.assertEqual(history_reply_model(), 'gpt-4.1')
+            self.assertEqual(history_reply_model(), 'gpt-6-luna')
         with patch.dict('os.environ', {'OPENAI_HISTORY_REPLY_MODEL': '   '}, clear=True):
-            self.assertEqual(history_reply_model(), 'gpt-4.1-2025-04-14')
+            self.assertEqual(history_reply_model(), 'gpt-6-luna')
 
     def test_only_reply_uses_dedicated_model(self):
         tree = ast.parse((ROOT/'bot.py').read_text(encoding='utf-8-sig'))

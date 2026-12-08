@@ -1,5 +1,6 @@
 """Read-only admission checks for one exact owner-consented media source."""
 import hashlib
+from tenant_ai_photo_model import MODELS as PHOTO_MODELS
 import json
 import math
 
@@ -280,5 +281,5 @@ def preflight(cur,cfg,args):
 
 def definitions(scope):
     return [{'name':NAME,'description':'Owner-only read-only preflight for one attachment. Optional photo_model checks GPT-4.1 photo configuration and its exact token tariff before a consent card is created. An exact consent also returns its campaign and fragment states, counts, and safe error code. Ready requires unchanged media version, matching source/agent/policy, a live fragment lease and combined configured tariff/budget readiness. It never reads content, starts analysis, creates campaigns, reserves budget, or calls a provider.',
-      'inputSchema':{'type':'object','properties':{'message_id':{'type':'string','format':'uuid'},'channel_id':{'type':'string','format':'uuid'},'lead_id':{'type':'integer','minimum':1},'consent_id':{'type':'string','format':'uuid'},'photo_model':{'type':'string','enum':['gpt-4.1','gpt-4.1-2025-04-14']}},'required':['message_id','channel_id','lead_id'],'additionalProperties':False},
+      'inputSchema':{'type':'object','properties':{'message_id':{'type':'string','format':'uuid'},'channel_id':{'type':'string','format':'uuid'},'lead_id':{'type':'integer','minimum':1},'consent_id':{'type':'string','format':'uuid'},'photo_model':{'type':'string','enum':list(PHOTO_MODELS)}},'required':['message_id','channel_id','lead_id'],'additionalProperties':False},
       'annotations':{'readOnlyHint':True,'destructiveHint':False,'openWorldHint':False},'securitySchemes':[{'type':'oauth2','scopes':[scope]}]}]

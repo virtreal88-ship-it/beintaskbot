@@ -4,12 +4,14 @@ import os
 from pathlib import Path
 import re
 
-DEFAULT_HISTORY_REPLY_MODEL = 'gpt-4.1-2025-04-14'
+from legacy_ai_model import LUNA, legacy_model
+
+DEFAULT_HISTORY_REPLY_MODEL = LUNA
 
 
 def history_reply_model() -> str:
     """A dedicated model: global mini settings must not override chat replies."""
-    return str(os.environ.get('OPENAI_HISTORY_REPLY_MODEL') or '').strip() or DEFAULT_HISTORY_REPLY_MODEL
+    return legacy_model(os.environ.get('OPENAI_HISTORY_REPLY_MODEL'))
 
 BOUNDARIES = '''Sən BeinSystems satış menecerinə cavab qaralaması hazırlayırsan.
 Tarixçədə “Müştəri” yalnız daxil olan mesajdır; “Satış meneceri” yalnız bizim çıxan mesajımızdır.

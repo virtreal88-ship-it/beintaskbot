@@ -55,6 +55,7 @@ class ReplyContext(unittest.IsolatedAsyncioTestCase):
             'reply_turn_instruction': reply_turn_instruction,
             'remove_repeated_greeting': remove_repeated_greeting,
             'generate_history_reply': generate, 'log_history_reply_failure': log_failure, 'logger': Mock(),
+            '_ai_error_message': lambda error: 'AI unavailable',
             '_select_ai_reply_examples': lambda *args: [], 'llm_client': client,
             'reply_media_content': reply_media_content,
             '_summary_audio_source': lambda row: '',
@@ -65,7 +66,8 @@ class ReplyContext(unittest.IsolatedAsyncioTestCase):
         exec(compile(ast.fix_missing_locations(ast.Module(body=[wrapper], type_ignores=[])), '<reply request>', 'exec'), namespace)
         result = await namespace['reply']()
         request = client.chat.completions.create.call_args.kwargs
-        self.assertEqual(request['model'], 'gpt-4.1-2025-04-14')
+        self.assertEqual(request['model'], 'gpt-6-luna')
+        self.assertEqual(request['reasoning_effort'], 'none')
         self.assertTrue(request['messages'][0]['content'].startswith('Sales instructions\n\n'))
         self.assertIn('ilk cavabıdır', request['messages'][0]['content'])
         self.assertIn(namespace['history'], request['messages'][1]['content'][0]['text'])
@@ -73,11 +75,11 @@ class ReplyContext(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result['transcribed_voice_count'], 1)
         unavailable=RuntimeError('model_not_found')
         unavailable.status_code=404;unavailable.body={'code':'model_not_found'}
-        client.chat.completions.create.side_effect=[unavailable, SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content='Salam.'))])]
-        result=await namespace['reply']()
-        self.assertEqual(result['model'],'gpt-4.1')
-        self.assertEqual(result['transcribed_voice_count'],1)
-        self.assertIn(namespace['history'],client.chat.completions.create.call_args.kwargs['messages'][1]['content'][0]['text'])
+        client.chat.completions.create.reset_mock()
+        client.chat.completions.create.side_effect=unavailable
+        failed=await namespace['reply']()
+        self.assertFalse(failed['success'])
+        client.chat.completions.create.assert_called_once()
 
     async def test_unrelated_saved_examples_are_not_sent(self):
         ai_examples.configure_ai_reply_examples(

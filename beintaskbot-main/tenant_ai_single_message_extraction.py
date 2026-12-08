@@ -17,6 +17,7 @@ from tenant_ai_administrator_drafts import DRAFT_SCOPE
 from tenant_ai_owner_review_component import RESOURCE_URI, _connection_profile, enabled_for_manual_bridge
 from tenant_ai_agents_store import _audit
 import tenant_ai_knowledge_extraction_preflight as preflight
+from tenant_ai_photo_model import MODELS as PHOTO_MODELS
 
 PREPARE_NAME='administrator_single_message_extraction_review'
 COMPLETE_NAME='administrator_single_message_extraction_component_complete'
@@ -55,7 +56,7 @@ def _parse_args(data):
     required={'message_id','channel_id','lead_id'}
     if not isinstance(data,dict) or set(data)-{'photo_model'} not in (required,required|{'retry_of','source_version','request_id'}):
         raise TenantLinearError('Invalid single-message extraction review.',400)
-    if 'photo_model' in data and data['photo_model'] not in ('gpt-4.1','gpt-4.1-2025-04-14'):
+    if 'photo_model' in data and data['photo_model'] not in PHOTO_MODELS:
         raise TenantLinearError('Unsupported photo model.',400)
     return data
 
@@ -185,7 +186,7 @@ def _activate(cur,cfg,row,source):
     if cur.fetchone():raise TenantLinearError('Prior lineage still has active work.',409)
     cur.execute("SELECT 1 FROM saas_knowledge_campaigns WHERE tenant_id=%s::uuid AND status<>'stopped' AND NOT(id=ANY(%s::uuid[])) FOR UPDATE",(tenant,excluded))
     if cur.fetchone(): raise TenantLinearError('Another knowledge campaign is active.',409)
-    amount=reservation(policy);campaign_id=str(uuid.uuid5(uuid.NAMESPACE_URL,'single-message-extraction:'+str(row['id'])))
+    amount=reservation(policy,photo_model=row.get('photo_model'));campaign_id=str(uuid.uuid5(uuid.NAMESPACE_URL,'single-message-extraction:'+str(row['id'])))
     at=_occurred(source['occurred_at']); route={'provider':'connect','channel_id':source['channel_id'],
       'conversation_id':source['conversation_id'],'history_mode':'channel','message_ids':[source['message_id']],
       'source_version':source['version'],'period_start':at.isoformat(),'period_end':(at+timedelta(seconds=1)).isoformat(),
@@ -317,7 +318,7 @@ def definitions():
     meta={'ui':{'visibility':['app'],'resourceUri':RESOURCE_URI},'openai/outputTemplate':RESOURCE_URI}
     return [
       {'name':PREPARE_NAME,'description':'Prepare a component-only exact owner consent for one existing attachment. It cannot read media, reserve money, start extraction, or approve itself. For one additional attempt of an eligible unknown image, supply retry_of (prior extraction UUID), source_version and a unique request_id together. The owner must acknowledge the unknown prior charge in the component; old holds remain. Optional photo_model selects GPT-4.1 for one image observation only (no text/ASR call, no agent/default changes). A model-access failure may receive one model-change recovery; it cannot be retried again.',
-       'inputSchema':{'type':'object','properties':{'message_id':{'type':'string','format':'uuid'},'channel_id':{'type':'string','format':'uuid'},'lead_id':{'type':'integer','minimum':1},'retry_of':{'type':'string','format':'uuid'},'source_version':{'type':'string','pattern':'^[a-f0-9]{64}$'},'request_id':{'type':'string','format':'uuid'},'photo_model':{'type':'string','enum':['gpt-4.1','gpt-4.1-2025-04-14']}},'required':['message_id','channel_id','lead_id'],'additionalProperties':False},
+       'inputSchema':{'type':'object','properties':{'message_id':{'type':'string','format':'uuid'},'channel_id':{'type':'string','format':'uuid'},'lead_id':{'type':'integer','minimum':1},'retry_of':{'type':'string','format':'uuid'},'source_version':{'type':'string','pattern':'^[a-f0-9]{64}$'},'request_id':{'type':'string','format':'uuid'},'photo_model':{'type':'string','enum':list(PHOTO_MODELS)}},'required':['message_id','channel_id','lead_id'],'additionalProperties':False},
        'annotations':{'readOnlyHint':False,'destructiveHint':False,'openWorldHint':False},'securitySchemes':[{'type':'oauth2','scopes':[DRAFT_SCOPE]}],
        '_meta':{'ui':{'visibility':['model','app'],'resourceUri':RESOURCE_URI},'openai/outputTemplate':RESOURCE_URI}},
       {'name':COMPLETE_NAME,'description':'TEST-ONLY app completion of one exact owner consent. It rechecks OAuth owner, connection, source version and scope, then queues one bounded existing Campaign fragment. It never calls the provider directly.',

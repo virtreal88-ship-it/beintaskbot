@@ -96,6 +96,28 @@ def test_recovery_one_vision_company_key_receipt_read_no_text_or_old_hold_change
     assert database.execute('SELECT count(*) AS n FROM saas_knowledge_candidates')[0]['n']==0
 
 
+def test_luna_photo_keeps_exact_owner_budget_and_uses_only_one_vision_call(recovery,monkeypatch):
+    database,cfg,args,fp,ref=recovery
+    monkeypatch.setenv('AI_AGENTS_VISION_MODELS','fixture-model,gpt-4.1,gpt-6-luna')
+    monkeypatch.setenv('AI_MODEL_PRICES_MICROUSD_PER_MILLION',json.dumps({
+        'fixture-model':{'input':1,'output':1},'gpt-6-luna':{'input':100000,'output':500000}}))
+    prepared,result,claim,response,(download,vision,main)=run((database,cfg,{**args,'photo_model':'gpt-6-luna'},fp,ref),monkeypatch)
+    assert prepared['exact_preview']['photo_model']=='gpt-6-luna'
+    assert prepared['exact_preview']['maximum_additional_microusd']==157950
+    assert claim['reservation']=={'main':0,'asr':0,'vision':1,'calls':1,'tokens':1050600}
+    assert response['request']['status']=='completed'
+    assert vision.call_count==download.await_count==1;main.assert_not_called()
+    assert vision.call_args.args[:2]==('test-key','gpt-6-luna')
+    assert vision.call_args.kwargs['service_tier']=='default' and vision.call_args.kwargs['strict_usage']
+    wire=provider.request_payload('gpt-6-luna',*vision.call_args.args[2:],instructions=vision.call_args.kwargs['instructions'],
+        images=vision.call_args.kwargs['images'],max_output_tokens=600,service_tier='default')
+    assert wire['reasoning']=={'effort':'none'}
+    assert [part['type'] for part in wire['input'][0]['content']]==['input_text','input_image']
+    money=database.execute("SELECT * FROM saas_ai_spend_reservations WHERE call_key LIKE %s",('extraction:'+str(claim['id'])+'%',))
+    assert len(money)==1 and money[0]['state']=='settled' and money[0]['model']=='gpt-6-luna'
+    assert money[0]['reserved_microusd']==157950 and money[0]['actual_microusd']==15
+
+
 @pytest.mark.parametrize('change',['tenant','token','revoke','source','price','budget','model','kind','parent_code','root_cache','root_evidence'])
 def test_exact_photo_fences_before_enqueue(recovery,change,monkeypatch):
     database,cfg,args,fp,_=recovery

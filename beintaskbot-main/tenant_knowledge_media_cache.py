@@ -276,7 +276,8 @@ def observe_once(profile,item,ref,content,mime,origin,invoke,check_before_ai=Non
         text,usage=invoke(item['key'],item['model'],'knowledge_visual_observation',[], '',
           instructions=OBSERVATION_PROMPT,
           images=[{'content':content,'content_type':mime,'detail':'low'}],
-          with_usage=True,max_output_tokens=600,request_timeout=25)
+          with_usage=True,max_output_tokens=600,request_timeout=25,
+          **({'service_tier':'default','strict_usage':True} if item['route'].get('photo_model') else {}))
         # Keep usage even when validation fails after a billable response.
         item.setdefault('vision_usage',[]).append(usage or {})
         if not isinstance(text,str) or not text.strip():raise ValueError('empty_observation')

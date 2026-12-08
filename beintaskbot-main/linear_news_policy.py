@@ -3,6 +3,8 @@ import hashlib
 import json
 import re
 
+from legacy_ai_model import legacy_completion_limits
+
 
 def news_source_key(issue: dict) -> str:
     source = {key: issue.get(key) for key in ("title", "description", "labels", "project", "parent_id")}
@@ -36,7 +38,7 @@ def classify_news_source(issue: dict, client, model: str) -> dict:
             }, ensure_ascii=False)[:18000]},
         ],
         temperature=0,
-        max_tokens=100,
+        **legacy_completion_limits(model, 100),
     )
     content = str(response.choices[0].message.content or "").strip()
     content = re.sub(r"^```(?:json)?\s*|\s*```$", "", content).strip()

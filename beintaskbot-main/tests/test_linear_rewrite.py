@@ -4,6 +4,7 @@ import types
 import unittest
 from pathlib import Path
 from unittest.mock import Mock
+from legacy_ai_model import legacy_completion_limits
 
 
 class LinearRewriteTests(unittest.TestCase):
@@ -14,12 +15,14 @@ class LinearRewriteTests(unittest.TestCase):
 
     def setUp(self):
         self.create = Mock(return_value=types.SimpleNamespace(choices=[types.SimpleNamespace(message=types.SimpleNamespace(content="  Clear task text  "))]))
-        self.ns = {"LLM_MODEL": "configured-model", "llm_client": types.SimpleNamespace(chat=types.SimpleNamespace(completions=types.SimpleNamespace(create=self.create)))}
+        self.ns = {"LLM_MODEL": "gpt-6-luna", "legacy_completion_limits":legacy_completion_limits, "llm_client": types.SimpleNamespace(chat=types.SimpleNamespace(completions=types.SimpleNamespace(create=self.create)))}
         exec(self.code, self.ns)
 
     def test_draft_is_rewritten_not_answered(self):
         self.assertEqual(self.ns["_linear_ai_rewrite"]("Почему кнопка не работает?", "Button"), "Clear task text")
-        messages = self.create.call_args.kwargs["messages"]
+        wire=self.create.call_args.kwargs
+        assert wire["max_completion_tokens"]==1200 and wire["reasoning_effort"]=="none" and "max_tokens" not in wire
+        messages = wire["messages"]
         instruction = messages[0]["content"]
         for rule in ("proqramçı", "tərcümə etmə", "suallara cavab vermə", "uydurma", "kod yazma"):
             self.assertIn(rule, instruction)

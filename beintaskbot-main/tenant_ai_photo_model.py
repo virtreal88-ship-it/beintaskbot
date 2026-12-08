@@ -5,23 +5,41 @@ the shared token ledger, not an unrelated model's fixed media tariff.
 """
 import math
 from tenant_linear_policy import TenantLinearError
+from legacy_ai_model import LUNA
 
-MODELS=('gpt-4.1','gpt-4.1-2025-04-14')
+MODELS=('gpt-4.1','gpt-4.1-2025-04-14',LUNA)
 INPUT_UPPER=2048  # fixed prompt + empty conversation envelope + 85 low-detail image tokens
 OUTPUT_UPPER=600
 PRICES=(2_000_000,8_000_000)  # microUSD / million tokens, standard Responses
+# The old 85-token rule belongs to GPT-4.1 only. OpenAI publishes Luna's
+# context ceiling, but not an exact Luna low-detail image cap in the vision
+# guide. Bound its one-photo request by the documented model context ceiling
+# and settle actual tokens. Do not borrow another model's 85-token tariff.
+LUNA_INPUT_UPPER=1_050_000
+LUNA_PRICES=(100_000,500_000)
+LUNA_LONG_CONTEXT_PRICES=(150_000,750_000)
+LUNA_LONG_CONTEXT_THRESHOLD=272_000
 POLICY={'allow_external_media':True,'allow_paid_asr':False,
         'max_main_calls':0,'max_asr_calls':0,'max_vision_calls':1}
 
 
+def token_upper(model):
+    return (LUNA_INPUT_UPPER if model==LUNA else INPUT_UPPER)+OUTPUT_UPPER
+
+
 def quote(model):
     from tenant_ai_spend_budget import price
-    if model not in MODELS or price(model)!=PRICES:
+    prices=LUNA_PRICES if model==LUNA else PRICES
+    input_upper=token_upper(model)-OUTPUT_UPPER
+    if model not in MODELS or price(model)!=prices:
         raise TenantLinearError('photo_model_tariff_required',409)
-    return {'model':model,'text_input_per_million':PRICES[0],
-      'text_output_per_million':PRICES[1],'input_upper':INPUT_UPPER,'output_upper':OUTPUT_UPPER,
-      'max_microusd':math.ceil(INPUT_UPPER*PRICES[0]/1_000_000)+math.ceil(OUTPUT_UPPER*PRICES[1]/1_000_000),
-      'max_main_calls':0,'max_vision_calls':1,'max_asr_calls':0,'photo_only':True}
+    ceiling=LUNA_LONG_CONTEXT_PRICES if model==LUNA else prices
+    return {'model':model,'text_input_per_million':prices[0],
+      'text_output_per_million':prices[1],'input_upper':input_upper,'output_upper':OUTPUT_UPPER,
+      'max_microusd':math.ceil(input_upper*ceiling[0]/1_000_000)+math.ceil(OUTPUT_UPPER*ceiling[1]/1_000_000),
+      'max_main_calls':0,'max_vision_calls':1,'max_asr_calls':0,'photo_only':True,
+      **({'long_context_threshold':LUNA_LONG_CONTEXT_THRESHOLD,
+          'reservation_prices':list(ceiling)} if model==LUNA else {})}
 
 
 def tariff_status(model):

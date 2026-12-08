@@ -497,3 +497,36 @@ def test_missing_whisper_tariff_keeps_budget_guard_and_reuses_success(sandbox,mo
         again=[row('voice')];runtime.prepare(actual_authority('manual',again),again)
         assert again[0]['_episode_receipt']['transcript']==rows[0]['_episode_receipt']['transcript']
         transcribe.assert_called_once()
+
+@pytest.mark.parametrize('outcome',['ok','unknown','no_budget'])
+def test_episode_luna_image_reserves_before_call_and_settles_verified_usage(monkeypatch,outcome):
+    import tenant_ai_spend_budget as budget
+    import tenant_ai_photo_model as photo
+    auth=runtime.Execution()
+    auth.tenant='tenant';auth.current_ref={'media_kind':'image'};auth.validate=Mock();auth.admit_call=Mock()
+    conn=MagicMock();conn.__enter__.return_value=conn
+    monkeypatch.setattr(runtime,'_connect',lambda:conn)
+    monkeypatch.setattr(budget,'ensure_schema',Mock())
+    monkeypatch.setattr(photo,'budget',Mock(return_value={
+        'input_upper':1050000,'output_upper':600,'reservation_prices':[150000,750000],
+        'text_input_per_million':100000,'text_output_per_million':500000,'long_context_threshold':272000}))
+    reserve=Mock(return_value=None if outcome=='no_budget' else 'id');settle=Mock();flat=Mock()
+    monkeypatch.setattr(budget,'reserve',reserve);monkeypatch.setattr(budget,'settle',settle)
+    monkeypatch.setattr(budget,'reserve_media',flat)
+    provider=Mock(return_value=('synthetic',{'input_tokens':100,'output_tokens':10,'total_tokens':110}))
+    if outcome=='unknown':provider.side_effect=TimeoutError()
+    if outcome=='no_budget':
+        with pytest.raises(TenantLinearError):
+            auth.dispatch('gpt-6-luna','vision_low',provider)
+        provider.assert_not_called();settle.assert_not_called()
+    elif outcome=='unknown':
+        with pytest.raises(TimeoutError):
+            auth.dispatch('gpt-6-luna','vision_low',provider)
+        assert settle.call_args.kwargs['unknown'] is True
+    else:
+        assert auth.dispatch('gpt-6-luna','vision_low',provider)[0]=='synthetic'
+        assert settle.call_args.args[2]=={'input_tokens':100,'output_tokens':10}
+        assert settle.call_args.kwargs['reserved_prices']==(100000,500000)
+    assert reserve.call_args.args[5:]==(1050000,600)
+    assert reserve.call_args.kwargs['_bounded_prices']==(150000,750000)
+    flat.assert_not_called()

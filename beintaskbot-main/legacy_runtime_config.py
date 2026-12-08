@@ -7,6 +7,8 @@ clients, mutable caches, logging setup or background work.
 import os
 from datetime import timedelta, timezone
 
+from legacy_ai_model import legacy_model
+
 def _required_env(name: str) -> str:
     value = str(os.environ.get(name) or "").strip()
     if not value:
@@ -19,9 +21,8 @@ KOMMO_TOKEN = _required_env("KOMMO_TOKEN")
 KOMMO_DOMAIN = "texnikidestek50.kommo.com"
 KOMMO_BASE_URL = f"https://{KOMMO_DOMAIN}"
 BAKU_TZ = timezone(timedelta(hours=4))
-# Keep the model configurable per Railway environment.  This project key is
-# currently granted access to this stable, low-latency chat model.
-LLM_MODEL = str(os.environ.get("OPENAI_MODEL") or "gpt-4o-mini-2024-07-18").strip()
+# Keep unrelated explicit models configurable per Railway environment.
+LLM_MODEL = legacy_model(os.environ.get("OPENAI_MODEL"))
 WEBHOOK_PORT = int(os.environ.get("PORT", 8080))
 CANONICAL_WEB_ORIGIN = str(os.environ.get("CANONICAL_WEB_ORIGIN") or "https://crm.pro.az").rstrip("/")
 # New browser entrypoint. The legacy /webapp route is only a compatibility

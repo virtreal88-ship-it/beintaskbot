@@ -17,7 +17,7 @@ def test_unavailable_without_url_counted(kind):
  assert missing==1 and 'caption' in lines[0]['text'] and 'do not infer' in lines[0]['text']
  assert history([row(kind='image')],{},analyzed_media={MESSAGE})[1]==0
 
-@pytest.mark.parametrize('model,expected',[('gpt-4o',True),('gpt-4o-mini',True),('gpt-4.1',True),('gpt-4.1-2025-04-14',True),('gpt-4.1-2025-04-14-fake',False),('gpt-4.1-2099-01-01',False),('gpt-4o-fake',False),('unknown',False)])
+@pytest.mark.parametrize('model,expected',[('gpt-6-luna',True),('gpt-6-luna-fake',False),('gpt-4o',True),('gpt-4o-mini',True),('gpt-4.1',True),('gpt-4.1-2025-04-14',True),('gpt-4.1-2025-04-14-fake',False),('gpt-4.1-2099-01-01',False),('gpt-4o-fake',False),('unknown',False)])
 def test_exact_model_capabilities(model,expected):
  with patch.dict(os.environ,{},clear=True):assert photos.supports_images(model)==expected
  with patch.dict(os.environ,{'AI_AGENTS_VISION_MODELS':''}):assert not photos.supports_images(model)
@@ -56,7 +56,7 @@ for _name in list(WorkerVoice.__dict__):
  if _name.startswith('test_') and _name not in PhotoWorker.__dict__:setattr(PhotoWorker,_name,None)
 
 
-@pytest.mark.parametrize('model',['gpt-4o-mini','gpt-4.1-2025-04-14'])
+@pytest.mark.parametrize('model',['gpt-6-luna','gpt-4o-mini','gpt-4.1-2025-04-14'])
 def test_provider_low_detail_is_transmitted(model):
  response=Mock(status_code=200);response.json.return_value={'status':'completed','output':[{'type':'message','content':[{'type':'output_text','text':'Synthetic answer'}]}]}
  with patch('tenant_chat_ai_provider.requests.post',return_value=response) as post:
