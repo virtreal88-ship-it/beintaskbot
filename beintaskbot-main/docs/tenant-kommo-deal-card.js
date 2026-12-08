@@ -1333,7 +1333,7 @@
     }
     return reads;
   }
-  function mount({host,deal,api=window.tenantTaskFlow?.api,isCurrent,editCustomer=false,primed=null}){
+  function mount({host,deal,api=window.tenantTaskFlow?.api,isCurrent,editCustomer=false,primed=null,offlinePlacement=null}){
     const c=labels(),words=copy(),locale=detailsCopy(),general=document.createElement('section'),tasksPanel=document.createElement('section'),notesPanel=document.createElement('section');
     general.innerHTML=overview(deal,words);
     tasksPanel.className=notesPanel.className='kommo-deal-section';
@@ -1379,7 +1379,79 @@
       for(const key of ['pipeline_id','pipeline_name','status_id','stage_name','source_revision','source_updated_at','raw','local_only'])
         if(Object.hasOwn(row,key))deal[key]=row[key];
     };
-    void Promise.resolve().then(()=>api('/api/platform/crm/deal-board-preferences')).then(policy=>{
+    if(offlinePlacement){
+      const l=({
+        ru:{hint:'Смена этапа только внутри CRM',empty:'Нет доступных внутренних этапов.',unverified:'Источник сделки не подтверждён.',saved:'Этап сохранён внутри CRM.',failed:'Не удалось подтвердить перенос. Откройте карточку снова.'},
+        az:{hint:'Mərhələ yalnız CRM daxilində dəyişir',empty:'Daxili mərhələ əlçatan deyil.',unverified:'Sövdələşmənin mənbəyi təsdiqlənməyib.',saved:'Mərhələ CRM-də saxlanıldı.',failed:'Köçürmə təsdiqlənmədi. Kartı yenidən açın.'},
+        en:{hint:'Stage changes only inside CRM',empty:'No internal stages are available.',unverified:'The source of this deal is unverified.',saved:'Stage saved inside CRM.',failed:'Could not confirm the move. Reopen the deal.'},
+      })[window.tenantI18n?.language]||{hint:'Stage changes only inside CRM',empty:'No internal stages are available.',unverified:'The source of this deal is unverified.',saved:'Stage saved inside CRM.',failed:'Could not confirm the move. Reopen the deal.'};
+      const canMove=/^[0-9a-f]{64}$/.test(stageRow.native_placement_revision||'')&&!stageRow.native_placement_unverified;
+      let halted=false;
+      const paint=()=>{
+        const selected=stageRow.native_placement;
+        triggerLabel.textContent=selected?.stage_name||stageRow.stage_name||stageLabel;
+        trigger.title=triggerLabel.textContent;
+        if(selected){
+          const field=general.querySelector('[data-deal-pipeline]');
+          if(field)field.textContent=selected.pipeline_name||'—';
+          trigger.style.backgroundColor=/^#[a-f0-9]{6}$/i.test(selected.stage_color||'')?selected.stage_color:'';
+          trigger.style.color=trigger.style.backgroundColor?
+            ((parseInt(selected.stage_color.slice(1,3),16)*299+parseInt(selected.stage_color.slice(3,5),16)*587+parseInt(selected.stage_color.slice(5,7),16)*114)<140000?'#fff':'#111'):'';
+        }
+      };
+      paint();
+      if(!canMove)feedback.textContent=l.unverified;
+      else void offlinePlacement.read().then(rows=>{
+        if(!current())return;
+        if(!rows.length){feedback.textContent=l.empty;return;}
+        const byPipeline=new Map();
+        for(const row of rows){
+          const id=String(row.pipeline_id);
+          if(!byPipeline.has(id)){
+            byPipeline.set(id,[]);
+            pipelineSelect.add(new Option(row.pipeline_name,id));
+          }
+          byPipeline.get(id).push(row);
+        }
+        const renderChoices=()=>{
+          choices.replaceChildren();
+          for(const row of byPipeline.get(pipelineSelect.value)||[]){
+            const was=stageRow.native_placement;
+            const selected=String(was?.pipeline_id)===String(row.pipeline_id)&&String(was?.stage_id)===String(row.stage_id);
+            const option=document.createElement('button'),dot=document.createElement('span'),name=document.createElement('span');
+            option.type='button';option.className='deal-stage-choice';option.disabled=selected||busy||halted;
+            option.setAttribute('aria-pressed',String(selected));
+            dot.className='deal-stage-dot'; if(/^#[a-f0-9]{6}$/i.test(row.color||''))dot.style.setProperty('--stage-color',row.color);
+            name.className='deal-stage-choice-name';name.textContent=row.stage_name;
+            option.append(dot,name,selected?'✓':'');
+            option.onclick=async()=>{
+              if(busy||halted||!current())return;
+              busy=true;trigger.disabled=true;closePicker();feedback.textContent='';
+              try{
+                const result=await offlinePlacement.move(stageRow,row);
+                if(!current())return;
+                stageRow={...stageRow,native_placement:result.native_placement,native_placement_revision:result.native_placement_revision};
+                paint();feedback.textContent=l.saved;
+              }catch{halted=true;if(current())feedback.textContent=l.failed;}
+              finally{busy=false;if(current()){trigger.disabled=halted;if(!halted)trigger.focus();}}
+            };
+            choices.append(option);
+          }
+        };
+        pipelineSelect.disabled=pipelineSelect.options.length<2;
+        pipelineSelect.onchange=renderChoices;
+        trigger.disabled=false;feedback.textContent=l.hint;
+        trigger.onclick=()=>{
+          if(trigger.disabled||!current())return;
+          if(!picker.hidden){closePicker();return;}
+          if(byPipeline.has(String(stageRow.native_placement?.pipeline_id)))pipelineSelect.value=String(stageRow.native_placement.pipeline_id);
+          renderChoices();
+          picker.style.top=window.matchMedia?.('(max-width:899px)').matches?trigger.getBoundingClientRect().bottom+'px':'';
+          picker.hidden=false;trigger.setAttribute('aria-expanded','true');
+          (pipelineSelect.disabled?dismiss:pipelineSelect).focus();
+        };
+      }).catch(()=>{if(current())feedback.textContent=l.failed;});
+    } else void Promise.resolve().then(()=>api('/api/platform/crm/deal-board-preferences')).then(policy=>{
       if(!current())return;
       const sources=policy.move_stage_sources||[],isChosen=chosenStages(policy),baseTargets=(policy.move_stage_targets||[]).filter(isChosen);
       stageCatalog=policy.catalog||[];

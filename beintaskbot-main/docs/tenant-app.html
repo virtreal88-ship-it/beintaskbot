@@ -969,6 +969,7 @@ body[data-app-ui=kwid] .app-avatar-button{position:relative;border-radius:50%}
       native_placement_revision:result.native_placement_revision,native_placement:result.native_placement}:item);
     dealFeeds.kommo=state.deals;renderDealFeeds();
     void loadDeals(false);
+    return result;
   }
   function loadDeals(refresh=false,append=false){
     refresh=refresh&&kommoDealConnection()===true;
@@ -2519,8 +2520,21 @@ body[data-app-ui=kwid] .app-avatar-button{position:relative;border-radius:50%}
       const x=d.deal;if(!fromTask)rememberDealCard('kommo',id);$('modalTitle').textContent=x.name||'Sövdələşmə';
       const host=$('modalContent');
       host.innerHTML=`<div class="chat-placeholder"><div id="chatRows"></div>${dealChatMarkup({ai:true})}</div>`;
-      const view=window.tenantKommoDealCard.mount({host,deal:x,api,isCurrent:active,editCustomer,primed});
-      if(x.native_placement){
+      const placementScope=nativeDealMoveScope();
+      const offlinePlacement=kommoDealConnection()===false&&state.me?.role==='owner'&&nativeAction('deals','update')?{
+        read:async()=>{
+          await loadNativeDealBoardCatalog();
+          if(!current()||!placementScope.current()||kommoDealConnection()!==false)return [];
+          return nativeDealBoardCatalog.workflows.filter(row=>row.can_manage_columns&&
+            !['неразобранное','unsorted'].includes(String(row.stage_name).normalize('NFKC').trim().toLowerCase()));
+        },
+        move:(row,target)=>{
+          if(!current())throw Error('native_placement_changed');
+          return moveKommoNativePlacement(row,target,placementScope);
+        },
+      }:null;
+      const view=window.tenantKommoDealCard.mount({host,deal:x,api,isCurrent:active,editCustomer,primed,offlinePlacement});
+      if(x.native_placement&&!offlinePlacement){
         const label=document.createElement('span');label.dataset.dealHeaderExtra='';
         label.className='sub';
         label.textContent=({ru:'Внутренний этап',en:'Internal stage',az:'Daxili mərhələ'}[window.tenantI18n?.language]||'Daxili mərhələ')+': '+x.native_placement.pipeline_name+' · '+x.native_placement.stage_name;
