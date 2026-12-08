@@ -107,6 +107,15 @@
           ||page.dialog.task_deal_history_key!==route.task_deal_history_key)throw new Error('invalid_task_dialog');
       return page;
     };
+    const clientHistory=route=>async(before,signal)=>{
+      const {result:page}=await get('/api/platform/ai/dialogs/new',
+        {task_source:source,task_id:row.id,history:'1',channel_id:route.channel_id,
+          conversation_id:route.conversation_id,lead_id:route.lead_id,
+          task_client_history_key:route.task_client_history_key,...(before?{before}:{})},signal);
+      if(!page?.dialog||routeKey(page.dialog)!==routeKey(route)
+          ||page.dialog.task_client_history_key!==route.task_client_history_key)throw new Error('invalid_task_dialog');
+      return page;
+    };
     const zernioHistory=route=>async(before,signal)=>{
       const actor=member||window.tenantOperator?.member;
       if(!uuid(route.channel_id)||!/^([a-f0-9]{64})$/.test(route.source_revision||'')||
@@ -262,6 +271,7 @@
       const retry=()=>select(entry);
       if(entry.kind==='case-history'){transcript(caseHistory,active,{retry});return;}
       if(entry.kind==='task-history'){transcript(taskHistory(route),active,{route,retry,attachments:true,allowOpen:false});return;}
+      if(route.task_client_history_key){transcript(clientHistory(route),active,{route,retry,allowOpen:false});return;}
       if(route.task_deal_history_key){transcript(offlineComposedHistory(route),active,{route,retry,allowOpen:false});return;}
       if(entry.kind==='deal-history'){transcript(dealHistory(route),active,{route,retry,allowOpen:!route.offline_read_only});return;}
       if(route.offline_task_history||route.offline_composed_history){transcript(offlineComposedHistory(route),active,{route,retry,allowOpen:false});return;}
@@ -310,7 +320,12 @@
     function render(entries,preferred=null){
       if(!alive())return;
       const found=new Map();
-      for(const entry of entries)if(!found.has(entry.key))found.set(entry.key,entry);
+      const physical=route=>route&&JSON.stringify([route.provider,route.channel_id,route.conversation_id,String(route.lead_id)]);
+      const exact=new Set(entries.filter(entry=>!entry.route?.task_client_history_key).map(entry=>physical(entry.route)).filter(Boolean));
+      for(const entry of entries){
+        if(entry.route?.task_client_history_key&&exact.has(physical(entry.route)))continue;
+        if(!found.has(entry.key))found.set(entry.key,entry);
+      }
       const all=[...found.values()];
       knownEntries=all;
       choices.replaceChildren();choices.hidden=!all.length&&!canSend;
@@ -324,7 +339,8 @@
         const item=button('',()=>{if(item.getAttribute('aria-pressed')!=='true')select(entry);});item.className='support-linked-source';item.dataset.routeKey=entry.key;
         const body=node('span','support-linked-source-body');
         body.append(node('span','support-linked-source-title',label),node('span','support-linked-source-sub',sub));
-        const origin=route?.original||route?.case_linked||entry.kind==='case-history'?c.caseSource:entry.key===directKey?c.original:'';
+        const byClient=({ru:'По клиенту',az:'Müştəriyə görə',en:'By customer'}[window.tenantI18n?.language]||'Müştəriyə görə');
+        const origin=route?.task_client_history_key?byClient:route?.original||route?.case_linked||entry.kind==='case-history'?c.caseSource:entry.key===directKey?c.original:'';
         if(origin)body.append(node('span','support-linked-source-preview',origin));
         item.append(avatar(label,'support-linked-source-avatar'),body);
         item.setAttribute('aria-pressed','false');list.append(item);
@@ -385,9 +401,20 @@
             if(!entries.length&&![401,403,404,409].includes(error.status))throw error;
           }
         }
+        if(source==='native'&&uuid(row?.id)&&uuid(row.related_contact?.id||row.contact_card_id)){
+          try{
+            const {result}=await get('/api/platform/ai/dialogs/new',{task_source:'native',task_id:row.id},controller.signal);
+            if(!relevant())return;
+            if(Array.isArray(result?.dialogs))for(const route of result.dialogs.filter(exactRoute))
+              if(route.task_client_history_key)entries.push({key:routeKey(route),kind:'client-history',route});
+          }catch(error){
+            if(!relevant())return;
+            if(!entries.length&&![400,401,403,404,409].includes(error.status))throw error;
+          }
+        }
         if(source==='kommo'&&id(row?.id)&&(uuid(row.contact_card_id)||kommoOffline)){
           try{
-            const {result}=await get('/api/platform/ai/dialogs/new',{task_source:'kommo',task_id:row.id},controller.signal);
+            const {result}=await get('/api/platform/ai/dialogs/new',{task_source:'kommo',task_id:row.id,...kommoOffline&&{client_dialogues:'1'}},controller.signal);
             if(!relevant())return;
             if(Array.isArray(result?.dialogs))for(const route of result.dialogs.filter(exactRoute))
               entries.push({key:routeKey(route),kind:'operator',route});
@@ -398,7 +425,13 @@
             if(!entries.length&&![400,401,403,404,409].includes(error.status))throw error;
           }
         }
-        if(relevant())render(entries,source==='kommo'&&kommoOffline?entries.find(entry=>entry.route?.offline_task_history&&!entry.route.task_deal_history_key):null);
+        if(relevant()){
+          const offlineDirect=source==='kommo'&&kommoOffline
+            ?entries.find(entry=>entry.route?.offline_task_history&&!entry.route.task_deal_history_key):null;
+          const exactBeforeClient=entries.some(entry=>entry.route?.task_client_history_key)
+            ?entries.find(entry=>entry.route&&!entry.route.task_client_history_key):null;
+          render(entries,offlineDirect||exactBeforeClient);
+        }
       }catch(error){
         if(!relevant())return;
         if(entries.length)render(entries);
