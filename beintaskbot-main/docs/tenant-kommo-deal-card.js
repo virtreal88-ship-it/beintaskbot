@@ -307,6 +307,54 @@
     .deal-linked-dialog-body .deal-linked-transcript{flex:1;padding:2px 12px 12px;overflow:auto}
     .deal-linked-dialog-body #operatorConversationPane{display:flex;flex:1;min-height:0;min-width:0;border:0;border-radius:0}
     .deal-linked-dialog-body [data-operator-back]{display:none!important}
+    /* Shared deal dialogue surface: applies to normal and retained cards only. */
+    .deal-card-layout .deal-linked-dialog{
+      --deal-dialog-pane:color-mix(in srgb,#5c82a8 5%,var(--card));
+      --deal-dialog-log:color-mix(in srgb,#6a98bf 13%,var(--card));
+      --deal-dialog-dot:color-mix(in srgb,#6a98bf 24%,transparent);
+      --deal-dialog-selected:color-mix(in srgb,#448de5 11%,var(--card));
+      --deal-dialog-border:color-mix(in srgb,#448de5 42%,var(--line));
+      --deal-dialog-out:color-mix(in srgb,#448de5 19%,var(--card));
+      background:var(--card)
+    }
+    .deal-card-layout .deal-linked-dialog-sidebar{background:var(--deal-dialog-pane)}
+    .deal-card-layout .deal-dialogues-heading{border-bottom:1px solid var(--line);padding-inline:12px}
+    .deal-card-layout .deal-linked-dialog-choices{padding:8px}
+    .deal-card-layout .deal-dialogue-choice{align-items:center;border-radius:12px;padding:9px 10px;gap:10px}
+    .deal-card-layout .deal-dialogue-choice[aria-pressed=true]{
+      background:var(--deal-dialog-selected);border-color:var(--deal-dialog-border);box-shadow:inset 3px 0 var(--brand)
+    }
+    .deal-card-layout .deal-dialogue-choice [data-deal-dialogue-channel]::before{
+      content:'';display:inline-block;width:6px;height:6px;vertical-align:1px;margin-inline-end:6px;
+      border-radius:50%;background:var(--brand)
+    }
+    .deal-card-layout .deal-linked-chat-header,
+    .deal-card-layout .deal-linked-dialog-body :is(.operator-conversation-header,.operator-dialog-head){background:var(--card)}
+    .deal-card-layout .deal-linked-chat-header .deal-dialogue-avatar{width:39px;height:39px;font-size:16px}
+    .deal-card-layout .deal-linked-chat-header .deal-dialogue-identity{
+      flex:1;grid-template-columns:minmax(0,1fr) minmax(0,max-content);align-items:center
+    }
+    .deal-card-layout .deal-linked-chat-header .deal-dialogue-identity>:not([data-deal-dialogue-channel]){grid-column:1}
+    .deal-card-layout .deal-linked-chat-header [data-deal-dialogue-channel],
+    .deal-card-layout .deal-linked-dialog-body .operator-client-source{
+      padding:5px 9px;border-radius:20px;background:color-mix(in srgb,#886ed2 14%,var(--card));
+      color:color-mix(in srgb,#886ed2 70%,var(--ink));font-weight:650
+    }
+    .deal-card-layout .deal-linked-chat-header [data-deal-dialogue-channel]{
+      grid-column:2;grid-row:1 / span 2;max-width:min(28vw,150px);overflow-wrap:anywhere
+    }
+    .deal-card-layout .deal-linked-dialog-body :is(.deal-chat-history,.deal-linked-transcript,.operator-chat-history){
+      background-color:var(--deal-dialog-log);
+      background-image:radial-gradient(circle at 2px 2px,var(--deal-dialog-dot) 1px,transparent 1.2px);
+      background-size:20px 20px;
+    }
+    .deal-card-layout .deal-linked-dialog-body :is(.deal-message,.operator-message)[data-direction=incoming]{
+      background:var(--card);border-color:var(--deal-dialog-border);border-radius:13px 13px 13px 4px
+    }
+    .deal-card-layout .deal-linked-dialog-body :is(.deal-message,.operator-message)[data-direction=outgoing]{
+      background:var(--deal-dialog-out);border-color:var(--deal-dialog-border);border-radius:13px 13px 4px 13px
+    }
+
     .deal-linked-dialog-body .operator-chat-history{scrollbar-width:thin;touch-action:pan-y}
     .deal-linked-dialog-body .operator-chat-history::-webkit-scrollbar{width:6px}
     .deal-linked-dialog-body .operator-chat-history::-webkit-scrollbar-thumb{min-height:40px;border-radius:8px;background:var(--muted)}
