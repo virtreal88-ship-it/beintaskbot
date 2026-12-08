@@ -1,0 +1,115 @@
+"""Physical purge and observed/unbound reimport via isolated PostgreSQL/WASM."""
+from contextlib import nullcontext
+from uuid import uuid4
+import pytest
+from test_kommo_board_provenance_postgres import A,B,STAMP,board,cache,database,db,seed,source
+from tenant_crm_import_provenance import observe_page
+from tenant_crm_relation_identity import current_binding
+from tenant_crm_repository import CRMRepository
+from tenant_crm_sync_store import SyncPageStore, connection_id
+import tenant_crm_sync_schema as sync_schema
+import tenant_completed_task_purge as purge
+import tenant_task_purge_marker as markers
+from tenant_task_deal_binding import migrate as migrate_deal_links
+from tenant_kommo_local_state import migrate as migrate_local
+from tenant_task_flow import TaskFlowError
+
+NATIVE_DONE="10000000-0000-4000-8000-000000000777"
+NATIVE_OPEN="10000000-0000-4000-8000-000000000778"
+
+
+def owner(tenant=A,actor=11):
+    return {"tenant_id":tenant,"telegram_id":actor,"role":"owner","active":True}
+
+
+@pytest.fixture
+def fixture(board, monkeypatch):
+    monkeypatch.setenv("CRM_COMPLETED_TASK_PURGE_TENANT",A)
+    monkeypatch.setattr(purge,"EXPECTED_NATIVE",1)
+    monkeypatch.setattr(purge,"EXPECTED_KOMMO",2)
+    monkeypatch.setattr(purge,"EXPECTED_HIDDEN",1)
+    monkeypatch.setattr(purge,"_connect",lambda:board)
+    monkeypatch.setattr(sync_schema,"_ensure_schema",lambda _:None)
+    monkeypatch.setattr(sync_schema,"_ready",False)
+    sync_schema.ensure_sync_schema(board)
+    with board.cursor() as cur:
+        markers.migrate(cur);migrate_local(cur);migrate_deal_links(cur)
+    raw,obs=seed(board,"tasks",{"id":41,"is_completed":True,"updated_at":100})
+    seed(board,"tasks",{"id":42,"is_completed":True,"updated_at":100})
+    seed(board,"tasks",{"id":43,"is_completed":False,"updated_at":100})
+    board.execute("UPDATE saas_crm_tasks SET completed=true WHERE tenant_id=%s AND kommo_task_id IN (41,42)",(A,))
+    board.execute("INSERT INTO saas_crm_deals(tenant_id,kommo_lead_id,deleted_at) VALUES(%s,89,now())",(A,))
+    board.execute("UPDATE saas_crm_tasks SET kommo_lead_id=89 WHERE kommo_task_id=42")
+    board.execute("""INSERT INTO saas_crm_native_tasks(tenant_id,id,text,responsible_id,status)
+      VALUES(%s,%s,'Synthetic done',11,'completed'),(%s,%s,'Synthetic open',11,'open')""",(A,NATIVE_DONE,A,NATIVE_OPEN))
+    board.execute("""INSERT INTO saas_crm_task_deal_bindings
+        (tenant_id,task_source,task_ref,task_account,task_generation,revision,deal_source,deal_ref,changed_by)
+      VALUES(%s,'kommo','41',%s,%s,%s,'kommo','89',11)""",(A,obs.binding.account_id,obs.binding.connection_generation,str(uuid4())))
+    board.execute("""INSERT INTO saas_crm_messages
+      (tenant_id,id,kommo_lead_id,external_id,direction,body,happened_at)
+      VALUES(%s,%s,89,'fixture-only','incoming','Unrelated synthetic message',now())""",(A,str(uuid4())))
+    board.commit()
+    return board,obs
+
+
+def sync(db, account, *, new_generation=False):
+    if new_generation:
+        db.execute("UPDATE saas_tenant_integrations SET connected_at=connected_at+interval '1 day',account_domain=%s WHERE tenant_id=%s",(account,A))
+    integration=db.execute("SELECT provider,account_domain,connected_at FROM saas_tenant_integrations WHERE tenant_id=%s",(A,))[0]
+    with db.cursor() as cur: ident=connection_id(cur,A)
+    run=str(uuid4())
+    db.execute("""INSERT INTO saas_crm_sync_jobs(tenant_id,resource,run_id,connection_id,status)
+        VALUES(%s,'tasks',%s,%s,'running') ON CONFLICT(tenant_id,resource)
+        DO UPDATE SET run_id=EXCLUDED.run_id,connection_id=EXCLUDED.connection_id,status='running'""",(A,run,ident))
+    db.commit()
+    raw={"id":41,"is_completed":False,"updated_at":300,"text":"Unrelated different account"}
+    observed=observe_page(A,"tasks",integration,{"_embedded":{"tasks":[raw]}}).observation
+    SyncPageStore(db,{"tenant_id":A,"resource":"tasks","run_id":run,"connection_id":ident}).save_page(
+      [{"kommo_task_id":41,"text":raw["text"],"completed":False,"raw":raw}],done=False,observation=observed)
+
+
+def test_exact_physical_delete_and_reimport_paths(fixture):
+    db,obs=fixture
+    plan=purge.preview(owner())
+    assert (plan["native"],plan["kommo"],plan["hidden"],plan["unverified"])==(1,2,1,0)
+    messages=db.execute("SELECT id::text,body FROM saas_crm_messages ORDER BY id");db.commit()
+    result=purge.execute(owner(),plan["fingerprint"])
+    assert result["purged"]==3 and result["local_only"]
+    assert db.execute("SELECT id::text FROM saas_crm_native_tasks")==[{"id":NATIVE_OPEN}]
+    assert db.execute("SELECT kommo_task_id FROM saas_crm_tasks")==[{"kommo_task_id":43}]
+    assert db.execute("SELECT external_id FROM saas_crm_board_provenance WHERE resource='tasks'")==[{"external_id":43}]
+    assert db.execute("SELECT count(*) AS n FROM saas_crm_task_deal_bindings")[0]["n"]==0
+    assert db.execute("SELECT count(*) AS n FROM saas_crm_deals")[0]["n"]==1
+    assert db.execute("SELECT id::text,body FROM saas_crm_messages ORDER BY id")==messages
+    assert db.execute("SELECT count(*) AS n FROM saas_crm_task_purge_markers")[0]["n"]==2
+    db.commit()
+    repo=CRMRepository(lambda:nullcontext(db),lambda _:None)
+    assert repo.upsert_tasks(tenant_id=A,tasks=[{"kommo_task_id":41,"text":"Unbound duplicate"}])==0
+    sync(db,obs.binding.account_id,new_generation=True)
+    assert repo.get_task(tenant_id=A,kommo_task_id=41) is None
+    sync(db,"different.kommo.com",new_generation=True)
+    assert repo.get_task(tenant_id=A,kommo_task_id=41)["text"]=="Unrelated different account"
+
+
+def test_expected_scope_owner_digest_and_commands_fail_closed(fixture):
+    db,_=fixture
+    opening=purge.preview(owner())
+    with pytest.raises(TaskFlowError,match="task_purge_unavailable"):
+        purge.preview(owner(B))
+    db.execute("INSERT INTO saas_tenant_members(tenant_id,telegram_id,role,display_name) VALUES(%s,71,'admin','Synthetic admin')",(A,))
+    db.commit()
+    with pytest.raises(TaskFlowError,match="task_forbidden"):
+        purge.preview(owner(actor=71))
+    db.execute("""INSERT INTO saas_task_commands(tenant_id,actor_id,request_id,fingerprint,state)
+      VALUES(%s,11,%s,'fixture','{"step":"waiting_approval","completion_input":{"task_id":"41"}}')""",(A,str(uuid4())))
+    db.commit()
+    assert purge.preview(owner())["blockers"]=={"commands":1}
+    with pytest.raises(TaskFlowError,match="task_purge_scope_changed"):
+        purge.execute(owner(),opening["fingerprint"])
+    db.execute("DELETE FROM saas_task_commands WHERE tenant_id=%s",(A,));db.commit()
+    cache(db,"tasks",{"id":41,"is_completed":True,"updated_at":204});db.commit()
+    assert purge.preview(owner())["unverified"]==1
+    with pytest.raises(TaskFlowError,match="task_purge_scope_changed"):
+        purge.execute(owner(),opening["fingerprint"])
+    assert db.execute("SELECT count(*) AS n FROM saas_crm_task_purge_markers")[0]["n"]==0
+    assert db.execute("SELECT count(*) AS n FROM saas_crm_tasks")[0]["n"]==3
