@@ -117,6 +117,15 @@
     .deal-info-edit-grid>h3{margin:9px 0 0}
     .deal-info-metadata{border:1px solid var(--line);border-radius:12px;background:var(--app-raised,var(--paper));padding:4px 12px}
     .deal-info-metadata .deal-stage-picker-anchor{margin:8px 0;min-width:0}
+    .deal-retained-data{margin-block-end:4px}
+    .deal-retained-data :is(.deal-info-metadata>label,.deal-entity-link [role=status]){margin:0}
+    .deal-retained-data .deal-info-metadata-row:has([data-deal-created-by]){padding-block:4px}
+    .deal-retained-data .deal-budget-value output{box-sizing:border-box;min-height:34px;padding:4px 0 4px 6px;align-content:center}
+    .deal-retained-data .deal-info-description-row textarea{resize:none}
+    .deal-retained-data [data-deal-assignee] select{box-sizing:border-box;width:100%;height:36px;min-height:36px;padding-block:6px}
+    .deal-retained-data .deal-retained-stage-status{display:block;margin-top:4px;color:var(--muted);font-size:12px;overflow-wrap:anywhere}
+    .deal-retained-data .deal-retained-stage-status:empty{display:none}
+    @media(max-width:899px){.deal-stage-bar[data-retained-stage-control]>.deal-stage-picker{top:58px}}
     .deal-info-metadata-row,.deal-info-metadata label.deal-info-metadata-row{display:grid;grid-template-columns:minmax(82px,.75fr) minmax(0,1fr);gap:10px;align-items:center;padding:10px 0;border-top:1px solid var(--line);color:var(--muted);font-size:13px}
     .deal-info-metadata-row [data-deal-created-at],.deal-info-metadata-row>span:last-child{color:var(--ink);font-size:14px;overflow-wrap:anywhere}
     .deal-info-metadata label.deal-info-description-row{padding:10px 0;border-top:1px solid var(--line)}
@@ -189,7 +198,7 @@
     }
     .deal-fields-grid textarea{min-height:95px;resize:vertical}
     .deal-fields-grid [disabled]{opacity:.65}
-    .deal-stage-bar:has(+ section .deal-fields-grid){display:none}
+    .deal-stage-bar:not([data-retained-stage-control]):has(+ section .deal-fields-grid){display:none}
     .deal-info-panel>h3{margin:0 0 12px;font-size:16px}
     .deal-info-panel,.deal-feed-panel,.deal-chat-history{scrollbar-width:thin;touch-action:pan-y;overscroll-behavior:contain}
     :is(.deal-info-panel,.deal-feed-panel,.deal-chat-history)::-webkit-scrollbar{width:6px}
@@ -489,6 +498,28 @@
       body.className='deal-task-description';body.textContent=description;node.append(body);
     }
     return node;
+  }
+  function retainedOverview(deal,c=copy()){
+    const l=detailsCopy(),people=deal.offline_people;
+    const contact=people?.contact||deal.linked_contact_preview;
+    const name=contact?.display_name||contact?.name||deal.client_name_override||deal.contact_name;
+    const phone=contact?.phone||(deal.client_phone_override??(deal.customer_local_fields?.includes('phone')?deal.contact_phone:deal.dialog_phone||(deal.contact_phone??deal.phone)));
+    const assignee=deal.responsible_name||(deal.responsible_id?l.assigneeUnavailable:l.unassigned);
+    const person=personMarkup(name,phone);
+    const empty=({ru:'Клиент не привязан',en:'No linked customer',az:'Müştəri bağlanmayıb'})[window.tenantI18n?.language]||'Müştəri bağlanmayıb';
+    return `<div class="deal-fields-grid deal-info-edit-grid deal-retained-data">
+      <div data-deal-customer-read class="deal-entity-link" data-deal-entity-link="customer">
+        <div class="deal-entity-link-row">${person?`<div class="deal-person">${person}</div>`:`<span class="sub">${esc(empty)}</span>`}</div>
+      </div>
+      <div class="deal-info-metadata">
+        <div class="deal-stage-picker-anchor" data-retained-stage></div>
+        <div class="deal-info-metadata-row"><span>${esc(c.responsible)}</span><span data-deal-assignee><select aria-label="${esc(c.responsible)}" name="responsible_id" disabled><option>${esc(assignee)}</option></select></span></div>
+        ${deal.created_by_name?`<div class="deal-info-metadata-row"><span>${esc(creatorLabel())}</span><span data-deal-created-by>${esc(deal.created_by_name)}</span></div>`:''}
+        <div class="deal-info-metadata-row"><span>${esc(creationLabel())}</span><span data-deal-created-at>${esc(creationDate(deal)||'—')}</span></div>
+        <label class="deal-info-description-row">${esc(c.description)}<textarea readonly>${esc(deal.description||'')}</textarea></label>
+        <div class="deal-budget-block"><span>${esc(budgetLabel())}</span><span class="deal-budget-value deal-budget-value--editable"><output data-deal-budget>${esc(deal.budget??deal.price??deal.amount??0)}</output><span class="deal-budget-currency" aria-hidden="true">₼</span></span></div>
+      </div>
+    </div><div class="deal-card-data-actions"></div>`;
   }
   function overview(deal,c=copy()){
     const l=detailsCopy();
@@ -925,7 +956,7 @@
     if(!popup.row.isConnected){activeContactPopup=null;return;}
     if(!popup.row.contains(event.target))popup.close();
   },true);
-  function mountDealLinks(editor,{api,identity,current,initial,initialContact=null,saveLink,mayLink={},open,changed}){
+  function mountDealLinks(editor,{api,identity,current,initial,initialContact=null,saveLink,mayLink={},open,changed,companyAfter=null}){
     const c=copy(),locale=window.tenantI18n?.language;
     const text=({ru:{customer:'Клиент',detach:'Открепить',clientSearch:'Имя или номер клиента',companySearch:'Найти компанию',empty:'Ничего не найдено',unavailable:'Карточка недоступна',failed:'Связь не сохранена',create:'Создать клиента'},en:{customer:'Customer',detach:'Unlink',clientSearch:'Customer name or phone',companySearch:'Find company',empty:'No results',unavailable:'Record unavailable',failed:'Link was not saved',create:'Create customer'},az:{customer:'Müştəri',detach:'Ayır',clientSearch:'Müştərinin adı və ya nömrəsi',companySearch:'Şirkət axtar',empty:'Nəticə tapılmadı',unavailable:'Kart əlçatan deyil',failed:'Əlaqə saxlanılmadı',create:'Müştəri yarat'}})[locale]||{customer:c.customer,detach:'Ayır',clientSearch:'Müştəri axtar',companySearch:'Şirkət axtar',empty:'Nəticə tapılmadı',unavailable:'Kart əlçatan deyil',failed:'Əlaqə saxlanılmadı',create:'Müştəri yarat'};
     const root=params=>new URLSearchParams({...Object.fromEntries(new URLSearchParams(identity)),...params});
@@ -939,7 +970,7 @@
     companyOutput.textContent=noCompany;
     ignoredCompany.replaceChildren(new Option('',String(initial.company_id||'')));ignoredCompany.hidden=true;
     ignoredCompany.parentElement.replaceWith(companyHost);companyHost.append(companyLabel,companyOutput,ignoredCompany);
-    const metadata=editor.fields.description.closest('.deal-info-metadata');
+    const metadata=companyAfter||editor.fields.description.closest('.deal-info-metadata');
     if(metadata){
       companyHost.classList.add('deal-company-bottom');
       metadata.after(companyHost);
@@ -1250,10 +1281,11 @@
     return {fields,fill,mergeAfterStage,chooser,trigger,applyStage,read:()=>Object.fromEntries(ownKeys.map(key=>[key,['contact_id','company_id','responsible_id'].includes(key)?(fields[key].value||null):fields[key].value]))};
   }
 
-  function showReadOnlyCompany({host,contactId,identity,api,current}){
+  function showReadOnlyCompany({host,contactId,identity,api,current,inline=false}){
     if(!host)return;
     host.replaceChildren();
-    const label=document.createElement('h3'),value=document.createElement('output');
+    const label=document.createElement(inline?'span':'h3'),value=document.createElement('output');
+    if(inline){host.classList.add('deal-entity-link');label.className='deal-entity-link-label';}
     label.textContent=copy().company;value.className='deal-company-from-contact';value.setAttribute('aria-disabled','true');
     value.textContent=({ru:'Не указана',en:'Not set',az:'Təyin edilməyib'})[window.tenantI18n?.language]||'Təyin edilməyib';
     host.append(label,value);
@@ -1382,7 +1414,7 @@
       finally{busy=false;if(stillCurrent()){delete save.dataset.saving;locked.forEach(input=>input.disabled=false);save.disabled=false;form.dispatchEvent(new CustomEvent('crm-customer-settled',{detail:{saved}}));}}
     };
   }
-  function offlinePeopleEditor({general,deal,api,current,identity,view}){
+  function offlinePeopleEditor({general,deal,api,current,identity,view,retained=false}){
     let people=deal.offline_people,busy=false;
     if(!/^[a-f0-9]{64}$/.test(people?.revision||'')||!identity?.expected_tenant_id||!identity?.expected_user_id)return;
     const language=window.tenantI18n?.language;
@@ -1394,7 +1426,7 @@
     // controls that were previously limited to deals placed on our stages.
     const responsible=people.can_assign_responsible===true?general.querySelector('[data-deal-assignee]'):null,
       select=document.createElement('select'),status=document.createElement('span');
-    select.setAttribute('aria-label',copy().responsible);select.disabled=true;select.dataset.dealEditAction='';
+    select.setAttribute('aria-label',copy().responsible);select.name='responsible_id';select.disabled=true;select.dataset.dealEditAction='';
     status.setAttribute('role','status');
     responsible?.replaceChildren(select,status);
     let membersReady=false;
@@ -1426,7 +1458,7 @@
       try{await write('responsible_id',select.value||null);if(current())window.tenantCrmSaveFeedback?.saved();}
       catch{if(current()){select.value=selected();status.textContent=words[1];}}
     };
-    if(!people.can_link_contact)return;
+    if(!people.can_link_contact&&(!retained||!people.contact?.id))return false;
     const host=general.querySelector('[data-deal-customer-read]'),body=document.createElement('div');
     const fields={title:document.createElement('input'),contact_id:document.createElement('select'),
       company_id:document.createElement('select'),description:document.createElement('textarea')};
@@ -1436,11 +1468,15 @@
       if(input===fields.title||input===fields.description)row.hidden=true;
     }
     host.replaceChildren(body);
+    if(retained){host.classList.remove('deal-entity-link');delete host.dataset.dealEntityLink;}
     if(view.companyHost)view.companyHost.hidden=true;
     const company=general.querySelector('[data-deal-company-block]');if(company)company.hidden=true;
     mountDealLinks({fields},{api,identity,current,initial:{contact_id:people.contact?.id},initialContact:people.contact,
+      mayLink:retained?{customer:people.can_link_contact===true}:{},
+      companyAfter:retained?general.querySelector('.deal-info-metadata'):null,
       open:(...args)=>window.tenantDealLinkCards?.open(...args),saveLink:write,
       changed:()=>host.closest('.modal')?.dispatchEvent(new Event('deal-dialogues-refresh'))});
+    return true;
   }
   function primeFeed({source,id,api,tenant,actor,signal,offline=false}){
     // Start the deal-scoped reads alongside the deal detail request. Nothing
@@ -1465,9 +1501,9 @@
     }
     return reads;
   }
-  function mount({host,deal,api=window.tenantTaskFlow?.api,isCurrent,editCustomer=false,primed=null,offlinePlacement=null}){
+  function mount({host,deal,api=window.tenantTaskFlow?.api,isCurrent,editCustomer=false,primed=null,offlinePlacement=null,retained=false,retainedStages=null}){
     const c=labels(),words=copy(),locale=detailsCopy(),general=document.createElement('section'),tasksPanel=document.createElement('section'),notesPanel=document.createElement('section');
-    general.innerHTML=overview(deal,words);
+    general.innerHTML=retained?retainedOverview(deal,words):overview(deal,words);
     tasksPanel.className=notesPanel.className='kommo-deal-section';
     tasksPanel.innerHTML=`<div data-related-tasks role="status" aria-busy="true">${esc(c.loading)}</div>`;
     notesPanel.innerHTML=`<header></header><div data-related-notes role="status" aria-busy="true">${esc(c.loading)}</div>`;
@@ -1486,16 +1522,46 @@
     trigger.type='button';trigger.className='deal-stage-trigger';trigger.dataset.dealStageAction='';trigger.setAttribute('aria-label',stageLabel);trigger.setAttribute('aria-haspopup','listbox');trigger.setAttribute('aria-expanded','false');trigger.disabled=true;
     const triggerLabel=document.createElement('span');triggerLabel.className='deal-stage-trigger-label';triggerLabel.textContent=deal.stage_name||stageLabel;trigger.title=triggerLabel.textContent;trigger.replaceChildren(triggerLabel);
     feedback.setAttribute('role','status');stageBar.append(trigger,feedback);
+    let retainedStage=null;
+    if(retained){
+      stageBar.dataset.retainedStageControl='';
+      const anchor=general.querySelector('[data-retained-stage]'),composite=document.createElement('div');
+      const pipeline=document.createElement('span'),position=document.createElement('span'),fill=document.createElement('span');
+      composite.className='deal-stage-combined';pipeline.className='deal-stage-combined-label';pipeline.dataset.dealPipeline='';
+      const sidebarValue=document.createElement('span');sidebarValue.className='deal-stage-combined-value';
+      position.className='deal-stage-position';position.setAttribute('aria-hidden','true');position.append(fill);
+      anchor.append(composite);
+      composite.append(pipeline,sidebarValue,position);
+      retainedStage={composite,pipeline,position,fill,sidebarValue};
+    }
     const view=layout({host,deal,sections,chat,stage:stageBar,isCurrent});
+    view.companyHost.classList.toggle('deal-company-bottom',retained);
+    if(retained){
+      const extra=(deal.detail_fields||[]).filter(({label,value})=>value!=null&&value!==''&&!['ttad_id','ttad_name','utm_campaign'].includes(String(label||'').trim().toLowerCase()));
+      if(extra.length){
+        const details=document.createElement('details');
+        details.className='deal-data-block';
+        const summary=document.createElement('summary');
+        summary.textContent=({ru:'Дополнительно',en:'Additional details',az:'Əlavə məlumat'})[window.tenantI18n?.language]||'Əlavə məlumat';
+        const list=document.createElement('dl');
+        for(const {label,value} of extra){
+          const row=document.createElement('div'),term=document.createElement('dt'),data=document.createElement('dd');
+          term.textContent=label;data.textContent=value;row.append(term,data);list.append(row);
+        }
+        details.append(summary,list);view.companyHost.after(details);
+      }
+    }
     if(Array.isArray(deal.feed_events))view.events(deal.feed_events);
     const integrations=window.tenantProfileSnapshot?.integrations;
     const offline=Array.isArray(integrations)&&!integrations.some(row=>['kommo','kommo_manual'].includes(row.provider)&&row.status==='connected');
     if(offline&&(deal.native_placement||offlinePlacement))stageBar.dataset.retainedDealControls='';
     window.tenantSupportInbox?.mountDealComposer?.(view,{source:'kommo',id:String(deal.kommo_lead_id)},isCurrent,{offline});
-    customerEditor({general,deal,api,current,view,autoOpen:editCustomer,identity:flow?.identity?.()});
-    if(deal.offline_people)offlinePeopleEditor({general,deal,api,current,view,identity:flow?.identity?.()});
-    if(!deal.offline_people?.can_link_contact&&!general.querySelector('[data-deal-customer-form]'))showReadOnlyCompany({host:view.companyHost,contactId:deal.form_details?.contact_id||deal.linked_contact_id,identity:flow?.identity?.(),api,current});
-    if(!deal.offline_people&&deal.responsible_id&&flow?.api&&scope)void flow.api('/api/platform/crm/deal?details=1&lead_id='+encodeURIComponent(deal.kommo_lead_id),{scope}).then(result=>{
+    if(!retained)customerEditor({general,deal,api,current,view,autoOpen:editCustomer,identity:flow?.identity?.()});
+    const peopleLinks=deal.offline_people&&offlinePeopleEditor({general,deal,api,current,identity:flow?.identity?.(),view,retained});
+    if(!peopleLinks&&!general.querySelector('[data-deal-customer-form]'))showReadOnlyCompany({
+      host:view.companyHost,contactId:deal.offline_people?.contact?.id||deal.form_details?.contact_id||deal.linked_contact_id,
+      identity:flow?.identity?.(),api,current,inline:retained});
+    if(!retained&&!deal.offline_people&&deal.responsible_id&&flow?.api&&scope)void flow.api('/api/platform/crm/deal?details=1&lead_id='+encodeURIComponent(deal.kommo_lead_id),{scope}).then(result=>{
       if(!current()||!flow.current(scope)||!result.details?.responsible_name)return;
       general.querySelector('[data-deal-assignee]').textContent=result.details.responsible_name;
       const selector=general.querySelector('[data-deal-customer-form] select[name=responsible_id]'),placeholder=[...(selector?.options||[])].find(option=>option.value==='');
@@ -1526,7 +1592,24 @@
       for(const key of ['pipeline_id','pipeline_name','status_id','stage_name','source_revision','source_updated_at','raw','local_only'])
         if(Object.hasOwn(row,key))deal[key]=row[key];
     };
-    if(offlinePlacement){
+    if(retained||offlinePlacement){
+      const paintRetained=(row,options=[])=>{
+        if(!retainedStage)return;
+        const selected=row.native_placement;
+        const stages=options.filter(item=>String(item.pipeline_id)===String(selected?.pipeline_id));
+        const index=stages.findIndex(stage=>String(stage.stage_id)===String(selected?.stage_id));
+        retainedStage.pipeline.textContent=selected?.pipeline_name||row.pipeline_name||'—';
+        triggerLabel.textContent=selected?.stage_name||row.stage_name||'—';
+        trigger.title=triggerLabel.textContent;
+        retainedStage.sidebarValue.textContent=triggerLabel.textContent;
+        retainedStage.position.hidden=index<0;
+        retainedStage.fill.style.width=index<0?'0%':((index+1)*100/stages.length)+'%';
+        const color=stages[index]?.color||selected?.stage_color;
+        retainedStage.composite.style.setProperty('--deal-selected-stage-color',/^#[a-f0-9]{6}$/i.test(color||'')?color:'');
+        trigger.style.backgroundColor=/^#[a-f0-9]{6}$/i.test(color||'')?color:'';
+        trigger.style.color=trigger.style.backgroundColor?(parseInt(color.slice(1,3),16)*299+parseInt(color.slice(3,5),16)*587+parseInt(color.slice(5,7),16)*114<140000?'#fff':'#111'):'';
+      };
+      let displayStages=[];
       const l=({
         ru:{empty:'Нет доступных внутренних этапов.',unverified:'Источник сделки не подтверждён.',saved:'Этап сохранён внутри CRM.',failed:'Не удалось подтвердить перенос. Откройте карточку снова.'},
         az:{empty:'Daxili mərhələ əlçatan deyil.',unverified:'Sövdələşmənin mənbəyi təsdiqlənməyib.',saved:'Mərhələ CRM-də saxlanıldı.',failed:'Köçürmə təsdiqlənmədi. Kartı yenidən açın.'},
@@ -1535,6 +1618,7 @@
       const canMove=/^[0-9a-f]{64}$/.test(stageRow.native_placement_revision||'')&&!stageRow.native_placement_unverified;
       let halted=false;
       const paint=()=>{
+        if(retainedStage){paintRetained(stageRow,displayStages);return;}
         const selected=stageRow.native_placement;
         triggerLabel.textContent=selected?.stage_name||stageRow.stage_name||stageLabel;
         trigger.title=triggerLabel.textContent;
@@ -1547,9 +1631,13 @@
         }
       };
       paint();
-      if(!canMove)feedback.textContent=l.unverified;
-      else void offlinePlacement.read().then(rows=>{
+      if(retainedStages&&stageRow.native_placement)void retainedStages().then(rows=>{
+        if(current()&&Array.isArray(rows)&&rows.length){displayStages=rows;paint();}
+      }).catch(()=>{});
+      if(offlinePlacement&&!canMove)feedback.textContent=l.unverified;
+      else if(offlinePlacement)void offlinePlacement.read().then(rows=>{
         if(!current())return;
+        if(!displayStages.length){displayStages=rows;paint();}
         if(!rows.length){feedback.textContent=l.empty;return;}
         const menu=document.createElement('div');
         menu.id='retainedDealStageOptions';menu.className='deal-stage-menu';menu.hidden=true;
