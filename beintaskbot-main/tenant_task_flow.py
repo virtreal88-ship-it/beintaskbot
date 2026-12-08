@@ -137,7 +137,7 @@ def _profiles(cur, tenant, actor, *, everyone=False):
     return profile, profiles
 
 
-def _attempt(profile, operation, *, everyone=False, lock_tenant=False):
+def _attempt(profile, operation, *, everyone=False, lock_tenant=False, lock_binding=False):
     tenant, actor = _uuid(profile.get('tenant_id')), int(_actor(profile.get('telegram_id'), profile))
     for attempt in range(2):
         try:
@@ -145,7 +145,10 @@ def _attempt(profile, operation, *, everyone=False, lock_tenant=False):
                 conn.execute('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ')
                 _require_schema(conn)
                 with conn.cursor() as cur:
-                    if lock_tenant:
+                    if lock_binding:
+                        from tenant_crm_relation_identity import current_binding
+                        current_binding(cur, tenant)
+                    elif lock_tenant:
                         from tenant_crm_scalar_store import lock_admission
                         lock_admission(cur,tenant,actor)
                     current, profiles = _profiles(cur, tenant, actor, everyone=everyone)
@@ -316,6 +319,10 @@ def _rows(cur, profile, source, *, task_id=None, request_id=None, limit=None, se
     selected_rows = cur.fetchall()
     from tenant_kommo_board_provenance import revisions
     proof = revisions(cur,profile['tenant_id'],'tasks',[row['kommo_task_id'] for row in selected_rows],binding=binding,expected_raw={str(row['kommo_task_id']):row.get('raw') for row in selected_rows}) if source=='kommo' and binding else {}
+    offline = {}
+    if source == 'kommo' and (not binding or historical_binding):
+        from tenant_kommo_task_offline import lookup
+        offline = lookup(cur, profile, selected_rows, detail=bool(task_id))
     result = []
     companies=_task_company_names(cur,profile,source,selected_rows,proof,binding=binding)
     creator_names = _kommo_task_creator_names(cur, profile, selected_rows, proof) if source == 'kommo' else {}
@@ -348,6 +355,9 @@ def _rows(cur, profile, source, *, task_id=None, request_id=None, limit=None, se
             task_title_fields(row)
             # Catalog labels are presentation only. Both readers use the same confirmed text.
             row['text']=str(row['description'] or '')[:4000]
+            if row['kommo_task_id'] in offline:
+                from tenant_kommo_task_offline import project
+                project(row, offline[row['kommo_task_id']])
             row.pop('raw',None)
             row['kommo_lead_id'] = str(row['kommo_lead_id']) if row.get('kommo_lead_id') else None
         if source == 'native':
