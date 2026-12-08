@@ -275,7 +275,8 @@ _SCHEMA_INDEXES = [
 
 
 def _schema_current(conn, *, include_support_sla=True, include_support_episode=True,
-                    include_case_customer_identity=True, include_manual_cases=True):
+                    include_case_customer_identity=True, include_manual_cases=True,
+                    include_support_deal_origin=True):
     """Certify the selected schema without DDL, locks on business rows or commits."""
     from tenant_schema_preflight import ready
     from tenant_ai_spend_budget import _SCHEMA_COLUMNS as spend_columns, _SCHEMA_INDEXES as spend_indexes
@@ -284,6 +285,8 @@ def _schema_current(conn, *, include_support_sla=True, include_support_episode=T
     import json
     columns = {**_SCHEMA_COLUMNS, **spend_columns, **connect_columns}
     indexes = [*_SCHEMA_INDEXES, *spend_indexes, *connect_indexes]
+    if include_support_deal_origin:
+        columns['saas_support_tickets'] = [*columns['saas_support_tickets'], 'deal_origin']
     if include_case_customer_identity:
         columns['saas_support_tickets'] = [*columns['saas_support_tickets'], 'customer_display_name', 'customer_phone']
     if not include_support_episode:
@@ -302,6 +305,13 @@ def _schema_current(conn, *, include_support_sla=True, include_support_episode=T
     with conn.cursor() as cur:
         if not ready(cur, columns, indexes):
             return False
+        if include_support_deal_origin:
+            cur.execute("""SELECT EXISTS(SELECT 1 FROM pg_constraint
+              WHERE conrelid='saas_support_tickets'::regclass
+                AND conname='support_origin_with_deal_check'
+                AND contype='c' AND convalidated) AS ready""")
+            if (cur.fetchone() or {}).get('ready') is not True:
+                return False
         # Column presence alone cannot certify the channel-key migration,
         # retirement of Test Mode, archive/history foreign keys or their trigger.
         history_fks = {table: [f'{table}_{column}_history_identity_fkey' for column in names]
@@ -400,6 +410,21 @@ def _ensure_platform_schema(conn):
 def ensure_schema(conn):
     global _ready
     if _schema_current(conn):
+        return
+    if _schema_current(conn, include_support_deal_origin=False):
+        with _lock:
+            from tenant_schema_preflight import lock_schema
+            from tenant_external_dialog_schema import support_origin
+            with conn.cursor() as cur:
+                lock_schema(cur)
+                if _schema_current(conn):
+                    return
+                if not _schema_current(conn, include_support_deal_origin=False):
+                    raise RuntimeError('Support deal origin upgrade baseline changed; stop for schema review.')
+                support_origin(cur)
+            if not _schema_current(conn):
+                raise RuntimeError('Support deal origin upgrade did not certify the expected schema.')
+            conn.commit()
         return
     if _schema_current(conn, include_manual_cases=False):
         with _lock:
