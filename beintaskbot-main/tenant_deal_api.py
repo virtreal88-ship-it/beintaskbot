@@ -20,6 +20,7 @@ class DealApiContext:
     logger: object
     deal_details: Callable[..., object] | None = None
     linked_contacts: Callable[..., list] | None = None
+    last_notes: Callable[..., list] | None = None
 
 
 def _deal_access(context: DealApiContext, profile: dict | None) -> bool:
@@ -105,10 +106,17 @@ def handlers(context: DealApiContext) -> dict[str, Callable]:
         )
         if context.linked_contacts and rows:
             rows=await record_read_io.run(context.linked_contacts,profile,rows)
+        if context.last_notes and rows:
+            try:
+                rows=await record_read_io.run(context.last_notes,profile,rows)
+            except CapacityUnavailable:
+                pass  # The board remains available without optional previews.
+            except Exception:
+                context.logger.warning("Kommo deal note preview unavailable")
         from tenant_kommo_native_placement import for_profile
         rows=[for_profile(profile,row) for row in rows]
         return web.json_response({"success": True, "deals": rows, "total": total,
-                                  "stale": bool(sync_error), "warning": sync_error})
+                                  "stale": bool(sync_error), "warning": sync_error}, headers={'Cache-Control': 'no-store'})
 
     @with_capacity_response
     async def deal(request: web.Request) -> web.Response:
