@@ -95,6 +95,15 @@
       if(page?.dialog?.deal_link_id!==route.deal_link_id)throw new Error('invalid_deal_dialog');
       return page;
     };
+    const offlineComposedHistory=route=>async(before,signal)=>{
+      const scope=route.offline_composed_history?{deal_source:'kommo',deal_id:deal}:{task_source:'kommo',task_id:row.id};
+      const {result:page}=await get('/api/platform/ai/dialogs/new',
+        {...scope,history:'1',channel_id:route.channel_id,conversation_id:route.conversation_id,
+          lead_id:route.lead_id,...(before?{before}:{})},signal);
+      const key=route.offline_composed_history?'offline_composed_history':'offline_task_history';
+      if(!page?.dialog?.[key]||routeKey(page.dialog)!==routeKey(route))throw new Error('invalid_task_dialog');
+      return page;
+    };
     const zernioHistory=route=>async(before,signal)=>{
       const actor=member||window.tenantOperator?.member;
       if(!uuid(route.channel_id)||!/^([a-f0-9]{64})$/.test(route.source_revision||'')||
@@ -250,7 +259,8 @@
       const retry=()=>select(entry);
       if(entry.kind==='case-history'){transcript(caseHistory,active,{retry});return;}
       if(entry.kind==='task-history'){transcript(taskHistory(route),active,{route,retry,attachments:true,allowOpen:false});return;}
-      if(entry.kind==='deal-history'){transcript(dealHistory(route),active,{route,retry});return;}
+      if(entry.kind==='deal-history'){transcript(dealHistory(route),active,{route,retry,allowOpen:!route.offline_read_only});return;}
+      if(route.offline_task_history||route.offline_composed_history){transcript(offlineComposedHistory(route),active,{route,retry,allowOpen:false});return;}
       if(route.provider==='tiktok'&&route.zernio===true){transcript(zernioHistory(route),active,{route,retry});return;}
       if(route.provider==='instagram'&&route.nativeInstagram===true){
         const actor=member||window.tenantProfileSnapshot?.member||window.tenantOperator?.member;
@@ -367,7 +377,10 @@
             if(!entries.length&&![401,403,404,409].includes(error.status))throw error;
           }
         }
-        if(source==='kommo'&&id(row?.id)&&uuid(row.contact_card_id)){
+        const integrations=window.tenantProfileSnapshot?.integrations;
+        const kommoOffline=Array.isArray(integrations)&&!integrations.some(item=>
+          ['kommo','kommo_manual'].includes(item.provider)&&item.status==='connected');
+        if(source==='kommo'&&id(row?.id)&&(uuid(row.contact_card_id)||kommoOffline)){
           try{
             const {result}=await get('/api/platform/ai/dialogs/new',{task_source:'kommo',task_id:row.id},controller.signal);
             if(!relevant())return;

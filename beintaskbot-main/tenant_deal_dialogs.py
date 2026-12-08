@@ -111,10 +111,24 @@ def composed_routes(cur, policy, source, deal_id, target):
     return result
 
 
+def offline_composed_deal_routes(cur, policy, ident, binding):
+    from tenant_dialog_compose_api import _contact_target
+    from tenant_kommo_local_state import read
+    if not binding:
+        return []
+    overlay = read(cur, binding, 'leads', ident) or {}
+    fields = overlay.get('deal_fields') or {}
+    target = _contact_target(cur, policy.profile, fields.get('contact_id'), binding)
+    return [{**row, 'offline_composed_history': True, 'offline_read_only': True}
+            for row in composed_routes(cur, policy, 'kommo', ident, target)]
+
+
+
 def linked_dialogs(profile, source, deal_id, *, cancellation=None):
     from tenant_connect_transport import _schema as ensure_connect_schema
     from tenant_crm_native_deals import read_deal
-    from tenant_deal_dialog_links import auto_settings, enabled as deal_links_enabled, routes
+    from tenant_deal_dialog_links import (auto_settings, enabled as deal_links_enabled,
+                                          offline_deal_binding, routes)
     from tenant_dialog_crm_relations import related_dialogs_for_deal
 
     if source == 'native':
@@ -159,8 +173,18 @@ def linked_dialogs(profile, source, deal_id, *, cancellation=None):
                 deal = cur.fetchone()
                 if not policy.kommo_access() or not policy.can_access_kommo_deal(deal):
                     raise TenantLinearError('Сделка недоступна.', 404)
+                if not binding:
+                    offline = offline_deal_binding(cur, tenant, policy, deal_id)
+                    attached = routes(cur, tenant, policy, source, deal_id, offline, offline=True) if offline else []
+                    attached_keys = {(row['provider'], row['channel_id'], row['conversation_id']) for row in attached}
+                    attached.extend(row for row in offline_composed_deal_routes(cur, policy, deal_id, offline)
+                                    if (row['provider'], row['channel_id'], row['conversation_id']) not in attached_keys)
+                    if offline and offline_deal_binding(cur, tenant, policy, deal_id) != offline:
+                        return {'dialogs': [], 'offline_read_only': True}
+                    return {'dialogs': [dict(row, relation='direct') for row in attached],
+                            'offline_read_only': True}
                 expected = {str(params[0]): deal['raw']}
-                if not binding or not revisions(cur, tenant, 'leads', params, binding=binding, expected_raw=expected):
+                if not revisions(cur, tenant, 'leads', params, binding=binding, expected_raw=expected):
                     return {'dialogs': []}
 
             owner_overview = policy.profile.get('role') == 'owner'

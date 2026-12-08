@@ -2586,15 +2586,15 @@ body[data-app-ui=kwid] .app-avatar-button{position:relative;border-radius:50%}
       }
       let mountedLegacy=false;
       const openLegacyChat=()=>{
-        if(mountedLegacy||!current())return;
+        if(mountedLegacy||!current()||kommoDealConnection()!==true)return;
         mountedLegacy=true;
         const first=window.tenantDealChat.read({api,id:x.kommo_lead_id,member:state.me,signal:controller.signal});
         mountDealChat({id:x.kommo_lead_id,box:view.chat.querySelector('#chatRows'),controller,current,first});
       };
       installKommoDealArchive(x,host,current);
-      bindDealDialogue(view,'kommo',x.kommo_lead_id,current,$('dealModal'),{
+      bindDealDialogue(view,'kommo',x.kommo_lead_id,current,$('dealModal'),kommoDealConnection()===true?{
         customer_name:x.contact_name||x.name,customer_phone:x.contact_phone||x.phone,assignee_name:x.responsible_name||x.created_by_name,channel_name:'Kommo',relation:'direct'
-      },openLegacyChat);
+      }:null,openLegacyChat);
 
     }catch(e){if(current()){controller.abort();$('modalContent').setAttribute('role','status');$('modalContent').textContent=dealOpenError(e);}}
   }

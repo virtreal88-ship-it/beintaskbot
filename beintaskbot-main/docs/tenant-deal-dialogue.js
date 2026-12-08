@@ -44,9 +44,9 @@
     const headingRow=document.createElement('div');
     headingRow.className='deal-dialogues-heading';
     const newCopy=({ru:'Начать новый чат',az:'Yeni çat başlat',en:'Start a new chat'})[window.tenantI18n?.language]||'Yeni çat başlat';
-    let composePhone='';
+    let composePhone='',offlineReadOnly=source==='kommo';
     const compose=button('+',()=>{
-      if(!visible()||compose.disabled)return;
+      if(!visible()||compose.disabled||offlineReadOnly)return;
       const phone=composePhone;
       void window.tenantDialogNewChat?.openForDeal({dealSource:source,dealId:String(id),phone,
         isCurrent:()=>visible()&&composePhone===phone,onOpened:openComposed});
@@ -129,7 +129,7 @@
     function renderChoices(){
       routeButtons.clear();
       choices.replaceChildren();
-      compose.hidden=!window.tenantDialogNewChat?.openForDeal||!member||!window.tenantOperator?.hasRight?.('dialogs');
+      compose.hidden=offlineReadOnly||!window.tenantDialogNewChat?.openForDeal||!member||!window.tenantOperator?.hasRight?.('dialogs');
       sidebar.hidden=!routes?.length&&compose.hidden;
       for(const route of routes||[]){
         const key=routeKey(route);
@@ -353,11 +353,18 @@
         const query=new URLSearchParams({source,deal_id:id,link_id:route.deal_link_id,
           expected_tenant_id:member.tenant_id,expected_user_id:member.telegram_id});
         if(before)query.set('before',before);
+        const base=route.offline_composed_history?'/api/platform/ai/dialogs/new':'/api/platform/ai/dialogs/deal-history';
+        if(route.offline_composed_history){
+          query.delete('source');query.delete('link_id');query.set('deal_source','kommo');query.set('history','1');
+          for(const key of ['channel_id','conversation_id','lead_id'])query.set(key,route[key]);
+        }
         try{
-          const reply=await api('/api/platform/ai/dialogs/deal-history?'+query,{signal:controller.signal});
+          const reply=await api(base+'?'+query,{signal:controller.signal});
           if(!currentHistory())return;
           const page=reply.result;
-          if(page?.dialog?.deal_link_id!==route.deal_link_id)throw Error(c.error);
+          if(route.offline_composed_history?
+              !page?.dialog?.offline_composed_history||routeKey(page.dialog)!==routeKey(route):
+              page?.dialog?.deal_link_id!==route.deal_link_id)throw Error(c.error);
           if(page.dialog.customer_name||page.dialog.customer_phone||page.dialog.assignee_name)showHeader({...route,...page.dialog});
           cursor=page.next_before;
           const height=transcript.scrollHeight,top=transcript.scrollTop;
@@ -370,8 +377,10 @@
           transcript.scrollTop=before?top+transcript.scrollHeight-height:transcript.scrollHeight;
           tools.replaceChildren();
           const notice=relationshipNotice();if(notice)tools.append(notice);
-          const earlier=cursor?button(linkedCopy.earlier,()=>load(cursor)):button(linkedCopy.full,()=>show(route,true));
-          earlier.classList.add('deal-history-earlier');tools.append(earlier);
+          if(cursor||!route.offline_read_only){
+            const earlier=cursor?button(linkedCopy.earlier,()=>load(cursor)):button(linkedCopy.full,()=>show(route,true));
+            earlier.classList.add('deal-history-earlier');tools.append(earlier);
+          }
         }catch(error){
           if(!currentHistory())return;
           if([401,403,404,409].includes(error.status)){
@@ -397,7 +406,7 @@
         else{legacyMounted=true;openLegacyChat?.();}
         return;
       }
-      if(route.deal_link_id&&!full){void showLinked(route);return;}
+      if(route.offline_composed_history||route.deal_link_id&&(!full||route.offline_read_only)){void showLinked(route);return;}
       tools.replaceChildren();
       appendResponsible(route);const notice=relationshipNotice();if(notice)tools.append(notice);
       if(route.deal_link_id)tools.append(button(linkedCopy.scoped,()=>show(route)));
@@ -444,6 +453,7 @@
       const controller=new AbortController();
       request=controller;
       relationshipError=false;
+      if(source==='kommo')offlineReadOnly=true;
       routes=null;
       renderChoices();
       message(c.loading);
@@ -459,7 +469,8 @@
         if(!visible()||controller.signal.aborted)return;
         const phone=response.result?.compose_phone;
         composePhone=typeof phone==='string'&&/^\+[1-9]\d{5,14}$/.test(phone)?phone:'';
-        routes=mergeLegacy(response.result?.dialogs||[]);
+        offlineReadOnly=response.result?.offline_read_only===true;
+        routes=offlineReadOnly?(response.result.dialogs||[]):mergeLegacy(response.result?.dialogs||[]);
         renderChoices();
         relationshipError=!!Object.keys(response.result?.source_errors||{}).length;
         canFindWhatsApp=response.result?.can_find_whatsapp===true;
@@ -472,8 +483,7 @@
         else message(c.empty);
       }catch(error){
         if(!visible()||controller.signal.aborted)return;
-        if(legacy){routes=[legacy];renderChoices();void show(legacy);}
-        else if([401,403,404].includes(error.status))message(c.empty);
+        if([401,403,404].includes(error.status))message(c.empty);
         else message(c.error,resolve);
       }finally{
         clearTimeout(timeout);
