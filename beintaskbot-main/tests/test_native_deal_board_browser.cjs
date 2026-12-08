@@ -1,5 +1,29 @@
 const {chromium}=require(process.env.PLAYWRIGHT_PATH||'../.support-test-deps/node_modules/playwright');
 const fs=require('node:fs'),assert=require('node:assert/strict');
+
+async function checkOfflineCards(browser,mode,width){
+ const page=await browser.newPage({viewport:{width,height:900}});
+ try {
+  await page.setContent('<html lang="az"><body><div id="dealsList"></div></body></html>');
+  await page.evaluate(()=>{window.tenantViewDemand={watch(){}};window.opens=[];window.moves=0;});
+  await page.addScriptTag({content:fs.readFileSync('docs/tenant-chakra-ui.js','utf8')});
+  await page.evaluate(mode=>{
+   const placement={pipeline_id:'staff',stage_id:'review',pipeline_name:'Satış',stage_name:'Yoxlama'};
+   const rows=[{kommo_lead_id:55,name:'Retained deal',pipeline_id:'10',status_id:'100',native_placement:placement,native_placement_revision:'a'.repeat(64)}];
+   tenantChakraCRM.renderDealFeed(rows,(source,id)=>opens.push([source,id]),{
+    sources:['kommo','native'],mode,offlineKommo:true,nativeRows:[],nativeWorkflows:[{...placement,can_place_kommo:true}],nativeHiddenStages:[],
+    onKommoPlacement:()=>moves++ // simulate server data still supplied during a mixed-asset rollout
+   });
+  },mode);
+  const title=page.getByText('Retained deal',{exact:true});
+  await title.waitFor();
+  assert.equal(await page.getByRole('combobox',{name:'Daxili mərhələ'}).count(),0,'no extra stage picker on an external card');
+  assert.equal(await page.getByRole('button',{name:'CRM daxilində köçür'}).count(),0,'no duplicate move button');
+  await title.click();
+  assert.deepEqual(await page.evaluate(()=>opens),[['kommo','55']],'the same retained deal still opens');
+  assert.equal(await page.evaluate(()=>moves),0);
+ }finally{await page.close();}
+}
 async function checkColumnSettings(browser,source){
  const page=await browser.newPage({viewport:{width:1440,height:900}});
  const native=source==='native';
@@ -112,5 +136,7 @@ async function checkColumnSettings(browser,source){
  await page.evaluate(()=>document.dispatchEvent(new CustomEvent('tenant-profile',{detail:{}})));assert.equal(await page.locator('[data-native-deal-card]').count(),0);await page.close();
  } console.log('PASS native stage board scoped targets, keyboard, rollback and identity clear');
  for(const source of ['native','kommo'])await checkColumnSettings(browser,source);
+ for(const width of [390,1440])for(const mode of ['kanban','table'])await checkOfflineCards(browser,mode,width);
+ console.log('PASS retained deals remain openable with no duplicate placement block in Kanban or list');
  console.log('PASS column names, colors, drag scoping and Kommo reset; no deal mutations');
  }finally{await browser.close()}})().catch(e=>{console.error(e);process.exitCode=1});

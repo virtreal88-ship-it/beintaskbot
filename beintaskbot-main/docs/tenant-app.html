@@ -790,7 +790,6 @@ body[data-app-ui=kwid] .app-avatar-button{position:relative;border-radius:50%}
       const move=nativeDealMoveScope(),{tenant,actor}=move;
       const options={sources:selected,offlineKommo:kommoDealConnection()===false,savedNative,mode:dealMode,preferenceBusy:dealPrefBusy,onMode:mode=>{if(!dealPrefBusy&&mode!==dealMode)void dealPreference(undefined,mode);},nativeRows:native,nativeWorkflows:nativeDealBoardCatalog.identity===`${tenant}:${actor}`?nativeDealBoardCatalog.workflows:[],
         pipeline:dealPipeline,onPipeline:pickDealPipeline,onPipelineCreated:refreshCreatedPipeline,nativeHiddenStages:nativeHiddenDealStages,onNativeStageVisibility:keys=>dealPreference(undefined,undefined,keys),
-        onKommoPlacement:kommoDealConnection()===false&&nativeAction('deals','update')?(row,target)=>moveKommoNativePlacement(row,target,move):null,
         nativeUpdate:nativeAction('deals','update'),onNativeMove:(row,stage)=>moveNativeDealStage(row,stage,move),
         onNativeDetail:id=>openNativeEntityCard('deal',id),onNativeColumnsSaved:pipeline=>saveNativeDealColumns(pipeline,move)};
       if(window.tenantChakraCRM?.renderDealFeed)window.tenantChakraCRM.renderDealFeed(kommo,open,options);
