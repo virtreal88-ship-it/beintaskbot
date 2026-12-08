@@ -230,6 +230,8 @@ class SyncPageStore:
                 raw_rows=[item['raw'] for item in snapshots if item.get('raw')]
                 if raw_rows:import_deals(cur,tenant,raw_rows,observation=observation)
                 # CRM refresh must not erase chat previews or their timestamps.
+                # Do not restore a local archive without proof of a different account.
+                observed_account=observation.binding.account_id if observation else None
                 cur.executemany('''INSERT INTO saas_crm_deals
                     (tenant_id,kommo_lead_id,pipeline_id,status_id,stage_name,name,contact_name,phone,
                      channel,last_message,last_message_at,source_updated_at,raw)
@@ -238,14 +240,18 @@ class SyncPageStore:
                     status_id=EXCLUDED.status_id,stage_name=EXCLUDED.stage_name,name=EXCLUDED.name,
                     contact_name=CASE WHEN EXCLUDED.contact_name='' THEN saas_crm_deals.contact_name ELSE EXCLUDED.contact_name END,
                     phone=CASE WHEN EXCLUDED.phone='' THEN saas_crm_deals.phone ELSE EXCLUDED.phone END,
-                    source_updated_at=EXCLUDED.source_updated_at,raw=EXCLUDED.raw,synced_at=now(),deleted_at=NULL
+                    source_updated_at=EXCLUDED.source_updated_at,raw=EXCLUDED.raw,synced_at=now(),deleted_at=NULL,
+                    crm_archived_account=NULL
                     WHERE (saas_crm_deals.source_updated_at IS NULL OR
                         EXCLUDED.source_updated_at>=saas_crm_deals.source_updated_at)
+                    AND (saas_crm_deals.crm_archived_account IS NULL OR
+                        saas_crm_deals.crm_archived_account<>%s)
                     AND (saas_crm_deals.deleted_at IS NULL OR
+                        saas_crm_deals.crm_archived_account<>%s OR
                         EXCLUDED.source_updated_at>saas_crm_deals.deleted_at)
                     AND (saas_crm_deals.synced_at<=COALESCE(%s::timestamptz,clock_timestamp())
                         OR EXCLUDED.source_updated_at>saas_crm_deals.source_updated_at)''',
-                    [(*item,self.row.get('page_started_at')) for item in rows])
+                    [(*item, observed_account, observed_account, self.row.get('page_started_at')) for item in rows])
             elif rows:
                 cur.executemany('''INSERT INTO saas_crm_tasks
                     (tenant_id,kommo_task_id,kommo_lead_id,text,due_at,responsible_id,completed,raw)

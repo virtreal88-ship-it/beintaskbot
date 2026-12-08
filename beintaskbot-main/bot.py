@@ -18665,6 +18665,9 @@ def _register_tenant_web_routes(app_web: web.Application) -> None:
     from tenant_kommo_native_placement import handler as kommo_native_placement_handler
     app_web.router.add_post('/api/platform/crm/deals/native-placement',
         kommo_native_placement_handler(_tenant_member_from_request,CANONICAL_WEB_ORIGIN))
+    from tenant_kommo_deal_archive import archive as archive_saved_kommo_deal
+    app_web.router.add_post('/api/platform/crm/deals/local-archive',
+        kommo_native_placement_handler(_tenant_member_from_request,CANONICAL_WEB_ORIGIN,operation=archive_saved_kommo_deal))
     from tenant_deal_board_preferences import preferences as tenant_deal_board_preferences
     from tenant_deal_board_api import DealBoardContext, handler as tenant_deal_board_handler
     app_web.router.add_route('*', '/api/platform/crm/deal-board-preferences',

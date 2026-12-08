@@ -100,6 +100,8 @@ def for_profile(profile, row):
     policy=TenantPolicy(profile)
     if not policy.allows_action('deals','view'):
         return {key:value for key,value in row.items() if key not in keys}
+    if profile.get('role')=='owner' and policy.allows_action('deals','delete') and row.get('native_placement_revision'):
+        row={**row,'kommo_archive_revision':row['native_placement_revision']}
     if profile.get('role')!='owner' or not policy.allows_action('deals','update'):
         return {key:value for key,value in row.items() if key not in keys-{'native_placement'}}
     return row
@@ -161,7 +163,7 @@ def move(tenant, actor, data):
             'native_placement':{'pipeline_id':pipeline,'stage_id':stage,**target}}
 
 
-def handler(member, origin):
+def handler(member, origin, *, operation=move):
     from aiohttp import web
     from worker_crm_capacity import legacy_deal_io, session_io, with_capacity_response
     from tenant_crm_request_context import CRMContextError, require_expected_context
@@ -181,7 +183,7 @@ def handler(member, origin):
             if request.content_length is not None and request.content_length>4096:
                 raise ValueError('invalid_body')
             data=await request.json()
-            result=await legacy_deal_io.run(move,str(profile['tenant_id']),int(profile['telegram_id']),data)
+            result=await legacy_deal_io.run(operation,str(profile['tenant_id']),int(profile['telegram_id']),data)
             return web.json_response({'success':True,**result},headers=headers)
         except (CRMAccessError,CRMContextError) as exc:
             return web.json_response({'success':False,'error':exc.code},status=exc.status,headers=headers)
