@@ -413,7 +413,8 @@ def _matches_history(route, requested):
     return (route['channel_id'] == requested.get('channel_id')
             and route['conversation_id'] == requested.get('conversation_id')
             and str(route['lead_id']) == requested.get('lead_id')
-            and route.get('task_deal_history_key') == requested.get('task_deal_history_key'))
+            and route.get('task_deal_history_key') == requested.get('task_deal_history_key')
+            and route.get('task_client_history_key') == requested.get('task_client_history_key'))
 
 
 def _offline_composed_history(cur, tenant, routes, requested):
@@ -447,7 +448,7 @@ def _offline_composed_history(cur, tenant, routes, requested):
     return {'dialog':route, 'messages':messages, 'next_before':str(rows[49]['id']) if len(rows)>50 else None}
 
 
-def _kommo_task_dialogs(profile, ident, history=None):
+def _kommo_task_dialogs(profile, ident, history=None, *, include_client=False):
     from tenant_crm_relation_identity import current_binding, kommo_connected, lock_read_binding
     from tenant_deal_dialogs import composed_routes
     with _connect() as conn,conn.cursor() as cur:
@@ -456,6 +457,7 @@ def _kommo_task_dialogs(profile, ident, history=None):
         if not live:
             from tenant_deal_dialog_links import linked_history
             from tenant_offline_task_deal_dialog import routes as deal_routes
+            from tenant_task_client_dialogs import append_distinct, routes as client_routes
 
             def snapshot():
                 record = _offline_task_record(cur, policy.profile, ident)
@@ -463,9 +465,13 @@ def _kommo_task_dialogs(profile, ident, history=None):
                 direct = [{**row, 'offline_task_history': True} for row in
                           composed_routes(cur, policy, 'kommo_task', ident, target)]
                 deal, inherited = deal_routes(cur, tenant, policy, record)
-                direct_keys = {(row['channel_id'],row['conversation_id'],row['lead_id']) for row in direct}
-                return record, deal, [*direct, *(row for row in inherited if
-                       (row['channel_id'],row['conversation_id'],row['lead_id']) not in direct_keys)]
+                exact = append_distinct(direct, inherited)
+                if not include_client or not record or not record[1].get('contact_card_id'):
+                    return record, deal, exact
+                binding, task = record
+                key = ['kommo',ident,binding.account_id,binding.connection_generation]
+                candidates = client_routes(cur,tenant,policy,task['contact_card_id'],key)
+                return record, deal, append_distinct(exact, candidates)
 
             record, deal, routes = snapshot()
             page = None
@@ -496,6 +502,29 @@ def _kommo_task_dialogs(profile, ident, history=None):
                 'compose_phone':'+'+target[1] if target and policy.allows_action('dialogs','update') else ''}
 
 
+def _native_task_customer_dialogs(profile, ident, history=None):
+    from tenant_native_task_links import task_for_read
+    from tenant_task_client_dialogs import routes
+    with _connect() as conn,conn.cursor() as cur:
+        tenant, _, policy = access(cur,profile,'dialogs')
+
+        def read():
+            _,task = task_for_read(cur,policy.profile,ident)
+            cur.execute("""SELECT contact_id FROM saas_crm_native_tasks WHERE tenant_id=%s::uuid
+                AND id=%s::uuid AND archived_at IS NULL FOR SHARE""", (tenant,ident))
+            locked=cur.fetchone()
+            if not locked or locked.get('contact_id') != task.get('contact_id'):
+                raise TenantLinearError('Задача изменилась.',409)
+            return routes(cur,tenant,policy,task.get('contact_id'),['native',ident])
+
+        if history is None:
+            return {'dialogs':read(), 'compose_phone':''}
+        page = _offline_composed_history(cur,tenant,read(),history)
+        if page['dialog'] not in read():
+            raise TenantLinearError('Диалог недоступен.',404)
+        return page
+
+
 def _offline_deal_dialog_history(profile, ident, requested):
     from tenant_crm_relation_identity import lock_read_binding
     from tenant_deal_dialog_links import offline_deal_binding
@@ -522,12 +551,16 @@ def handler(member_from_request,canonical_origin,request_provider,wait_slot,logg
             if request.method=='GET':
                 _expected(request.query,profile)
                 query = request.query
-                history = {key:query.get(key) for key in ('channel_id','conversation_id','lead_id','before','task_deal_history_key')} if query.get('history') == '1' else None
+                history = {key:query.get(key) for key in ('channel_id','conversation_id','lead_id','before','task_deal_history_key','task_client_history_key')} if query.get('history') == '1' else None
                 if query.get('deal_source') == 'kommo' and history is not None and 'task_source' not in query:
                     ident=query.get('deal_id','')
                     if not re.fullmatch(r'[1-9][0-9]{0,18}',ident) or int(ident)>=2**63:
                         raise TenantLinearError('Invalid deal.',400)
                     result=await asyncio.to_thread(_offline_deal_dialog_history,profile,ident,history)
+                elif query.get('task_source')=='native':
+                    from tenant_linear_policy import identifier
+                    ident=identifier(query.get('task_id',''))
+                    result=await asyncio.to_thread(_native_task_customer_dialogs,profile,ident,history)
                 elif query.get('task_source')=='kommo':
                     ident=query.get('task_id','')
                     if not re.fullmatch(r'[1-9][0-9]{0,18}',ident) or int(ident)>=2**63:
@@ -538,6 +571,7 @@ def handler(member_from_request,canonical_origin,request_provider,wait_slot,logg
                         proof=query.get('task_deal_cache_key','')
                         cursor=query.get('cursor','')
                         if (history is not None or 'lead_id' in query or 'deal_id' in query
+                                or 'client_dialogues' in query
                                 or proof and not re.fullmatch(r'[a-f0-9]{64}',proof) or cursor and not proof):
                             raise TenantLinearError('Некорректный запрос.',400)
                         try:
@@ -547,7 +581,8 @@ def handler(member_from_request,canonical_origin,request_provider,wait_slot,logg
                         except (TypeError,ValueError,KeyError):
                             raise TenantLinearError('Некорректная страница истории.',400) from None
                     else:
-                        result=await asyncio.to_thread(_kommo_task_dialogs,profile,ident,history)
+                        include_client=query.get('client_dialogues')=='1' or bool(history and history.get('task_client_history_key'))
+                        result=await asyncio.to_thread(_kommo_task_dialogs,profile,ident,history,include_client=include_client)
                 else:
                     result=await asyncio.to_thread(_channel_options,profile)
                 return web.json_response({'success':True,'result':result},headers=headers)
