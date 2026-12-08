@@ -5,7 +5,7 @@ const code=fs.readFileSync(__dirname+'/../docs/tenant-crm-sync.js','utf8');
 const flush=async()=>{for(let i=0;i<12;i++)await Promise.resolve();};
 function fixture(){
  const dom=new JSDOM('<section id="view-deals"><div class="top"><div></div><button id="dealsRefresh" hidden>Refresh</button></div><select id="dealFeedSource"><option>kommo</option></select></section><section id="view-tasks" class="active"><div class="top"><div></div><button id="tasksRefresh" hidden>Refresh</button></div><select id="taskFeedSource"><option>kommo</option><option>native</option></select></section>',{url:'https://synthetic.invalid/app',runScripts:'outside-only'});
- const w=dom.window,d=w.document;let now=0,next=0,hidden=false,hold=null,jobs=[],profile={member:{tenant_id:'tenant-a',telegram_id:11,active:true,role:'owner'},capabilities:{modules:{tasks:true,deals:true}},integrations:[{provider:'kommo',status:'connected',account_domain:'synthetic',connected_at:'generation-a',updated_at:'first'}]};
+ const w=dom.window,d=w.document;let now=0,next=0,hidden=false,hold=null,jobs=[],profile={member:{tenant_id:'tenant-a',telegram_id:11,active:true,role:'owner'},capabilities:{modules:{tasks:true,deals:true}},integrations:[{provider:'kommo',status:'connected',connected_at:'generation-a',updated_at:'first'}]};
  const timers=new Map(),calls=[],events=[];Object.defineProperty(d,'hidden',{get:()=>hidden});w.Date.now=()=>now;
  w.setTimeout=(fn,delay)=>{const id=++next;timers.set(id,{at:now+delay,fn});return id;};w.clearTimeout=id=>timers.delete(id);
  w.fetch=async(url,options)=>{const path=new URL(url,w.location.href);assert.equal(path.origin,'https://synthetic.invalid');assert.equal(options.method||'GET','GET');calls.push({url:path,time:now});if(hold){const fn=hold;hold=null;return fn(path,options);}return {ok:true,json:async()=>({success:true,jobs:JSON.parse(JSON.stringify(jobs))})};};
@@ -39,6 +39,28 @@ test('view, visibility, source toggles and updated_at cannot reset auto budget',
 test('same-authority auth-pending reproof and visibility cycle preserve automatic refresh budget',async()=>{const b=fixture();try{b.w.tenantTaskFlow={sourceActions:()=>({sync:true})};await b.setProfile();await b.advance(20000);b.emit('tenant-auth-pending');await b.hide(true);await b.hide(false);await b.setProfile();b.emit('tenant-view');await flush();assert.equal(b.calls.filter(c=>c.url.searchParams.has('refresh')).length,1,'fresh proof of unchanged authority must not reset the 60s attempt budget');await b.advance(30000);assert.equal(b.calls.filter(c=>c.url.searchParams.has('refresh')).length,1);}finally{b.close();}});
 test('unproven sync rights and native source never enqueue; selected deals use independent budget',async()=>{const b=fixture();try{await b.setProfile();await b.advance(60000);assert.equal(b.calls.filter(c=>c.url.searchParams.has('refresh')).length,0);b.w.tenantTaskFlow={sourceActions:()=>({sync:true})};b.d.getElementById('taskFeedSource').value='native';b.w.tenantCrmSyncWatch();await flush();assert.equal(b.calls.filter(c=>c.url.searchParams.has('refresh')).length,0);b.d.getElementById('view-tasks').classList.remove('active');b.d.getElementById('view-deals').classList.add('active');b.emit('tenant-view');await flush();assert.deepEqual(b.calls.filter(c=>c.url.searchParams.has('refresh')).map(c=>c.url.pathname),['/api/platform/crm/deals']);}finally{b.close();}});
 test('failed enqueue consumes budget and error does not suggest hidden refresh button',async()=>{const b=fixture();try{b.w.tenantI18n={language:'ru'};b.w.tenantTaskFlow={sourceActions:()=>({sync:true})};const fetch=b.w.fetch;let failed=false;b.w.fetch=async(url,opts)=>{const response=await fetch(url,opts);if(new URL(url,b.w.location.href).searchParams.has('refresh')&&!failed){failed=true;return {ok:false,json:async()=>({success:false})};}return response;};await b.setProfile();for(let i=0;i<4;i++){b.w.tenantCrmSyncWatch();await flush();}await b.advance(59000);assert.equal(b.calls.filter(c=>c.url.searchParams.has('refresh')).length,1);assert.doesNotMatch(b.d.body.textContent,/нажмите|дюйм|Yenilə düym|Refresh button/i);await b.advance(16000);const attempts=b.calls.filter(c=>c.url.searchParams.has('refresh'));assert.equal(attempts.length,2);assert(attempts[1].time-attempts[0].time>=60000);assert(attempts[1].time-attempts[0].time<=75000);}finally{b.close();}});
+test('disconnected Kommo stays silent even if source selection is stale',async()=>{const b=fixture();try{
+  await b.setProfile(p=>p.integrations[0].status='disconnected');
+  await b.advance(60000);
+  assert.equal(b.calls.length,0);
+  assert.equal(b.d.querySelector('[data-crm-sync-status=tasks]').hidden,true);
+  await b.setProfile(p=>p.integrations[0].status='connected');
+  assert.equal(b.calls.length,1);
+}finally{b.close();}});
+test('disconnect clears old banner and rejects a late Kommo failure',async()=>{const b=fixture();try{
+  b.setJobs([{resource:'tasks',status:'running'}]);await b.setProfile();
+  const box=b.d.querySelector('[data-crm-sync-status=tasks]');
+  assert.equal(box.hidden,false);
+  let release,signal;b.hold((_,options)=>{signal=options.signal;return new Promise(resolve=>release=resolve);});
+  await b.advance(5000);
+  await b.setProfile(p=>p.integrations=[]);
+  assert.equal(signal.aborted,true);
+  assert.equal(box.hidden,true);
+  release({ok:false,json:async()=>({success:false})});await flush();
+  await b.advance(60000);
+  assert.equal(b.calls.length,2);
+  assert.equal(box.hidden,true);
+}finally{b.close();}});
 test('auth invalidation suppresses delayed body, completion and all later timers',async()=>{const b=fixture();try{let release;b.hold(()=>new Promise(r=>release=r));await b.setProfile();b.emit('tenant-auth-invalid');release({ok:true,json:async()=>({success:true,jobs:[{resource:'tasks',status:'done',finished_at:'stale'}]})});await flush();await b.advance(60000);assert.equal(b.calls.length,1);assert.equal(b.events.length,0);assert.equal(b.d.querySelector('[data-crm-sync-status=tasks]').hidden,true);}finally{b.close();}});
 test('module revocation stops late-response rescheduling and visibility/view restarts',async()=>{const b=fixture();try{let release;b.hold(()=>new Promise(r=>release=r));await b.setProfile();await b.setProfile(p=>p.capabilities.modules={tasks:false,deals:false,customers:false});release({ok:true,json:async()=>({success:true,jobs:[{resource:'tasks',status:'done',finished_at:'stale'}]})});await flush();b.emit('tenant-view');await b.hide(true);await b.hide(false);await b.advance(60000);assert.equal(b.calls.length,1,'revoked profile must not restart polling');assert.equal(b.events.length,0);}finally{b.close();}});
 (async()=>{let failed=0;for(const [name,fn]of tests){try{await fn();console.log('PASS: '+name);}catch(e){failed++;console.error('FAIL: '+name,e);}}if(failed)process.exitCode=1;else console.log('PASS: '+tests.length+' live sync watcher groups.');})();

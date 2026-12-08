@@ -51,6 +51,29 @@ export function coalesceDealColumns(columns) {
   return columns.filter(column=>!replaced.has(column)).map(column=>merged.get(column)||column);
 }
 
+// Combine settings only for a uniquely matched pair of source pipelines.
+// Exact source keys remain attached so one checkbox can save both preferences.
+export function dealSettingsGroups(catalog) {
+  const byLabel=new Map(), pairs=new Map(), secondary=new Set();
+  for(const pipeline of catalog){
+    const label=sameLabel(pipeline.name);
+    if(!label)continue;
+    if(!byLabel.has(label))byLabel.set(label,[]);
+    byLabel.get(label).push(pipeline);
+  }
+  for(const peers of byLabel.values()){
+    if(peers.length!==2||Boolean(peers[0].original_pipeline_id)===Boolean(peers[1].original_pipeline_id))continue;
+    const [first,second]=peers[0].can_manage_columns!==true&&peers[1].can_manage_columns===true
+      ? [peers[1],peers[0]] : peers;
+    pairs.set(first,second);secondary.add(second);
+  }
+  return catalog.filter(p=>!secondary.has(p)).map(pipeline=>{
+    const peer=pairs.get(pipeline);
+    const entries=dealColumns([],peer?[pipeline,peer]:[pipeline]);
+    return {pipeline,entries:peer?coalesceDealColumns(entries):entries};
+  });
+}
+
 export function dealDropStage(row, column, permitted) {
   if(!row||!column)return null;
   for(const entry of column.aliases||[column]){
