@@ -504,42 +504,47 @@ function TasksTable({ rows = [], settings = {}, hideCompletion = false }) {
       {rows.map(task => {
         const id = String(task.id || task.kommo_task_id), status = task.status || (task.completed ? 'completed' : 'open');
         const source = taskSourceOf(task,settings), native = source === 'native';
-        const description=String(task.text||task.description||'').replace(/\n?\[CRM:[a-f0-9]{32}\]/g,'');
-        const plainTitle=String(task.display_title||task.text||'').replace(/\n?\[CRM:[a-f0-9]{32}\]/g,'');
-        const genericTitle=['task','задача','tapşırıq'].includes(plainTitle.trim().toLowerCase());
-        const title=hideCompletion&&(genericTitle||native&&plainTitle.trim()===description.trim())?'':plainTitle;
-        const clientName = task.customer_name ?? task.contact_name ?? '';
-        const clientPhone = task.customer_phone ?? task.phone ?? '';
-        const clientText = [clientName, clientPhone && !clientName.includes(clientPhone) ? clientPhone : ''].filter(Boolean).join(' · ');
+        const taskText=value=>String(value??'').replace(/\n?\[CRM:[a-f0-9]{32}\]/g,'').trim();
+        const generic=value=>['task','задача','tapşırıq'].includes(value.toLowerCase());
+        const description=[task.text,task.description].map(taskText).find(value=>value&&!generic(value))||taskText(task.text||task.description);
+        const plainTitle=taskText(task.display_title||description);
+        const title=(generic(plainTitle)&&description&&!generic(description)||hideCompletion&&native&&plainTitle===description)?'':plainTitle;
+        const clientName=String(task.customer_name??task.contact_name??'').trim();
+        const clientPhone=String(task.customer_phone??task.phone??'').trim();
+        const due=Date.parse(task.due_at||'');
+        const overdue=status==='open'&&task.completed!==true&&Number.isFinite(due)&&due<Date.now();
+        const deadline=<Text as="span" data-task-feed-deadline="" data-task-feed-overdue={overdue?'':undefined} fontSize="xs"
+          color={overdue?'fg.error':'app.muted'} style={overdue?{color:'var(--app-task-overdue,#c73737)'}:undefined} minW="0" overflowWrap="anywhere">
+          {labels.due}: {task.due_at ? formatDate(task.due_at) : labels.none}
+        </Text>;
         return <Flex key={taskKeyOf(task,settings)} data-task-open-surface={id} data-task-feed-source={source} role={settings.onOpen ? "group" : undefined} tabIndex={settings.onOpen ? 0 : undefined} aria-label={title||description||labels.text} cursor={settings.onOpen ? "pointer" : undefined}
           onDragStartCapture={()=>{dragged.current=true;}} onDragEndCapture={()=>{setTimeout(()=>{dragged.current=false;},0);}}
           onClick={event=>{if(!settings.onOpen || dragged.current || event.defaultPrevented || event.target.closest('button,a,input,select,textarea,label,[role="button"]'))return;settings.onOpen(id,task);}}
           onKeyDown={event=>{if(event.target===event.currentTarget && settings.onOpen && ['Enter',' '].includes(event.key)){event.preventDefault();settings.onOpen(id,task);}}}
-          p="4" pb={hideCompletion?"10":undefined} gap="3" justify="space-between" wrap="wrap" align="start" position={hideCompletion?"relative":undefined}>
-          {hideCompletion&&<Badge data-task-source-label="" position="absolute" insetInlineEnd="4" bottom="4" borderRadius="full" colorPalette={native?'teal':'blue'} size="sm">{source === 'kommo' ? 'Kommo' : 'Beintaskbot'}</Badge>}
-          <Box flex="1" minW="180px" display="flex" flexDirection="column" alignItems="flex-start">
-            {title&&(settings.onOpen ? <Button variant="plain" h="auto" minH="44px" p="0" maxW="100%" whiteSpace="normal" textAlign="start" justifyContent="start" data-task-flow-open={id} onClick={event => {event.stopPropagation();settings.onOpen(id,task);}}>
+          p="4" gap={hideCompletion?"2":"3"} justify="space-between" wrap="wrap" align="start">
+          <Box data-task-card-heading={hideCompletion?"":undefined} flex="1" minW="0" display="flex" flexDirection="column" alignItems="flex-start">
+            {title&&(settings.onOpen ? <Button variant="plain" h="auto" minH={hideCompletion?"0":"44px"} p="0" maxW="100%" whiteSpace="normal" textAlign="start" justifyContent="start" data-task-flow-open={id} onClick={event => {event.stopPropagation();settings.onOpen(id,task);}}>
               <Text data-task-title="" fontWeight="400" color="app.ink" overflowWrap="anywhere">{title}</Text>
             </Button> : <Text data-task-title="" fontWeight="400" color="app.ink">{title}</Text>)}
-            {clientText && (settings.canOpenContact?.(task) && settings.onOpenContact ?
-              <Button as="a" href="#nativeEntityCard" data-task-client="" data-task-contact-open={id} variant="plain" minH="44px" h="auto" p="0" maxW="100%" whiteSpace="normal" textAlign="start" justifyContent="start" style={{color:"var(--app-accent, #0369a1)",minHeight:44}} textDecoration="none" onClick={event=>{event.preventDefault();event.stopPropagation();settings.onOpenContact(id,task);}} onPointerDown={event=>event.stopPropagation()} draggable={false}>
-                <Text as="span" fontSize="sm" style={{color:"inherit"}} fontWeight="500" overflowWrap="anywhere">{clientText}</Text>
-              </Button> : <Text data-task-client="" fontSize="sm" color="app.ink">{clientText}</Text>)}
+            {(clientName||clientPhone)&&<Box data-task-client="" minW="0">
+              {clientName&&<Text as="span" display="block" m="0" lineHeight="1.4" data-card-client-name="" fontSize="sm" fontWeight="600" color="app.ink" overflowWrap="anywhere">{clientName}</Text>}
+              {clientPhone&&clientPhone!==clientName&&<Text as="span" display="block" m="0" mt="1px" lineHeight="1.4" data-card-client-phone="" fontSize="xs" color="app.muted" fontVariantNumeric="tabular-nums" overflowWrap="anywhere">{clientPhone}</Text>}
+            </Box>}
             {task.company_name && <Text data-task-company-name="" className="task-feed-company" fontSize="sm" color="app.ink">{task.company_name}</Text>}
             {task.responsible_name && <Text fontSize="sm" color="app.muted">{task.responsible_name}</Text>}
-            <Text fontSize="sm" color="app.muted">{labels.due}: {task.due_at ? formatDate(task.due_at) : labels.none}</Text>
+            {!hideCompletion&&deadline}
           </Box>
           {(!hideCompletion||settings.pendingMove?.(task))&&<Flex gap="2" wrap="wrap" align="center">
-            {!hideCompletion&&settings.source === 'all' && <Badge data-task-source-label='' colorPalette='gray'>{source === 'kommo' ? 'Kommo' : 'Beintaskbot'}</Badge>}
             {!hideCompletion&&<StatusBadge tone={status === 'completed' ? 'gray' : 'green'}>{labels[status]}</StatusBadge>}
             {settings.pendingMove?.(task) && <Button minH="44px" variant="outline" onClick={event=>{event.stopPropagation();settings.onCheckMove?.(id,task);}}>{labels.check || 'Check original request'}</Button>}
             {!hideCompletion && !native && status === 'open' && (settings.canComplete ? settings.canComplete(task) === true : settings.complete !== false) && (settings.completionId ? settings.completionId(id)!==null : Number.isSafeInteger(Number(id))) && <Button minH="44px" colorPalette="brand" variant="outline" data-task-complete={id}>{labels.complete}</Button>}
             {!native && status === 'open' && !(settings.completionId ? settings.completionId(id)!==null : Number.isSafeInteger(Number(id))) && <Text fontSize="sm">{labels.unsafeComplete}</Text>}
           </Flex>}
-          {(!native||hideCompletion)&&description.trim()&&(hideCompletion&&!title&&settings.onOpen ?
-            <Button data-task-flow-open={id} variant="plain" h="auto" minH="44px" p="0" w="100%" whiteSpace="normal" textAlign="start" justifyContent="start" onClick={event=>{event.stopPropagation();settings.onOpen(id,task);}}>
+          {description&&(native?hideCompletion||!title:description!==title)&&(!title&&settings.onOpen ?
+            <Button data-task-flow-open={id} variant="plain" h="auto" minH={hideCompletion?"0":"44px"} p="0" w="100%" whiteSpace="normal" textAlign="start" justifyContent="start" onClick={event=>{event.stopPropagation();settings.onOpen(id,task);}}>
               <Text as="span" data-task-description="" w="100%" fontSize="sm" fontWeight="400" color="app.ink" whiteSpace="pre-wrap" overflowWrap="anywhere">{description}</Text>
             </Button> : <Text data-task-description="" w="100%" fontSize="sm" fontWeight="400" color="app.ink" whiteSpace="pre-wrap" overflowWrap="anywhere">{description}</Text>)}
+          {hideCompletion&&<Flex data-task-card-footer="" w="100%">{deadline}</Flex>}
         </Flex>;
       })}
     </Flex>

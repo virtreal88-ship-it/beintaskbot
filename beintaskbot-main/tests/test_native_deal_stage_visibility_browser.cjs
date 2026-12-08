@@ -107,8 +107,9 @@ function stageFixture(){
   assert.equal(submitted.contact_id,'20000000-0000-4000-8000-000000000201');
   assert.equal(submitted.stage_id,'12');
   assert.equal(submitted.title,'Custom deal title');
-  const success=page.getByText('Deal saved',{exact:true});
+  const success=page.locator('#crmSaveSuccess');
   await success.waitFor();
+  assert.equal(await success.innerText(),'Successfully saved in Beintaskbot.');
   assert.equal(await warning.isVisible(),false);
   const receipt=create.locator('#nativeDealSyncReceipt');
   await receipt.waitFor();

@@ -218,7 +218,8 @@ async function saved(state){
   card.row={...card.row,...receipt};
   $('nativeEntityTitle').textContent=receipt.display_name;
  }
- form.dataset.dirty='false';message=t('saved');window.tenantCrmSaveFeedback?.saved();
+ form.dataset.dirty='false';message='';
+ if(window.tenantCrmSaveFeedback?.saved)window.tenantCrmSaveFeedback.saved();else message=t('saved');
  if(receipt&&state.originCurrent?.())state.onSaved?.(receipt);
  if(finish){
   state.phase='complete';closeForm(true);
