@@ -324,6 +324,9 @@ def deal_options(tenant_id, *, actor_id=None, action='view'):
             profile = current_access(cur, tenant_id, actor_id, 'deals', action)
             cur.execute("""SELECT p.pipeline_id,p.name AS pipeline_name,s.stage_id,s.name AS stage_name,s.sort_order,
                        s.settings->>'color' AS color,
+                       (p.settings->>'provider'='beintaskbot'
+                        OR (COALESCE(p.settings->>'provider','')='' AND p.pipeline_id !~ '^[1-9][0-9]*$')) AS is_internal_stage,
+                        s.settings->'visible' IS DISTINCT FROM 'false'::jsonb AS placement_visible,
                        (%s AND (p.settings->>'provider'='beintaskbot'
                         OR (COALESCE(p.settings->>'provider','')='' AND p.pipeline_id !~ '^[1-9][0-9]*$'))) AS can_manage_columns
                 FROM saas_tenant_pipelines p JOIN saas_tenant_pipeline_stages s
@@ -336,7 +339,12 @@ def deal_options(tenant_id, *, actor_id=None, action='view'):
                      OR EXISTS(SELECT 1 FROM saas_tenant_integrations i WHERE i.tenant_id=p.tenant_id
                                AND i.provider IN ('kommo','kommo_manual') AND i.status='connected'))
                 ORDER BY p.name,p.pipeline_id,s.sort_order,s.name,s.stage_id""",(bool(profile and profile.get('role') == 'owner'), tenant_id))
-            workflows=cur.fetchall()
+            from tenant_kommo_native_placement import can_target_internal_pipeline
+            workflows=[]
+            for row in cur.fetchall():
+                internal=row.pop('is_internal_stage'); visible=row.pop('placement_visible')
+                allowed=internal and (row['can_manage_columns'] or visible) and can_target_internal_pipeline(profile,row['pipeline_id'])
+                workflows.append({**row,'can_place_kommo':bool(allowed)})
             cur.execute("SELECT telegram_id,display_name FROM saas_tenant_members WHERE tenant_id=%s::uuid AND active=TRUE ORDER BY display_name",(tenant_id,))
             members=cur.fetchall()
             scoped_contact_selection = profile is not None and any(

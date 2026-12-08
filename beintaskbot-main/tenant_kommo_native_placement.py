@@ -19,6 +19,14 @@ NATIVE_PIPELINE = """(p.settings->>'provider'='beintaskbot'
               OR (COALESCE(p.settings->>'provider','')='' AND p.pipeline_id !~ '^[1-9][0-9]*$'))"""
 
 
+def can_target_internal_pipeline(profile, pipeline_id):
+    policy = TenantPolicy(profile or {})
+    assigned = policy.member_settings.get('pipeline_ids')
+    return bool(profile and policy.allows_action('deals','view') and policy.allows_action('deals','update')
+                and (profile.get('role') == 'owner' or isinstance(assigned,list)
+                     and str(pipeline_id) in {str(item) for item in assigned}))
+
+
 def ready(cur):
     if not proof_ready(cur):
         return False
@@ -85,6 +93,9 @@ def project_rows(cur, tenant, rows):
             continue
         placement=native_placement(proof.get('value'))
         item={**row,'native_placement_revision':revision(proof['source_revision'],placement)}
+        # The exact effective Kommo coordinates are used only for action authorization.
+        if (proof.get('value') or {}).get('revision'):
+            item['_native_placement_kommo_stage'] = {key:proof['value'].get(key) for key in ('pipeline_id','status_id')}
         if placement and proof['stage_name'] is not None:
             item['native_placement']={key:placement[key] for key in ('pipeline_id','stage_id')}
             item['native_placement'].update({key:proof[key] for key in ('pipeline_name','stage_name','stage_color')})
@@ -95,14 +106,18 @@ def project_rows(cur, tenant, rows):
 def for_profile(profile, row):
     """Do not reveal internal stage names via otherwise permitted legacy reads."""
     keys={'native_placement','native_placement_revision','native_placement_unverified'}
+    effective_stage = row.get('_native_placement_kommo_stage') or {}
+    if '_native_placement_kommo_stage' in row:
+        row = {key:value for key,value in row.items() if key != '_native_placement_kommo_stage'}
     if not keys.intersection(row):
         return row
+    from tenant_kommo_deal_customer import can_edit_offline
     policy=TenantPolicy(profile)
     if not policy.allows_action('deals','view'):
         return {key:value for key,value in row.items() if key not in keys}
     if profile.get('role')=='owner' and policy.allows_action('deals','delete') and row.get('native_placement_revision'):
         row={**row,'kommo_archive_revision':row['native_placement_revision']}
-    if profile.get('role')!='owner' or not policy.allows_action('deals','update'):
+    if not can_edit_offline(profile,row,{**row,**effective_stage}):
         return {key:value for key,value in row.items() if key not in keys-{'native_placement'}}
     return row
 
@@ -117,9 +132,7 @@ def move(tenant, actor, data):
         if kommo_connected(cur,tenant):
             raise CRMAccessError('native_placement_kommo_connected',409)
         profile=current_access(cur,tenant,actor,'deals','update')
-        cur.execute("SELECT 1 FROM saas_tenants WHERE id=%s::uuid AND owner_telegram_id=%s AND status='active'",
-                    (tenant,actor))
-        if not cur.fetchone() or profile.get('role')!='owner' or not TenantPolicy(profile).kommo_access():
+        if not TenantPolicy(profile).kommo_access() or not TenantPolicy(profile).allows_action('deals','view'):
             raise CRMAccessError()
         if not ready(cur):
             raise CRMAccessError('native_placement_temporarily_unavailable',503)
@@ -139,14 +152,22 @@ def move(tenant, actor, data):
             AND resource='leads' AND external_id=%s AND account_id=%s AND connection_generation=%s FOR UPDATE""",
             (tenant,ident,binding.account_id,binding.connection_generation))
         overlay=(cur.fetchone() or {}).get('value') or {}
+        from tenant_kommo_deal_customer import can_edit_offline
+        from tenant_kommo_local_deal import project
+        if not can_edit_offline(profile,source,project(source,overlay,proof['source_revision'])):
+            raise CRMAccessError()
         previous=native_placement(overlay)
         actual=revision(proof['source_revision'],previous)
         if actual!=expected:
             raise CRMAccessError('native_placement_changed',409)
+        if not can_target_internal_pipeline(profile,pipeline):
+            raise CRMAccessError('native_placement_stage_unavailable',404)
         cur.execute(f"""SELECT p.name AS pipeline_name,s.name AS stage_name,s.settings->>'color' AS stage_color
             FROM saas_tenant_pipelines p JOIN saas_tenant_pipeline_stages s USING(tenant_id,pipeline_id)
             WHERE p.tenant_id=%s::uuid AND p.pipeline_id=%s AND s.stage_id=%s AND p.active AND {NATIVE_PIPELINE}
-            AND LOWER(TRIM(s.name)) NOT IN ('неразобранное','unsorted') FOR SHARE OF p,s""",(tenant,pipeline,stage))
+            AND LOWER(TRIM(s.name)) NOT IN ('неразобранное','unsorted')
+            AND (%s OR s.settings->'visible' IS DISTINCT FROM 'false'::jsonb) FOR SHARE OF p,s""",
+            (tenant,pipeline,stage,profile.get('role')=='owner'))
         target=cur.fetchone()
         if not target:
             raise CRMAccessError('native_placement_stage_unavailable',404)
@@ -175,7 +196,7 @@ def handler(member, origin, *, operation=move):
             if request.content_type!='application/json' or request.headers.get('Origin','').rstrip('/')!=origin.rstrip('/'):
                 raise CRMAccessError('invalid_origin')
             profile=await session_io.run(member,request)
-            if not profile or profile.get('active') is not True or profile.get('role')!='owner':
+            if not profile or profile.get('active') is not True or not TenantPolicy(profile).allows_action('deals','update'):
                 raise CRMAccessError()
             if set(request.query)!={'expected_tenant_id','expected_user_id'}:
                 raise ValueError('invalid_context')

@@ -167,8 +167,7 @@ def _offline_feed(cur, profile, row):
     tenant, ident = str(profile['tenant_id']), str(row['kommo_lead_id'])
     policy = TenantPolicy(profile)
     # Do not extend employee feed permissions or revive the provider binding.
-    if (profile.get('role') != 'owner' or not policy.allows_action('deals','view')
-            or not policy.can_read_kommo_chat(row) or not enabled(tenant)
+    if (not policy.allows_action('deals','view') or not policy.can_read_kommo_chat(row) or not enabled(tenant)
             or kommo_connected(cur,tenant) or not ready(cur)):
         return row
     cur.execute("""SELECT account_id,connection_generation FROM saas_crm_board_provenance
@@ -183,6 +182,11 @@ def _offline_feed(cur, profile, row):
     overlay=read(cur,binding,'leads',ident) or {}
     if not policy.can_read_kommo_chat(project(row,overlay,proof)):
         return row
+    from tenant_kommo_deal_customer import offline_people
+    people=offline_people(cur,profile,row,binding,proof,overlay)
+    # Grant only the editor projection. Saved notes/tasks/activity stay owner-only.
+    if profile.get('role') != 'owner':
+        return {**row,'offline_people':people} if people else row
     notes=[]
     for channel in ('crm_notes','crm_note_overrides'):
         for item in (overlay.get(channel) or {}).values():
@@ -196,8 +200,6 @@ def _offline_feed(cur, profile, row):
         tasks.update(kommo=[{key:item[key] for key in
             ('id','source','kommo_lead_id','feed_deal_id','text','description','due_at','created_at','created_by_name')}
             for item in imported[:200]],kommo_has_more=len(imported)>200)
-    from tenant_kommo_deal_customer import offline_people
-    people=offline_people(cur,profile,row,binding,proof,overlay)
     return {**row,**({'offline_people':people} if people else {}),'feed_saved_notes':notes,'feed_tasks':tasks,
         'feed_events':feed_events(cur,tenant,'kommo_lead',ident,binding,stage_catalog=policy.deal_board())}
 
