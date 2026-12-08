@@ -175,7 +175,8 @@
   }
   function taskContactTarget(source,row){
     if(!allowed()||!row||sourceActions(source).view!==true)return null;
-    return source==='native'?(uuid(row.contact_card_id)?row.contact_card_id:null):source==='kommo'?linkedDeal(source,row):null;
+    if(uuid(row.contact_card_id))return row.contact_card_id;
+    return source==='kommo'?linkedDeal(source,row):null;
   }
   function openTaskContact(source,id){
     if(!visible()||!window.tenantContactsDirectory)return;
@@ -184,7 +185,7 @@
     const scope=capture(),view=activeSource,revision=cardRevision;
     const isCurrent=()=>current(scope)&&visible()&&activeSource===view&&cardRevision===revision&&
       taskContactTarget(source,rows[source]?.rows.find(row=>String(row.id)===String(id)))===target;
-    return source==='native'?window.tenantContactsDirectory.openNative(target,{push:false,isCurrent}):
+    return uuid(target)?window.tenantContactsDirectory.openNative(target,{push:false,isCurrent}):
       window.tenantContactsDirectory.openLegacyContext(target,{isCurrent});
   }
   function taskContactMarkup(source,row){
@@ -482,6 +483,32 @@
     if(!value?.offlineDraft)return false;
     const before=offlineTaskFields(value.task);
     return Object.keys(before).some(k=>before[k]!==value.offlineDraft[k]);
+  }
+  function offlineUnlinkRevision(value,relation){
+    const version=value?.task?.offline_unlink?.[relation];
+    return value?.source==='kommo'&&/^[a-f0-9]{64}$/.test(version||'')?version:null;
+  }
+  async function unlinkOfflineTask(value,relation){
+    const expected_revision=offlineUnlinkRevision(value,relation),scope=capture();
+    if(!expected_revision||value.saving||value.contactSaving||value.needsRefresh||card!==value)return;
+    const old=value.task,task_id=String(old.id);
+    value.saving=true;value.message='';renderCard();
+    try{
+      const result=await api('/api/platform/crm/tasks/offline-unlink',{method:'POST',scope,body:{task_id,expected_revision,relation,...identity()}});
+      if(!current(scope)||card!==value)return;
+      const task=result.task;
+      if(result.local_only!==true||result.unlinked!==relation||!rowValid('kommo',task)||task.id!==task_id
+          ||offlineUnlinkRevision({source:'kommo',task},relation))throw Error('invalid_offline_unlink_receipt');
+      value.task=task;
+      if(relation==='contact'){value.contactTerm='';value.focusContact=activeTaskTab==='details';}
+      rows.kommo.rows=rows.kommo.rows.map(item=>String(item.id)===task_id?task:item);
+      renderSource('kommo');if(activeSource==='all')renderCombined();
+      window.tenantCrmSaveFeedback?.saved();
+    }catch{
+      if(current(scope)&&card===value){value.message=offlineTaskCopy().conflict;value.needsRefresh=true;}
+    }finally{
+      if(current(scope)&&card===value){value.saving=false;renderCard();}
+    }
   }
   async function saveOfflineTask({closeAfter=false}={}){
     const value=card,scope=capture();
@@ -841,14 +868,27 @@
     az:{detach:'Ayır',hint:'Müştərinin adı və ya nömrəsi',loading:'Müştəri axtarılır…',empty:'Müştəri tapılmadı',error:'Müştərilər yüklənmədi'},
     en:{detach:'Unlink',hint:'Customer name or phone number',loading:'Searching…',empty:'No customers found',error:'Could not load customers'}
   }[window.tenantI18n?.language]||{detach:'Ayır',hint:'Müştərinin adı və ya nömrəsi',loading:'Müştəri axtarılır…',empty:'Müştəri tapılmadı',error:'Müştərilər yüklənmədi'});
-  const taskContactWritable=value=>nativeCardWritable(value)||value?.source==='kommo'&&!value.linked&&value.task?.can_link_customer===true&&/^[a-f0-9]{64}$/.test(value.task.customer_revision||'');
+  const retainedCustomerRevision=value=>value?.source==='kommo'&&!value.task?.source_revision&&
+    /^[a-f0-9]{64}$/.test(value.task?.offline_customer_revision||'')?value.task.offline_customer_revision:null;
+  const taskContactWritable=value=>nativeCardWritable(value)||value?.source==='kommo'&&!value.linked&&
+    (Boolean(retainedCustomerRevision(value)&&!value.needsRefresh)||value.task?.can_link_customer===true&&/^[a-f0-9]{64}$/.test(value.task.customer_revision||''));
   async function changeTaskContact(value,contactId){
     if(card!==value||!taskContactWritable(value)||value.nativeConflict||value.contactSaving||value.nativeSaving||value.saving||value.stateSaving||!allowed())return;
-    const scope=capture(),serial=cardRevision,row=value.task,external=value.source==='kommo';
+    const scope=capture(),serial=cardRevision,row=value.task,external=value.source==='kommo',retained=retainedCustomerRevision(value);
+    if(retained&&(!uuid(contactId)||value.needsRefresh))return;
     const valid=()=>current(scope)&&card===value&&serial===cardRevision;
     value.contactSaving=true;value.message='';renderCard();
     try{
-      if(external){
+      if(retained){
+        const {task}=await api('/api/platform/crm/tasks/customer',{method:'PUT',scope,body:{
+          action:'set_retained_contact',source:'kommo',task_id:row.id,contact_id:contactId,expected_customer_revision:retained}});
+        if(!valid())return;
+        if(!rowValid('kommo',task)||task.id!==row.id||task.related_contact?.id!==contactId||
+          !retainedCustomerRevision({...value,task})||typeof task.customer_name!=='string'||typeof task.customer_phone!=='string'){
+          throw Object.assign(Error('invalid_retained_contact_receipt'),{unknown:true});
+        }
+        value.task=task;
+      }else if(external){
         const {task}=await api('/api/platform/crm/tasks/customer',{method:'PUT',scope,body:{
           action:'set_contact',source:'kommo',task_id:row.id,contact_id:contactId,expected_customer_revision:row.customer_revision}});
         if(!valid())return;
@@ -882,7 +922,10 @@
       if(!valid())return;
       const conflict=['task_conflict','task_customer_changed'].includes(error.code);
       value.message=conflict?text().conflict:error.unknown?text().unknown:text().writeDenied;
-      if(conflict||error.unknown)value.nativeConflict=true;
+      if(conflict||error.unknown){
+        if(retained)value.needsRefresh=true;
+        else value.nativeConflict=true;
+      }
       if(error.status===403||error.status===404&&error.code!=='task_contact_unavailable')void proveAccess();
     }finally{
       value.contactSaving=false;
@@ -896,6 +939,14 @@
     const group=document.createElement('div');group.dataset.taskCustomer='';group.className='task-detail-field';
     const title=document.createElement('b');title.textContent=label;group.append(title);
     const writable=taskContactWritable(value),busy=Boolean(value.nativeSaving||value.saving||value.contactSaving||value.stateSaving||value.nativeConflict);
+    const localDetach=offlineUnlinkRevision(value,'contact'),retained=retainedCustomerRevision(value);
+    function addDetach(display){
+      display.classList.add('task-customer-linked');
+      const detach=document.createElement('button');detach.type='button';detach.dataset.taskContactDetach='';
+      detach.textContent=labels.detach;detach.disabled=busy||Boolean(localDetach&&value.needsRefresh);
+      detach.onclick=()=>void (localDetach?unlinkOfflineTask(value,'contact'):changeTaskContact(value,null));
+      display.append(detach);
+    }
     if(uuid(contact?.id)){
       const display=document.createElement('div'),link=document.createElement('a');
       link.href='#nativeEntityCard';link.dataset.taskCustomerLink='';link.textContent=[name,phone].filter(Boolean).join(' · ')||label;
@@ -913,11 +964,7 @@
         }});
       };
       display.append(link);
-      if(writable){
-        display.classList.add('task-customer-linked');
-        const detach=document.createElement('button');detach.type='button';detach.dataset.taskContactDetach='';
-        detach.textContent=labels.detach;detach.disabled=busy;detach.onclick=()=>void changeTaskContact(value,null);display.append(detach);
-      }
+      if(writable||localDetach)addDetach(display);
       group.append(display);
     }else if(writable){
       const wrap=document.createElement('section');wrap.className='task-contact-search';
@@ -939,7 +986,7 @@
           try{
             const external=value.source==='kommo';
             const endpoint=external?'/api/platform/crm/tasks/customer':'/api/platform/crm/native/tasks';
-            const data=await api(endpoint+'?'+new URLSearchParams({...external&&{source:'kommo'},task_id:row.id,customer_search:query}),{scope});
+            const data=await api(endpoint+'?'+new URLSearchParams({...external&&{source:'kommo'},...retained&&{retained_revision:retained},task_id:row.id,customer_search:query}),{scope});
             if(!currentField()||ticket!==search)return;
             if(!Array.isArray(data.customers))throw Error('invalid_customers');
             results.replaceChildren();
@@ -957,20 +1004,17 @@
       input.onkeydown=event=>{
         if(event.key==='ArrowDown'&&results.querySelector('button')){event.preventDefault();results.querySelector('button').focus();}
       };
-      queueMicrotask(()=>{
+      if(!retained)queueMicrotask(()=>{
         if(!currentField())return;
         window.tenantContactsDirectory?.mountCreatePicker?.(input,{
           isCurrent:()=>card===value&&current(scope)&&activeTaskTab==='details'&&taskContactWritable(value),
           onSaved:customer=>{if(uuid(customer?.id))void changeTaskContact(value,customer.id);}
         });
       });
-      if(value.source==='kommo'&&(name||phone||row.has_local_customer_link)){
-        const detach=document.createElement('button');detach.type='button';detach.dataset.taskContactDetach='';
-        detach.textContent=labels.detach;detach.disabled=busy;detach.onclick=()=>void changeTaskContact(value,null);group.append(detach);
-      }
+      if(value.source==='kommo'&&((!retained&&(name||phone||row.has_local_customer_link))||localDetach))addDetach(group);
       if(value.focusContact){value.focusContact=false;queueMicrotask(()=>{if(currentField())input.focus();});}
     }else{
-      const display=document.createElement('div');display.textContent=[name,phone].filter(Boolean).join(' · ')||text().none;group.append(display);
+      const display=document.createElement('div');display.textContent=[name,phone].filter(Boolean).join(' · ')||text().none;if(localDetach)addDetach(display);group.append(display);
     }
     body.prepend(group);
   }

@@ -376,10 +376,15 @@ def _rows(cur, profile, source, *, task_id=None, request_id=None, limit=None, se
         result.append(public(row))
     _task_customers(cur, profile, source, result)
     from tenant_task_customer import project as project_customer
-    project_customer(cur,profile,source,result,detail=bool(task_id))
+    project_customer(cur,profile,source,result,detail=bool(task_id),retained=offline,
+                     raw_tasks={str(row['kommo_task_id']):row['raw'] for row in selected_rows} if offline else None)
     if task_id and result:
         from tenant_task_deal_binding import project as project_deal_binding
-        project_deal_binding(cur,profile,result[0],binding=binding)
+        view = result[0]
+        project_deal_binding(cur,profile,view,binding=binding)
+        if info := offline.get(view['id']):
+            from tenant_kommo_task_unlink import project as project_contact_unlink
+            project_contact_unlink(cur,profile,view,info,selected_rows[0].get("raw"))
     return result
 
 
