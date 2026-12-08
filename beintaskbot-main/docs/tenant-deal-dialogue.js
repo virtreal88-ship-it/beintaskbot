@@ -153,7 +153,11 @@
       linkedHeader.replaceChildren(avatar,content);
       linkedHeader.hidden=false;
     }
-    const mergeLegacy=items=>legacy&&!items.some(route=>route.provider==='kommo'&&String(route.lead_id)===String(id))?[legacy,...items]:items;
+    let verifiedArchive=null;
+    const mergeLegacy=items=>{
+      const direct=legacy?.savedKommo?verifiedArchive:legacy;
+      return direct&&!items.some(route=>route.provider==='kommo'&&String(route.lead_id)===String(id))?[direct,...items]:items;
+    };
     function updateSelection(route){
       const previous=selection;
       selection=route;
@@ -441,6 +445,17 @@
       message(c.loading);appendResponsible(route);
       await load();
     }
+    async function readSavedKommo(signal,cursor='',key=''){
+      const query=new URLSearchParams({lead_id:String(id),limit:'40',retained_archive:'1',
+        expected_tenant_id:member.tenant_id,expected_user_id:member.telegram_id});
+      if(cursor){query.set('cursor',cursor);query.set('archive_key',key);}
+      const result=await api('/api/platform/crm/chat/history?'+query,{signal});
+      if(result?.source!=='cache'||!Array.isArray(result.messages))throw Error(c.error);
+      if(result.messages.length&&(!/^[a-f0-9]{64}$/.test(result.archive_key||'')||
+          typeof result.archive_channel!=='string'||!result.archive_channel.trim()||
+          /^connect(?::|$)/i.test(result.archive_channel.trim())))throw Error(c.error);
+      return result;
+    }
     async function showSavedKommo(route){
       const controller=new AbortController();
       historyRequest=controller;
@@ -449,13 +464,13 @@
       const seen=new Set();
       showHeader(route);
       async function page(cursor=''){
-        const query=new URLSearchParams({lead_id:String(id),limit:'40',
-          expected_tenant_id:member.tenant_id,expected_user_id:member.telegram_id});
-        if(cursor)query.set('cursor',cursor);
         try{
-          const result=await api('/api/platform/crm/chat/history?'+query,{signal:controller.signal});
+          const initial=!cursor&&route.firstPage;
+          delete route.firstPage;
+          const result=initial||await readSavedKommo(controller.signal,cursor,route.archiveKey);
           if(!still())return;
-          if(result?.source!=='cache'||!Array.isArray(result.messages))throw Error(c.error);
+          if(!result.messages.length&&!seen.size){message(c.empty);return;}
+          if(result.archive_key!==route.archiveKey||result.archive_channel!==route.archiveChannel){message(c.empty);return;}
           const fresh=document.createDocumentFragment();
           for(const m of result.messages){
             if(m?.channel!==route.archiveChannel||!['incoming','outgoing'].includes(m.direction)||
@@ -547,9 +562,14 @@
     }
     async function resolve(preferredLink=null){
       if(!visible()||request)return;
-      if(!member||!window.tenantOperator?.hasRight('dialogs')){if(legacy){routes=[legacy];renderChoices();void show(legacy);}else message(c.empty);return;}
+      const mayList=!!member&&window.tenantOperator?.hasRight?.('dialogs');
+      if(!mayList&&(!legacy?.savedKommo||!member)){
+        if(legacy&&!legacy.savedKommo){routes=[legacy];renderChoices();void show(legacy);}else message(c.empty);
+        return;
+      }
       const controller=new AbortController();
       request=controller;
+      verifiedArchive=null;
       relationshipError=false;
       if(source==='kommo')offlineReadOnly=true;
       routes=null;
@@ -563,28 +583,38 @@
         if(visible())message(c.error,resolve);
       },10000);
       try{
-        const response=await api('/api/platform/ai/dialogs/for-deal?'+query,{signal:controller.signal});
+        const [linked,archive]=await Promise.allSettled([
+          mayList?api('/api/platform/ai/dialogs/for-deal?'+query,{signal:controller.signal}):Promise.resolve(null),
+          legacy?.savedKommo?readSavedKommo(controller.signal):Promise.resolve(null)
+        ]);
         if(!visible()||controller.signal.aborted)return;
-        const phone=response.result?.compose_phone;
+        const related=linked.status==='fulfilled'?linked.value?.result:null;
+        const hint=archive.status==='fulfilled'?archive.value:null;
+        // A generic dialogs 403 does not override independent deal-read access.
+        // Never fall back past a stale or invalid authenticated context.
+        const authLost=linked.status==='rejected'&&[401,409].includes(linked.reason?.status);
+        if(!authLost&&hint?.messages?.length){
+          verifiedArchive={...legacy,archiveChannel:hint.archive_channel,archiveKey:hint.archive_key,firstPage:hint};
+        }
+        const phone=related?.compose_phone;
         composePhone=typeof phone==='string'&&/^\+[1-9]\d{5,14}$/.test(phone)?phone:'';
-        offlineReadOnly=response.result?.offline_read_only===true;
-        routes=offlineReadOnly&&!legacy?.savedKommo?(response.result.dialogs||[]):mergeLegacy(response.result?.dialogs||[]);
+        offlineReadOnly=legacy?.savedKommo===true||related?.offline_read_only===true;
+        routes=offlineReadOnly&&!verifiedArchive?(related?.dialogs||[]):mergeLegacy(related?.dialogs||[]);
         renderChoices();
-        relationshipError=!!Object.keys(response.result?.source_errors||{}).length;
-        canFindWhatsApp=response.result?.can_find_whatsapp===true;
-        autoSettings=response.result?.auto_whatsapp;
+        relationshipError=!!Object.keys(related?.source_errors||{}).length;
+        canFindWhatsApp=related?.can_find_whatsapp===true;
+        autoSettings=related?.auto_whatsapp;
         renderSource();
-        const selected=typeof preferredLink==='string'&&routes.find(route=>route.deal_link_id===preferredLink);
-        if(selected)void show(selected);
-        else if(routes.length)void show(routes.find(item=>item.provider==='kommo'&&String(item.lead_id)===String(id))||routes[0]);
-        else if(relationshipError)message(c.error,resolve);
+        const selected=(typeof preferredLink==='string'&&routes.find(route=>route.deal_link_id===preferredLink))||
+          routes.find(item=>item.provider==='kommo'&&String(item.lead_id)===String(id))||routes[0];
+        if(selected){
+          if(verifiedArchive&&selected!==verifiedArchive)delete verifiedArchive.firstPage;
+          void show(selected);
+        }else if(relationshipError||[linked,archive].some(result=>result.status==='rejected'&&
+                 ![401,403,404,409].includes(result.reason?.status)))message(c.error,resolve);
         else message(c.empty);
-      }catch(error){
-        if(!visible()||controller.signal.aborted)return;
-        if([401,403,404].includes(error.status)){
-          if(legacy?.savedKommo&&error.status===403){routes=[legacy];renderChoices();void show(legacy);}
-          else message(c.empty);
-        }else message(c.error,resolve);
+      }catch{
+        if(visible()&&!controller.signal.aborted)message(c.error,resolve);
       }finally{
         clearTimeout(timeout);
         if(request===controller)request=null;
