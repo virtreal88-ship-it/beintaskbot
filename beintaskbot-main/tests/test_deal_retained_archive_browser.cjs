@@ -43,4 +43,3 @@ const script=path.resolve(__dirname,'../docs/tenant-deal-dialogue.js');
     console.log('PASS saved history: exact deal and channel, separate Kommo subtitle, read-only pagination, 390/1440');
   }finally{await browser.close();}
 })().catch(error=>{console.error(error);process.exitCode=1});
-

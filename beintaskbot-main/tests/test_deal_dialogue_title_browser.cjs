@@ -81,4 +81,3 @@ const script=path.resolve(__dirname,'../docs/tenant-deal-dialogue.js');
     }
   }finally{await browser.close();}
 })().catch(err=>{console.error(err);process.exitCode=1;});
-
