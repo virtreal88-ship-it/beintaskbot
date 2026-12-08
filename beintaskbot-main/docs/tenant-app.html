@@ -2606,7 +2606,12 @@ body[data-app-ui=kwid] .app-avatar-button{position:relative;border-radius:50%}
       const host=$('modalContent');
       host.innerHTML=`<div class="chat-placeholder"><div id="chatRows"></div>${dealChatMarkup({ai:true})}</div>`;
       const placementScope=nativeDealMoveScope();
-      const offlinePlacement=kommoDealConnection()===false&&nativeAction('deals','update')?{
+      const retained=kommoDealConnection()===false;
+      const retainedStages=async()=>{
+        await loadNativeDealBoardCatalog();
+        return current()&&placementScope.current()&&kommoDealConnection()===false?nativeDealBoardCatalog.workflows:[];
+      };
+      const offlinePlacement=retained&&nativeAction('deals','update')?{
         read:async()=>{
           await loadNativeDealBoardCatalog();
           if(!current()||!placementScope.current()||kommoDealConnection()!==false)return [];
@@ -2618,8 +2623,8 @@ body[data-app-ui=kwid] .app-avatar-button{position:relative;border-radius:50%}
           return moveKommoNativePlacement(row,target,placementScope);
         },
       }:null;
-      const view=window.tenantKommoDealCard.mount({host,deal:x,api,isCurrent:active,editCustomer,primed,offlinePlacement});
-      if(x.native_placement&&!offlinePlacement){
+      const view=window.tenantKommoDealCard.mount({host,deal:x,api,isCurrent:active,editCustomer,primed,offlinePlacement,retained,retainedStages});
+      if(!retained&&x.native_placement&&!offlinePlacement){
         const label=document.createElement('span');label.dataset.dealHeaderExtra='';
         label.className='sub';
         label.textContent=({ru:'Внутренний этап',en:'Internal stage',az:'Daxili mərhələ'}[window.tenantI18n?.language]||'Daxili mərhələ')+': '+x.native_placement.pipeline_name+' · '+x.native_placement.stage_name;
@@ -2954,7 +2959,7 @@ body[data-app-ui=kwid] .app-avatar-button{position:relative;border-radius:50%}
 /* Match Kommo editor spacing; keep the native creator line compact. */
 #nativeDealInlineForm .deal-info-metadata>label:is(.deal-info-metadata-row,.deal-info-description-row){margin-block:0}
 #nativeDealInlineForm .deal-info-edit-grid{margin-block-end:4px}
-#nativeDealInfoPanel:has(#nativeDealInlineForm){padding-block:12px}
+:is(#nativeDealInfoPanel:has(#nativeDealInlineForm),#dealInfoPanel:has(.deal-retained-data)){padding-block:12px}
 #nativeEntityCard.deal-conversation[data-type=deal][data-crm-header]>.modal-card>.crm-modal-actions{display:none}
 /* The native modal's general label styles must not override the shared composer. */
 #nativeEntityCard[data-type=deal] .deal-feed-compose-footer>.deal-feed-compose-due:not([hidden]){
@@ -2968,7 +2973,7 @@ body[data-app-ui=kwid] .app-avatar-button{position:relative;border-radius:50%}
 #crmRecordRemoval h2{margin:0 0 12px;font-size:18px}
 #crmRecordRemoval p{white-space:pre-line;overflow-wrap:anywhere}
 #crmRecordRemoval .crm-modal-actions{display:flex;gap:8px;justify-content:flex-end;margin:18px 0 0}
- :is(#nativeDealInlineForm,#kommoDealInlineForm) select[name=responsible_id],#nativeDealResponsible{
+ :is(#nativeDealInlineForm,#kommoDealInlineForm,.deal-retained-data) select[name=responsible_id],#nativeDealResponsible{
    appearance:none!important;padding-inline-end:34px!important;
    background-position:right 12px center!important;background-repeat:no-repeat!important;background-size:12px 12px!important;
    background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12'%3E%3Cpath d='m2.5 4.5 3.5 3.5 3.5-3.5' fill='none' stroke='%23677380' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E")!important;
