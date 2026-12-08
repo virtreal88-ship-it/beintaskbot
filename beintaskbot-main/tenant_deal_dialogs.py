@@ -124,6 +124,27 @@ def offline_composed_deal_routes(cur, policy, ident, binding):
 
 
 
+def offline_deal_customer_routes(cur, policy, ident, binding):
+    """Display WhatsApp only for the current verified CRM contact, never link it."""
+    from tenant_kommo_deal_customer import _retained_contact_account
+    from tenant_kommo_local_state import read
+    from tenant_task_client_dialogs import routes as customer_routes
+
+    if not binding:
+        return []
+    overlay = read(cur, binding, 'leads', ident) or {}
+    fields = overlay.get('deal_fields') or {}
+    if not fields.get('contact_id') or not _retained_contact_account(cur, binding):
+        return []
+    source = ('retained-kommo-deal', str(ident), binding.account_id,
+              binding.connection_generation, fields.get('people_revision'))
+    verified = customer_routes(cur, binding.tenant_id, policy, fields['contact_id'], source)
+    return [{**{key:value for key,value in row.items() if key != 'task_client_history_key'},
+             'deal_customer_history_key':row['task_client_history_key'],
+             'offline_composed_history':True, 'offline_read_only':True}
+            for row in verified]
+
+
 def linked_dialogs(profile, source, deal_id, *, cancellation=None):
     from tenant_connect_transport import _schema as ensure_connect_schema
     from tenant_crm_native_deals import read_deal
@@ -179,10 +200,15 @@ def linked_dialogs(profile, source, deal_id, *, cancellation=None):
                     attached_keys = {(row['provider'], row['channel_id'], row['conversation_id']) for row in attached}
                     attached.extend(row for row in offline_composed_deal_routes(cur, policy, deal_id, offline)
                                     if (row['provider'], row['channel_id'], row['conversation_id']) not in attached_keys)
+                    from tenant_task_client_dialogs import append_distinct
+                    errors = {}
+                    candidates = _optional_read(cur, cancellation, errors, 'retained_customer_chats', 'WhatsApp',
+                        'Не удалось проверить диалоги клиента.',
+                        lambda: offline_deal_customer_routes(cur, policy, deal_id, offline), default=[]) if offline else []
                     if offline and offline_deal_binding(cur, tenant, policy, deal_id) != offline:
                         return {'dialogs': [], 'offline_read_only': True}
-                    return {'dialogs': [dict(row, relation='direct') for row in attached],
-                            'offline_read_only': True}
+                    return {'dialogs': append_distinct([dict(row, relation='direct') for row in attached], candidates),
+                            'offline_read_only': True, **({'source_errors':errors} if errors else {})}
                 expected = {str(params[0]): deal['raw']}
                 if not revisions(cur, tenant, 'leads', params, binding=binding, expected_raw=expected):
                     return {'dialogs': []}

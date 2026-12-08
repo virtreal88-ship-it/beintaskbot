@@ -528,16 +528,22 @@ def _native_task_customer_dialogs(profile, ident, history=None):
 def _offline_deal_dialog_history(profile, ident, requested):
     from tenant_crm_relation_identity import lock_read_binding
     from tenant_deal_dialog_links import offline_deal_binding
-    from tenant_deal_dialogs import offline_composed_deal_routes
+    from tenant_deal_dialogs import offline_composed_deal_routes, offline_deal_customer_routes
     with _connect() as conn, conn.cursor() as cur:
         tenant, _, policy = access(cur, profile, 'dialogs')
         if lock_read_binding(cur, tenant):
             raise TenantLinearError('Диалог недоступен.', 404)
         binding = offline_deal_binding(cur, tenant, policy, ident)
-        routes = offline_composed_deal_routes(cur, policy, ident, binding)
-        page = _offline_composed_history(cur, tenant, routes, requested)
-        if (offline_deal_binding(cur, tenant, policy, ident) != binding
-                or page['dialog'] not in offline_composed_deal_routes(cur, policy, ident, binding)):
+
+        def resolve():
+            key = requested.get('deal_customer_history_key')
+            if not key:
+                return offline_composed_deal_routes(cur, policy, ident, binding)
+            return [route for route in offline_deal_customer_routes(cur, policy, ident, binding)
+                    if route['deal_customer_history_key'] == key]
+
+        page = _offline_composed_history(cur, tenant, resolve(), requested)
+        if (offline_deal_binding(cur, tenant, policy, ident) != binding or page['dialog'] not in resolve()):
             raise TenantLinearError('Диалог недоступен.', 404)
         return page
 
@@ -551,12 +557,27 @@ def handler(member_from_request,canonical_origin,request_provider,wait_slot,logg
             if request.method=='GET':
                 _expected(request.query,profile)
                 query = request.query
+                if 'deal_customer_history_key' in query and (query.get('deal_source')!='kommo'
+                        or query.get('history')!='1' or 'task_source' in query):
+                    raise TenantLinearError('Некорректный запрос.',400)
                 history = {key:query.get(key) for key in ('channel_id','conversation_id','lead_id','before','task_deal_history_key','task_client_history_key')} if query.get('history') == '1' else None
                 if query.get('deal_source') == 'kommo' and history is not None and 'task_source' not in query:
                     ident=query.get('deal_id','')
                     if not re.fullmatch(r'[1-9][0-9]{0,18}',ident) or int(ident)>=2**63:
                         raise TenantLinearError('Invalid deal.',400)
-                    result=await asyncio.to_thread(_offline_deal_dialog_history,profile,ident,history)
+                    if 'deal_customer_history_key' in query:
+                        key=query.get('deal_customer_history_key','')
+                        if not re.fullmatch(r'[a-f0-9]{64}',key) or any(history.get(field) for field in
+                                ('task_deal_history_key','task_client_history_key')):
+                            raise TenantLinearError('Некорректный запрос.',400)
+                        history['deal_customer_history_key']=key
+                        from worker_crm_capacity import CapacityUnavailable, dialog_io
+                        try:
+                            result=await dialog_io.run(_offline_deal_dialog_history,profile,ident,history)
+                        except CapacityUnavailable:
+                            raise TenantLinearError('История временно недоступна. Повторите запрос.',503) from None
+                    else:
+                        result=await asyncio.to_thread(_offline_deal_dialog_history,profile,ident,history)
                 elif query.get('task_source')=='native':
                     from tenant_linear_policy import identifier
                     ident=identifier(query.get('task_id',''))
