@@ -5,6 +5,7 @@ import { moveKommoDeal, verifyKommoDealMove, hasPendingKommoDealMove, canIdentif
 window.tenantKommoStageMove = { move: moveKommoDeal, canIdentify: canIdentifyKommoDeal };
 import { NativeDealBoard, dealProfileScope } from "./native-deal-board.jsx";
 import React, { useEffect, useMemo, useRef, useState } from "react";
+import {useDealBulkSelection} from "./deal-bulk-selection.jsx";
 import { createRoot } from "react-dom/client";
 import { createPortal } from "react-dom";
 import "./app-shell.js";
@@ -725,10 +726,11 @@ const placedKommoDisplay = row => row.native_placement?{...row,
   pipeline_name:row.native_placement.pipeline_name,stage_name:row.native_placement.stage_name,
   stage_color:row.native_placement.stage_color}:row;
 
-function DealTable({ rows = [], customer = false, onOpen, catalog = [], feed = false }) {
+function DealTable({ rows = [], customer = false, onOpen, catalog = [], feed = false, bulkFeed }) {
   const cardActivation=useDealCardActivation(onOpen);
   const stages = new Map(dealColumns(rows, catalog).map(stage => [stage.key, stage]));
-  if (!rows.length) return <Empty>Bu filtr üzrə məlumat tapılmadı.</Empty>;
+  const bulk=useDealBulkSelection({rows,keyOf:dealCardKey,enabled:feed&&!customer&&bulkFeed?.bulkEnabled,refresh:bulkFeed?.onBulkRefresh,language:document.documentElement.lang});
+  if (!rows.length) return <>{bulk.dialog}<Empty>Bu filtr üzrə məlumat tapılmadı.</Empty></>;
   return (
     <Card.Root
       borderColor="app.line"
@@ -736,10 +738,12 @@ function DealTable({ rows = [], customer = false, onOpen, catalog = [], feed = f
       overflow="hidden"
       shadow="xs"
     >
+      {bulk.toolbar}{bulk.dialog}
       <Table.ScrollArea data-horizontal-scroll="">
         <Table.Root size="sm" minW="760px">
           <Table.Header bg="app.raised">
             <Table.Row>
+              {bulk.enabled&&<Table.ColumnHeader width="42px"><input {...bulk.allProps}/></Table.ColumnHeader>}
               <Table.ColumnHeader>
                 {customer ? "Müştəri" : "Sövdələşmə"}
               </Table.ColumnHeader>
@@ -759,7 +763,9 @@ function DealTable({ rows = [], customer = false, onOpen, catalog = [], feed = f
                 data-deal-source={feed?dealCardSource(deal):undefined}
                 role="row"
                 aria-label={deal.contact_name || deal.name}
+                bg={bulk.enabled&&bulk.selected.has(dealCardKey(deal))?"app.raised":undefined}
               >
+                {bulk.enabled&&<Table.Cell><label style={{display:"inline-flex",padding:"6px",cursor:"pointer"}}><input {...bulk.rowProps(deal)}/></label></Table.Cell>}
                 <Table.Cell>
                   <Text fontWeight="600" color="app.ink">
                     {customer ? deal.contact_name || deal.name : deal.name}
@@ -1140,7 +1146,7 @@ function DealsView({ rows = [], customer = false, onOpen, feed }) {
     {pipelineTarget&&feed?.onPipeline&&createPortal(<DealPipelinePicker feed={feed} groups={groups} language={language} selected={selectedPipeline}/>,pipelineTarget)}
     {loadKommo&&error && <Box role="alert"><Text color="red.500">{error}</Text>{!open && <Button onClick={load}>{copy.retry}</Button>}</Box>}
     {offlineKommo&&!chosen&&rows.length>0&&<Text data-offline-kommo-deals="" fontSize="sm" color="app.muted">{({ru:'Сделки Kommo показаны без синхронизации',az:'Kommo sövdələşmələri sinxronizasiya edilmədən göstərilir',en:'Kommo deals shown without sync'})[language]}</Text>}
-    {mode === "kanban" ? <DealKanban rows={filteredRows} catalog={filteredCatalog} hidden={[...hidden,...nativeBoardHidden]} onOpen={click} feed={feed} moveTargets={data?.move_stage_targets || []} moveSources={data?.move_stage_sources || []} completionApproval={loadKommo&&data?.move_stage_completion_requires_approval===true} moveContext={loadKommo?data?.move_context:null}/> : <DealTable rows={visibleRows} onOpen={click} catalog={filteredCatalog} feed={!!feed}/>}
+    {mode === "kanban" ? <DealKanban rows={filteredRows} catalog={filteredCatalog} hidden={[...hidden,...nativeBoardHidden]} onOpen={click} feed={feed} moveTargets={data?.move_stage_targets || []} moveSources={data?.move_stage_sources || []} completionApproval={loadKommo&&data?.move_stage_completion_requires_approval===true} moveContext={loadKommo?data?.move_context:null}/> : <DealTable key={feed?.bulkScope||"table"} rows={visibleRows} onOpen={click} catalog={filteredCatalog} feed={!!feed} bulkFeed={feed}/>}
     <Dialog.Root finalFocusEl={() => columnTrigger.current} open={open} onOpenChange={e => {if (!columnBusy) setOpen(e.open);}} placement="center" size="sm">
       <Portal><Dialog.Backdrop/><Dialog.Positioner><Dialog.Content bg="app.surface" color="app.ink">
         <Dialog.Header><Dialog.Title>{copy.columns}</Dialog.Title></Dialog.Header>

@@ -142,6 +142,7 @@ ASSETS = (
     ('/assets/tenant-hot-orders.js', 'tenant-hot-orders.js', 'no-store'),
     ('/assets/tenant-hot-order-completion.js', 'tenant-hot-order-completion.js', 'no-cache'),
     ('/assets/tenant-crm-sync.js', 'tenant-crm-sync.js', 'no-store'),
+    ('/assets/tenant-deal-bulk.js', 'tenant-deal-bulk.js', 'no-store'),
     ('/assets/tenant-task-dialog-tab.js', 'tenant-task-dialog-tab.js', 'no-store'),
     ('/assets/tenant-task-flow.js', 'tenant-task-flow.js', 'no-store'),
     ('/assets/tenant-kommo-deal-note-create.js', 'tenant-kommo-deal-note-create.js', 'no-store'),

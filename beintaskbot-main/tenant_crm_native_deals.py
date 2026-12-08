@@ -364,7 +364,7 @@ def deal_options(tenant_id, *, actor_id=None, action='view'):
     from tenant_scoped_access import scoped_access_enabled
     update = profile is not None and TenantPolicy(profile).allows_action('deals','update')
     return {'workflows':workflows,'members':members,'contacts':contacts,
-            'scoped_relations':scoped_access_enabled(),
+            'scoped_relations':scoped_access_enabled(), 'bulk_local_mutations':update,
             'relation_actions':{'link_company':update,'unlink_company':update}}
 
 
@@ -586,14 +586,77 @@ def set_deal_company_link(tenant_id, deal_id, company_id, *, unlink=False, actor
     return {'id': deal, 'company_id': company, 'linked': not unlink}
 
 
+def _deal_revision(value):
+    from datetime import datetime, timezone
+    try:
+        stamp = datetime.fromisoformat(str(value).replace('Z', '+00:00'))
+        if stamp.tzinfo is not None:
+            return stamp.astimezone(timezone.utc)
+    except (TypeError, ValueError, OverflowError):
+        pass
+    raise ValueError('invalid deal revision')
+
+
+def _check_deal_revision(previous, expected):
+    if _deal_revision(previous['updated_at']) != expected:
+        raise CRMAccessError('deal_changed', 409)
+
+
+def _narrow_local_deal(row):
+    return {key: row[key] for key in ('id', 'title', 'pipeline_id', 'stage_id', 'responsible_id', 'updated_at')}
+
+
+def set_deal_responsible(tenant_id, deal_id, responsible_id, *, expected_updated_at, actor_id, connection=None):
+    """Local-only assignment with the same row-access rules as card editing."""
+    from tenant_crm_transaction import transaction_connection
+    from tenant_crm_writer_fence import lock_card
+    from tenant_sales_deal_events import feed_events, record
+    ident = _uuid(deal_id, 'deal id')
+    raw = str(responsible_id) if type(responsible_id) in (int, str) else ''
+    if not actor_id or not ident or not re.fullmatch(r'[1-9][0-9]{0,18}', raw) or int(raw) > 2**63 - 1:
+        raise ValueError('invalid responsible')
+    target = int(raw)
+    expected = _deal_revision(expected_updated_at)
+    with transaction_connection(_connect, connection) as conn:
+        if connection is None:
+            _ensure_schema(conn)
+        with conn.cursor() as cur:
+            # The legacy sender uses the same lock even when scoped ACL is off.
+            lock_card(cur, tenant_id, 'deal', ident)
+            lock_admission(cur, tenant_id, actor_id)
+            profile = current_access(cur, tenant_id, actor_id, 'deals', 'update')
+            previous = locked_resource(cur, profile, 'deals', 'update',
+                'saas_crm_native_deals', tenant_id, ident)
+            if not previous:
+                return None
+            _check_deal_revision(previous, expected)
+            cur.execute('''SELECT display_name FROM saas_tenant_members WHERE tenant_id=%s::uuid
+                AND telegram_id=%s AND active=TRUE FOR SHARE''', (tenant_id, target))
+            employee = cur.fetchone()
+            if not employee:
+                raise ValueError('responsible unavailable')
+            result = {**_narrow_local_deal(previous), 'responsible_name': employee['display_name']}
+            if previous['responsible_id'] != target:
+                cur.execute('''UPDATE saas_crm_native_deals SET responsible_id=%s,updated_at=clock_timestamp()
+                    WHERE tenant_id=%s::uuid AND id=%s::uuid AND archived_at IS NULL
+                    RETURNING id,title,pipeline_id,stage_id,responsible_id,updated_at''', (target, tenant_id, ident))
+                row = cur.fetchone()
+                events = record(cur, tenant_id, actor_id, row, previous)
+                result = {**row, 'responsible_name': employee['display_name'],
+                          'sync': queue_edit(cur, tenant_id, actor_id, profile, 'deal', row, previous, local_only=True)}
+                if events:
+                    result['feed_events'] = feed_events(cur, tenant_id, 'native_deal', ident, event_id=events[0])
+        conn.commit()
+    return result
+
+
 def move_deal_stage(tenant_id, deal_id, stage_id, *, expected_updated_at, actor_id,
-                    connection=None, native_only=False, pipeline_id=None):
+                    connection=None, native_only=False, pipeline_id=None, local_only=False):
     """Narrow user stage edit, with row-level update authority and CAS.
 
     An explicit destination pipeline is checked; no relationships are changed.
     Existing stage-entry automation and scoped scalar export remain authoritative.
     """
-    from datetime import datetime, timezone
     from tenant_crm_transaction import transaction_connection
     from tenant_crm_writer_fence import lock_card
     from tenant_scoped_access import scoped_access_enabled
@@ -601,17 +664,17 @@ def move_deal_stage(tenant_id, deal_id, stage_id, *, expected_updated_at, actor_
     stage = str(stage_id or '').strip()
     if not stage or len(stage) > 120 or not actor_id:
         raise ValueError('invalid stage move')
-    try:
-        expected = datetime.fromisoformat(str(expected_updated_at).replace('Z', '+00:00'))
-        if expected.tzinfo is None:
-            raise ValueError
-    except (ValueError, TypeError):
-        raise ValueError('invalid deal revision') from None
+    if type(local_only) is not bool or (local_only and (
+            not isinstance(pipeline_id, str) or not pipeline_id.isprintable()
+            or pipeline_id != pipeline_id.strip() or not isinstance(stage_id, str)
+            or not stage_id.isprintable() or stage_id != stage)):
+        raise ValueError('invalid stage move')
+    expected = _deal_revision(expected_updated_at)
     with transaction_connection(_connect, connection) as conn:
         if connection is None:
             _ensure_schema(conn)
         with conn.cursor() as cur:
-            if scoped_access_enabled():
+            if local_only or scoped_access_enabled():
                 lock_card(cur, tenant_id, 'deal', ident)
             lock_admission(cur, tenant_id, actor_id)
             profile = current_access(cur, tenant_id, actor_id, 'deals', 'update')
@@ -619,20 +682,23 @@ def move_deal_stage(tenant_id, deal_id, stage_id, *, expected_updated_at, actor_
                 'saas_crm_native_deals', tenant_id, ident)
             if not previous:
                 return None
-            current=datetime.fromisoformat(str(previous['updated_at']).replace('Z','+00:00'))
-            if current.astimezone(timezone.utc) != expected.astimezone(timezone.utc):
-                raise CRMAccessError('deal_changed', 409)
+            _check_deal_revision(previous, expected)
             pipeline = str(previous['pipeline_id'] if pipeline_id is None else pipeline_id).strip()
             if not pipeline or len(pipeline)>120 or (native_only and pipeline!=str(previous['pipeline_id'])):
                 raise ValueError('invalid target pipeline')
             native_predicate = " AND p.settings->>'provider' IN ('beintaskbot','native') FOR SHARE OF p" if native_only else ''
+            if local_only:
+                from tenant_kommo_native_placement import NATIVE_PIPELINE
+                native_predicate = f''' AND {NATIVE_PIPELINE}
+                  AND LOWER(TRIM(s.name)) NOT IN ('неразобранное','unsorted') FOR SHARE OF p,s'''
             cur.execute('''SELECT 1 FROM saas_tenant_pipeline_stages s JOIN saas_tenant_pipelines p
                 USING(tenant_id,pipeline_id) WHERE s.tenant_id=%s::uuid AND s.pipeline_id=%s
                 AND s.stage_id=%s AND p.active=TRUE''' + native_predicate, (tenant_id, pipeline, stage))
             if not cur.fetchone():
                 raise ValueError('stage outside deal pipeline')
             if str(previous['stage_id']) == stage and str(previous['pipeline_id']) == pipeline:
-                return {key: previous[key] for key in ('id', 'title', 'pipeline_id', 'stage_id', 'updated_at')}
+                return (_narrow_local_deal(previous) if local_only else
+                        {key: previous[key] for key in ('id', 'title', 'pipeline_id', 'stage_id', 'updated_at')})
             same_pipeline = pipeline == str(previous['pipeline_id'])
             fields, values = ('stage_id=%s', (stage,)) if same_pipeline else ('pipeline_id=%s,stage_id=%s', (pipeline,stage))
             cur.execute(f'''UPDATE saas_crm_native_deals SET {fields},updated_at=clock_timestamp()
@@ -647,7 +713,10 @@ def move_deal_stage(tenant_id, deal_id, stage_id, *, expected_updated_at, actor_
             events=record(cur,tenant_id,actor_id,row,previous)
             if events:
                 row={**row,'feed_events':feed_events(cur,tenant_id,'native_deal',ident,event_id=events[0])}
-            sync = queue_edit(cur, tenant_id, actor_id, profile, 'deal', row, previous)
+            sync = queue_edit(cur, tenant_id, actor_id, profile, 'deal', row, previous,
+                              **({'local_only': True} if local_only else {}))
+            if local_only:
+                row = {**_narrow_local_deal(row), **({'feed_events': row['feed_events']} if events else {})}
             if sync is not None:
                 row = {**row, 'sync': sync}
         conn.commit()

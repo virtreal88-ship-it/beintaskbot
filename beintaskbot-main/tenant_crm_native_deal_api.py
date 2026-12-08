@@ -4,7 +4,7 @@ from datetime import date, datetime
 from uuid import UUID
 from aiohttp import web
 from worker_crm_capacity import CapacityUnavailable, record_read_io, session_io, unavailable_response, with_capacity_response
-from tenant_crm_native_deals import create_deal,get_deal,list_deals,update_deal,archive_deal,deal_options,set_deal_company_link,move_deal_stage,search_create_contacts
+from tenant_crm_native_deals import create_deal,get_deal,list_deals,update_deal,archive_deal,deal_options,set_deal_company_link,move_deal_stage,search_create_contacts,set_deal_responsible
 from tenant_beinsystems_operator import OperatorError
 from tenant_request_origin import require_json_post
 from tenant_linear_policy import TenantLinearError
@@ -124,7 +124,7 @@ def handler(member_from_request,origin,logger,*,company_relation=False):
             # Resolve a valid operation before choosing its permission. An
             # item-only archive on the collection must never fall through to
             # create under a delete grant.
-            allowed_actions = (None, 'update', 'archive', 'move_stage', 'set_contact', 'add_note','edit_note','delete_note') if deal_id else (None, 'create')
+            allowed_actions = (None, 'update', 'archive', 'move_stage', 'set_responsible', 'set_contact', 'add_note','edit_note','delete_note') if deal_id else (None, 'create')
             if action not in allowed_actions:
                 return web.json_response({'success': False, 'error': 'invalid_action'}, status=400)
             permission_action='delete' if action=='archive' else ('create' if not deal_id else 'update')
@@ -160,14 +160,36 @@ def handler(member_from_request,origin,logger,*,company_relation=False):
                 result=await asyncio.to_thread(set_deal_contact,tenant_id,deal_id,data['contact_id'],data['expected_contact_id'],actor_id=actor)
                 if not result:return web.json_response({'success':False,'error':'not_found'},status=404)
                 return web.json_response({'success':True,'deal':_jsonable(result)},headers={'Cache-Control':'no-store'})
-            if action == 'move_stage':
-                if set(data) not in ({'action','stage_id','expected_updated_at'},{'action','stage_id','expected_updated_at','pipeline_id'}) or ('pipeline_id' in data and not isinstance(data['pipeline_id'],str)):
-                    raise ValueError('invalid stage fields')
+            if action in ('set_responsible', 'move_stage'):
+                local_only = data.get('local_only') is True
+                if action == 'set_responsible':
+                    if not local_only or set(data) != {'action','responsible_id','expected_updated_at','local_only'}:
+                        raise ValueError('invalid responsible fields')
+                else:
+                    required = {'action','stage_id','expected_updated_at'}
+                    allowed = ((required | {'pipeline_id','local_only'},) if 'local_only' in data
+                               else (required, required | {'pipeline_id'}))
+                    if (set(data) not in allowed or ('local_only' in data and not local_only)
+                            or ('pipeline_id' in data and not isinstance(data['pipeline_id'], str))):
+                        raise ValueError('invalid stage fields')
                 if not {'expected_tenant_id', 'expected_user_id'} <= set(request.query):
                     raise CRMContextError('contacts_context_changed', 409)
-                result = await asyncio.to_thread(move_deal_stage, tenant_id, deal_id,
-                    data['stage_id'], expected_updated_at=data['expected_updated_at'], actor_id=actor,
-                    **({'pipeline_id':data['pipeline_id']} if 'pipeline_id' in data else {}))
+                if action == 'set_responsible':
+                    result = await asyncio.to_thread(set_deal_responsible, tenant_id, deal_id,
+                        data['responsible_id'], expected_updated_at=data['expected_updated_at'], actor_id=actor)
+                else:
+                    result = await asyncio.to_thread(move_deal_stage, tenant_id, deal_id,
+                        data['stage_id'], expected_updated_at=data['expected_updated_at'], actor_id=actor,
+                        **({'pipeline_id':data['pipeline_id']} if 'pipeline_id' in data else {}),
+                        **({'local_only':True} if local_only else {}))
+                if result is None:
+                    return web.json_response({'success':False,'error':'not_found'},status=404,
+                        headers={'Cache-Control':'no-store'})
+                if local_only:
+                    # Never fall through to the legacy full-record outbox,
+                    # including a CAS-valid no-op with no sync receipt.
+                    return web.json_response({'success':True,'deal':_jsonable(result)},
+                        headers={'Cache-Control':'no-store'})
             else:
                 result = None
             fields={k:data.get(k) for k in ('title','pipeline_id','stage_id','contact_id','responsible_id','channel_id','conversation_id','description')}
