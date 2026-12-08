@@ -127,11 +127,15 @@ def test_staff_editor_and_placement_require_current_pipeline_and_update(offline,
     db.commit()
     card=deal_projection(profiles[77],row,include_events=True)
     assert 'offline_people' in card
-    assert 'feed_saved_notes' not in card and 'feed_tasks' not in card and 'feed_events' not in card
+    assert {'feed_saved_notes','feed_tasks','feed_events'}.issubset(card)
     assert 'kommo_archive_revision' not in placement.for_profile(profiles[77],card)
-    for actor in (78,79):
-        db.commit()
-        assert 'offline_people' not in deal_projection(profiles[actor],row,include_events=True)
+    db.commit()
+    reader=deal_projection(profiles[78],row,include_events=True)
+    assert 'offline_people' not in reader
+    assert {'feed_saved_notes','feed_tasks','feed_events'}.issubset(reader)
+    db.commit()
+    hidden=deal_projection(profiles[79],row,include_events=True)
+    assert not {'offline_people','feed_saved_notes','feed_tasks','feed_events'}.intersection(hidden)
     db.commit()
     change={'lead_id':'12','expected_people_revision':card['offline_people']['revision'],
             'offline_person':{'field':'responsible_id','id':'77'}}

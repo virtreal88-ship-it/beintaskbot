@@ -166,7 +166,7 @@ def _offline_feed(cur, profile, row):
 
     tenant, ident = str(profile['tenant_id']), str(row['kommo_lead_id'])
     policy = TenantPolicy(profile)
-    # Do not extend employee feed permissions or revive the provider binding.
+    # Reuse the card's exact deal authorization; never revive the provider binding.
     if (not policy.allows_action('deals','view') or not policy.can_read_kommo_chat(row) or not enabled(tenant)
             or kommo_connected(cur,tenant) or not ready(cur)):
         return row
@@ -184,9 +184,6 @@ def _offline_feed(cur, profile, row):
         return row
     from tenant_kommo_deal_customer import offline_people
     people=offline_people(cur,profile,row,binding,proof,overlay)
-    # Grant only the editor projection. Saved notes/tasks/activity stay owner-only.
-    if profile.get('role') != 'owner':
-        return {**row,'offline_people':people} if people else row
     notes=[]
     overrides=overlay.get('crm_note_overrides') or {}
     for channel in ('crm_notes','crm_note_overrides','crm_imported_notes'):
@@ -198,13 +195,11 @@ def _offline_feed(cur, profile, row):
                               'created_at':item.get('created_at'),'editable':False,
                               **({'created_by':item.get('created_by'),'imported_from':'kommo'}
                                  if channel=='crm_imported_notes' else {})})
-    tasks={'linked':[],'kommo':[],'kommo_has_more':False}
-    if policy.allows_action('tasks','view') and policy.action_scope('tasks','view') in (None,'all') and policy.kommo_task_access():
-        tasks['linked']=deal_feed_linked_tasks(cur,tenant,ident,binding=binding)
-        imported=_rows(cur,profile,'kommo',deal_filter=ident,limit=201,historical_binding=binding)
-        tasks.update(kommo=[{key:item[key] for key in
-            ('id','source','kommo_lead_id','feed_deal_id','text','description','due_at','created_at','created_by_name')}
-            for item in imported[:200]],kommo_has_more=len(imported)>200)
+    linked=deal_feed_linked_tasks(cur,tenant,ident,binding=binding)
+    imported=_rows(cur,profile,'kommo',deal_filter=ident,limit=201,historical_binding=binding,retained_deal_feed=True)
+    tasks={'linked':linked,'kommo':[{key:item[key] for key in
+        ('id','source','kommo_lead_id','feed_deal_id','text','description','due_at','created_at','created_by_name')}
+        for item in imported[:200]],'kommo_has_more':len(imported)>200}
     return {**row,**({'offline_people':people} if people else {}),'feed_saved_notes':notes,'feed_tasks':tasks,
         'feed_events':feed_events(cur,tenant,'kommo_lead',ident,binding,stage_catalog=policy.deal_board())}
 

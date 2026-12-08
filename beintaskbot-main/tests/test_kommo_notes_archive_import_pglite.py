@@ -155,5 +155,7 @@ def test_imported_only_visible_offline_to_existing_note_policy_with_overrides(co
         assert {item['id']:item['text'] for item in visible['feed_saved_notes']}=={
             '55':'Synthetic saved note','56':'Local edit'}
         assert [item['imported_from'] for item in visible['feed_saved_notes'] if item['id']=='55']==['kommo']
-        staff={**owner,'role':'admin','telegram_id':22}
-        assert 'feed_saved_notes' not in _offline_feed(cur,staff,base)
+        staff={**owner,'role':'admin','telegram_id':22,'permissions':['deals:view']}
+        notes=_offline_feed(cur,staff,base)['feed_saved_notes']
+        assert notes==visible['feed_saved_notes']
+        assert all(item['editable'] is False for item in notes)
