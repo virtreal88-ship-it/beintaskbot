@@ -2878,7 +2878,7 @@ body[data-app-ui=kwid] .app-avatar-button{position:relative;border-radius:50%}
 }
 #taskFlowCard #taskFlowCardBody:has(.task-detail-completion-native)>:not(.task-detail-lower){flex:none}
 #taskFlowCard #taskFlowCardBody:has(.task-detail-completion-native) :is(.task-detail-lower,.task-detail-description,[data-task-description]){
-  flex:1 0 auto
+  flex:0 0 auto
 }
 #taskFlowCard #taskFlowCardBody:has(.task-detail-completion-native) :is(.task-detail-description,[data-task-description]){margin-bottom:0}
 #taskFlowCard #taskFlowCardBody .task-detail-completion-native{
@@ -2998,7 +2998,7 @@ body:has(.modal.show) :is(#nativeTasksNotice,#nativeDealsNotice,#nativeCompanies
 <script>
 (()=>{
   const maps={
-    taskFlowCard:['[data-native-card-save],[data-task-text-save]','[data-task-card-close],[data-task-card-dismiss]','[data-task-card-archive],[data-task-offline-archive]'],
+    taskFlowCard:['[data-native-card-save],[data-task-text-save],[data-offline-task-save]','[data-task-card-close],[data-task-card-dismiss]','[data-task-card-archive],[data-task-offline-archive]'],
     nativeTaskModal:['#nativeTaskSave','[data-crm-close]','[data-crm-editor-delete]'],
     nativeDealModal:['#nativeDealForm [type=submit]','[data-crm-close]','[data-crm-editor-delete]'],
     nativeCompanyModal:['#nativeCompanySave','[data-crm-close]','[data-crm-editor-delete]'],

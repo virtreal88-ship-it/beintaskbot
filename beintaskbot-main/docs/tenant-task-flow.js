@@ -1366,6 +1366,14 @@
       else void window.tenantContactsBridge?.openLegacyDeal(dealId,{fromTask:true});
     };
     const lower=document.createElement('section');lower.className='task-detail-lower';
+    const addCompletion=(attribute,value,callback,disabled=false)=>{
+      const group=document.createElement('div');group.className='task-detail-completion task-detail-completion-native';
+      const button=document.createElement('button');button.type='button';button.setAttribute(attribute,value);
+      button.textContent=({ru:'Задача выполнена',az:'Tapşırıq tamamlandı',en:'Task completed'}[window.tenantI18n?.language]||'Tapşırıq tamamlandı');
+      button.disabled=disabled;
+      if(callback)button.onclick=callback;
+      group.append(button);lower.append(group);
+    };
     if(source==='kommo'&&row.completed_locally&&row.local_result_text){
       const local=({ru:'Результат (только в CRM)',az:'Nəticə (yalnız CRM-də)',en:'Result (CRM only)'}[window.tenantI18n?.language]||'Nəticə (yalnız CRM-də)');
       body.insertAdjacentHTML('beforeend',field(local,row.local_result_text));
@@ -1443,13 +1451,12 @@
         add(labels.open,event=>showSalesDealOptions(slot,event.currentTarget),'data-task-sales-deals-open');
       }
       if(row.status==='open'&&actions.complete===true){
-        const group=document.createElement('div');group.className='task-detail-completion task-detail-completion-native';
-        const complete=document.createElement('button');complete.type='button';complete.dataset.taskCardState='';complete.textContent=c.complete;
-        complete.disabled=Boolean(card.nativeSaving||card.contactSaving||card.stateSaving);
-        complete.onclick=()=>{if(card?.task!==row||card.nativeSaving||card.contactSaving||card.stateSaving)return;openNativeCompletion(card);};
-        group.append(complete);lower.append(group);
+        addCompletion('data-task-card-state','',()=>{
+          if(card?.task!==row||card.nativeSaving||card.contactSaving||card.stateSaving)return;
+          openNativeCompletion(card);
+        },Boolean(card.nativeSaving||card.contactSaving||card.stateSaving));
       }if(row.status==='completed'&&(row.capabilities?actions.reopen===true:actions.complete===true))add(c.reopen,()=>changeState(row.id,'reopen'),'data-task-card-state');if(actions.archive===true)add(c.archive,()=>changeState(row.id,'archive'),'data-task-card-archive');}
-    else if(actions.complete===true&&row.status==='open'){if(completionId(row.id)!==null){add(c.complete,()=>{},'data-task-complete');const completeButton=footer.lastChild;completeButton.setAttribute('data-task-complete',row.id);const completion=document.createElement('div');completion.className='task-detail-completion task-detail-completion-native';completeButton.textContent=({ru:'Выполнить',az:'Tamamla',en:'Complete'}[window.tenantI18n?.language]||'Tamamla');completion.append(completeButton);lower.append(completion);}else{const reason=document.createElement('p');reason.textContent=c.unsafeComplete;footer.append(reason);}}
+    else if(actions.complete===true&&row.status==='open'){if(completionId(row.id)!==null){addCompletion('data-task-complete',row.id);}else{const reason=document.createElement('p');reason.textContent=c.unsafeComplete;footer.append(reason);}}
     let description=body.querySelector('.task-detail-description');
     if(source==='native'){
       description=document.createElement('label');description.className='task-detail-description';
