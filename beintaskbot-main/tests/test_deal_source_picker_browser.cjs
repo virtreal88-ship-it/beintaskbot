@@ -84,7 +84,8 @@ for(const denied of ['native','kommo']){
   const settings=page.getByRole('dialog',{name:'Столбцы',exact:true});
   assert.equal(await settings.locator('[data-pipeline-settings-id]').count(),1);
   assert.equal(await settings.getByRole('checkbox',{name:/^new$/i}).count(),1);
-  assert.equal(await row.locator('[draggable=true]').count(),1);
+  assert.equal(await row.locator('[draggable=true]').count(),0);
+  assert.equal(await row.getByRole('button',{name:'Настроить этап',exact:true}).count(),0);
   await row.getByText('New',{exact:true}).click();
   await save.click();
   await stage.waitFor({state:'hidden'});
