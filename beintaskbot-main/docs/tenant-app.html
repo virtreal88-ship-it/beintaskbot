@@ -2481,6 +2481,42 @@ body[data-app-ui=kwid] .app-avatar-button{position:relative;border-radius:50%}
     });
   }
   function closeDeal(){delete $('dealModal').dataset.dealTaskCover;const owned=!!chatController&&!chatController.signal.aborted;chatRevision++;chatController?.abort();chatController=null;$('dealModal').classList.remove('show');$('dealModal').removeAttribute('data-task-deal-overlay');if(owned){stopDealDialogue();document.dispatchEvent(new CustomEvent('tenant-chat-close'));}$('modalContent').replaceChildren();}
+  function installKommoDealArchive(deal,host,current){
+    if(kommoDealConnection()!==false||state.me?.role!=='owner'||!nativeAction('deals','delete')||
+        !/^[0-9a-f]{64}$/.test(deal.kommo_archive_revision||''))return;
+    const id=String(deal.kommo_lead_id),ctx=new URLSearchParams({expected_tenant_id:state.me.tenant_id,
+      expected_user_id:String(state.me.telegram_id)});
+    const permitted=()=>current()&&kommoDealConnection()===false&&nativeAction('deals','delete');
+    const c=({ru:['Удалить','Удалить эту сделку только из нашей CRM? В Kommo она останется.','Не удалось подтвердить удаление. Проверьте список сделок.'],
+      en:['Delete','Remove this deal from our CRM only? It will stay in Kommo.','Could not confirm removal. Check the deals list.'],
+      az:['Sil','Sövdələşmə yalnız bu CRM-dən silinsin? Kommo-da saxlanılacaq.','Silmə təsdiqlənmədi. Sövdələşmələrin siyahısını yoxlayın.']}[window.tenantI18n?.language]||['Delete','Remove from this CRM only?','Could not confirm removal.']);
+    const button=document.createElement('button'),status=document.createElement('p');
+    button.type='button';button.dataset.crmKommoDelete='';button.textContent=c[0];
+    status.className='notice';status.setAttribute('role','alert');status.hidden=true;
+    host.append(button,status);let working=false;
+    button.onclick=async()=>{
+      if(working||!permitted())return;
+      const form=host.querySelector('[data-deal-customer-form]');
+      if(form?.dataset.stageSaving==='true'||form?.querySelector('[data-saving=true]'))return;
+      working=true;
+      try{
+        if(!await window.tenantConfirmRecordRemoval(c[1]+'. '+(deal.name||'#'+id),form?.dataset.dirty==='true')||!permitted())return;
+        button.disabled=true;status.hidden=true;
+        const read=new URLSearchParams(ctx);read.set('lead_id',id);
+        const fresh=(await api('/api/platform/crm/deal?'+read,{cache:'no-store'})).deal;
+        if(!permitted())return;
+        if(String(fresh?.kommo_lead_id)!==id||!/^[0-9a-f]{64}$/.test(fresh.kommo_archive_revision||''))throw Error('archive_changed');
+        const receipt=await api('/api/platform/crm/deals/local-archive?'+ctx,{method:'POST',body:JSON.stringify({
+          lead_id:id,revision:fresh.kommo_archive_revision})});
+        if(!permitted())return;
+        if(receipt.archived!==true||String(receipt.lead_id)!==id)throw Error('archive_unconfirmed');
+        ++dealsReadSerial;dealsFlights.clear();dealsBusy=false;
+        state.deals=state.deals.filter(row=>String(row.kommo_lead_id)!==id);dealFeeds.kommo=state.deals;
+        forgetDealCard('kommo');closeDeal();renderDealFeeds();void loadDeals(false);
+      }catch{if(permitted()){status.textContent=c[2];status.hidden=false;}}
+      finally{working=false;if(button.isConnected)button.disabled=false;}
+    };
+  }
   function requestCloseKommoDeal(){
     const discard=()=>{forgetDealCard('kommo');closeDeal();};
     const form=$('dealModal').querySelector('[data-deal-customer-form]');
@@ -2547,6 +2583,7 @@ body[data-app-ui=kwid] .app-avatar-button{position:relative;border-radius:50%}
         const first=window.tenantDealChat.read({api,id:x.kommo_lead_id,member:state.me,signal:controller.signal});
         mountDealChat({id:x.kommo_lead_id,box:view.chat.querySelector('#chatRows'),controller,current,first});
       };
+      installKommoDealArchive(x,host,current);
       bindDealDialogue(view,'kommo',x.kommo_lead_id,current,$('dealModal'),{
         customer_name:x.contact_name||x.name,customer_phone:x.contact_phone||x.phone,assignee_name:x.responsible_name||x.created_by_name,channel_name:'Kommo',relation:'direct'
       },openLegacyChat);
