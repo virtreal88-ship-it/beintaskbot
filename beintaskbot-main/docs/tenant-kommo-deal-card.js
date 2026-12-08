@@ -1310,6 +1310,63 @@
       finally{busy=false;if(stillCurrent()){delete save.dataset.saving;locked.forEach(input=>input.disabled=false);save.disabled=false;form.dispatchEvent(new CustomEvent('crm-customer-settled',{detail:{saved}}));}}
     };
   }
+  function offlinePeopleEditor({general,deal,api,current,identity,view}){
+    let people=deal.offline_people,busy=false;
+    if(!/^[a-f0-9]{64}$/.test(people?.revision||'')||!identity?.expected_tenant_id||!identity?.expected_user_id)return;
+    const language=window.tenantI18n?.language;
+    const words=({ru:['Не назначен','Не удалось сменить ответственного.','Не удалось загрузить сотрудников.'],
+      en:['Unassigned','Could not change the assignee.','Could not load employees.'],
+      az:['Təyin edilməyib','Məsul əməkdaş dəyişdirilmədi.','Əməkdaşlar yüklənmədi.']})[language]||
+      ['Unassigned','Could not change the assignee.','Could not load employees.'];
+    const responsible=general.querySelector('[data-deal-assignee]'),select=document.createElement('select'),status=document.createElement('span');
+    select.setAttribute('aria-label',copy().responsible);select.disabled=true;
+    status.setAttribute('role','status');
+    responsible?.replaceChildren(select,status);
+    let membersReady=false;
+    const write=async(field,id)=>{
+      if(busy||!current())throw Error('save_in_progress');
+      busy=true;select.disabled=true;
+      try{
+        const {offline_people:next}=await api('/api/platform/crm/deals/customer?'+new URLSearchParams(identity),{method:'PUT',body:JSON.stringify({
+          lead_id:String(deal.kommo_lead_id),expected_people_revision:people.revision,offline_person:{field,id}
+        })});
+        const saved=field==='contact_id'?next?.contact?.id:next?.responsible_id;
+        if(!/^[a-f0-9]{64}$/.test(next?.revision||'')||String(saved||'')!==String(id||''))throw Error('invalid_deal_receipt');
+        if(current()){people=deal.offline_people=next;status.textContent='';}
+      }finally{busy=false;if(current())select.disabled=!membersReady;}
+    };
+    const selected=()=>String(people.responsible_id||'');
+    select.append(new Option(deal.responsible_name||words[0],''));
+    if(selected())select.append(new Option('#'+selected(),selected()));
+    select.value=selected();
+    if(responsible)void api('/api/platform/crm/native/deals?options=1').then(result=>{
+      if(!current()||!Array.isArray(result.members))return;
+      select.replaceChildren(new Option(deal.responsible_name||words[0],''));
+      for(const member of result.members)select.append(new Option(member.display_name,String(member.telegram_id)));
+      if(selected()&&!Array.from(select.options).some(option=>option.value===selected()))select.append(new Option('#'+selected(),selected()));
+      select.value=selected();membersReady=true;select.disabled=busy;
+    }).catch(()=>{if(current())status.textContent=words[2];});
+    select.onchange=async()=>{
+      if(select.value===selected())return;
+      try{await write('responsible_id',select.value||null);if(current())window.tenantCrmSaveFeedback?.saved();}
+      catch{if(current()){select.value=selected();status.textContent=words[1];}}
+    };
+    if(!people.can_link_contact)return;
+    const host=general.querySelector('[data-deal-customer-read]'),body=document.createElement('div');
+    const fields={title:document.createElement('input'),contact_id:document.createElement('select'),
+      company_id:document.createElement('select'),description:document.createElement('textarea')};
+    fields.title.setAttribute('form','kommoOfflinePeople');
+    for(const input of Object.values(fields)){
+      const row=document.createElement('div');row.append(input);body.append(row);
+      if(input===fields.title||input===fields.description)row.hidden=true;
+    }
+    host.replaceChildren(body);
+    if(view.companyHost)view.companyHost.hidden=true;
+    const company=general.querySelector('[data-deal-company-block]');if(company)company.hidden=true;
+    mountDealLinks({fields},{api,identity,current,initial:{contact_id:people.contact?.id},initialContact:people.contact,
+      open:(...args)=>window.tenantDealLinkCards?.open(...args),saveLink:write,
+      changed:()=>host.closest('.modal')?.dispatchEvent(new Event('deal-dialogues-refresh'))});
+  }
   function primeFeed({source,id,api,tenant,actor,signal,offline=false}){
     // Start the deal-scoped reads alongside the deal detail request. Nothing
     // from these responses is rendered before the detail read authorizes the card.
@@ -1358,8 +1415,9 @@
     if(Array.isArray(deal.feed_events))view.events(deal.feed_events);
     window.tenantSupportInbox?.mountDealComposer?.(view,{source:'kommo',id:String(deal.kommo_lead_id)},isCurrent);
     customerEditor({general,deal,api,current,view,autoOpen:editCustomer,identity:flow?.identity?.()});
-    if(!general.querySelector('[data-deal-customer-form]'))showReadOnlyCompany({host:view.companyHost,contactId:deal.form_details?.contact_id||deal.linked_contact_id,identity:flow?.identity?.(),api,current});
-    if(deal.responsible_id&&flow?.api&&scope)void flow.api('/api/platform/crm/deal?details=1&lead_id='+encodeURIComponent(deal.kommo_lead_id),{scope}).then(result=>{
+    if(deal.offline_people)offlinePeopleEditor({general,deal,api,current,view,identity:flow?.identity?.()});
+    if(!deal.offline_people?.can_link_contact&&!general.querySelector('[data-deal-customer-form]'))showReadOnlyCompany({host:view.companyHost,contactId:deal.form_details?.contact_id||deal.linked_contact_id,identity:flow?.identity?.(),api,current});
+    if(!deal.offline_people&&deal.responsible_id&&flow?.api&&scope)void flow.api('/api/platform/crm/deal?details=1&lead_id='+encodeURIComponent(deal.kommo_lead_id),{scope}).then(result=>{
       if(!current()||!flow.current(scope)||!result.details?.responsible_name)return;
       general.querySelector('[data-deal-assignee]').textContent=result.details.responsible_name;
       const selector=general.querySelector('[data-deal-customer-form] select[name=responsible_id]'),placeholder=[...(selector?.options||[])].find(option=>option.value==='');

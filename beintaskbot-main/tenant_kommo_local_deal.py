@@ -196,7 +196,9 @@ def _offline_feed(cur, profile, row):
         tasks.update(kommo=[{key:item[key] for key in
             ('id','source','kommo_lead_id','feed_deal_id','text','description','due_at','created_at','created_by_name')}
             for item in imported[:200]],kommo_has_more=len(imported)>200)
-    return {**row,'feed_saved_notes':notes,'feed_tasks':tasks,
+    from tenant_kommo_deal_customer import offline_people
+    people=offline_people(cur,profile,row,binding,proof,overlay)
+    return {**row,**({'offline_people':people} if people else {}),'feed_saved_notes':notes,'feed_tasks':tasks,
         'feed_events':feed_events(cur,tenant,'kommo_lead',ident,binding,stage_catalog=policy.deal_board())}
 
 

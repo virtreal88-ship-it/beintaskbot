@@ -249,6 +249,112 @@ def update(profile,data):
     return _attempt(profile,save)
 
 
+def offline_people(cur, profile, row, binding, proof, overlay):
+    """Only verified deals already on an internal stage have this editor."""
+    from tenant_kommo_native_placement import native_placement
+    policy = TenantPolicy(profile)
+    if (profile.get('role') != 'owner' or not can_edit(profile, row, row)
+            or not native_placement(overlay) or not proof):
+        return None
+    cur.execute("SELECT 1 FROM saas_tenants WHERE id=%s::uuid AND owner_telegram_id=%s AND status='active'",
+                (binding.tenant_id, profile['telegram_id']))
+    if not cur.fetchone():
+        return None
+    fields = (overlay or {}).get('deal_fields') or {}
+    contact = None
+    linkable = policy.allows_action('customers', 'view')
+    if fields.get('contact_id') and linkable:
+        from tenant_crm_native_access import scoped_sql
+        predicate, params = scoped_sql(profile, 'customers', 'view', 'c')
+        cur.execute(f"""SELECT c.id::text,c.display_name,c.phone FROM saas_crm_native_contacts c
+          WHERE c.tenant_id=%s::uuid AND c.id::text=%s AND c.archived_at IS NULL AND ({predicate})""",
+                    [binding.tenant_id, str(fields['contact_id']), *params])
+        contact = cur.fetchone()
+        linkable = contact is not None
+    from tenant_kommo_board_provenance import digest
+    return {'revision': digest(['offline_people', asdict(binding), str(row['kommo_lead_id']), proof,
+                                fields.get('people_revision'), fields.get('contact_id'), fields.get('responsible_id')]),
+            'contact': contact, 'can_link_contact': linkable, 'responsible_id': fields.get('responsible_id')}
+
+
+def update_offline_people(profile, data):
+    from tenant_crm_native_access import CRMAccessError, current_access, locked_resource
+    from tenant_crm_relation_contract import ProviderBinding
+    from tenant_crm_relation_identity import current_binding, kommo_connected
+    from tenant_kommo_board_provenance import revisions
+    from tenant_kommo_local_state import read
+    from tenant_kommo_native_placement import ready
+    from tenant_platform_core import _connect
+
+    if (set(data) != {'lead_id','expected_people_revision','offline_person'}
+            or not isinstance(data['lead_id'], str)
+            or not isinstance(data['expected_people_revision'], str)
+            or not re.fullmatch(r'[a-f0-9]{64}', data['expected_people_revision'])
+            or not isinstance(data['offline_person'], dict)
+            or set(data['offline_person']) != {'field','id'}):
+        raise TaskFlowError('deal_invalid_fields')
+    ident = _positive(data['lead_id'])
+    field, value = data['offline_person']['field'], data['offline_person']['id']
+    if field not in ('contact_id','responsible_id'):
+        raise TaskFlowError('deal_invalid_fields')
+    if value is not None:
+        try:
+            if not isinstance(value, str):
+                raise ValueError
+            value = str(UUID(value)) if field == 'contact_id' else str(_positive(value))
+        except (ValueError, TypeError):
+            raise TaskFlowError('deal_invalid_fields') from None
+    tenant, actor = str(profile['tenant_id']), int(profile['telegram_id'])
+    if profile.get('role') != 'owner' or not enabled(tenant):
+        raise TaskFlowError('kommo_deal_unavailable', 404)
+    try:
+        with _connect() as conn, conn.cursor() as cur:
+            current_binding(cur, tenant)
+            if kommo_connected(cur, tenant) or not ready(cur):
+                raise TaskFlowError('kommo_deal_unavailable', 409)
+            current = current_access(cur, tenant, actor, 'deals', 'update')
+            cur.execute("""SELECT tenant_id,kommo_lead_id,pipeline_id,status_id,raw FROM saas_crm_deals
+                WHERE tenant_id=%s::uuid AND kommo_lead_id=%s AND deleted_at IS NULL FOR UPDATE""", (tenant, ident))
+            row = cur.fetchone()
+            if not row or not isinstance(row['raw'],dict) or row['raw'].get('source')=='connect':
+                raise TaskFlowError('kommo_deal_unavailable',404)
+            cur.execute("""SELECT account_id,connection_generation FROM saas_crm_board_provenance
+                WHERE tenant_id=%s::uuid AND resource='leads' AND external_id=%s FOR SHARE""",(tenant,ident))
+            evidence = cur.fetchone()
+            if not evidence:
+                raise TaskFlowError('kommo_deal_unavailable',404)
+            binding = ProviderBinding(tenant,'kommo',evidence['account_id'],evidence['connection_generation'])
+            proof = revisions(cur, tenant, 'leads', [ident], binding, expected_raw={str(ident):row['raw']}).get(str(ident))
+            overlay = read(cur,binding,'leads',ident) or {}
+            visible = offline_people(cur,current,row,binding,proof,overlay)
+            if not visible or field=='contact_id' and not visible['can_link_contact']:
+                raise TaskFlowError('kommo_deal_unavailable',404)
+            if visible['revision'] != data['expected_people_revision']:
+                raise TaskFlowError('deal_customer_changed',409)
+            if value is not None:
+                if field=='contact_id':
+                    if not locked_resource(cur,current,'customers','view','saas_crm_native_contacts',tenant,value):
+                        raise TaskFlowError('deal_related_record_unavailable',404)
+                else:
+                    cur.execute("""SELECT 1 FROM saas_tenant_members WHERE tenant_id=%s::uuid
+                        AND telegram_id=%s AND active=TRUE FOR SHARE""",(tenant,int(value)))
+                    if not cur.fetchone():
+                        raise TaskFlowError('deal_related_record_unavailable',404)
+            fields = dict(overlay.get('deal_fields') or {})
+            if fields.get(field) != value:
+                fields.update({field:value,'people_revision':str(uuid4())})
+                overlay = {**overlay,'deal_fields':fields}
+                write(cur,binding,'leads',ident,overlay)
+                audit(cur,binding,actor,'kommo_deal_customer_local','kommo_lead',ident,
+                      {'updated_fields':[field],'account_id':binding.account_id,
+                       'connection_generation':binding.connection_generation})
+            result = offline_people(cur,current,row,binding,proof,overlay)
+            conn.commit()
+            return result
+    except CRMAccessError as exc:
+        raise TaskFlowError(exc.code,exc.status) from None
+
+
 def handler(*, member, origin, logger):
     def response(data,status=200):
         return web.json_response(data,status=status,headers={'Cache-Control':'no-store'})
@@ -265,6 +371,9 @@ def handler(*, member, origin, logger):
                 data=await request.json()
             except (ValueError,TypeError):
                 raise TaskFlowError('deal_invalid_customer') from None
+            if isinstance(data,dict) and "offline_person" in data:
+                people=await record_read_io.run(update_offline_people,profile,data)
+                return response({"success":True,"offline_people":people})
             result=await record_read_io.run(update,profile,data)
             return response({'success':True,'customer':result})
         except TaskFlowError as exc:
