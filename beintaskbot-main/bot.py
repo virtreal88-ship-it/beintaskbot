@@ -294,6 +294,7 @@ from tenant_account_store import (
 # import sqlite3  # replaced by gh_storage
 
 # ─── Configuration ───────────────────────────────────────────────────────────
+from legacy_ai_model import legacy_completion_limits
 from legacy_runtime_config import (
     _required_env, TELEGRAM_TOKEN, KOMMO_TOKEN, KOMMO_DOMAIN,
     KOMMO_BASE_URL, BAKU_TZ, LLM_MODEL, WEBHOOK_PORT,
@@ -2897,6 +2898,7 @@ async def process_ai_message(update: Update, context: ContextTypes.DEFAULT_TYPE,
             tools=AI_TOOLS,
             tool_choice="required",
             timeout=60,
+            **legacy_completion_limits(LLM_MODEL),
         )
         msg = response.choices[0].message
         
@@ -2945,6 +2947,7 @@ async def process_ai_message(update: Update, context: ContextTypes.DEFAULT_TYPE,
                     model=LLM_MODEL,
                     messages=messages,
                     timeout=30,
+                    **legacy_completion_limits(LLM_MODEL),
                 )
                 final_text = response2.choices[0].message.content
                 if final_text:
@@ -14450,7 +14453,7 @@ async def handle_api_deal_chat_suggest(request: web.Request) -> web.Response:
             model=LLM_MODEL,
             messages=[{"role": "system", "content": system}, {"role": "user", "content": user}],
             temperature=0.2,
-            max_tokens=500,
+            **legacy_completion_limits(LLM_MODEL, 500),
         )
         return str((resp.choices[0].message.content if resp.choices else "") or "").strip()
 
@@ -16048,7 +16051,7 @@ def _linear_news_ai_content(issue: dict) -> dict[str, str]:
                 {"role": "user", "content": source},
             ],
             temperature=0.15,
-            max_tokens=1800,
+            **legacy_completion_limits(LLM_MODEL, 1800),
         )
         content = str((response.choices[0].message.content if response.choices else "") or "").strip()
         content = re.sub(r"^```(?:json)?\s*|\s*```$", "", content, flags=re.IGNORECASE | re.DOTALL).strip()
@@ -17069,7 +17072,7 @@ def _linear_ai_rewrite(text: str, title: str = "") -> str:
             {"role": "user", "content": f"Tapşırıq adı: {title or '—'}\n\nMətn:\n{text}"},
         ],
         temperature=0.15,
-        max_tokens=1200,
+        **legacy_completion_limits(LLM_MODEL, 1200),
     )
     rewritten = str((response.choices[0].message.content if response.choices else "") or "").strip()
     if not rewritten:
@@ -17426,7 +17429,7 @@ def _ask_tenant_onboarding(system: str, prompt: str) -> str:
         model=LLM_MODEL,
         messages=[{"role": "system", "content": system}, {"role": "user", "content": prompt}],
         temperature=0.25,
-        max_tokens=500,
+        **legacy_completion_limits(LLM_MODEL, 500),
     )
     return str((response.choices[0].message.content if response.choices else "") or "").strip()
 

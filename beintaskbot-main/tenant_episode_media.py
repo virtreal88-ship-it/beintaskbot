@@ -340,7 +340,9 @@ class Execution:
         from tenant_media_admission import mark
         step='authority'
         call_key='episode:'+str(uuid.uuid4())
-        from tenant_ai_spend_budget import ensure_schema, reserve_media, settle_media
+        from tenant_ai_spend_budget import ensure_schema, reserve_media, settle_media, reserve, settle, release
+        luna_photo = (model == 'gpt-6-luna' and operation == 'vision_low'
+            and (getattr(self,'current_ref',None) or {}).get('media_kind')=='image')
         try:
             self.validate(self.current_ref)
             with _connect() as conn:
@@ -351,7 +353,14 @@ class Execution:
                     step='budget'
                     scoped = ({'_shared_dialog_asr': True} if
                         getattr(self, 'scoped_dialog_asr', False) and operation=='asr' else {})
-                    reserve_media(cur,self.tenant,call_key,'episode_media',model,operation,1,**scoped)
+                    if luna_photo:
+                        from tenant_ai_photo_model import budget
+                        photo=budget(cur,self.tenant,model)
+                        if not reserve(cur,self.tenant,call_key,'episode_media',model,
+                                photo['input_upper'],photo['output_upper'],_bounded_prices=tuple(photo['reservation_prices'])):
+                            raise TenantLinearError('photo_model_capped_budget_required',409)
+                    else:
+                        reserve_media(cur,self.tenant,call_key,'episode_media',model,operation,1,**scoped)
                 conn.commit()
         except TenantLinearError as error:
             if operation in {'asr','vision_low'}:mark(error,step,operation)
@@ -366,8 +375,18 @@ class Execution:
             attempted=True
             self.media_attempts=getattr(self,'media_attempts',0)+1
             result=invoke()
-            self.record_usage(result[1] if isinstance(result,tuple) and len(result)>1 else {})
-            settle_media(self.tenant,call_key,operation=operation,attempted_units=1,reserved_units=1)
+            usage=result[1] if isinstance(result,tuple) and len(result)>1 else {}
+            self.record_usage(usage or {})
+            if luna_photo:
+                valid=(isinstance(usage,dict) and all(type(usage.get(k)) is int and usage[k]>=0
+                    for k in ('input_tokens','output_tokens','total_tokens'))
+                    and usage['total_tokens']>0 and usage['total_tokens']==usage['input_tokens']+usage['output_tokens'])
+                rates=(tuple(photo['reservation_prices']) if valid and usage['input_tokens']>photo['long_context_threshold']
+                    else (photo['text_input_per_million'],photo['text_output_per_million']))
+                exact={k:usage[k] for k in ('input_tokens','output_tokens')} if valid else {}
+                settle(self.tenant,call_key,exact,unknown=not valid,reserved_prices=rates,track_uncapped=True)
+            else:
+                settle_media(self.tenant,call_key,operation=operation,attempted_units=1,reserved_units=1)
             return result
         except Exception as error:
             error.media_outcome_unknown=attempted
@@ -375,7 +394,11 @@ class Execution:
                 from tenant_chat_ai_provider import safe_failure_code,is_safe_failure_code
                 if not is_safe_failure_code(getattr(error,'media_failure_code',None)):
                     error.media_failure_code=safe_failure_code(error)
-            settle_media(self.tenant,call_key,operation=operation,attempted_units=int(attempted),reserved_units=1,unknown=attempted)
+            if luna_photo:
+                if attempted:settle(self.tenant,call_key,{},unknown=True,track_uncapped=True)
+                else:release(self.tenant,call_key,track_uncapped=True)
+            else:
+                settle_media(self.tenant,call_key,operation=operation,attempted_units=int(attempted),reserved_units=1,unknown=attempted)
             raise
 
     def observe_once(self,profile,item,ref,content,mime,origin,invoke,check_before_ai=None):
@@ -385,7 +408,8 @@ class Execution:
             images=[{'content':content,'content_type':mime,'detail':'low'}],
             extra_context={'assigned_agent_id':getattr(self,'agent_id',''),'primary_model':self.model,
                            'processing_role':'untrusted_attachment_observation'},
-            with_usage=True,max_output_tokens=600,request_timeout=25))
+            with_usage=True,max_output_tokens=600,request_timeout=25,
+            **({'service_tier':'default','strict_usage':True} if item['model']=='gpt-6-luna' else {})))
         if not isinstance(text,str) or not text.strip():raise ValueError('empty_observation')
         return text[:2400],usage,True
 

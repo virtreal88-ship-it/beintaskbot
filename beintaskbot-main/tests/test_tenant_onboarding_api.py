@@ -113,4 +113,4 @@ class OnboardingTests(unittest.IsolatedAsyncioTestCase):
         options = {item.arg: ast.unparse(item.value) for item in create.keywords}
         self.assertEqual(options["model"], "LLM_MODEL")
         self.assertEqual(options["temperature"], "0.25")
-        self.assertEqual(options["max_tokens"], "500")
+        self.assertEqual(options[None], "legacy_completion_limits(LLM_MODEL, 500)")

@@ -2,6 +2,8 @@
 import re
 from typing import Protocol
 
+from legacy_ai_model import legacy_model, legacy_completion_limits
+
 
 class CompletionAPI(Protocol):
     def create(self, **kwargs: object) -> object: ...
@@ -13,9 +15,8 @@ class Log(Protocol):
 
 
 def candidates(preferred: str) -> list[str]:
-    # These models all accept the existing text/image Chat Completions request.
-    # Never turn a model error into a gateway call or an arbitrary model search.
-    return list(dict.fromkeys([preferred, 'gpt-4.1', 'gpt-4o', 'gpt-4o-mini']))
+    # Access failures must not fall back to a retired model.
+    return [legacy_model(preferred)]
 
 
 def error_code(error: Exception) -> str:
@@ -52,7 +53,7 @@ def generate(api: CompletionAPI, preferred: str, messages: list[dict], logger: L
     last_error: Exception | None = None
     for model in candidates(preferred):
         try:
-            response = api.create(model=model, messages=messages, temperature=0.45, max_tokens=1000)
+            response = api.create(model=model, messages=messages, temperature=0.45, **legacy_completion_limits(model, 1000))
         except Exception as error:
             if not model_unavailable(error):
                 raise

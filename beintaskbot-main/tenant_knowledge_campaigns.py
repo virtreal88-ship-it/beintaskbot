@@ -480,7 +480,8 @@ def claim(tenant, campaign_id):
                 if _unknown_conflicts(cur,tenant,fragment,campaign):
                     conn.commit();return None
             store.route(cur,profile,fragment['route'])
-            amount=reservation(campaign['media_policy'])
+            amount=reservation(campaign['media_policy'],photo_model=fragment['route'].get('photo_model'),
+                campaign_photo_model=fragment['route'].get('campaign_photo_model'))
             if not fits(campaign['media_policy'],campaign['reserved_kinds'],amount) or campaign['reserved_calls']+amount['calls']>campaign['max_calls'] or campaign['reserved_tokens']+amount['tokens']>campaign['max_tokens']:
                 cur.execute("UPDATE saas_knowledge_campaigns SET status='budget_exhausted',version=version+1 WHERE tenant_id=%s::uuid AND id=%s::uuid",(tenant,campaign_id))
                 conn.commit();return None
@@ -758,7 +759,7 @@ def approve(profile,campaign_id,data):
             if row['status']=='budget_exhausted' and (calls<row['max_calls'] or tokens<row['max_tokens'] or (calls==row['max_calls'] and tokens==row['max_tokens'] and new_policy==row['media_policy'])):
                 raise TenantLinearError('Новый общий бюджет должен быть больше прежнего.',409)
 
-            amount=reservation(new_policy)
+            amount=reservation(new_policy,campaign_photo_model=row.get('photo_model'))
             if not fits(new_policy,row['reserved_kinds'],amount) or calls<amount['calls'] or tokens<amount['tokens']:raise TenantLinearError('Бюджет не покрывает фрагмент.')
             case_mode=(row.get('progress') or {}).get('mode')=='case_media'
             batch_mode=(row.get('progress') or {}).get('mode')=='case_media_batch'

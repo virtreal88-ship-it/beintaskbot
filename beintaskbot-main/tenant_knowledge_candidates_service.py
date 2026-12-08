@@ -424,7 +424,11 @@ def prepare(profile,data,review=None,training=None):
             if daily_calls+(1 if photo_only else 1+extra_calls+vision_calls)>daily_limit: raise TenantLinearError('Дневной лимит AI компании исчерпан.',429)
             cur.execute(TOKEN_USAGE_SQL,(tenant,tenant));used=int(cur.fetchone()['tokens'])
             cap=platform_token_limit(tenant) if source=='platform' else 0
-            if cap and used+MAX_TOKENS+(8000 if extra_calls else 0)+(8000 if vision_calls else 0)>cap: raise TenantLinearError('Недостаточно бюджета токенов компании.',429)
+            from tenant_ai_photo_model import token_upper as photo_token_upper
+            vision_token_bound=max(8000,photo_token_upper(campaign_photo_model)) if campaign_photo_model else 8000
+            total_token_bound=(photo_token_upper(model) if photo_only else
+                MAX_TOKENS+(8000 if extra_calls else 0)+(vision_token_bound if vision_calls else 0))
+            if cap and used+total_token_bound>cap: raise TenantLinearError('Недостаточно бюджета токенов компании.',429)
             if monetary_vision_calls and not campaign_source:raise TenantLinearError('Vision-кеш доступен только утверждённой кампании.',403)
 
             if extra_calls and int(meta.get('daily_limit') or 50)<=int(0): raise TenantLinearError('Недостаточно бюджета.',429)
@@ -448,19 +452,19 @@ def prepare(profile,data,review=None,training=None):
                 key_name='extraction:'+request_id+':vision'
                 vision_model=(campaign_photo_model if campaign_photo_model else
                     (data.get('video_model') if any(ref.get('media_kind')=='video' for ref in item['refs']) else model) or model)
-                if photo_only:
-                    from tenant_ai_photo_model import budget,INPUT_UPPER,OUTPUT_UPPER
-                    budget(cur,tenant,model)
-                    reserve_spend(cur,tenant,key_name,'knowledge_photo_observation',model,INPUT_UPPER,OUTPUT_UPPER)
-                elif campaign_photo_model:
-                    from tenant_ai_photo_model import INPUT_UPPER,OUTPUT_UPPER,PRICES,quote as quote_photo_model
-                    quote_photo_model(campaign_photo_model)
-                    reserve_spend(cur,tenant,key_name,'knowledge_photo_observation',campaign_photo_model,
-                      INPUT_UPPER,OUTPUT_UPPER,campaign_id=grant_id)
+                photo_quote=None
+                if photo_only or campaign_photo_model:
+                    from tenant_ai_photo_model import budget,quote as quote_photo_model
+                    photo_quote=budget(cur,tenant,vision_model) if photo_only else quote_photo_model(vision_model)
+                    rates=(photo_quote['text_input_per_million'],photo_quote['text_output_per_million'])
+                    reserve_rates=tuple(photo_quote.get('reservation_prices',rates))
+                    if not reserve_spend(cur,tenant,key_name,'knowledge_photo_observation',vision_model,
+                        photo_quote['input_upper'],photo_quote['output_upper'],campaign_id=grant_id,_bounded_prices=reserve_rates):
+                        raise TenantLinearError('photo_model_capped_budget_required',409)
                 else:reserve_media(cur,tenant,key_name,'knowledge_vision',vision_model,'vision_low',monetary_vision_calls,campaign_id=grant_id)
                 media_spend['vision']={'key':key_name,'model':vision_model,'operation':'vision_low','units':monetary_vision_calls,
-                  **({'token_priced':True,'reserved_prices':PRICES} if campaign_photo_model else
-                     {'token_priced':True,'reserved_prices':(2_000_000,8_000_000)} if photo_only else {})}
+                  **({'token_priced':True,'reserved_prices':rates,'long_context_threshold':photo_quote.get('long_context_threshold'),
+                      'reserve_ceiling_prices':reserve_rates} if photo_quote else {})}
             cur.execute("INSERT INTO saas_tenant_webhook_events(tenant_id,fingerprint,provider,event_type,state) VALUES(%s::uuid,%s,'connect','knowledge_extraction','completed')",(tenant,event))
             cur.execute("INSERT INTO saas_ai_agent_runs(tenant_id,id,agent_id,event_fingerprint,revision,model,state,reserved_calls) VALUES(%s::uuid,%s::uuid,%s::uuid,%s,1,%s,'generating',1)",(tenant,request_id,agent['id'],event,model))
             cur.execute("INSERT INTO saas_ai_agent_token_usage(tenant_id,id,run_id,agent_id,model,reserved_tokens) VALUES(%s::uuid,%s::uuid,%s::uuid,%s::uuid,%s,%s)",(tenant,str(uuid.uuid4()),request_id,agent['id'],model,MAX_TOKENS))
@@ -471,13 +475,13 @@ def prepare(profile,data,review=None,training=None):
                 cur.execute('UPDATE saas_ai_agent_token_usage SET reserved_tokens=reserved_tokens+8000 WHERE tenant_id=%s::uuid AND run_id=%s::uuid',(tenant,request_id))
             if vision_calls:
                 cur.execute('UPDATE saas_ai_agent_runs SET reserved_calls=reserved_calls+%s WHERE tenant_id=%s::uuid AND id=%s::uuid',(vision_calls,tenant,request_id))
-                cur.execute('UPDATE saas_ai_agent_token_usage SET reserved_tokens=reserved_tokens+8000 WHERE tenant_id=%s::uuid AND run_id=%s::uuid',(tenant,request_id))
+                cur.execute('UPDATE saas_ai_agent_token_usage SET reserved_tokens=reserved_tokens+%s WHERE tenant_id=%s::uuid AND run_id=%s::uuid',(vision_token_bound,tenant,request_id))
             if any(r.get('media_kind') for r in item['refs']):
                 pending=[{k:r[k] for k in ('id','channel_id','lead_id','role','happened_at') if k in r}|{'kind':r['media_kind'],'status':'pending_processing','code':'not_started'} for r in item['refs'] if r.get('media_kind')]
                 cur.execute("UPDATE saas_knowledge_extractions SET media_results=%s::jsonb,deadline=now()+interval '240 seconds' WHERE tenant_id=%s::uuid AND id=%s::uuid",(_json(pending),tenant,request_id))
             if photo_only:
                 cur.execute('UPDATE saas_ai_agent_runs SET reserved_calls=1 WHERE tenant_id=%s::uuid AND id=%s::uuid',(tenant,request_id))
-                cur.execute('UPDATE saas_ai_agent_token_usage SET reserved_tokens=2648 WHERE tenant_id=%s::uuid AND run_id=%s::uuid',(tenant,request_id))
+                cur.execute('UPDATE saas_ai_agent_token_usage SET reserved_tokens=%s WHERE tenant_id=%s::uuid AND run_id=%s::uuid',(total_token_bound,tenant,request_id))
             store._audit(cur,tenant,item['actor'],'knowledge_extraction_requested','knowledge_extraction',request_id)
         conn.commit()
     # psycopg returns native UUIDs; keep the provider snapshot JSON-safe.
@@ -684,8 +688,11 @@ def finish(profile,item,values,usage,error,attempted,proposal=None,accounting_us
                 valid=(isinstance(receipt,dict) and all(type(receipt.get(k)) is int and receipt[k]>=0 for k in ('input_tokens','output_tokens','total_tokens'))
                   and receipt['input_tokens']+receipt['output_tokens']>0 and receipt['total_tokens']==receipt['input_tokens']+receipt['output_tokens'])
                 exact={k:receipt[k] for k in ('input_tokens','output_tokens')} if valid else {}
+                threshold=plan.get('long_context_threshold')
+                rates=(plan['reserve_ceiling_prices'] if valid and threshold and receipt['input_tokens']>threshold
+                    else plan['reserved_prices'])
                 settle_spend(item['tenant'],plan['key'],exact,unknown=unknown or not valid,
-                  reserved_prices=plan['reserved_prices'],campaign_id=grant_id)
+                  reserved_prices=rates,campaign_id=grant_id)
             continue
         settle_media(item['tenant'],plan['key'],operation=plan['operation'],attempted_units=attempted,
                      reserved_units=plan['units'],unknown=unknown)

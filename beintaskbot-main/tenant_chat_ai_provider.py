@@ -179,6 +179,10 @@ def request_payload(model, mode, lines, draft, *, instructions=None, extra_conte
     wire={'model':model,'store':False,'max_output_tokens':max(16,min(1800,int(max_output_tokens))),
           'instructions':prompt,'input':request_input}
     if service_tier is not None:wire['service_tier']=str(service_tier)
+    # Leave the short, separately reserved image observation output for
+    # actual observations, not Luna's default medium reasoning.
+    if model == 'gpt-6-luna' and mode in {'knowledge_visual_observation','media_observation'}:
+        wire['reasoning']={'effort':'none'}
     return wire
 
 
