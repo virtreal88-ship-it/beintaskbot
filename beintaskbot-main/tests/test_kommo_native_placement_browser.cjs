@@ -66,6 +66,13 @@ function placementFixture(){
     assert.equal(await first.getByRole('combobox',{name:'Внутренний этап',exact:true}).count(),0);
     assert.equal(await first.getByRole('button',{name:'Перенести внутри CRM',exact:true}).count(),0);
     const card=page.locator('#dealModal'), change=card.getByRole('button',{name:'Этап сделки',exact:true});
+    const savedInCrm=async()=>{
+      const success=page.locator('#crmSaveSuccess');
+      await success.waitFor();
+      assert.equal(await success.innerText(),'Успешно сохранено в Beintaskbot.');
+      assert.equal(await card.getByText('Этап сохранён внутри CRM.',{exact:true}).count(),0,
+        'the card must not repeat the shared confirmation');
+    };
     await page.locator('[data-deal-source="kommo"][data-deal-open-surface="2"]').click();
     await card.getByText('Источник сделки не подтверждён.',{exact:true}).waitFor();
     assert.equal(await change.isDisabled(),true);
@@ -74,7 +81,7 @@ function placementFixture(){
     await first.click();
     await change.click();
     await card.getByRole('button',{name:'Native stage',exact:true}).click();
-    await card.getByText('Этап сохранён внутри CRM.',{exact:true}).waitFor();
+    await savedInCrm();
     await card.getByRole('button',{name:'Закрыть',exact:true}).click();
     await target.waitFor();
     assert.equal(await first.count(),1);
@@ -93,7 +100,7 @@ function placementFixture(){
     await page.waitForFunction(()=>placementOpens.includes('1'));
     await change.click();
     await card.getByRole('button',{name:'Second internal',exact:true}).click();
-    await card.getByText('Этап сохранён внутри CRM.',{exact:true}).waitFor();
+    await savedInCrm();
     assert.equal(await change.innerText(),'Second internal');
     assert.deepEqual((await page.evaluate(()=>placementWrites)).at(-1).command,
       {lead_id:'1',pipeline_id:'1',stage_id:'20',revision:'2'.repeat(64)});

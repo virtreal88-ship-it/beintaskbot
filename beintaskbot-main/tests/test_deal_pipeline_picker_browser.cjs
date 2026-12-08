@@ -48,6 +48,16 @@ function extra(){
    await picker.selectOption('native|1');
    await page.waitForFunction(()=>document.querySelector('#dealPipelineControls select')?.value==='native|1');
    assert.equal(await page.locator('#dealsList [data-deal-source="kommo"]').count(),0);
+   const columnButton=page.getByRole('button',{name:'Столбцы',exact:true});
+   const columns=page.getByRole('dialog',{name:'Столбцы',exact:true});
+   const groups=columns.locator('[data-pipeline-settings-id]');
+   await columnButton.click();
+   await groups.first().waitFor();
+   assert.equal(await groups.count(),1,'column settings follow the selected funnel');
+   assert.equal(await columns.getByText('Kommo pipeline',{exact:true}).count(),0);
+   assert.equal(await columns.getByText('Native pipeline',{exact:true}).count(),1);
+   await page.keyboard.press('Escape');
+   await columns.waitFor({state:'hidden'});
    await page.reload();
    await page.waitForFunction(()=>document.querySelector('#dealPipelineControls select')?.value==='native|1');
    await page.getByRole('button',{name:'Создать воронку',exact:true}).click();
@@ -70,6 +80,7 @@ function extra(){
     await tenantReloadProfile();
    });
    await page.waitForFunction(()=>document.querySelector('#dealFeedSource option[value="kommo"]').textContent.includes('без синхронизации'));
+   await page.waitForFunction(()=>document.querySelector('#dealPipelineControls select')?.selectedOptions[0]?.textContent==='Sales CRM');
    assert.equal(await picker.locator('option[value^="kommo|"]').count(),0);
    assert.equal(await picker.locator('option:checked').textContent(),'Sales CRM');
    await picker.selectOption('all');
@@ -91,6 +102,8 @@ function extra(){
    });
    assert.equal(sync,false);
    await page.getByRole('button',{name:'Столбцы',exact:true}).click();
+   assert.equal(await groups.count(),2,'All lists each available internal funnel once while disconnected');
+   assert.equal(await columns.getByText('Kommo pipeline',{exact:true}).count(),0);
    await page.locator('[data-pipeline-settings-id^="native-"]').getByRole('button',{name:'Настроить воронку',exact:true}).click();
    const settings=page.getByRole('dialog',{name:'Настроить воронку',exact:true});
    await settings.getByRole('button',{name:'+ Добавить этап',exact:true}).click();

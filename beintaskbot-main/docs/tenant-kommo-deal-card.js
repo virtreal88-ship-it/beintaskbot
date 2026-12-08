@@ -307,6 +307,54 @@
     .deal-linked-dialog-body .deal-linked-transcript{flex:1;padding:2px 12px 12px;overflow:auto}
     .deal-linked-dialog-body #operatorConversationPane{display:flex;flex:1;min-height:0;min-width:0;border:0;border-radius:0}
     .deal-linked-dialog-body [data-operator-back]{display:none!important}
+    /* Shared deal dialogue surface: applies to normal and retained cards only. */
+    .deal-card-layout .deal-linked-dialog{
+      --deal-dialog-pane:color-mix(in srgb,#5c82a8 5%,var(--card));
+      --deal-dialog-log:color-mix(in srgb,#6a98bf 13%,var(--card));
+      --deal-dialog-dot:color-mix(in srgb,#6a98bf 24%,transparent);
+      --deal-dialog-selected:color-mix(in srgb,#448de5 11%,var(--card));
+      --deal-dialog-border:color-mix(in srgb,#448de5 42%,var(--line));
+      --deal-dialog-out:color-mix(in srgb,#448de5 19%,var(--card));
+      background:var(--card)
+    }
+    .deal-card-layout .deal-linked-dialog-sidebar{background:var(--deal-dialog-pane)}
+    .deal-card-layout .deal-dialogues-heading{border-bottom:1px solid var(--line);padding-inline:12px}
+    .deal-card-layout .deal-linked-dialog-choices{padding:8px}
+    .deal-card-layout .deal-dialogue-choice{align-items:center;border-radius:12px;padding:9px 10px;gap:10px}
+    .deal-card-layout .deal-dialogue-choice[aria-pressed=true]{
+      background:var(--deal-dialog-selected);border-color:var(--deal-dialog-border);box-shadow:inset 3px 0 var(--brand)
+    }
+    .deal-card-layout .deal-dialogue-choice [data-deal-dialogue-channel]::before{
+      content:'';display:inline-block;width:6px;height:6px;vertical-align:1px;margin-inline-end:6px;
+      border-radius:50%;background:var(--brand)
+    }
+    .deal-card-layout .deal-linked-chat-header,
+    .deal-card-layout .deal-linked-dialog-body :is(.operator-conversation-header,.operator-dialog-head){background:var(--card)}
+    .deal-card-layout .deal-linked-chat-header .deal-dialogue-avatar{width:39px;height:39px;font-size:16px}
+    .deal-card-layout .deal-linked-chat-header .deal-dialogue-identity{
+      flex:1;grid-template-columns:minmax(0,1fr) minmax(0,max-content);align-items:center
+    }
+    .deal-card-layout .deal-linked-chat-header .deal-dialogue-identity>:not([data-deal-dialogue-channel]){grid-column:1}
+    .deal-card-layout .deal-linked-chat-header [data-deal-dialogue-channel],
+    .deal-card-layout .deal-linked-dialog-body .operator-client-source{
+      padding:5px 9px;border-radius:20px;background:color-mix(in srgb,#886ed2 14%,var(--card));
+      color:color-mix(in srgb,#886ed2 70%,var(--ink));font-weight:650
+    }
+    .deal-card-layout .deal-linked-chat-header [data-deal-dialogue-channel]{
+      grid-column:2;grid-row:1 / span 2;max-width:min(28vw,150px);overflow-wrap:anywhere
+    }
+    .deal-card-layout .deal-linked-dialog-body :is(.deal-chat-history,.deal-linked-transcript,.operator-chat-history){
+      background-color:var(--deal-dialog-log);
+      background-image:radial-gradient(circle at 2px 2px,var(--deal-dialog-dot) 1px,transparent 1.2px);
+      background-size:20px 20px;
+    }
+    .deal-card-layout .deal-linked-dialog-body :is(.deal-message,.operator-message)[data-direction=incoming]{
+      background:var(--card);border-color:var(--deal-dialog-border);border-radius:13px 13px 13px 4px
+    }
+    .deal-card-layout .deal-linked-dialog-body :is(.deal-message,.operator-message)[data-direction=outgoing]{
+      background:var(--deal-dialog-out);border-color:var(--deal-dialog-border);border-radius:13px 13px 4px 13px
+    }
+
     .deal-linked-dialog-body .operator-chat-history{scrollbar-width:thin;touch-action:pan-y}
     .deal-linked-dialog-body .operator-chat-history::-webkit-scrollbar{width:6px}
     .deal-linked-dialog-body .operator-chat-history::-webkit-scrollbar-thumb{min-height:40px;border-radius:8px;background:var(--muted)}
@@ -1213,6 +1261,16 @@
       if(block&&!block.querySelector('dl > div:not([hidden])'))block.hidden=true;
     }
   }
+  function setStageSaving(control,status,busy){
+    status.querySelector('[data-deal-stage-spinner]')?.remove();
+    if(!busy){control.removeAttribute('aria-busy');return;}
+    control.setAttribute('aria-busy','true');
+    const pending=document.createElement('span'),spinner=document.createElement('i');
+    pending.dataset.dealStageSpinner='';
+    spinner.className='crm-deal-spinner';spinner.setAttribute('aria-hidden','true');
+    const label=({ru:'Сохраняем этап…',en:'Saving stage…',az:'Mərhələ saxlanılır…'})[window.tenantI18n?.language]||'Mərhələ saxlanılır…';
+    pending.append(spinner,label);status.replaceChildren(pending);
+  }
   function bindStageAutosave(editor,{button,status,current,baseline,commit,changed,failed,form}){
     editor.trigger.dataset.dealStageAction='';
     editor.fields.title.dataset.dealEditAction='';
@@ -1221,7 +1279,7 @@
       if(stage===clean.stage_id&&pipeline===clean.pipeline_id)return;
       if(!current()||button.disabled){editor.applyStage(clean.pipeline_id,clean.stage_id);return;}
       button.disabled=editor.trigger.disabled=editor.chooser.disabled=true;
-      form.dataset.stageSaving='true';editor.trigger.setAttribute('aria-busy','true');status.textContent='';
+      form.dataset.stageSaving='true';setStageSaving(editor.trigger,status,true);
       try{
         const result=await commit(pipeline,stage,clean);
         if(!current())return;
@@ -1233,8 +1291,9 @@
         editor.applyStage(clean.pipeline_id,clean.stage_id);
         status.textContent=failed(error);
       }finally{
+        setStageSaving(editor.trigger,status,false);
         if(form.isConnected){
-          delete form.dataset.stageSaving;editor.trigger.removeAttribute('aria-busy');
+          delete form.dataset.stageSaving;
           button.disabled=editor.trigger.disabled=editor.chooser.disabled=false;
         }
       }
@@ -1502,14 +1561,14 @@
             option.append(dot,name,selected?'✓':'');
             option.onclick=async()=>{
               if(busy||halted||!current())return;
-              busy=true;trigger.disabled=true;closePicker();feedback.textContent='';
+              busy=true;trigger.disabled=true;closePicker();setStageSaving(trigger,feedback,true);
               try{
                 const result=await offlinePlacement.move(stageRow,row);
                 if(!current())return;
                 stageRow={...stageRow,native_placement:result.native_placement,native_placement_revision:result.native_placement_revision};
                 paint();feedback.textContent=window.tenantCrmSaveFeedback?.saved?'':l.saved;
               }catch{halted=true;if(current())feedback.textContent=l.failed;}
-              finally{busy=false;if(current()){trigger.disabled=halted;if(!halted)trigger.focus();}}
+              finally{busy=false;setStageSaving(trigger,feedback,false);if(current()){trigger.disabled=halted;if(!halted)trigger.focus();}}
             };
             choices.append(option);
           }
@@ -1571,6 +1630,7 @@
         if(busy||!current()||!permitted()||!targetsFor(targetPipeline).some(t=>String(t.stage_id)===target))return;
         if(target===String(stageRow.status_id)&&targetPipeline===String(stageRow.pipeline_id))return;
         busy=true;trigger.disabled=true;feedback.textContent='';closePicker();
+        if(target!=='142')setStageSaving(trigger,feedback,true);
         const catalog=catalogFor(targetPipeline);
         try{
           if(target==='142'){
@@ -1587,7 +1647,7 @@
           patchDealStage(stageRow);modal.dispatchEvent(new Event('deal-feed-refresh'));
 
         }catch(error){if(current())feedback.textContent=error.message||'Stage update failed';}
-        finally{busy=false;if(current()){render();if(!trigger.disabled&&(picker.contains(document.activeElement)||document.activeElement===document.body))trigger.focus();}}
+        finally{busy=false;setStageSaving(trigger,feedback,false);if(current()){render();if(!trigger.disabled&&(picker.contains(document.activeElement)||document.activeElement===document.body))trigger.focus();}}
       };
       render();
     }).catch(()=>{if(current())trigger.disabled=true;});
@@ -1715,5 +1775,5 @@
     }
     return view;
   }
-  window.tenantKommoDealCard={personMarkup,budgetSaveError,bindStageAutosave,taskFeedActivity,primeFeed,mount,layout,overview,copy,activity,mountFields,mountDealLinks,hideEditableSummary,showReadOnlyCompany};
+  window.tenantKommoDealCard={personMarkup,budgetSaveError,setStageSaving,bindStageAutosave,taskFeedActivity,primeFeed,mount,layout,overview,copy,activity,mountFields,mountDealLinks,hideEditableSummary,showReadOnlyCompany};
 })();

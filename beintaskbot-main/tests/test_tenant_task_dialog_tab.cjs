@@ -7,6 +7,23 @@ const scope={expected_tenant_id:'00000000-0000-4000-8000-000000000001',expected_
 const task='00000000-0000-4000-8000-000000000009';
 const channel='00000000-0000-4000-8000-000000000077';
 const route={provider:'connect',lead_id:'47',channel_id:channel,conversation_id:'test-chat'};
+const channelOnly={...route,channel_name:'Sales inbox',customer_name:'Sales inbox',conversation_id:'994501234567@s.whatsapp.net'};
+test('task dialogue uses the confirmed matching customer in place of the channel label',async()=>{
+ const {mount,host,dom}=fixture(async()=>response({success:true,document:{kind:'dialog',messages:[]}}));
+ const row={id:task,related_dialog:channelOnly,ordinary_dialog_read:false,contact_name:'Verified customer',phone:'050 123 45 67'};
+ const h=mount({source:'native',row});await flush();
+ assert.equal(host.querySelector('.support-linked-source-title').textContent,'Verified customer');
+ assert.equal(host.querySelector('.task-chat-header strong').textContent,'Verified customer');
+ assert.equal(host.querySelector('.task-chat-source-badge').textContent,'WhatsApp');
+ assert.match(host.querySelector('.support-linked-source-sub').textContent,/Sales inbox/);
+ assert.match(host.querySelector('.task-chat-header small').textContent,/050/);
+ h.release();
+ const mismatched=mount({source:'native',row:{...row,phone:'055 123 45 67'}});await flush();
+ assert.equal(host.querySelector('.task-chat-header strong').textContent,'+994501234567');
+ assert.doesNotMatch(host.querySelector('.task-chat-header').textContent,/Verified customer/);
+ mismatched.release();dom.window.close();
+});
+
 const attachmentUrl=(message,overrides={})=>'/api/platform/crm/chat/attachment?'+new URLSearchParams({
   ...scope,linked_task_id:task,channel_id:channel,conversation_id:route.conversation_id,lead_id:route.lead_id,message_id:message,...overrides
 });
