@@ -4,7 +4,8 @@ from tenant_crm_relation_contract import ProviderBinding
 from tenant_crm_relation_identity import current_binding, kommo_connected
 from tenant_kommo_board_provenance import digest
 from tenant_kommo_local_state import audit, enabled
-from tenant_kommo_native_placement import ready, normalize, native_placement, revision
+from tenant_kommo_native_placement import ready, normalize, native_placement, revision, can_archive_offline
+from tenant_scoped_access_store import owned_resource_metadata
 from tenant_platform_core import _connect
 from tenant_policy import TenantPolicy
 
@@ -12,15 +13,17 @@ def archive(tenant, actor, data):
     if not isinstance(data,dict) or set(data)!={'lead_id','revision'}:
         raise ValueError('invalid_archive')
     ident,_,_,expected=normalize({**data, 'pipeline_id':'archive','stage_id':'archive'})
-    if not enabled(tenant):
+    if actor is None or not enabled(tenant):
         raise CRMAccessError()
     with _connect() as conn,conn.cursor() as cur:
         current_binding(cur,tenant)
         if kommo_connected(cur,tenant):
             raise CRMAccessError('archive_requires_disconnected_kommo',409)
         profile=current_access(cur,tenant,actor,'deals','delete')
-        cur.execute("SELECT 1 FROM saas_tenants WHERE id=%s::uuid AND owner_telegram_id=%s AND status='active'",(tenant,actor))
-        if not cur.fetchone() or profile.get('role')!='owner' or not TenantPolicy(profile).kommo_access():
+        cur.execute("SELECT owner_telegram_id FROM saas_tenants WHERE id=%s::uuid AND status='active' FOR SHARE",(tenant,))
+        tenant_row=cur.fetchone()
+        if (not tenant_row or (profile.get('role')=='owner' and tenant_row['owner_telegram_id']!=actor)
+                or not TenantPolicy(profile).kommo_access()):
             raise CRMAccessError()
         if not ready(cur):
             raise CRMAccessError('archive_temporarily_unavailable',503)
@@ -39,7 +42,14 @@ def archive(tenant, actor, data):
         cur.execute("""SELECT value FROM saas_crm_kommo_local_state WHERE tenant_id=%s::uuid AND resource='leads'
             AND external_id=%s AND account_id=%s AND connection_generation=%s FOR SHARE""",
             (tenant,ident,binding.account_id,binding.connection_generation))
-        placement=native_placement((cur.fetchone() or {}).get('value'))
+        overlay=(cur.fetchone() or {}).get('value') or {}
+        placement=native_placement(overlay)
+        effective={**source,**({key:overlay.get(key) for key in ('pipeline_id','status_id')} if overlay.get('revision') else {})}
+        from tenant_policy import positive_id
+        responsible=positive_id((overlay.get('deal_fields') or {}).get('responsible_id')) or None
+        resource=owned_resource_metadata(cur,tenant,{**source,'access_responsible_id':responsible},lock=True)
+        if not can_archive_offline(profile,source,effective,resource):
+            raise CRMAccessError()
         if revision(proof['source_revision'],placement)!=expected:
             raise CRMAccessError('archive_deal_changed',409)
         if source['deleted_at'] and source['crm_archived_account']!=binding.account_id:

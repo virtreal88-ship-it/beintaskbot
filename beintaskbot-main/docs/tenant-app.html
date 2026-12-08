@@ -2507,7 +2507,7 @@ body[data-app-ui=kwid] .app-avatar-button{position:relative;border-radius:50%}
   }
   function closeDeal(){delete $('dealModal').dataset.dealTaskCover;const owned=!!chatController&&!chatController.signal.aborted;chatRevision++;chatController?.abort();chatController=null;$('dealModal').classList.remove('show');$('dealModal').removeAttribute('data-task-deal-overlay');if(owned){stopDealDialogue();document.dispatchEvent(new CustomEvent('tenant-chat-close'));}$('modalContent').replaceChildren();}
   function installKommoDealArchive(deal,host,current){
-    if(kommoDealConnection()!==false||state.me?.role!=='owner'||!nativeAction('deals','delete')||
+    if(kommoDealConnection()!==false||!nativeAction('deals','delete')||
         !/^[0-9a-f]{64}$/.test(deal.kommo_archive_revision||''))return;
     const id=String(deal.kommo_lead_id),ctx=new URLSearchParams({expected_tenant_id:state.me.tenant_id,
       expected_user_id:String(state.me.telegram_id)});
