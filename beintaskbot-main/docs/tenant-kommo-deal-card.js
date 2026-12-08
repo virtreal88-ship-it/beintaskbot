@@ -1642,7 +1642,7 @@
       const leadId=String(deal.kommo_lead_id),path='/api/platform/crm/deal/notes?local=1&lead_id='+encodeURIComponent(leadId);
       if(offline){
         const local=path+'&offline=1';
-        if(!scope||!flow?.api){notes.removeAttribute('aria-busy');return;}
+        if(!scope||!flow?.api||!window.tenantKommoDealNoteCreate?.mount){notes.removeAttribute('aria-busy');return;}
         void flow.api(local,{scope}).then(result=>{
           if(!current()||!result||!Array.isArray(result.notes))return;
           if(!Array.isArray(deal.feed_saved_notes))notes.replaceChildren();
