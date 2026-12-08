@@ -31,8 +31,18 @@ def validate_native_stage_keys(value):
     return list(dict.fromkeys(result))
 
 
+def _pipeline_source(value):
+    if value == 'all':
+        return 'all'
+    if isinstance(value, str) and len(value) <= 190:
+        source, separator, ident = value.partition('|')
+        if separator and source in ('native', 'kommo') and ident and ident.isprintable():
+            return source
+    raise TenantPlatformError('Vərəq seçimi düzgün deyil.')
+
+
 def source_preferences(*, kind, tenant_id, actor_id, policy, allowed, connect, source=None, status=None, mode=None,
-                       hidden_native_stages=None,
+                       hidden_native_stages=None, pipeline=None,
                        invalid_message='Tapşırıq mənbəyi düzgün deyil.',
                        forbidden_message='Tapşırıq mənbəyi üçün icazə yoxdur.'):
     # Static allowlist: callers cannot choose an arbitrary member policy subkey.
@@ -62,6 +72,16 @@ def source_preferences(*, kind, tenant_id, actor_id, policy, allowed, connect, s
                 raise TenantPlatformError('Tapşırıq vəziyyəti düzgün deyil.')
             updates['status'] = status
     if kind == 'deals':
+        if 'pipeline' in existing:
+            try:
+                selected = existing['pipeline']
+                result['pipeline'] = selected if _pipeline_source(selected) in allowed else 'all'
+            except TenantPlatformError:
+                result['pipeline'] = 'all'
+        if pipeline is not None:
+            if _pipeline_source(pipeline) not in allowed:
+                raise TenantPlatformError(forbidden_message)
+            updates['pipeline'] = pipeline
         saved_mode = existing.get('mode')
         result['mode'] = saved_mode if saved_mode in DEAL_MODES else 'kanban'
         if mode is not None:

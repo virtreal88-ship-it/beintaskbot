@@ -81,10 +81,14 @@ for(const denied of ['native','kommo']){
   const headers=page.locator('#dealsList [data-deal-stage-header]');
   assert.equal(await headers.count(),1);
   await stagesButton.click();
+  const settings=page.getByRole('dialog',{name:'Столбцы',exact:true});
+  assert.equal(await settings.locator('[data-pipeline-settings-id]').count(),1);
+  assert.equal(await settings.getByRole('checkbox',{name:/^new$/i}).count(),1);
+  assert.equal(await row.locator('[draggable=true]').count(),1);
   await row.getByText('New',{exact:true}).click();
   await save.click();
   await stage.waitFor({state:'hidden'});
-  assert.deepEqual(await page.evaluate(()=>dealSourceFixture.hidden),['1:10']);
+  assert.deepEqual(await page.evaluate(()=>[dealSourceFixture.hidden,dealSourceFixture.nativeHidden]),[['1:10'],[JSON.stringify(['1','10'])]]);
   assert.equal(await headers.count(),0);
   await page.reload();
   await stagesButton.click();

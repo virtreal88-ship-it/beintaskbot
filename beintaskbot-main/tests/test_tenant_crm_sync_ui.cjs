@@ -34,7 +34,7 @@ function setup() {
   const reply = jobs => ({ok:true,json:async()=>({success:true,jobs})});
   return {context, document, requests, listeners, events, boxes, anchors, timers, reply,
     push(value) {responses.push(value);},
-    profile(tenant,role='worker') {listeners['tenant-profile']({detail:{member:{tenant_id:tenant,telegram_id:11,active:true,role},capabilities:{modules:{tasks:true}}}});}}
+    profile(tenant,role='worker') {listeners['tenant-profile']({detail:{member:{tenant_id:tenant,telegram_id:11,active:true,role},capabilities:{modules:{tasks:true}},integrations:[{provider:'kommo',status:'connected'}]}});}}
 }
 const flush = () => new Promise(resolve=>setImmediate(resolve));
 (async()=>{

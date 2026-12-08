@@ -125,6 +125,12 @@ def test_shared_storage_keeps_task_deal_preferences_grants_and_tenants_independe
         assert store.preferences(tenant_id=TENANT, actor_id=17)['hidden_native_stages'] == [key]
         assert 'hidden_native_stages' not in store.preferences(tenant_id=OTHER, actor_id=17)
         assert 'hidden_native_stages' not in store.preferences(tenant_id=TENANT, actor_id=18)
+        assert store.preferences(tenant_id=TENANT, actor_id=17, pipeline='native|own')['pipeline'] == 'native|own'
+        assert store.preferences(tenant_id=TENANT, actor_id=17)['pipeline'] == 'native|own'
+        assert 'pipeline' not in store.preferences(tenant_id=OTHER, actor_id=17)
+        assert 'pipeline' not in store.preferences(tenant_id=TENANT, actor_id=18)
+        with pytest.raises(TenantPlatformError):
+            store.preferences(tenant_id=TENANT, actor_id=17, pipeline='unsupported|own')
         assert saved(TENANT)['17']['kommo_deal_board'] == initial['17']['kommo_deal_board']
         with pytest.raises(TenantPlatformError):
             store.preferences(tenant_id=TENANT, actor_id=17, hidden_native_stages=['unscoped'])
