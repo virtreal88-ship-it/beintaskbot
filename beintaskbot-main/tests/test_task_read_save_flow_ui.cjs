@@ -146,7 +146,7 @@ test('task contact unlinks without deleting the customer and searching attaches 
   assert.equal(b.d.querySelector('[data-task-contact-search]'),null);
   assert.deepEqual([sent[1].expected_tenant_id,sent[1].expected_user_id],[b.f.A,'11']);
   assert.equal(sent.length,2);
-  assert.equal(el(b,'crmSaveSuccess').textContent,'Клиент привязан');
+  assert.equal(el(b,'crmSaveSuccess').textContent,'Успешно сохранено в Beintaskbot.');
   assert.doesNotMatch(el(b,'taskFlowCardNotice').textContent,/Текущий статус/);
   assert.equal(profileReads(),beforeProfileReads,'no profile reload on successful link or detach');
   assert.equal(b.w.location.href,url,'task stays open at the same URL');
@@ -190,7 +190,7 @@ test('Kommo task chooses and unlinks only a locally saved customer without navig
   b.d.querySelector('[data-task-contact-detach]').click();await settle();
   assert.equal(updates[1].contact_id,null);assert.equal(updates.length,2);assert.equal(b.w.location.href,url);
   assert.equal(b.d.querySelector('[data-task-contact-search]').value,'');
-  assert.equal(el(b,'crmSaveSuccess').textContent,'Клиент откреплён');
+  assert.equal(el(b,'crmSaveSuccess').textContent,'Успешно сохранено в Beintaskbot.');
   assert.equal(posts(b).length,0,'no Kommo endpoint is written');
   row.can_link_customer=false;await b.w.tenantTaskFlow.open('kommo',row.id,{push:false});
   assert.equal(b.d.querySelector('[data-task-contact-search]'),null);
