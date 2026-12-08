@@ -3,7 +3,7 @@
   let profile, timer, generation = 0, watching = false;
   const boxes = {};
   const notified = new Map();
-  let scopeKey='', pollBusy=false, pollController, authorized=false;
+  let scopeKey='', pollBusy=false, pollController, authorized=false, kommoConnected=false;
   const refreshAt=new Map(),nativeReadAt=new Map();
   const fingerprint=data=>JSON.stringify([data.member,data.capabilities,data.role_permissions,(Array.isArray(data.integrations)?data.integrations.map(({updated_at,...binding})=>binding):data.integrations)]);
   const visible=()=>!document.hidden&&!!document.querySelector('#view-deals.active,#view-tasks.active');
@@ -13,7 +13,7 @@
     return picker?.value===source||resource==='leads'&&picker?.value==='all'
       &&picker.querySelector('option[value="'+source+'"]')?.disabled===false;
   };
-  const selected=resource=>sourceSelected(resource,'kommo');
+  const selected=resource=>kommoConnected&&sourceSelected(resource,'kommo');
   const query=()=>new URLSearchParams({expected_tenant_id:profile.tenant_id,expected_user_id:String(profile.telegram_id)});
   for (const [resource, view] of Object.entries({leads:'view-deals',tasks:'view-tasks'})) {
     const heading=document.querySelector('#'+view+' .top>div');
@@ -44,6 +44,7 @@
         if(Date.now()-(nativeReadAt.get(nativeResource)??-Infinity)>=30000){nativeReadAt.set(nativeResource,Date.now());document.dispatchEvent(new CustomEvent('tenant-crm-cache-refresh',{detail:{resource:nativeResource,tenant_id:profile.tenant_id,expected_user_id:String(profile.telegram_id)}}));}
         if(!selected(nativeResource))return;
       }
+      if(!kommoConnected)return;
       const response = await fetch('/api/platform/crm/sync?'+query(), {credentials:'same-origin',cache:'no-store',signal:controller.signal});
       const data = await response.json();
       if (epoch !== generation) return;
@@ -78,9 +79,9 @@
         watching=true;
       }
     } catch (_) {
-      if (epoch !== generation) return;
+      if (epoch !== generation || !kommoConnected) return;
       watching = false;
-      for (const resource of Object.keys(boxes)) display(resource, progressText('error'),true);
+      for (const resource of Object.keys(boxes)) display(resource,selected(resource)?progressText('error'):'',true);
     }
     finally {clearTimeout(timeout);if(pollController===controller)pollController=null;pollBusy=false;schedule(generation);}
   }
@@ -148,12 +149,12 @@
     try{const settings=[...syncPanel.querySelectorAll('[data-entity]')].map(card=>{const entity=card.dataset.entity,provider=card.querySelector('[data-provider]').value,direction=card.querySelector('[data-direction]').value;return{entity_type:entity,provider,sync_direction:direction,mode:direction==='bidirectional'?'selective':direction==='from_external'?'external':'beintaskbot',primary_provider:direction==='to_external'?'beintaskbot':provider,allowed_fields:[...card.querySelectorAll('[data-field]:checked')].map(input=>input.dataset.field)}});const response=await fetch('/api/platform/crm/external-sync',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify({settings})}),result=await response.json();if(!valid())return;if(!response.ok||!result.success)throw new Error(result.error||syncText('saveError'));setSyncStatus(syncText('saved'));syncSaving=false;panel.querySelectorAll('input,select,button').forEach(node=>node.disabled=false);await loadExternalSync();}
     catch(error){if(valid())setSyncStatus(error.message||syncText('saveError'));}finally{if(valid()){syncSaving=false;panel.querySelectorAll('input,select,button').forEach(node=>node.disabled=false);}}
   }
-  function pause(){authorized=false;generation++;pollController?.abort();watching=false;clearTimeout(timer);profile=null;notified.clear();for(const resource of Object.keys(boxes))display(resource,'');}
+  function pause(){authorized=false;kommoConnected=false;generation++;pollController?.abort();watching=false;clearTimeout(timer);profile=null;notified.clear();for(const resource of Object.keys(boxes))display(resource,'');}
   document.addEventListener('tenant-auth-pending',pause);
   document.addEventListener('tenant-auth-invalid',pause);
   document.addEventListener('tenant-profile',event=>{
-    const next=event.detail.member,key=fingerprint(event.detail),changed=key!==scopeKey;profile=next;const modules=event.detail.capabilities?.modules||{};authorized=profile?.active===true&&!!(modules.tasks||modules.deals||modules.customers||event.detail.capabilities?.actions?.tasks?.view||event.detail.capabilities?.actions?.deals?.view||(Array.isArray(profile.permissions)&&profile.permissions.includes('tasks:view')));
-    if(changed){generation++;clearTimeout(timer);watching=false;refreshAt.clear();nativeReadAt.clear();notified.clear();scopeKey=key;syncSequence++;syncPanel=null;syncStatus=null;syncResult=null;syncSaving=false;for(const resource of Object.keys(boxes))display(resource,'');}
+    const next=event.detail.member,key=fingerprint(event.detail),changed=key!==scopeKey;profile=next;kommoConnected=(Array.isArray(event.detail.integrations)?event.detail.integrations:[]).some(row=>['kommo','kommo_manual'].includes(row.provider)&&row.status==='connected');const modules=event.detail.capabilities?.modules||{};authorized=profile?.active===true&&!!(modules.tasks||modules.deals||modules.customers||event.detail.capabilities?.actions?.tasks?.view||event.detail.capabilities?.actions?.deals?.view||(Array.isArray(profile.permissions)&&profile.permissions.includes('tasks:view')));
+    if(changed){generation++;pollController?.abort();clearTimeout(timer);watching=false;refreshAt.clear();nativeReadAt.clear();notified.clear();scopeKey=key;syncSequence++;syncPanel=null;syncStatus=null;syncResult=null;syncSaving=false;for(const resource of Object.keys(boxes))display(resource,'');}
     if(authorized)start();
   });
   document.addEventListener('tenant-view',()=>{clearTimeout(timer);if(visible())start();});

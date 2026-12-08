@@ -10,7 +10,7 @@ import { createPortal } from "react-dom";
 import "./app-shell.js";
 import {taskColumns, taskBoardLabels} from "./task-columns.js";
 import {cardDragFootprint, kanbanDropColumn} from "./kanban-drop.js";
-import {dealColumns,visibleDealColumns,dealDropStage} from "./deal-columns.js";
+import {dealColumns,visibleDealColumns,dealDropStage,dealSettingsGroups} from "./deal-columns.js";
 import {stageStyle} from "./deal-stage-style.js";
 import {DealStageBadge, DealStageSelect} from "./deal-stage-badge.jsx";
 import {BoardColumnTools,BoardPipelineTools, useBoardColumnTools} from "./board-column-tools.jsx";
@@ -1020,24 +1020,33 @@ function DealsView({ rows = [], customer = false, onOpen, feed }) {
             placeholder={language==='ru'?'Найти этап':language==='en'?'Find stage':'Mərhələ axtar'}
             aria-label={language==='ru'?'Найти этап':language==='en'?'Find stage':'Mərhələ axtar'}/>
           <Stack maxH="55vh" overflowY="auto">
-          {fullCatalog.map(p=>{
-            const native=!!p.original_pipeline_id,tools=native?nativeColumnTools:kommoColumnTools;
-            const pipeline=native?{...p,pipeline_id:p.original_pipeline_id}:p;
-            const matches=stage=>[p.name,stage.name].some(value=>String(value||'').toLocaleLowerCase().includes(stageQuery.trim().toLocaleLowerCase()));
-            if(!(p.stages||[]).some(matches))return null;
-            return <Box key={String(p.pipeline_id)} data-pipeline-settings-id={String(pipeline.pipeline_id)} borderBottomWidth="1px" borderColor="app.line" pb="2">
+          {dealSettingsGroups(fullCatalog).map(({pipeline:primary,entries})=>{
+            const primaryNative=!!primary.original_pipeline_id;
+            const primaryPipeline=primaryNative?{...primary,pipeline_id:primary.original_pipeline_id}:primary;
+            const q=stageQuery.trim().toLocaleLowerCase();
+            const matches=entry=>[primary.name,...(entry.aliases||[entry]).flatMap(alias=>[alias.pipelineRecord.name,alias.stageRecord.name])]
+              .some(value=>String(value||'').toLocaleLowerCase().includes(q));
+            if(!entries.some(matches))return null;
+            return <Box key={String(primary.pipeline_id)} data-pipeline-settings-id={String(primaryPipeline.pipeline_id)} borderBottomWidth="1px" borderColor="app.line" pb="2">
               <Flex align="center" justify="space-between" gap="2" mb="1">
-                <Text fontWeight="600" fontSize="sm">{p.name}</Text>
-                {p.can_manage_columns&&<BoardPipelineTools tools={tools} pipeline={pipeline} source={native?'native':'kommo'}/>}
+                <Text fontWeight="600" fontSize="sm">{primary.name}</Text>
+                {primary.can_manage_columns&&<BoardPipelineTools tools={primaryNative?nativeColumnTools:kommoColumnTools} pipeline={primaryPipeline} source={primaryNative?'native':'kommo'}/>}
               </Flex>
-              {(p.stages||[]).map((stage,index)=>{
-                if(!matches(stage))return null;
-                const key=String(p.pipeline_id)+':'+stage.stage_id,appearance=stageStyle(stage.color||stage.stage_color,index);
+              {entries.filter(matches).map(entry=>{
+                const {pipelineRecord:p,stageRecord:stage,key,appearance}=entry;
+                const native=!!p.original_pipeline_id,tools=native?nativeColumnTools:kommoColumnTools;
+                const pipeline=native?{...p,pipeline_id:p.original_pipeline_id}:p;
+                const index=p.stages.indexOf(stage);
+                const aliases=entry.aliases||[entry];
+                const kommoKeys=aliases.filter(x=>!x.pipelineRecord.original_pipeline_id).map(x=>x.key);
+                const nativeKeys=aliases.filter(x=>x.pipelineRecord.original_pipeline_id).map(x=>nativeStageKey(x.pipelineRecord,x.stageRecord));
+                const checked=!kommoKeys.some(x=>draft.includes(x))&&!nativeKeys.some(x=>nativeDraft.includes(x));
+                const apply=(keys,checked)=>previous=>checked?previous.filter(x=>!keys.includes(x)):[...new Set([...previous,...keys])];
                 const body=<Flex flex="1" gap="2" align="center" minW="0"><Box w="8px" h="8px" flexShrink="0" borderRadius="full" bg={appearance.color} title={appearance.color} data-stage-color-dot=""/>
-                  {native?<PermissionCheckbox value={nativeStageKey(p,stage)} label={stage.name} checked={!nativeDraft.includes(nativeStageKey(p,stage))} disabled={saving}
-                    onChange={(key,checked)=>setNativeDraft(previous=>checked?previous.filter(x=>x!==key):[...previous,key])}/>
-                  :<PermissionCheckbox value={key} label={stage.name} checked={!draft.includes(key)} disabled={saving}
-                    onChange={(key,checked)=>setDraft(previous=>checked?previous.filter(x=>x!==key):[...previous,key])}/>}</Flex>;
+                  <PermissionCheckbox value={key} label={stage.name} checked={checked} disabled={saving} onChange={(_,next)=>{
+                    if(kommoKeys.length)setDraft(apply(kommoKeys,next));
+                    if(nativeKeys.length)setNativeDraft(apply(nativeKeys,next));
+                  }}/></Flex>;
                 return <Box key={key} data-stage-settings-row="" data-stage-settings-id={String(stage.stage_id)}
                     borderRadius="md" px="1" py="1" css={{'&[data-column-drop-target]':{background:'var(--app-accent-soft)'}}}
                     {...(p.can_manage_columns?tools.dropProps(pipeline.pipeline_id,stage.stage_id,'y'):{})}>
