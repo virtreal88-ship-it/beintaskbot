@@ -32,7 +32,7 @@ def offline(board,monkeypatch):
     return board,observation,raw,CRMRepository(lambda:nullcontext(board),lambda c:None)
 
 
-def test_offline_move_keeps_single_original_card_and_preserves_bindings(offline):
+def test_offline_move_keeps_single_original_card_and_preserves_bindings(offline, monkeypatch):
     db,obs,raw,repo=offline
     row=repo.get_deal(tenant_id=A,kommo_lead_id=12)
     args={'lead_id':'12','pipeline_id':'local','stage_id':'one','revision':row['native_placement_revision']}
@@ -54,8 +54,38 @@ def test_offline_move_keeps_single_original_card_and_preserves_bindings(offline)
         placement.move(A,11,{**args,'stage_id':'two'})
     second=placement.move(A,11,{**args,'stage_id':'two','revision':first['native_placement_revision']})
     assert second['native_placement']['stage_name']=='Negotiating'
+    transition=second['feed_event']
+    assert (transition['kind'],transition['stage_from'],transition['stage_to'])==('stage_changed','Incoming','Negotiating')
+    from tenant_sales_deal_events import feed_events
+    with db.cursor() as cur:
+        assert feed_events(cur,A,'kommo_lead',12,obs.binding,placement_pipeline_ids={'local'})==[transition]
+        restricted,=feed_events(cur,A,'kommo_lead',12,obs.binding,placement_pipeline_ids={'foreign'})
+        assert 'stage_from' not in restricted and 'stage_to' not in restricted
+        assert not feed_events(cur,A,'kommo_lead',12)
+        assert not feed_events(cur,A,'kommo_lead',12,obs.binding)
+        assert not feed_events(cur,B,'kommo_lead',12)
+        assert not feed_events(cur,A,'kommo_lead',13,obs.binding)
+        from dataclasses import replace
+        assert not feed_events(cur,A,'kommo_lead',12,replace(obs.binding,connection_generation='different'),
+                               placement_pipeline_ids={'local'})
+        assert not feed_events(cur,A,'kommo_lead',12,replace(obs.binding,account_id='different'),
+                               placement_pipeline_ids={'local'})
+        db.commit()
+    import tenant_platform
+    from tenant_kommo_local_deal import deal_projection
+    from tenant_scoped_access_store import read_access_profile
+    monkeypatch.setattr(tenant_platform,'_connect',lambda:db)
+    with db.cursor() as cur:
+        owner=read_access_profile(cur,A,11)
+    for role in ('owner','manager'):
+        db.commit()
+        staff={**owner,'role':role,'workflow':{'pipelines':[{'pipeline_id':20}],'policies':{'modules':{'deals':True},
+               'members':{'11':{'pipeline_ids':['local',20]}}}},'permissions':['deals','deals:view']}
+        snapshot=deal_projection(staff,row,include_events=True)
+        assert snapshot['feed_events']==[transition]
+    db.commit()
     again=placement.move(A,11,{**args,'stage_id':'two','revision':second['native_placement_revision']})
-    assert again==second
+    assert again=={k:v for k,v in second.items() if k!="feed_event"}
     assert db.execute("SELECT count(*)::int AS n FROM saas_tenant_audit_events WHERE action='kommo_deal_native_placement'")==[{'n':2}]
 
 

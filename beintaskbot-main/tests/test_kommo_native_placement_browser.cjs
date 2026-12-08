@@ -15,8 +15,11 @@ function placementFixture(){
       const command=JSON.parse(opts.body);
       placementWrites.push({command,actor:u.searchParams.get('expected_user_id')});
       const placement={pipeline_id:'1',stage_id:command.stage_id,pipeline_name:'Native pipeline',stage_name:command.stage_id==='20'?'Second internal':'Native stage',stage_color:null};
+      const was=JSON.parse(sessionStorage.getItem(storedKey));
       sessionStorage.setItem(storedKey,JSON.stringify(placement));
-      return result({lead_id:command.lead_id,native_placement_revision:next,native_placement:placement});
+      const event=was?{kind:'stage_changed',id:'transition-1',stage_from:was.stage_name,stage_to:placement.stage_name,actor:'Rufat',created_at:'2026-12-01T12:00:00Z'}:null;
+      if(event)sessionStorage.setItem('fixture-placement-event',JSON.stringify(event));
+      return result({lead_id:command.lead_id,native_placement_revision:next,native_placement:placement,feed_event:event});
     }
     if(p==='/api/platform/crm/deal/notes')offlineNoteRequests.push(u.href);
     if(p==='/api/platform/crm/deal'){
@@ -26,6 +29,7 @@ function placementFixture(){
       const moved=JSON.parse(sessionStorage.getItem(storedKey)), id=Number(u.searchParams.get('lead_id'));
       return result({deal:{kommo_lead_id:id,name:id===1?'Kommo Alpha':'Kommo Beta',pipeline_id:'1',status_id:'10',stage_name:'New',
         ...(id===1?{native_placement:moved,native_placement_revision:moved?next:rev,
+          feed_events:[JSON.parse(sessionStorage.getItem('fixture-placement-event'))].filter(Boolean),
           feed_saved_notes:[{id:'fixture-note',text:'Saved CRM note',editable:false}],
           feed_tasks:{linked:[],kommo:[{id:'55',feed_deal_id:'1',text:'Saved Kommo task',description:'Saved Kommo task'}]}
         }:{native_placement_unverified:true})}});
@@ -108,7 +112,15 @@ function placementFixture(){
     await card.getByRole('tab',{name:'Лента',exact:true}).click();
     await card.getByText('Saved CRM note',{exact:true}).waitFor();
     await card.getByText('Saved Kommo task',{exact:true}).waitFor();
+    const event=card.locator('[data-deal-event="stage_changed"]');
+    await event.getByText(/Native stage → Second internal.*Rufat/).waitFor();
+    assert.equal(await event.count(),1);
     assert.deepEqual(await page.evaluate(()=>offlineNoteRequests),[]);
+    await card.getByRole('button',{name:'Закрыть',exact:true}).click();
+    await tableRow.getByText('Kommo Alpha',{exact:true}).click();
+    await card.getByRole('tab',{name:'Лента',exact:true}).click();
+    await event.getByText(/Native stage → Second internal.*Rufat/).waitFor();
+    assert.equal(await event.count(),1);
     await page.close();
    }
    console.log('PASS: local move preserves one original card, pipeline filter, reload, original route and unverified status');

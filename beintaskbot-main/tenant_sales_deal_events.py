@@ -8,6 +8,8 @@ from tenant_platform_core import _connect
 
 
 ACTION='deal_lifecycle_recorded'
+PLACEMENT_ACTION='kommo_deal_native_placement'
+_PLACEMENT_NOT_REQUESTED=object()
 KINDS=('created','stage_changed','responsible_changed')
 
 
@@ -69,13 +71,15 @@ def read(tenant,actor,deal_id,*,before=None):
     return {'events':entries,'next_before':rows[49]['id'] if len(rows)>50 else None}
 
 
-def feed_events(cur,tenant,entity_type,entity_id,binding=None,*,event_id=None,stage_catalog=()):
+def feed_events(cur,tenant,entity_type,entity_id,binding=None,*,event_id=None,stage_catalog=(),placement_pipeline_ids=_PLACEMENT_NOT_REQUESTED):
     """Return only known event kinds after the caller proves access to this deal."""
     if entity_type not in ('native_deal','kommo_lead'):
         return []
     kinds={'crm_deal_note':'note_created','crm_deal_add_note':'note_created',
            'crm_deal_edit_note':'note_edited','crm_deal_delete_note':'note_deleted',
            'kommo_deal_stage_local':'stage_changed','kommo_deal_customer_local':None,ACTION:None}
+    if entity_type == 'kommo_lead' and binding and placement_pipeline_ids is not _PLACEMENT_NOT_REQUESTED:
+        kinds[PLACEMENT_ACTION] = 'stage_changed'
     params=[tenant,entity_type,str(entity_id),list(kinds)]
     scope=''
     if binding:
@@ -102,8 +106,40 @@ def feed_events(cur,tenant,entity_type,entity_id,binding=None,*,event_id=None,st
         if not isinstance(ref,dict):
             return ''
         return ref.get('name') or catalog.get((str(ref.get('pipeline_id')),str(ref.get('stage_id')))) or ''
+    rows=cur.fetchall()
+    # Placement uses exact internal stage IDs, never the Kommo stage catalog.
+    def internal_ref(ref):
+        if not isinstance(ref,dict):
+            return None
+        pipeline,stage=ref.get('pipeline_id'),ref.get('stage_id')
+        if not isinstance(pipeline,str) or not isinstance(stage,str) or not pipeline or not stage:
+            return None
+        return pipeline,stage
+    moves={}
+    for row in rows:
+        if row['action']==PLACEMENT_ACTION:
+            before,after=internal_ref(row.get('stage_from')),internal_ref(row.get('stage_to'))
+            if before and after and before!=after:
+                moves[row['id']]=(before,after)
+    refs={ref for move in moves.values() for ref in move
+          if placement_pipeline_ids is None or ref[0] in placement_pipeline_ids}
+    internal={}
+    if refs:
+        pairs=sorted(refs)
+        cur.execute("""SELECT s.pipeline_id,s.stage_id,s.name FROM
+          unnest(%s::text[],%s::text[]) AS ref(ref_pipeline_id,ref_stage_id)
+          JOIN saas_tenant_pipeline_stages s ON s.tenant_id=%s::uuid
+            AND s.pipeline_id=ref.ref_pipeline_id AND s.stage_id=ref.ref_stage_id
+          JOIN saas_tenant_pipelines p USING(tenant_id,pipeline_id)
+          WHERE (p.settings->>'provider'='beintaskbot'
+                 OR (COALESCE(p.settings->>'provider','')='' AND p.pipeline_id !~ '^[1-9][0-9]*$'))
+            AND (%s OR s.settings->'visible' IS DISTINCT FROM 'false'::jsonb)""",
+          ([x[0] for x in pairs],[x[1] for x in pairs],tenant,placement_pipeline_ids is None))
+        internal={(row['pipeline_id'],row['stage_id']):row['name'] for row in cur.fetchall()}
     result=[]
-    for row in cur.fetchall():
+    for row in rows:
+        if row['action']==PLACEMENT_ACTION and row['id'] not in moves:
+            continue   # first placement (or no-op) is not a stage change
         kind=kinds[row['action']] or row['kind']
         if row['action']=='kommo_deal_customer_local':
             fields=row['fields'] or []
@@ -113,8 +149,12 @@ def feed_events(cur,tenant,entity_type,entity_id,binding=None,*,event_id=None,st
             if kind == 'note_created' and row.get('note_id'):
                 event['note_id'] = row['note_id']
             if kind == 'stage_changed':
-                before=row.get('old_stage') or stage_label(row.get('stage_from'))
-                after=row.get('new_stage') or stage_label(row.get('stage_to'))
+                if row['action']==PLACEMENT_ACTION:
+                    old,new=moves[row['id']]
+                    before,after=internal.get(old),internal.get(new)
+                else:
+                    before=row.get('old_stage') or stage_label(row.get('stage_from'))
+                    after=row.get('new_stage') or stage_label(row.get('stage_to'))
                 if before and after:
                     event.update(stage_from=before,stage_to=after)
             result.append(event)

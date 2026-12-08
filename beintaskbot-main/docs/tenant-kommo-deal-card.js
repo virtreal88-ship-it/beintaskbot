@@ -1668,6 +1668,7 @@
             if(!current())return;
             stageRow={...stageRow,native_placement:result.native_placement,native_placement_revision:result.native_placement_revision};
             paint();feedback.textContent=window.tenantCrmSaveFeedback?.saved?'':l.saved;
+            if(result.feed_event)view.events([result.feed_event]);
           }catch{halted=true;if(current())feedback.textContent=l.failed;}
           finally{busy=false;setStageSaving(trigger,feedback,false);if(current()){trigger.disabled=halted||!hasTarget();if(!trigger.disabled)trigger.focus();}}
         };
