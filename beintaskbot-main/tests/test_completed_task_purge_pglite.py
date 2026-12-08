@@ -176,3 +176,40 @@ def test_exactly_two_native_links_on_one_route_are_removed(fixture,monkeypatch):
     assert purge.execute(owner(),first["fingerprint"])["native"]==2
     assert db.execute("SELECT id::text FROM saas_external_dialog_routes")==[{"id":EXTERNAL_ROUTE}]
     assert db.execute("SELECT kind,id::text FROM saas_external_dialog_documents")==[{"kind":"deal","id":EXTERNAL_OTHER}]
+
+def test_disconnected_verified_same_account_purges_with_fresh_confirmation(fixture):
+    db,obs=fixture
+    connected=purge.preview(owner())
+    db.execute("UPDATE saas_tenant_integrations SET status='disconnected' WHERE tenant_id=%s",(A,))
+    db.commit()
+    offline=purge.preview(owner())
+    assert offline["fingerprint"] and offline["fingerprint"]!=connected["fingerprint"]
+    with pytest.raises(TaskFlowError,match="task_purge_scope_changed"):
+        purge.execute(owner(),connected["fingerprint"])
+    assert purge.execute(owner(),offline["fingerprint"])["purged"]==3
+    with db.cursor() as cur:
+        assert markers.skip_ids(cur,A,[41],obs.binding)=={41}
+    assert db.execute("SELECT kommo_task_id FROM saas_crm_tasks")==[{"kommo_task_id":43}]
+
+
+def test_disconnected_multiple_accounts_and_conflicting_hint_are_refused(fixture):
+    db,obs=fixture
+    db.execute("UPDATE saas_tenant_integrations SET account_domain='different.kommo.com',status='disconnected' WHERE tenant_id=%s",(A,))
+    db.commit()
+    first=purge.preview(owner())
+    assert first["fingerprint"] is None and first["blockers"]=={"unverified_account_lineage":1}
+    db.execute("UPDATE saas_tenant_integrations SET account_domain=%s WHERE tenant_id=%s",(obs.binding.account_id,A))
+    db.execute("UPDATE saas_crm_board_provenance SET account_id='different.kommo.com' WHERE tenant_id=%s AND resource='tasks' AND external_id=42",(A,))
+    db.commit()
+    second=purge.preview(owner())
+    assert second["fingerprint"] is None and second["blockers"]=={"unverified_account_lineage":1}
+    assert db.execute("SELECT count(*) AS n FROM saas_crm_task_purge_markers")[0]["n"]==0
+
+
+def test_disconnected_with_removed_integration_row_uses_only_exact_historical_evidence(fixture):
+    db,_=fixture
+    db.execute("DELETE FROM saas_tenant_integrations WHERE tenant_id=%s AND provider IN ('kommo','kommo_manual')",(A,))
+    db.commit()
+    plan=purge.preview(owner())
+    assert plan["fingerprint"] and plan["unverified"]==0
+    assert purge.execute(owner(),plan["fingerprint"])["purged"]==3
