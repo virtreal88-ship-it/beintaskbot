@@ -30,17 +30,52 @@ await page.evaluate(()=>{
 await page.addStyleTag({content:fs.readFileSync('ui/src/app-theme.css','utf8')});await page.addScriptTag({content:fs.readFileSync('docs/tenant-chakra-ui.js','utf8')});await page.waitForFunction(()=>typeof window.tenantChakraCRM?.renderTasks==='function').catch(error=>{throw new Error('Task fixture boot failed: '+errors.join('; ')+'; '+error.message);});assert.deepEqual(errors,[],'task bundle initializes without browser errors');await page.evaluate(()=>{window.tenantChakraCRM.renderTasks([{id:'1',text:'Исходное описание задачи',display_title:'Cavab gözlənilir',task_type_name:'Cavab gözlənilir',deal_title:'Vusal Market',contact_name:'Vusal Market',phone:'+994000000000',deal_readable:true,responsible_name:'Hüseyn',due_at:new Date().toISOString(),status:'open'},{id:'2',text:'Проверить настройку',due_at:'2026-01-01T12:00:00Z',status:'open'}],{source:'kommo',complete:true,labels:{open:'Открыта',completed:'Завершена',due:'Срок',complete:'Завершить'},onOpen:id=>{window.openedTask=id},canOpenContact:row=>row.deal_readable===true,onOpenContact:id=>{window.openedContact=id}})});await page.locator('[data-task-card]').first().waitFor();assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));const compact=page.locator('[data-task-card]').filter({has:page.locator('[data-task-open-surface="1"]')});
 assert.equal(await compact.getByRole('button',{name:'Завершить',exact:true}).count(),0);
 assert.equal(await compact.getByText('Открыта',{exact:true}).count(),0);
-const source=compact.locator('[data-task-source-label]');
-assert.equal(await source.innerText(),'Kommo');
-assert.equal(await source.evaluate(node=>getComputedStyle(node).position),'absolute');
+assert.equal(await compact.locator('[data-task-source-label]').count(),0);
 const cardSurface=compact.locator('[data-task-open-surface="1"]');
-const [surfaceBox,badgeBox]=await Promise.all([cardSurface.boundingBox(),source.boundingBox()]);
-assert.ok(surfaceBox.y+surfaceBox.height-(badgeBox.y+badgeBox.height)<24&&surfaceBox.x+surfaceBox.width-(badgeBox.x+badgeBox.width)<24);
-const bodyBox=await cardSurface.locator('[data-task-description]').boundingBox();
-assert.ok(bodyBox.y+bodyBox.height<=badgeBox.y,'source badge must not overlap the description');
-const client=page.locator('[data-task-contact-open="1"]');assert.equal(await client.evaluate(el=>getComputedStyle(el).textDecorationLine),'none');assert.equal(await page.locator('[data-task-open-surface="1"] [data-task-description]').innerText(),'Исходное описание задачи');const description=page.locator('[data-task-open-surface="1"] [data-task-description]');assert.equal(await description.evaluate(el=>getComputedStyle(el).fontWeight),'400');await assertSettledColor(description,'rgb(24, 24, 27)','task description uses light theme ink');await page.evaluate(()=>document.documentElement.dataset.appTheme='dark');await assertSettledColor(description,'rgb(250, 250, 250)','task description follows dark theme ink');await page.evaluate(()=>document.documentElement.dataset.appTheme='light');await assertSettledColor(description,'rgb(24, 24, 27)','task description restores light theme ink');assert.equal(await client.innerText(),'Vusal Market · +994000000000');assert.equal((await page.locator('[data-task-card]').filter({has:client}).innerText()).split('Vusal Market').length-1,1);const titleBox=await page.locator('[data-task-flow-open="1"]').boundingBox();const clientBox=await client.boundingBox();assert(clientBox.y>=titleBox.y+titleBox.height-1,'client link must be on its own line below task');await assertSettledColor(client.locator('span'),'rgb(2, 132, 199)','client text must be blue, not task ink');await client.focus();await page.keyboard.press('Enter');assert.equal(await page.evaluate(()=>window.openedContact),'1');assert.equal(await page.evaluate(()=>!!window.openedTask),false);const clientTarget=await client.evaluate(el=>({height:el.getBoundingClientRect().height,minHeight:getComputedStyle(el).minHeight,padding:getComputedStyle(el).padding}));assert(clientTarget.height>=44,'client touch target must remain at least 44px in the shipped shell: '+JSON.stringify({width,...clientTarget}));assert.equal(await page.locator('[data-task-flow-open="1"]').innerText(),'Cavab gözlənilir');await page.locator('[data-task-flow-open="1"]').click();assert.equal(await page.evaluate(()=>window.openedTask),'1');assert.equal(await page.evaluate(()=>window.openedContact),'1');await page.getByRole('button',{name:'Таблица',exact:true}).click();assert.equal(await page.locator('[data-task-kanban]').count(),0);assert.ok(await page.getByRole('button',{name:'Завершить',exact:true}).count()>0);await page.getByRole('button',{name:'Канбан',exact:true}).click();await page.locator('[data-task-card]').first().waitFor();fs.mkdirSync('tests/artifacts/settings-layout',{recursive:true});await page.screenshot({path:'tests/artifacts/settings-layout/tasks-kanban-'+width+'.png',fullPage:true});assert.deepEqual(errors,[],'task interactions have no browser errors');await page.evaluate(()=>window.tenantChakraCRM.renderTasks([{id:'native-1',source:'native',text:'Описание внутренней задачи',due_at:new Date().toISOString(),status:'open'}],{source:'native',target:'tasksList',labels:{open:'Открыта',due:'Срок',text:'Задача'},onOpen:id=>{window.openedTask=id}}));
+const client=cardSurface.locator('[data-task-client]'),name=client.locator('[data-card-client-name]'),phone=client.locator('[data-card-client-phone]');
+assert.equal(await cardSurface.locator('[data-task-contact-open]').count(),0);
+assert.equal(await name.innerText(),'Vusal Market');
+assert.equal(await phone.innerText(),'+994000000000');
+await assertSettledColor(name,'rgb(24, 24, 27)','task customer uses dark ink');
+assert.notEqual(await phone.evaluate(el=>getComputedStyle(el).color),await name.evaluate(el=>getComputedStyle(el).color),'phone is subdued');
+const nameBox=await name.boundingBox(),phoneBox=await phone.boundingBox();
+assert(phoneBox.y>=nameBox.y+nameBox.height-1&&phoneBox.y-nameBox.y<27,'compact name and phone stack');
+const description=cardSurface.locator('[data-task-description]');
+assert.equal(await description.innerText(),'Исходное описание задачи');
+assert.equal(await description.evaluate(el=>getComputedStyle(el).fontWeight),'400');
+await assertSettledColor(description,'rgb(24, 24, 27)','task description uses light theme ink');
+await page.evaluate(()=>document.documentElement.dataset.appTheme='dark');
+await assertSettledColor(description,'rgb(250, 250, 250)','task description follows dark theme ink');
+await page.evaluate(()=>document.documentElement.dataset.appTheme='light');
+await client.click();assert.equal(await page.evaluate(()=>window.openedTask),'1');
+assert.equal(await page.evaluate(()=>window.openedContact),undefined);
+assert.equal(await page.locator('[data-task-flow-open="1"]').innerText(),'Cavab gözlənilir');
+await page.getByRole('button',{name:'Таблица',exact:true}).click();
+assert.equal(await page.locator('[data-task-kanban]').count(),0);
+assert.ok(await page.getByRole('button',{name:'Завершить',exact:true}).count()>0);
+await page.evaluate(()=>window.openedTask='');
+await page.locator('[data-task-open-surface="1"] [data-card-client-phone]').click();
+assert.equal(await page.evaluate(()=>window.openedTask),'1','the same task opens from the phone in List');
+await page.getByRole('button',{name:'Канбан',exact:true}).click();await page.locator('[data-task-card]').first().waitFor();fs.mkdirSync('tests/artifacts/settings-layout',{recursive:true});await page.screenshot({path:'tests/artifacts/settings-layout/tasks-kanban-'+width+'.png',fullPage:true});assert.deepEqual(errors,[],'task interactions have no browser errors');await page.evaluate(()=>window.tenantChakraCRM.renderTasks([{id:'native-1',source:'native',text:'Описание внутренней задачи',due_at:new Date().toISOString(),status:'open'}],{source:'native',target:'tasksList',labels:{open:'Открыта',due:'Срок',text:'Задача'},onOpen:id=>{window.openedTask=id}}));
 const native=page.locator('[data-task-open-surface="native-1"]');
 const nativeDescription=native.locator('[data-task-description]');
+await page.evaluate(()=>{
+ const fixture=[
+  {id:'native-1',source:'native',display_title:'Задача',description:'Описание внутренней задачи',customer_name:'Native customer',customer_phone:'+12345678901',due_at:'2025-01-01T00:00:00Z',status:'open'},
+  {id:'closed',source:'native',text:'Closed',due_at:'2025-01-01T00:00:00Z',status:'completed'},
+  {id:'future',source:'native',text:'Future',due_at:'2099-01-01T00:00:00Z',status:'open'},
+  {id:'empty',source:'native',display_title:'Задача',text:'',status:'open'}
+ ];
+ tenantChakraCRM.renderTasks(fixture,{source:'native',target:'tasksList',labels:{open:'Открыта',due:'Срок',text:'Задача'},onOpen:id=>{window.openedTask=id},onOpenContact:()=>{window.openedContact='unexpected'}});
+});
+await native.locator('[data-task-feed-overdue]').waitFor();
+assert.equal(await native.locator('[data-task-feed-overdue]').evaluate(el=>getComputedStyle(el).color),'rgb(199, 55, 55)');
+assert.equal(await page.locator('[data-task-open-surface="closed"] [data-task-feed-overdue], [data-task-open-surface="future"] [data-task-feed-overdue], [data-task-open-surface="empty"] [data-task-feed-overdue]').count(),0);
+assert.equal(await page.locator('[data-task-open-surface="empty"] [data-task-title]').textContent(),'Задача','a task without another description keeps its name');
+await native.locator('[data-card-client-name]').click();
+assert.equal(await page.evaluate(()=>window.openedTask),'native-1');
+assert.equal(await page.evaluate(()=>window.openedContact),undefined);
+
 await nativeDescription.waitFor();
 assert.equal(await nativeDescription.innerText(),'Описание внутренней задачи');
 assert.equal(await native.locator('[data-task-title]').count(),0);

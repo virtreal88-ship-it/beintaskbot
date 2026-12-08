@@ -6,7 +6,7 @@ function staffFixture(writable,moveAllowed){
  profile.integrations=[{provider:'kommo',status:'disconnected'}];
  profile.capabilities.actions.deals={view:true,update:writable,delete:false};
  const proof='a'.repeat(64), placement={pipeline_id:'native-1',stage_id:'new',pipeline_name:'Internal',stage_name:'Incoming'};
- const people={revision:proof,can_link_contact:false,responsible_id:null};
+ const people={revision:proof,can_link_contact:false,can_assign_responsible:true,responsible_id:null};
  const row={kommo_lead_id:7,name:'Staff deal',pipeline_id:10,status_id:11,pipeline_name:'Saved Kommo',stage_name:'Saved'};
  window.staffDealWrites=[];
  const response=data=>new Response(JSON.stringify({success:true,...data}),{headers:{'Content-Type':'application/json'}});
@@ -42,28 +42,34 @@ function staffFixture(writable,moveAllowed){
   const modal=page.locator('#dealModal');
   await modal.getByRole('heading',{name:'Staff deal',exact:true}).waitFor();
   const menu=modal.getByRole('button',{name:'Действия',exact:true});
+  assert.equal(await menu.count(),0,'retained toolbar has no menu when delete is not granted');
+  assert.equal(await modal.getByRole('button',{name:'Редактировать',exact:true}).count(),0);
+  assert.equal(await modal.getByRole('button',{name:'Изменить этап',exact:true}).count(),0);
+  assert.equal(await modal.getByRole('button',{name:'Удалить',exact:true}).count(),0);
+  const stage=modal.getByRole('button',{name:'Этап сделки',exact:true});
   if(writable){
-   await menu.click();
-   await modal.getByRole('button',{name:'Редактировать',exact:true}).click();
+   const editor=modal.locator('[data-deal-edit-action]');
+   await editor.waitFor();
+   await editor.focus();
    await page.waitForFunction(()=>document.activeElement?.matches('[data-deal-edit-action]'));
-   await menu.click();
-   assert.equal(await modal.getByRole('button',{name:'Удалить',exact:true}).count(),0);
    if(moveAllowed){
-    await modal.getByRole('button',{name:'Изменить этап',exact:true}).click();
-    await modal.getByRole('button',{name:'Incoming',exact:true}).click();
-    await modal.getByText('Этап сохранён внутри CRM.',{exact:true}).waitFor();
+    await stage.click();
+    await modal.getByRole('option',{name:'Incoming',exact:true}).click();
+    const success=page.locator('#crmSaveSuccess');
+    await success.waitFor();
+    assert.equal(await success.innerText(),'Успешно сохранено в Beintaskbot.');
+    assert.equal(await modal.getByText('Этап сохранён внутри CRM.',{exact:true}).count(),0);
     assert.equal((await page.evaluate(()=>staffDealWrites))[0].stage_id,'new');
    }else{
-    assert.equal(await modal.getByRole('button',{name:'Изменить этап',exact:true}).count(),0);
+    assert(await stage.isDisabled());
     assert.equal(await page.evaluate(()=>staffDealWrites.length),0);
    }
   }else{
-   assert.equal(await menu.count(),0);
-   assert.equal(await modal.getByRole('button',{name:'Изменить этап',exact:true}).count(),0);
+   assert(await stage.isDisabled());
    assert.equal(await page.evaluate(()=>staffDealWrites.length),0);
   }
   await page.close();
  }
- console.log('PASS: staff menu appears for supported edit and move, never grants delete; read-only has no menu');
+ console.log('PASS: retained staff uses inline edit and stage, never gains delete; read-only has no menu');
  }finally{await browser.close()}
 })().catch(e=>{console.error(e);process.exitCode=1});
