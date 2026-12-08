@@ -864,13 +864,18 @@ body[data-app-ui=kwid] .app-avatar-button{position:relative;border-radius:50%}
     $('dealCount').textContent=(bulkDealRefresh&&dealFeedCurrent(bulkDealRefresh))||dealAccessState==='loading'||!availableRows&&waiting?c.loading:!availableRows?c.denied:selected.some(source=>dirtyBulkSources.has(source))?'—':count===total?`${count} ${c.deals}`:`${count} / ${total} ${c.deals}`;
   }
   async function refreshDealsAfterBulk(){
-    if(state.view!=='deals'||!state.me?.active)return;
-    const own=dealFeedScope();bulkDealRefresh=own;
+    if(!state.me?.active)return;
+    const own=dealFeedScope();
+    // Include hidden sources: a write from the previous filter may be finishing.
+    for(const source of ['native','kommo'].filter(dealFeedAllowed)){
+      dirtyBulkSources.add(source);dealReadAt[source]=0;
+    }
     // Invalidate old flights before reading with the latest source/pipeline/stage/search.
     ++dealsReadSerial;dealsFlights.clear();dealsBusy=false;
     ++nativeDealsSerial;nativeDealsBusy=false;
-    const selected=selectedDealSources();selected.forEach(source=>dirtyBulkSources.add(source));
-    const reads=selected.map(source=>source==='native'?loadNativeDeals():loadDeals(false));
+    if(state.view!=='deals')return;
+    bulkDealRefresh=own;
+    const reads=selectedDealSources().map(source=>source==='native'?loadNativeDeals():loadDeals(false));
     renderDealFeeds(false);
     try{await Promise.allSettled(reads);}finally{
       if(bulkDealRefresh===own){bulkDealRefresh=null;if(dealFeedCurrent(own)&&state.view==='deals')renderDealFeeds();}

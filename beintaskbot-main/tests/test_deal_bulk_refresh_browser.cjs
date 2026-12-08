@@ -30,7 +30,11 @@ function installBulkFixture(){
     const row=rows[index];
     if(method==='GET')return ok({deal:row});
     state.writes.push(data);
-    if(data.action==='archive'){rows.splice(index,1);sessionStorage.setItem('bulk-fixture-rows',JSON.stringify(rows));return ok({archived:true});}
+    if(data.action==='archive'){
+     rows.splice(index,1);sessionStorage.setItem('bulk-fixture-rows',JSON.stringify(rows));
+     if(state.holdWrite)await new Promise(resolve=>state.finishWrite=resolve);
+     return ok({archived:true});
+    }
     Object.assign(row,{stage_id:data.stage_id,updated_at:'2031-01-01T12:01:00Z'});sessionStorage.setItem('bulk-fixture-rows',JSON.stringify(rows));return ok({deal:row});
    }
    if(method!=='GET'&&u.pathname.includes('kommo'))throw Error('Provider write attempted');
@@ -81,6 +85,16 @@ function installBulkFixture(){
   await page.reload();
   await card('A').waitFor();
   assert.equal(await stage.inputValue(),key('after'));
+  await card('A').check();
+  await page.locator('[data-deal-bulk-toolbar]').getByRole('button',{name:'Delete',exact:true}).click();
+  await page.evaluate(()=>bulkFixture.holdWrite=true);
+  await dialog.getByRole('button',{name:'Delete',exact:true}).click();
+  await page.waitForFunction(()=>typeof bulkFixture.finishWrite==='function');
+  await page.evaluate(()=>{window.tenantAppNavigate('tasks',false);bulkFixture.finishWrite();});
+  await page.waitForFunction(()=>document.getElementById('view-tasks').classList.contains('active'));
+  await page.evaluate(()=>window.tenantAppNavigate('deals',false));
+  await card('A').waitFor({state:'detached'});
+  await page.waitForFunction(()=>document.getElementById('dealCount').textContent.startsWith('0'));
   await page.close();
  }console.log('PASS mass CRM move/archive refresh latest rows/count and server stage preference, 390/1440');}
  finally{await browser.close();}
