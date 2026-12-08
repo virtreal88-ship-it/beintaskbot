@@ -69,7 +69,9 @@ function placementFixture(options){
     await page.locator('tr[data-deal-source=kommo][data-deal-open-surface="1"]').getByText('Kommo Alpha',{exact:true}).click();
     const card=page.locator('#dealModal'),actions=card.getByRole('button',{name:'Действия',exact:true});
     const remove=card.getByRole('button',{name:'Удалить',exact:true}),confirm=page.locator('#crmRecordRemoval');
-    await actions.click();await remove.click();
+    await actions.click();
+    assert.deepEqual(await card.locator('.crm-header-menu-panel button:visible').allTextContents(),['Удалить']);
+    await remove.click();
     await confirm.getByRole('button',{name:'Отмена',exact:true}).click();
     assert.deepEqual(await page.evaluate(()=>archiveCalls),[]);
     if(!await remove.isVisible())await actions.click();
