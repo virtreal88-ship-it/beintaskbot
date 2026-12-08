@@ -10,7 +10,7 @@ async function main(){
   const identity={expected_tenant_id:'fixture',expected_user_id:'11'};
   w.tenantTaskFlow={identity:()=>identity,capture:()=>({}),current:()=>true,read:async()=>({source:'kommo',tasks:[],sources:[]}),api:async()=>({notes:[],events:[]})};
   const contact={id:'10000000-0000-4000-8000-000000000888',display_name:'Known buyer',phone:'+994501000000'};
-  let people={revision:'a'.repeat(64),contact:null,can_link_contact:true,responsible_id:null},alerts=0,fail=false;
+  let people={revision:'a'.repeat(64),contact:null,can_link_contact:true,can_assign_responsible:true,responsible_id:null},alerts=0,fail=false;
   w.tenantCrmSaveFeedback={saved:()=>alerts++};
   const calls=[];
   const api=async(url,opt={})=>{
@@ -48,7 +48,21 @@ async function main(){
   assert.equal(alerts,3);assert.equal(people.responsible_id,'11');
   select=host.querySelector('[data-deal-assignee] select');fail=true;select.value='';select.dispatchEvent(new w.Event('change'));await delay(30);
   assert.equal(select.value,'11');assert.equal(alerts,3);
-  console.log('PASS actual offline deal card: assign, search, attach, reopen, unlink, failure rollback');
+  // An unplaced but authorized historical deal exposes only the contact
+  // editor. The CRM plus remains wired to the existing permission-aware form.
+  fail=false;people={...people,can_assign_responsible:false};
+  let formOpened=0;
+  w.tenantContactsDirectory={mountCreatePicker:(search,opts)=>{
+   const create=d.createElement('button');create.type='button';create.dataset.fixtureCreate='';
+   create.onclick=()=>{assert(opts.isCurrent());formOpened++;opts.onSaved(contact);};
+   search.parentElement.append(create);
+  }};
+  open();await delay(30);
+  assert.equal(host.querySelector('[data-deal-assignee] select'),null);
+  host.querySelector('[data-fixture-create]').click();await delay(30);
+  assert.equal(formOpened,1);
+  assert.equal(people.contact.id,contact.id);
+  console.log('PASS offline placed assignment, unplaced contact-only, CRM create callback, readback, unlink and failure rollback');
  }finally{w.close();}
 }
 main().catch(e=>{console.error(e);process.exitCode=1});

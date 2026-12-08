@@ -24,7 +24,8 @@ def test_edit_people_on_transferred_deal_offline(offline, monkeypatch):
         return deal_projection(user,row,include_events=True)
     def cmd(rev,field,value,user=user,lead='12'):
         return update_offline_people(user,{'lead_id':lead,'expected_people_revision':rev,'offline_person':{'field':field,'id':value}})
-    assert not card().get('offline_people')
+    assert card()['offline_people']['can_link_contact']
+    assert not card()['offline_people']['can_assign_responsible']
     rev=repo.get_deal(tenant_id=A,kommo_lead_id=12)['native_placement_revision']
     placement.move(A,11,{'lead_id':'12','pipeline_id':'local','stage_id':'one','revision':rev})
     first=card()['offline_people']
@@ -153,3 +154,77 @@ def test_staff_editor_and_placement_require_current_pipeline_and_update(offline,
     assert '_native_placement_kommo_stage' not in placement.for_profile(profiles[77],current)
     with pytest.raises(CRMAccessError):
         placement.move(A,77,{**command,'stage_id':'two','revision':first['native_placement_revision']})
+
+
+
+def test_manager_contact_only_on_unplaced_proved_deal(offline,monkeypatch):
+    import json
+    from tenant_scoped_access_store import read_access_profile
+    db,obs,raw,repo=offline
+    monkeypatch.setattr(tenant_platform_core,'_connect',lambda:db)
+    monkeypatch.setattr(tenant_platform,'_connect',lambda:db)
+    monkeypatch.setenv('TENANT_SCOPED_ACCESS_ENABLED','1')
+    db.execute("""INSERT INTO saas_tenant_pipelines(tenant_id,pipeline_id,name,settings)
+      VALUES(%s,'20','Assigned','{"provider":"kommo"}'),(%s,'21','Restricted','{"provider":"kommo"}')""",(A,A))
+    db.execute("""INSERT INTO saas_tenant_pipeline_stages(tenant_id,pipeline_id,stage_id,name)
+      VALUES(%s,'20','201','Assigned'),(%s,'21','211','Restricted')""",(A,A))
+    settings={str(actor):{'pipeline_ids':[pipeline],'access_scopes':{'deals':{'view':'all','update':update},'customers':{'view':contacts}}}
+              for actor,pipeline,update,contacts in ((71,'20','all','all'),(72,'20','none','all'),
+                                                       (73,'21','all','all'),(74,'20','all','self'))}
+    for actor in settings:
+        db.execute("""INSERT INTO saas_tenant_members(tenant_id,telegram_id,role,display_name,permissions)
+          VALUES(%s,%s,'manager','Synthetic manager','[]')""",(A,int(actor)))
+    db.execute("""INSERT INTO saas_tenant_workflow_policies(tenant_id,policy_key,value)
+      VALUES(%s,'members',%s::jsonb) ON CONFLICT (tenant_id,policy_key) DO UPDATE SET value=EXCLUDED.value""",
+      (A,json.dumps(settings)))
+    first,second,foreign=(f'30000000-0000-4000-8000-00000000000{i}' for i in (1,2,3))
+    db.execute("""INSERT INTO saas_crm_native_contacts(tenant_id,id,display_name,phone,access_responsible_id)
+      VALUES(%s,%s,'Fixture first','+994501000001',71),(%s,%s,'Fixture replacement','+994501000002',71),
+      (%s,%s,'Unrelated tenant','+994501000003',NULL)""",(A,first,A,second,B,foreign))
+    db.execute("UPDATE saas_tenant_integrations SET status='not_connected',account_domain='',connected_at=NULL WHERE tenant_id=%s",(A,))
+    db.commit()
+    def profile(actor):
+        with db.cursor() as cur:
+            current=read_access_profile(cur,A,actor)
+        db.commit()
+        return current
+    def card(actor,lead=12):
+        row=repo.get_deal(tenant_id=A,kommo_lead_id=lead)
+        db.commit()
+        return deal_projection(profile(actor),row,include_events=True)
+    def change(actor,rev,value,field='contact_id'):
+        return update_offline_people(profile(actor),{'lead_id':'12','expected_people_revision':rev,
+            'offline_person':{'field':field,'id':value}})
+
+    state=card(71)['offline_people']
+    assert state['can_link_contact'] and not state['can_assign_responsible']
+    assert not card(72).get('offline_people') and not card(73).get('offline_people')
+    assert not card(71,13).get('offline_people')
+    for actor,value,field in ((72,first,'contact_id'),(73,first,'contact_id'),(71,foreign,'contact_id'),(71,'71','responsible_id')):
+        with pytest.raises(TaskFlowError):
+            change(actor,state['revision'],value,field)
+        db.rollback()
+    limited=card(74)['offline_people']
+    with pytest.raises(TaskFlowError,match='deal_related_record_unavailable'):
+        change(74,limited['revision'],first)
+    db.rollback()
+    saved=change(71,state['revision'],first)
+    assert saved['contact']['id']==first and card(71)['offline_people']==saved
+    assert not card(74).get('offline_people')
+    with pytest.raises(TaskFlowError,match='deal_customer_changed'):
+        change(71,state['revision'],second)
+    db.rollback()
+    replaced=change(71,saved['revision'],second)
+    assert replaced['contact']['id']==second and card(11)['offline_people']['contact']['id']==second
+    assert change(71,replaced['revision'],None)['contact'] is None
+    assert card(71)['offline_people']['contact'] is None
+    with db.cursor() as cur:
+        overlay=read(cur,obs.binding,'leads',12)
+    assert 'native_placement' not in overlay and overlay['deal_fields']['title']=='Preserve me'
+    assert repo.get_deal(tenant_id=A,kommo_lead_id=12)['raw']==raw
+    db.commit()
+    db.execute("""INSERT INTO saas_crm_board_provenance
+      (tenant_id,resource,external_id,account_id,connection_generation,raw_digest,source_revision)
+      VALUES(%s,'leads',13,'other.kommo.com','kommo:historical','fixture','fixture')""",(A,))
+    db.commit()
+    assert not card(71).get('offline_people')
