@@ -229,6 +229,11 @@ def execute(profile,fingerprint):
         plan,native,kommo,links,documents,account=_plan(cur,tenant,actor,binding,writing=True)
         if plan["fingerprint"]!=fingerprint:
             raise TaskFlowError("task_purge_scope_changed",409)
+        from tenant_hidden_kommo_pipeline_purge import require_before_completed_purge
+        try:
+            require_before_completed_purge(cur,tenant,actor,account,kommo)
+        except (OSError,ValueError):
+            raise TaskFlowError("task_purge_pipeline_receipt_required",409) from None
         ids=[int(r["task_id"]) for r in kommo]
         revisions=[r["source_revision"] for r in kommo]
         hashes=[marker(tenant,account,ident) for ident in ids]

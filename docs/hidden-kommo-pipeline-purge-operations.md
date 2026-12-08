@@ -12,7 +12,15 @@ does not call Kommo. Do not publish or apply from an unreviewed tree.
    of at least 32 characters. Invoke `scripts/purge_hidden_kommo_pipeline.py`
    with verified `--tenant`, `--actor`, `--account`, numeric `--pipeline`, and
    `--name Sövdələşmələr --mode receipt --receipt-file <private-file>`.
-   Record that receipt **before** an overlapping global completed task purge.
+   Record that receipt **before** the global completed task purge. Keep the file
+   owner-readable only on the Worker; never attach it to a conversation or log it.
+   Configure only its private path via `CRM_HIDDEN_PIPELINE_PURGE_RECEIPT_FILE` and
+   its verified numeric pipeline via `CRM_HIDDEN_PIPELINE_PURGE_PIPELINE_ID`.
+   An environment redeploy can discard an ephemeral file. Configure the path,
+   key and approved activation before creating the file on the designated
+   Worker instance; do not restart or swap instances between the two applies.
+   The integrated completed-task apply refuses without a valid receipt and
+   checks every one of the 1,163 scoped completed tasks is in its confirmed set.
    It stores scoped SHA-256 identities, revisions and the authenticated exact
    original cohort, not provider IDs, tokens, raw records, or message text.
 3. Run `--mode preview --receipt-file <private-file>`. Require no blockers,
@@ -23,6 +31,8 @@ does not call Kommo. Do not publish or apply from an unreviewed tree.
    receipt or logically linked commands/records cannot be ignored.
 4. With separately reviewed approval, scope both tenant flags to that one
    tenant and use `--mode apply --receipt-file <private-file> --confirm <fresh-preview-fingerprint>`.
+   Pipeline apply also refuses unless all 1,163 exact overlapping tasks have
+   already been physically purged and have matching identity markers.
    Any manifest/snapshot mismatch, timeout, reference blocker or changed
    source fails closed. No partial apply, provider write, archive fallback
    or broad fetch. One transaction captures history scopes, inserts
@@ -48,7 +58,7 @@ does not call Kommo. Do not publish or apply from an unreviewed tree.
    bodies or credentials in operator output. Neither manually force a
    Kommo call nor change the user's connection for verification.
 
-Use native PostgreSQL validation of lock/timeout and production preflight
-before enabling. PGlite validates SQL and rollback logic but not production
-lock wait/deadlock behavior. If overlapping purge already happened without
+Run the localhost native PostgreSQL fixture for lock/timeout validation, and
+execute a read-only production preflight before enabling. PGlite by itself
+does not verify multi-connection lock behavior. If overlapping purge already happened without
 a receipt, do not infer the missing subset from counts or global markers.

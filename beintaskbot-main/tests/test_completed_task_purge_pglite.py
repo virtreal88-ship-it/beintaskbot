@@ -28,6 +28,10 @@ def owner(tenant=A,actor=11):
 @pytest.fixture
 def fixture(board, monkeypatch):
     monkeypatch.setenv("CRM_COMPLETED_TASK_PURGE_TENANT",A)
+    # Standalone component tests deliberately isolate the receipt interlock.
+    # The integrated fixture proves it against the actual global apply path.
+    import tenant_hidden_kommo_pipeline_purge as pipeline
+    monkeypatch.setattr(pipeline,"require_before_completed_purge",lambda *_:None)
     monkeypatch.setattr(purge,"EXPECTED_NATIVE",1)
     monkeypatch.setattr(purge,"EXPECTED_KOMMO",2)
     monkeypatch.setattr(purge,"EXPECTED_HIDDEN",1)
