@@ -94,13 +94,24 @@ def _candidates(cur,tenant,binding,*,locking=False):
     return native,cur.fetchall()
 
 
-def _dependencies(cur,tenant,binding,native,kommo):
+def _dependencies(cur,tenant,binding,native,kommo,*,writing=False):
     nt=[row["id"] for row in native]
     kt=[str(row["task_id"]) for row in kommo]
     expected_generation={str(row["task_id"]):row["connection_generation"] for row in kommo}
+    # The approved fixed cohort has exactly one external-document association
+    # for each native task. Own the route/document row locks while checking
+    # graph edges and request receipts. Writers locking routes first cannot
+    # deadlock the purge: it will fail immediately and re-preview.
+    cur.execute("""SELECT d.id::text,d.route_id::text,r.provider,r.source_revision
+      FROM saas_external_dialog_documents d JOIN saas_external_dialog_routes r
+        ON r.tenant_id=d.tenant_id AND r.id=d.route_id
+      WHERE d.tenant_id=%s::uuid AND d.kind='task' AND d.id=ANY(%s::uuid[])
+      ORDER BY d.id,d.route_id"""+(" FOR UPDATE OF r,d NOWAIT" if writing else ""),(tenant,nt))
+    documents=cur.fetchall()
+    exact_documents=len(documents)==len(nt) and {row["id"] for row in documents}==set(nt)
     checks={
+      "external_document_scope_changed":0 if exact_documents else 1,
       "native_dialog_routes":_match(cur,"saas_native_task_dialog_routes","task_id::text",tenant,nt),
-      "external_documents":_match(cur,"saas_external_dialog_documents","id::text",tenant,nt,"AND kind='task'"),
       "external_document_requests":_match(cur,"saas_external_document_requests","document_id::text",tenant,nt,"AND kind='task'"),
       "external_left_edges":_match(cur,"saas_external_document_edges","left_id::text",tenant,nt,"AND left_kind='task'"),
       "external_right_edges":_match(cur,"saas_external_document_edges","right_id::text",tenant,nt,"AND right_kind='task'"),
@@ -122,6 +133,10 @@ def _dependencies(cur,tenant,binding,native,kommo):
         AND NOT (confrelid='saas_crm_native_tasks'::regclass
               AND conrelid='saas_native_task_dialog_routes'::regclass AND confdeltype='c')""")
     checks["unexpected_schema_refs"]=cur.fetchone()["total"]
+    cur.execute("""SELECT count(*) AS total FROM pg_constraint
+      WHERE contype='f' AND confrelid='saas_external_dialog_documents'::regclass
+        AND NOT (conrelid='saas_external_document_edges'::regclass AND confdeltype IN ('a','r'))""")
+    checks["unexpected_external_document_refs"]=cur.fetchone()["total"]
 
     # Old unbound rows and even terminal replay receipts are blockers, not
     # silently deleted: the cohort approved for this operation had none.
@@ -138,7 +153,7 @@ def _dependencies(cur,tenant,binding,native,kommo):
     links=cur.fetchall()
     checks["unapproved_deal_bindings"]=sum(r["task_account"]!=binding.account_id or
       r["task_generation"]!=expected_generation[r["task_ref"]] for r in links)
-    return {key:value for key,value in checks.items() if value},links
+    return {key:value for key,value in checks.items() if value},links,documents
 
 
 def _plan(cur,tenant,actor,binding,*,writing=False):
@@ -147,7 +162,7 @@ def _plan(cur,tenant,actor,binding,*,writing=False):
     settings={"native":len(native),"kommo":len(kommo),"hidden":sum(r["hidden"] for r in kommo),
               "unverified":invalid,"fingerprint":None}
     if (len(native),len(kommo),settings["hidden"])!=(EXPECTED_NATIVE,EXPECTED_KOMMO,EXPECTED_HIDDEN) or invalid:
-        return settings,native,kommo,[]
+        return settings,native,kommo,[],[]
     if writing:
         # Commands acquire session locks before the tenant lock. Never wait
         # in reverse order, and hold all candidate locks until this transaction commits.
@@ -157,15 +172,19 @@ def _plan(cur,tenant,actor,binding,*,writing=False):
         if cur.fetchone()["locked"] is not True:
             raise TaskFlowError("task_purge_busy",409)
 
-    blockers,links=_dependencies(cur,tenant,binding,native,kommo)
+    from psycopg.errors import LockNotAvailable
+    try:
+        blockers,links,documents=_dependencies(cur,tenant,binding,native,kommo,writing=writing)
+    except LockNotAvailable:
+        raise TaskFlowError("task_purge_busy",409) from None
     if blockers:
         settings["blockers"]=blockers
-        return settings,native,kommo,links
+        return settings,native,kommo,links,documents
 
     settings["fingerprint"]=digest(["completed_physical_purge_v1",tenant,actor,asdict(binding),
       [[r["id"],str(r["updated_at"])] for r in native],
-      [[r["task_id"],r["source_revision"],r["connection_generation"],r["hidden"]] for r in kommo],links])
-    return settings,native,kommo,links
+      [[r["task_id"],r["source_revision"],r["connection_generation"],r["hidden"]] for r in kommo],links,documents])
+    return settings,native,kommo,links,documents
 
 
 def preview(profile):
@@ -177,7 +196,7 @@ def execute(profile,fingerprint):
     if not isinstance(fingerprint,str) or not re.fullmatch(r"[a-f0-9]{64}",fingerprint):
         raise TaskFlowError("task_purge_invalid_confirmation")
     with _authorized(profile,writing=True) as (cur,tenant,actor,binding):
-        plan,native,kommo,links=_plan(cur,tenant,actor,binding,writing=True)
+        plan,native,kommo,links,documents=_plan(cur,tenant,actor,binding,writing=True)
         if plan["fingerprint"]!=fingerprint:
             raise TaskFlowError("task_purge_scope_changed",409)
         ids=[int(r["task_id"]) for r in kommo]
@@ -202,6 +221,15 @@ def execute(profile,fingerprint):
         cur.execute("""DELETE FROM saas_crm_tasks WHERE tenant_id=%s::uuid AND completed
           AND kommo_task_id=ANY(%s::bigint[]) RETURNING kommo_task_id""",(tenant,ids))
         if len(cur.fetchall())!=len(ids):
+            raise TaskFlowError("task_purge_scope_changed",409)
+        # Only the association rows go away. Other document kinds, the
+        # root route/phone records and every message are intentionally intact.
+        cur.execute("""DELETE FROM saas_external_dialog_documents d
+          USING unnest(%s::uuid[],%s::uuid[]) AS v(task_id,route_id)
+          WHERE d.tenant_id=%s::uuid AND d.kind='task' AND d.id=v.task_id AND d.route_id=v.route_id
+          RETURNING d.id""",
+          ([row["id"] for row in documents],[row["route_id"] for row in documents],tenant))
+        if len(cur.fetchall())!=len(documents):
             raise TaskFlowError("task_purge_scope_changed",409)
         cur.execute("""DELETE FROM saas_crm_native_tasks WHERE tenant_id=%s::uuid AND status='completed'
           AND archived_at IS NULL AND id=ANY(%s::uuid[]) RETURNING id""",(tenant,[r["id"] for r in native]))
