@@ -66,6 +66,12 @@ async def complete_task(profile: dict, data: dict, request: KommoRequest, *, rev
     store = await asyncio.to_thread(TaskCommandStore, tenant, actor_id, payload['request_id'], fingerprint)
     try:
         await asyncio.to_thread(store.lock_task, payload['task_id'])
+        # The task may have been physically purged between the first cached
+        # read and the task command lock. Do not use or replay that old row.
+        fresh_cached = await asyncio.to_thread(get_crm_task, tenant_id=tenant, kommo_task_id=payload['task_id'])
+        if not fresh_cached:
+            raise TenantPlatformError('Tapşırıq tapılmadı. Siyahını yeniləyin.')
+        cached = fresh_cached
         if store.state.get('step') == 'done':
             return store.state['result']
         if store.state.get('step') == 'rejected':

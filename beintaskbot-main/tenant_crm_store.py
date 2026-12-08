@@ -61,11 +61,12 @@ def list_crm_tasks(*, tenant_id: str, responsible_id: int | None = None, scope: 
         tenant_id=tenant_id, responsible_id=responsible_id, scope=scope, limit=limit)
 
 
-def upsert_crm_messages(*, tenant_id: str, kommo_lead_id: int, messages: list[dict]) -> int:
+def upsert_crm_messages(*, tenant_id: str, kommo_lead_id: int, messages: list[dict], expected_connection='') -> int:
     """Store a compact per-tenant chat snapshot; no messages cross tenants."""
     from tenant_crm_repository import CRMRepository
     return CRMRepository(_connect, _ensure_schema, serialize=_json, id_factory=uuid.uuid4).upsert_messages(
-        tenant_id=tenant_id, kommo_lead_id=kommo_lead_id, messages=messages)
+        tenant_id=tenant_id, kommo_lead_id=kommo_lead_id, messages=messages,
+        expected_connection=expected_connection or '')
 
 
 def list_crm_messages(*, tenant_id: str, kommo_lead_id: int, limit: int = 120) -> list[dict]:

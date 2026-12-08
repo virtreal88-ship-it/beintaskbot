@@ -37,9 +37,14 @@ def _read_page(cur, session, tenant, policy, lead, position, size, *, exact_komm
         require_kommo_lead_read(cur,tenant,policy,lead,deal)
         source_guard = "channel NOT LIKE 'connect:%%'"
     else:
-        if scope(policy) is None and not kommo and not policy.can_access_deal(deal):
+        # This legacy direct-reader fallback is intentionally not available
+        # to task links: a purged deal is not a current task association.
+        from tenant_retained_kommo_chat_scope import authorize_read
+        retained = not deal and authorize_read(cur,tenant,policy,lead)
+        if not retained and scope(policy) is None and not kommo and not policy.can_access_deal(deal):
             raise TenantLinearError('Çat tarixçəsi üçün icazəniz yoxdur.', 403)
-        source_guard = lead_message_filter(cur,tenant,policy,lead,kommo_deal=deal if kommo else None)
+        source_guard = ("channel NOT LIKE 'connect:%%'" if retained else
+                        lead_message_filter(cur,tenant,policy,lead,kommo_deal=deal if kommo else None))
     condition = ' AND (COALESCE(happened_at,created_at),external_id)<(%s::timestamptz,%s)' if position else ''
     values = [tenant, lead, *(position or ()), size + 1]
     cur.execute("""SELECT external_id,direction,channel,author_name,body,message_type,media_url,happened_at,created_at,

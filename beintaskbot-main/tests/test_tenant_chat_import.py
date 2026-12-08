@@ -23,7 +23,7 @@ class Import(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         self.auth=Mock(return_value='connection')
         self.member=Mock(return_value={**SESSION,'active':True,'tenant_status':'active'})
-        self.write=Mock();self.policy=Mock();self.policy.can_read_kommo_chat.return_value=True
+        self.write=Mock(side_effect=lambda **kw: len(kw["messages"]));self.policy=Mock();self.policy.can_read_kommo_chat.return_value=True
         self.module=load('tenant_chat_import_service',{'TenantPolicy':lambda profile:self.policy}, {'tenant_policy'})
         self.request=AsyncMock(side_effect=[{'talks':[talk(1)]},page(1),{'id':7}])
         self.normalize=lambda row,channel:{'external_id':row['id'],'channel':channel,'body':'Salam'}
@@ -37,7 +37,7 @@ class Import(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.request.await_count,3)
         self.assertEqual(self.request.call_args_list[1].kwargs['params'],{'page':1,'limit':250})
         self.assertTrue(all(c.args[0]==TENANT and c.args[1]=='GET' for c in self.request.call_args_list))
-        self.write.assert_called_once_with(tenant_id=TENANT,kommo_lead_id=7,messages=[{'external_id':page(1)['messages'][0]['id'],'channel':'instagram','body':'Salam'}])
+        self.write.assert_called_once_with(tenant_id=TENANT,kommo_lead_id=7,messages=[{'external_id':page(1)['messages'][0]['id'],'channel':'instagram','body':'Salam'}],expected_connection='connection')
         self.assertEqual(self.auth.call_count,2)
 
     async def test_full_page_then_next_page_no_provider_url_followed(self):

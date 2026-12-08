@@ -98,3 +98,26 @@ def test_exact_deal_cache_uses_deal_acl_not_dialog_permission_and_reproves_each_
     db.commit()
     with pytest.raises(TenantLinearError):
         store.task_kommo_page(actor,task)
+
+
+    # The independently authorized direct archive still works after an exact
+    # purge, but stale task associations/cursors must not gain that fallback.
+    from tenant_retained_kommo_chat_scope import capture, migrate as migrate_archive_scope
+    monkeypatch.setenv('CRM_RETAINED_KOMMO_CHAT_TENANT', A)
+    db.rollback()
+    with db.cursor() as cur:
+        migrate_archive_scope(cur)
+        cur.execute("DELETE FROM saas_connect_conversations WHERE tenant_id=%s::uuid AND conversation_id='conflicting-connect'",(A,))
+        cur.execute("""SELECT account_id,raw_digest FROM saas_crm_board_provenance
+            WHERE tenant_id=%s::uuid AND resource='leads' AND external_id=%s""",(A,int(LEAD)))
+        source=cur.fetchone()
+        revision=digest({'binding':vars(binding),'resource':'leads','id':LEAD,'raw':source['raw_digest']})
+        cur.execute("""UPDATE saas_crm_board_provenance SET source_revision=%s
+            WHERE tenant_id=%s::uuid AND resource='leads' AND external_id=%s""",(revision,A,int(LEAD)))
+        capture(cur,A,11,lead=int(LEAD),account=source['account_id'],revision=revision)
+        cur.execute("DELETE FROM saas_crm_board_provenance WHERE tenant_id=%s::uuid AND resource='leads' AND external_id=%s",(A,int(LEAD)))
+        cur.execute("DELETE FROM saas_crm_deals WHERE tenant_id=%s::uuid AND kommo_lead_id=%s",(A,int(LEAD)))
+    db.commit()
+    assert store.page(actor,LEAD,limit=50)['messages']==first['messages']
+    with pytest.raises(TenantLinearError):
+        store.task_kommo_page(actor,task,proof,first['next_cursor'])

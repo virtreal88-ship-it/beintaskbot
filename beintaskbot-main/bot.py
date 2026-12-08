@@ -17533,10 +17533,12 @@ async def _sync_tenant_chat(profile: dict, lead_id: int, *, recent=False) -> lis
     """Compatibility wrapper; bounded reader and cache service live separately."""
     from tenant_chat_sync import sync
     from tenant_crm_store import update_chat_preview
+    from tenant_kommo_message_purge_marker import connection_snapshot
     return await sync(profile, lead_id, _tenant_kommo_request, tenant_member,
                       get_tenant_crm_deal, list_tenant_crm_messages,
                       upsert_tenant_crm_messages, update_chat_preview,
-                      _tenant_normalize_talk_message, _tenant_talk_channel, recent=recent)
+                      _tenant_normalize_talk_message, _tenant_talk_channel, recent=recent,
+                      connection_snapshot=connection_snapshot)
 
 
 # Tenant chat HTTP handling is composed in start_webhook_server.
@@ -18865,6 +18867,11 @@ def _register_tenant_web_routes(app_web: web.Application) -> None:
     app_web.router.add_get('/api/platform/crm/task-approvals', task_api["approvals"])
     app_web.router.add_post('/api/platform/crm/task-approvals', task_api["approvals"])
     app_web.router.add_post('/api/platform/crm/tasks/complete', task_api["complete"])
+    from tenant_completed_task_purge import handler as completed_task_purge_handler
+    completed_task_purge=completed_task_purge_handler(member=_tenant_member_from_request,
+        origin=CANONICAL_WEB_ORIGIN,logger=logger)
+    app_web.router.add_get('/api/platform/crm/tasks/purge-completed',completed_task_purge,allow_head=False)
+    app_web.router.add_post('/api/platform/crm/tasks/purge-completed',completed_task_purge)
     from tenant_task_customer import handler as task_customer_handler
     crm_task_customer=task_customer_handler(member=_tenant_member_from_request,origin=CANONICAL_WEB_ORIGIN,logger=logger)
     app_web.router.add_get("/api/platform/crm/tasks/customer",crm_task_customer,allow_head=False)

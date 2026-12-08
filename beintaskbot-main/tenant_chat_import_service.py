@@ -62,7 +62,8 @@ async def run(session: dict, lead: int, cursor: str, request, authorize, current
     member = await asyncio.to_thread(current_member, tenant, int(session['telegram_id']))
     if not member or member.get('active') is not True or member.get('tenant_status') != 'active' or int(live.get('id') or 0) != lead or not TenantPolicy(member).can_read_kommo_chat({**live, 'tenant_id': tenant}):
         raise TenantLinearError('Sövdələşməyə giriş dəyişib.', 403)
-    if batch: await asyncio.to_thread(upsert, tenant_id=tenant, kommo_lead_id=lead, messages=batch)
+    imported = await asyncio.to_thread(upsert, tenant_id=tenant, kommo_lead_id=lead, messages=batch,
+                                       expected_connection=connection) if batch else 0
     next_index, next_page = (index, number + 1) if more else (index + 1, 1)
     next_cursor = token(scope, next_index, next_page) if next_index < len(talks) else None
-    return {'imported': len(batch), 'has_more': next_cursor is not None, 'next_cursor': next_cursor}
+    return {'imported': imported, 'has_more': next_cursor is not None, 'next_cursor': next_cursor}

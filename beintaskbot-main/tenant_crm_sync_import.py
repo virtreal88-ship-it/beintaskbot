@@ -1,6 +1,6 @@
 """Incremental, allowlisted Kommo -> native CRM import; no deletions or replay."""
 from __future__ import annotations
-import uuid
+import uuid, re
 from datetime import datetime,timezone
 from tenant_crm_identity import record_link,CRMIdentityConflict
 from tenant_crm_sync_data import phone as kommo_phone
@@ -110,6 +110,12 @@ def import_contacts(cur,tenant,rows,*,observation=None):
 def import_deals(cur,tenant,rows,*,observation=None):
     if observation is not None:
         validate_observation(cur, tenant, 'leads', rows, observation)
+    from tenant_lead_purge_marker import skip_ids
+    blocked=skip_ids(cur,tenant,[raw['id'] for raw in rows
+        if re.fullmatch(r'[1-9][0-9]{0,18}',str(raw.get('id') or '')) and int(raw['id'])<2**63],
+        observation.binding if observation else None,lock=observation is None)
+    if blocked:
+        rows=[raw for raw in rows if str(raw.get('id') or '') not in {str(i) for i in blocked}]
     policy=_policy(cur,tenant,'deal')
     if not policy:return 0
     fields=set(policy.get('allowed_fields') or []);base=policy.get('enabled_since');base=base.replace(microsecond=0) if isinstance(base,datetime) else base;saved=0
