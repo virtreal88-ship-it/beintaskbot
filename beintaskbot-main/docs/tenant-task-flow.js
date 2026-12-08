@@ -23,6 +23,7 @@
   const allowed = () => !paused && profile?.member?.active===true && uuid(profile?.member?.tenant_id)&&(/^[1-9]\d*$/.test(String(profile?.member?.telegram_id))||verifiedReviewer());
   const capture = () => ({epoch,key,...identity()});
   const current = scope => scope.epoch===epoch && scope.key===key && allowed();
+  const kommoArchiveOnline=()=>profile?.integrations?.some?.(row=>['kommo','kommo_manual'].includes(row.provider)&&row.status==='connected')===true;
   const sourceActions = source => rows[source]?.page?.sources?.find(item=>item.source===source)
     || Object.values(rows).map(value=>value.page?.sources?.find(item=>item.source===source)).find(Boolean) || {};
   // Source permissions establish which feed can be opened; each native task
@@ -1344,6 +1345,8 @@
     const field=(label,value)=>`<div class="task-detail-field"><b>${esc(label)}</b><div>${esc(value||c.none)}</div></div>`;
     const inlineNative=nativeCardWritable(card), relatedLabels=contextLabels();
     const offline=offlineTaskWritable(card),draft=offline?(card.offlineDraft??=offlineTaskFields(row)):null;
+    const archiveRevision=source==='kommo'&&!kommoArchiveOnline()&&/^[a-f0-9]{64}$/.test(row.offline_archive_revision||'')
+      ?row.offline_archive_revision:'';
     const kommoDeal=source==='native'&&taskId('kommo',row.related_kommo_deal_id);
     const dealId=kommoDeal|| (source==='native'&&uuid(row.related_deal_id)?String(row.related_deal_id):source==='kommo'?linkedDeal(source,row):null);
     const dealField=row.task_deal_binding?'<section class="task-detail-field" data-task-deal-binding></section>':dealId?'<div class="task-detail-field"><b>'+esc(c.deal)+'</b><div><a data-task-open-deal href="#nativeEntityCard" style="color:#007fbd;overflow-wrap:anywhere" title="'+esc(row.deal_title||row.related_kommo_deal_title||'')+'">#'+esc(row.deal_number||dealId)+'</a></div></div>':row.deal_id||row.kommo_lead_id?field(c.deal,row.deal_title):'<section class="task-detail-field" data-task-deal-binding></section>';
@@ -1379,9 +1382,31 @@
       add(card.saving?f.saving:offlineTaskCopy().save,saveOfflineTask,'data-offline-task-save');
       const button=footer.lastChild;button.title=offlineTaskCopy().hint;
       taskSaveLabel(button,card.saving?f.saving:offlineTaskCopy().save,Boolean(card.saving));
-      const sync=syncOfflineButtons=()=>{button.disabled=Boolean(card.saving||card.needsRefresh||!offlineTaskDirty(card)||!draft.text.trim());const finish=body.querySelector('[data-task-complete]');if(finish)finish.disabled=Boolean(card.saving||card.needsRefresh||offlineTaskDirty(card));};
+      const sync=syncOfflineButtons=()=>{button.disabled=Boolean(card.saving||card.needsRefresh||!offlineTaskDirty(card)||!draft.text.trim());const finish=lower.querySelector('[data-task-complete]'),remove=footer.querySelector('[data-task-offline-archive]');if(finish)finish.disabled=Boolean(card.saving||card.needsRefresh||offlineTaskDirty(card));if(remove)remove.disabled=Boolean(card.saving||card.needsRefresh||offlineTaskDirty(card));};
       for(const [id,k] of [['offlineTaskDue','due'],['offlineTaskPriority','priority'],['kommoTaskText','text']])$(id).oninput=e=>{draft[k]=e.target.value;sync();};
       sync();
+    }
+    if(archiveRevision){
+      const value=card,scope=capture();
+      add(c.archive,async()=>{
+        if(card!==value||value.saving||value.needsRefresh||offlineTaskDirty(value)||!current(scope)||kommoArchiveOnline()||!confirm(c.confirmArchive))return;
+        if(card!==value||!current(scope)||kommoArchiveOnline())return;
+        value.saving=true;renderCard();
+        try{
+          const receipt=await api('/api/platform/crm/tasks/offline-archive',{method:'POST',scope,body:{task_id:String(row.id),expected_revision:archiveRevision}});
+          if(card!==value||!current(scope))return;
+          if(receipt.archived!==true||receipt.local_only!==true||String(receipt.task_id)!==String(row.id))throw Error(c.unavailable);
+          const origin=dealOrigin;
+          value.saving=false;closeCard({force:true});
+          if(origin?.current())origin.button.closest('[data-feed-item]')?.remove();
+          await refreshSource('kommo',{force:true});
+        }catch(error){
+          if(card!==value||!current(scope))return;
+          value.saving=false;value.message=error.message||c.unavailable;renderCard();
+        }
+      },'data-task-offline-archive');
+      const remove=footer.lastChild;
+      remove.disabled=Boolean(card.saving||card.needsRefresh||offlineTaskDirty(card));
     }
     if(!offline&&source==='kommo'&&actions.edit_text===true&&row.status==='open'&&row.source_revision){add(card.saving?f.saving:textUpdatePending(row.id)?c.check:f.save,saveKommoText,'data-task-text-save');footer.lastChild.disabled=!!card.saving||!!pendingMove('kommo',row.id);}
     if(source==='native'){

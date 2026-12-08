@@ -159,10 +159,9 @@ class CRMRepository:
         return self.payload(row) if row else None
 
     def get_task(self, *, tenant_id: str, kommo_task_id: int) -> dict | None:
-        return self._one('SELECT * FROM saas_crm_tasks WHERE tenant_id=%s::uuid AND kommo_task_id=%s '
-                         'AND NOT EXISTS (SELECT 1 FROM saas_crm_deals d WHERE d.tenant_id=saas_crm_tasks.tenant_id '
-                         'AND d.kommo_lead_id=saas_crm_tasks.kommo_lead_id AND d.deleted_at IS NOT NULL)',
-                         (tenant_id, int(kommo_task_id)))
+        where, values = task_filters(tenant_id=tenant_id)
+        return self._one(f'SELECT * FROM saas_crm_tasks WHERE {where} AND kommo_task_id=%s',
+                         (*values, int(kommo_task_id)))
 
     def upsert_tasks(self, *, tenant_id: str, tasks: list[dict]) -> int:
         rows = task_rows(tenant_id, tasks, self.serialize)

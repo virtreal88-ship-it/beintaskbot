@@ -18888,6 +18888,9 @@ def _register_tenant_web_routes(app_web: web.Application) -> None:
     from tenant_kommo_task_offline import handler as kommo_task_offline_handler
     app_web.router.add_post('/api/platform/crm/tasks/offline-edit', kommo_task_offline_handler(
         member=_tenant_member_from_request, origin=CANONICAL_WEB_ORIGIN, logger=logger))
+    from tenant_kommo_task_offline_archive import archive
+    app_web.router.add_post('/api/platform/crm/tasks/offline-archive', kommo_task_offline_handler(
+        member=_tenant_member_from_request, origin=CANONICAL_WEB_ORIGIN, logger=logger, action=archive))
     from tenant_kommo_task_unlink import unlink
     app_web.router.add_post('/api/platform/crm/tasks/offline-unlink', kommo_task_offline_handler(
         member=_tenant_member_from_request, origin=CANONICAL_WEB_ORIGIN, logger=logger, action=unlink))

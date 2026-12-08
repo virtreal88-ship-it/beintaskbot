@@ -2998,7 +2998,7 @@ body:has(.modal.show) :is(#nativeTasksNotice,#nativeDealsNotice,#nativeCompanies
 <script>
 (()=>{
   const maps={
-    taskFlowCard:['[data-native-card-save],[data-task-text-save]','[data-task-card-close],[data-task-card-dismiss]','[data-task-card-archive]'],
+    taskFlowCard:['[data-native-card-save],[data-task-text-save]','[data-task-card-close],[data-task-card-dismiss]','[data-task-card-archive],[data-task-offline-archive]'],
     nativeTaskModal:['#nativeTaskSave','[data-crm-close]','[data-crm-editor-delete]'],
     nativeDealModal:['#nativeDealForm [type=submit]','[data-crm-close]','[data-crm-editor-delete]'],
     nativeCompanyModal:['#nativeCompanySave','[data-crm-close]','[data-crm-editor-delete]'],
@@ -3043,16 +3043,23 @@ body:has(.modal.show) :is(#nativeTasksNotice,#nativeDealsNotice,#nativeCompanies
       modal.dataset.crmHeader='';
     }
     const [saveLabel,closeLabel,delLabel,actionsLabel]=words();
+    const actionable=target=>{
+      if(!target?.isConnected)return false;
+      const hidden=target.closest('[hidden]');
+      // An authorized retained task action belongs to its card, not its tab.
+      return !hidden||modal.id==='taskFlowCard'&&target.matches('[data-task-offline-archive]')&&
+        hidden.id==='taskFlowCardActions'&&!hidden.parentElement.closest('[hidden]');
+    };
     const [save,close,remove]=spec.map(selector=>{
       const matches=selector?[...modal.querySelectorAll(selector)]:[];
       for(const el of matches)if(!el.classList.contains('crm-header-original'))el.classList.add('crm-header-original');
-      return matches.find(el=>!el.closest('[hidden]'))||null;
+      return matches.find(actionable)||null;
     });
     const assign=(button,target,label,hideMissing=true)=>{
       if(button.textContent!==label)button.textContent=label;
       if(button.hidden!==(hideMissing&&!target))button.hidden=hideMissing&&!target;
       const disabled=!target||target.disabled;if(button.disabled!==disabled)button.disabled=disabled;
-      button.onclick=()=>{if(target?.isConnected&&!target.disabled&&!target.closest('[hidden]')&&modal.classList.contains('show'))target.click();};
+      button.onclick=()=>{if(actionable(target)&&!target.disabled&&modal.classList.contains('show'))target.click();};
     };
     const deal=modal.id==='dealModal'||modal.id==='nativeEntityCard'&&modal.dataset.type==='deal';
     const stage=deal?[...modal.querySelectorAll('[data-deal-stage-action]')].find(el=>!el.closest('[hidden]')&&!el.disabled):null;
@@ -3066,6 +3073,10 @@ body:has(.modal.show) :is(#nativeTasksNotice,#nativeDealsNotice,#nativeCompanies
     assign(panel.save,save,saving?(({ru:'Сохранение…',en:'Saving…',az:'Saxlanılır…'})[window.tenantI18n?.language]||'Saxlanılır…'):saveLabel);
     if(panel.save.getAttribute('aria-busy')!==String(saving))panel.save.setAttribute('aria-busy',String(saving));
     assign(panel.close,close,closeLabel);if(panel.close.getAttribute('aria-label')!==closeLabel)panel.close.setAttribute('aria-label',closeLabel);assign(panel.remove,remove,delLabel);
+    if(remove?.matches('[data-task-offline-archive]'))panel.remove.onclick=()=>{
+      if(!actionable(remove)||remove.disabled||!modal.classList.contains('show'))return;
+      panel.hide();panel.more.focus();remove.click();
+    };
     const hasActions=Boolean(remove||edit||stage);
     if(panel.more.parentElement.hidden===hasActions)panel.more.parentElement.hidden=!hasActions;
     if(panel.more.getAttribute('aria-label')!==actionsLabel)panel.more.setAttribute('aria-label',actionsLabel);
