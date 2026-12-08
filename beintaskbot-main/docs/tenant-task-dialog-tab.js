@@ -168,13 +168,40 @@
     const channelName=route=>route?.channel_name||
       ({connect:'WhatsApp',tiktok:'TikTok',instagram:'Instagram',kommo:'Kommo',operator_widget:'Operator'}[route?.provider])||'';
     const isTaskRoute=route=>!route||directKey===routeKey(route);
-    const customerName=route=>route?.customer_name||(isTaskRoute(route)?row?.customer_name||row?.contact_name:'')||channelName(route)||c.sources;
-    const customerPhone=route=>route?.customer_phone||route?.phone||(isTaskRoute(route)?row?.customer_phone||row?.phone:'')||'';
+    const clean=value=>typeof value==='string'?value.trim():'';
+    const number=value=>{
+      const text=clean(value),digits=text.replace(/\D/g,'');
+      if(!/^\+?[0-9() .-]+$/.test(text))return '';
+      if(!text.startsWith('+')&&/^0?[1-9][0-9]{8}$/.test(digits))return '994'+digits.slice(-9);
+      return /^[1-9][0-9]{6,14}$/.test(digits)?digits:'';
+    };
+    const taskPhone=()=>number(row?.contact_card_phone||row?.customer_phone||row?.phone);
+    const routePhone=route=>number(route?.customer_phone||route?.phone||route?.canonical_phone)||
+      (route?.provider==='connect'&&clean(route.conversation_id).match(/^([1-9][0-9]{6,14})@(?:s\.whatsapp\.net|c\.us)$/)?.[1])||'';
+    const customerLabel=({ru:'Клиент',az:'Müştəri',en:'Customer'})[window.tenantI18n?.language]||'Müştəri';
+    const isGroup=route=>route?.customer_kind==='group'||route?.conversation_kind==='group'||clean(route?.conversation_id).endsWith('@g.us');
+    const sameContact=route=>{
+      if(isGroup(route)||route?.identity_conflict||route?.contact_identity_conflict)return false;
+      const exactPhone=routePhone(route),attached=taskPhone();
+      if(exactPhone&&attached)return exactPhone===attached;
+      return isTaskRoute(route)||Boolean(route?.task_deal_cache_key&&row?.deal_readable===true&&
+        id(row?.kommo_lead_id)&&String(row.kommo_lead_id)===String(route.lead_id));
+    };
+    const customerName=(route,existing='')=>{
+      const nonName=[channelName(route),route?.provider,'WhatsApp','WhatsApp contact','Контакт WhatsApp','WhatsApp kontaktı','Kommo','Operator','TikTok','Instagram']
+        .map(name=>clean(name).toLocaleLowerCase()).filter(Boolean);
+      const person=[route?.manual_display_name,route?.customer_name,existing,sameContact(route)?row?.customer_name||row?.contact_name:'']
+        .map(clean).find(name=>name&&!nonName.includes(name.toLocaleLowerCase())&&!number(name)&&!/@(?:s\.whatsapp\.net|c\.us|g\.us|lid)$/i.test(name));
+      const digits=isGroup(route)?'':routePhone(route)||(sameContact(route)?taskPhone():'');
+      return person||(digits?'+'+digits:customerLabel);
+    };
+    const customerPhone=route=>isGroup(route)?'':route?.customer_phone||route?.phone||
+      (sameContact(route)?row?.contact_card_phone||row?.customer_phone||row?.phone:'')||'';
     const avatar=(name,cls)=>{const icon=node('span',cls,[...String(name).trim()][0]?.toLocaleUpperCase()||'•');icon.setAttribute('aria-hidden','true');return icon;};
     function transcriptHeader(route){
       const title=customerName(route),name=node('strong','',title),heading=node('header','task-chat-header');
       const text=node('div','task-chat-person');
-      text.append(name,node('small','',[customerPhone(route),channelName(route)].filter(Boolean).join(' · ')));
+      text.append(name,node('small','',[customerPhone(route),channelName(route)].filter(part=>part&&part!==title).join(' · ')));
       heading.append(avatar(title,'support-linked-source-avatar'),text);
       return heading;
     }
@@ -310,7 +337,7 @@
       try{
         // The same operator pane used in support cases. It owns all
         // permissions, composer behaviour, message loading and access revocation.
-        embedded=window.tenantOperator?.mountConversation?.(conversation,route,{supportCase:true,hideCompanyPanel:true,onAccessLost:unavailable});
+        embedded=window.tenantOperator?.mountConversation?.(conversation,route,{supportCase:true,hideCompanyPanel:true,onAccessLost:unavailable,headerName:customerName});
         session=embedded||null;
         if(!embedded){unavailable();return;}
         return Promise.resolve(embedded.open()).then(opened=>{

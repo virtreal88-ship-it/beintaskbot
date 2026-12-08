@@ -2847,7 +2847,7 @@
       if(key!==contactPhoneKey(route)||revision!==openRevision||!inDialogsView()||!sameDialog(route,currentDialog)||!head.isConnected||head!==$('operatorConversationHeader'))return;
       const phone=visualDialogPhone(currentDialog);
       for(const label of [head.querySelector('[data-header-phone]'),$('operatorClientCard')?.querySelector('[data-panel-phone]')])if(label)label.textContent=phone;
-      const title=$('operatorDialogTitleText');if(title)title.textContent=visualDialogTitle(currentDialog);
+      const title=$('operatorDialogTitleText');if(title)title.textContent=conversationHeaderName(currentDialog);
       const manualForm=$('operatorManualDisplayPhone');if(manualForm)manualForm.hidden=!canEditManualPhone(currentDialog);
       const panelName=$('operatorClientCard')?.querySelector('[data-panel-name]');if(panelName)panelName.textContent=visualDialogTitle(currentDialog);
       updateRowContact(route);
@@ -2864,6 +2864,10 @@
   const mergeDisplayName=row=>hasMergeDisplay(row)?usableDialogName(row.history_merge_display_name,row):'';
   const mergeDisplayPhone=row=>hasMergeDisplay(row)?verifiedDialogPhone({phone:row.history_merge_display_phone}):'';
   const visualDialogTitle=row=>mergeDisplayName(row)||dialogTitle(row);
+  const conversationHeaderName=row=>{
+    const name=visualDialogTitle(row),session=embeddedConversation;
+    return session?.headerName&&sameDialog(session.route,row)?session.headerName(row,name)||name:name;
+  };
   const visualDialogPhone=row=>mergeDisplayPhone(row)||dialogPhoneLabel(row);
   const dialogIdentity=row=>isDialogGroup(row)?(row.group_participant_count?`${row.group_participant_count} · ${t('participants')}`:''):dialogPhoneLabel(row);
   const dialogRowSubtitle=row=>{const identity=mergeDisplayPhone(row)||dialogIdentity(row);return !isDialogGroup(row)&&identity===visualDialogTitle(row)?'':identity;};
@@ -2916,7 +2920,7 @@
     images.forEach(image=>avatarObserver.observe(image.parentElement));
   }
 
-  function dialogueHeaderIdentity(route,{name=visualDialogTitle(route),phone=visualDialogPhone(route),interactive=false,showAvatar=false}={}){
+  function dialogueHeaderIdentity(route,{name=conversationHeaderName(route),phone=visualDialogPhone(route),interactive=false,showAvatar=false}={}){
     const group=isDialogGroup(route),channel=route.channel_name||'';
     const avatar=`<span class="operator-row-avatar operator-header-avatar" aria-hidden="true">${group?'◉':esc(name.slice(0,1).toLocaleUpperCase())}${showAvatar?avatarMarkup(route):''}</span>`;
     const label=esc(clientCardText('title'));
@@ -4295,14 +4299,14 @@
   function parkConversation(){
     if(currentDialog||pendingDialogRoute||$('operatorTransferConfirmation'))closeDialog(false,true);
   }
-  function mountConversation(host,route,{snapshot=null,onAccessLost=()=>{},onPhoneLookup=null,supportCase=false}={}){
+  function mountConversation(host,route,{snapshot=null,onAccessLost=()=>{},onPhoneLookup=null,supportCase=false,headerName=null}={}){
     if(embeddedConversation||!hasRight('dialogs'))return null;
     install();
     const pane=$('operatorConversationPane'),origin=pane?.parentElement;
     if(!origin)return null;
     const previousSelection=selectedDialog,previousOwner=selectedDialogOwner;
     parkConversation();
-    const session={host,controller:new AbortController(),snapshot,onAccessLost,onPhoneLookup,supportCase,refreshing:null};
+    const session={host,route,headerName,controller:new AbortController(),snapshot,onAccessLost,onPhoneLookup,supportCase,refreshing:null};
     embeddedConversation=session;
     host.append(pane);
     return {
@@ -4886,7 +4890,7 @@
     if(page!==displayedPage||!chat.isConnected||pendingDialogRoute||
        !$('view-dialogs')?.classList.contains('active')||!isDirectConnectDialog(route)||!isDirectConnectDialog(previous)||
        !sameDialog(route,previous)||!sameDialog(route,currentDialog))return;
-    const name=visualDialogTitle(route);
+    const name=conversationHeaderName(route);
     const title=$('operatorDialogTitleText');
     if(title&&title.textContent!==name){
       title.textContent=name;
@@ -4964,7 +4968,7 @@
     const developerNodes=sameCard?[...($('operatorClientDeveloperHost')?.childNodes||[])]:[],developerStatus=sameCard?[...($('operatorClientDeveloperStatus')?.childNodes||[])]:[];
     clientCardDispose(Boolean(companySnapshot));
     oldCard?.remove();oldCompany?.remove();
-    head.className='operator-conversation-header';head.innerHTML=`<button type="button" class="operator-back-to-list" data-operator-back aria-label="${esc(t('backToList'))}" title="${esc(t('backToList'))}">‹</button><div class="operator-conversation-head-copy">${dialogueHeaderIdentity(route,{name,phone:phone||phoneUnavailable(),interactive:true,showAvatar:true})}<div class="operator-dialog-head-secondary">${!editable?`<span class="operator-agent-label" data-user-content>${esc(assignmentLabel(route))}</span>`:''}<span id="operatorCreateTicketHost"></span><span id="operatorBrowserCallHost"></span><span id="operatorDialogPartnerName" data-user-content hidden></span>${headerActionMenu(`${!editable?`<div class="operator-menu-agent"><small>${esc(t('agent'))}</small><span data-user-content>${esc(assignmentLabel(route))}</span></div>`:''}<div id="operatorPrimaryAction" class="operator-primary-action"></div><div id="operatorMenuExtra"></div>`)}</div></div><p id="operatorActionReason" class="operator-status-explanation" role="status" hidden></p>`;
+    head.className='operator-conversation-header';head.innerHTML=`<button type="button" class="operator-back-to-list" data-operator-back aria-label="${esc(t('backToList'))}" title="${esc(t('backToList'))}">‹</button><div class="operator-conversation-head-copy">${dialogueHeaderIdentity(route,{name:conversationHeaderName(route),phone:phone||phoneUnavailable(),interactive:true,showAvatar:true})}<div class="operator-dialog-head-secondary">${!editable?`<span class="operator-agent-label" data-user-content>${esc(assignmentLabel(route))}</span>`:''}<span id="operatorCreateTicketHost"></span><span id="operatorBrowserCallHost"></span><span id="operatorDialogPartnerName" data-user-content hidden></span>${headerActionMenu(`${!editable?`<div class="operator-menu-agent"><small>${esc(t('agent'))}</small><span data-user-content>${esc(assignmentLabel(route))}</span></div>`:''}<div id="operatorPrimaryAction" class="operator-primary-action"></div><div id="operatorMenuExtra"></div>`)}</div></div><p id="operatorActionReason" class="operator-status-explanation" role="status" hidden></p>`;
     if(menuWasOpen)$('operatorMoreActions').open=true;
     head.parentElement.querySelector('[data-identity-warning]')?.remove();if(route.identity_conflict){const warning=document.createElement('p');warning.dataset.identityWarning='true';warning.className='operator-ai-context';warning.setAttribute('role','status');warning.textContent=({ru:'История WhatsApp разделена между JID/LID. AI остановлен до проверки связи диалогов.',az:'WhatsApp tarixçəsi JID/LID arasında bölünüb. Əlaqə yoxlanana qədər AI dayandırılıb.',en:'WhatsApp history is split between JID/LID. AI is blocked pending identity review.'})[i18n.language];head.after(warning);}
     const trigger=$('operatorClientCardOpen'),title=$('operatorDialogTitleText');
