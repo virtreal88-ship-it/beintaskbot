@@ -402,13 +402,15 @@
         if(route.offline_composed_history){
           query.delete('source');query.delete('link_id');query.set('deal_source','kommo');query.set('history','1');
           for(const key of ['channel_id','conversation_id','lead_id'])query.set(key,route[key]);
+          if(route.deal_customer_history_key)query.set('deal_customer_history_key',route.deal_customer_history_key);
         }
         try{
           const reply=await api(base+'?'+query,{signal:controller.signal});
           if(!currentHistory())return;
           const page=reply.result;
           if(route.offline_composed_history?
-              !page?.dialog?.offline_composed_history||routeKey(page.dialog)!==routeKey(route):
+              !page?.dialog?.offline_composed_history||routeKey(page.dialog)!==routeKey(route)||
+                page.dialog.deal_customer_history_key!==route.deal_customer_history_key:
               page?.dialog?.deal_link_id!==route.deal_link_id)throw Error(c.error);
           if(routeKey(page.dialog)===routeKey(route)){
             const refreshed={...route,...page.dialog};
