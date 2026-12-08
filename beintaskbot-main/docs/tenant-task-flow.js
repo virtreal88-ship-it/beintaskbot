@@ -174,32 +174,26 @@
     const id=String(source==='native'?row.deal_id||'':row.kommo_lead_id||'');
     return (source==='native'?uuid(id):/^[1-9]\d*$/.test(id))?id:null;
   }
-  function taskContactTarget(source,row){
-    if(!allowed()||!row||sourceActions(source).view!==true)return null;
-    if(uuid(row.contact_card_id))return row.contact_card_id;
-    return source==='kommo'?linkedDeal(source,row):null;
+  function taskContactMarkup(row){
+    const name=String(row.customer_name??row.contact_name??'').trim(),phone=String(row.customer_phone??row.phone??'').trim();
+    return name||phone?'<span data-task-client>'+ (name?'<strong data-card-client-name style="display:block;color:var(--app-ink,var(--ink));line-height:1.4">'+esc(name)+'</strong>':'')+
+      (phone&&phone!==name?'<span class="sub" data-card-client-phone style="display:block;color:var(--app-muted,var(--muted));line-height:1.4">'+esc(phone)+'</span>':'')+'</span>':'';
   }
-  function openTaskContact(source,id){
-    if(!visible()||!window.tenantContactsDirectory)return;
-    const row=rows[source]?.rows.find(row=>String(row.id)===String(id)),target=taskContactTarget(source,row);
-    if(!target)return;
-    const scope=capture(),view=activeSource,revision=cardRevision;
-    const isCurrent=()=>current(scope)&&visible()&&activeSource===view&&cardRevision===revision&&
-      taskContactTarget(source,rows[source]?.rows.find(row=>String(row.id)===String(id)))===target;
-    return uuid(target)?window.tenantContactsDirectory.openNative(target,{push:false,isCurrent}):
-      window.tenantContactsDirectory.openLegacyContext(target,{isCurrent});
+  function taskFeedTitle(row){
+    const generic=value=>['task','задача','tapşırıq'].includes(value.toLowerCase());
+    const description=[row.text,row.description].map(value=>cleanText(value).trim()).find(value=>value&&!generic(value))||'';
+    const title=cleanText(row.display_title||row.text||row.description).trim();
+    return {label:generic(title)&&description?description:title,description:description!==title&&!generic(title)?description:''};
   }
-  function taskContactMarkup(source,row){
-    const name=row.customer_name??row.contact_name??'',phone=row.customer_phone??row.phone??'';
-    const label=esc([name,phone&&!name.includes(phone)?phone:''].filter(Boolean).join(' · '));
-    return label&&taskContactTarget(source,row)?'<a class="task-feed-client" href="#nativeEntityCard" data-task-contact-open="'+esc(row.id)+'">'+label+'</a>':label;
+  function taskFeedDeadline(row){
+    const due=Date.parse(row.due_at||'');
+    const overdue=(row.status||'open')==='open'&&row.completed!==true&&Number.isFinite(due)&&due<Date.now();
+    return '<p class="sub" data-task-feed-deadline'+(overdue?' data-task-feed-overdue style="color:var(--app-task-overdue,#c73737)"':'')+'>'+esc(date(row.due_at))+'</p>';
   }
   function bindFallbackTaskCards(host,source){
     for(const surface of host.querySelectorAll('.task-flow-row[data-task-open-surface]')){
       const type=source==='all'?surface.dataset.taskFeedSource:source,id=surface.dataset.taskOpenSurface;
       surface.onclick=event=>{if(!event.defaultPrevented&&!event.target.closest('button,a,input,select,textarea,[role="button"]'))void open(type,id);};
-      const link=surface.querySelector('[data-task-contact-open]');
-      if(link)link.onclick=event=>{event.preventDefault();event.stopPropagation();void openTaskContact(type,id);};
     }
   }
 
@@ -223,14 +217,13 @@
     counter.title=counter.textContent?c.count.replace('{visible}',String(visibleRows.length)).replace('{shown}',String(loaded))+(more?' · '+c.more:''):'';
     if(counter.title)counter.setAttribute('aria-label',counter.title);else counter.removeAttribute('aria-label');
     const settings={target:'allTasksList',source:'all',labels:c,empty,completionId,
-      canOpenContact:row=>!!taskContactTarget(row.source,row),onOpenContact:(id,row)=>openTaskContact(row.source,id),
       canMove:row=>(row.source==='kommo'?sourceActions(row.source).reschedule===true&&!!row.source_revision:taskActions(row.source,row,sourceActions(row.source)).update===true)&&!pendingMove(row.source,row.id),
       pendingMove:row=>!!pendingMove(row.source,row.id),onCheckMove:(id,row)=>checkMove(row.source,id),
       onMove:(id,due,row)=>moveDue(row.source,id,due),onOpen:(id,row)=>open(row.source,id),
       canComplete:row=>sourceActions(row.source).complete===true};
     if(window.tenantChakraCRM?.renderTasks)window.tenantChakraCRM.renderTasks(visibleRows,settings);
     else {
-      host.innerHTML=visibleRows.length?visibleRows.map(row=>`<div class="task-flow-row" data-task-open-surface="${esc(row.id)}" data-task-feed-source="${esc(row.source)}"><div><button type="button" class="task-flow-open" data-task-flow-open="${esc(row.id)}" data-task-feed-source="${esc(row.source)}">${esc(cleanText(row.display_title||row.text))}</button><p class="sub">${taskContactMarkup(row.source,row)}</p>${row.company_name?'<p class="task-feed-company" data-task-company-name>'+esc(row.company_name)+'</p>':''}<span class="badge">${esc(c[row.source])}</span></div><span class="badge">${esc(c[row.status])}</span></div>`).join(''):`<div class="empty">${esc(empty)}</div>`;
+      host.innerHTML=visibleRows.length?visibleRows.map(row=>`<div class="task-flow-row" data-task-open-surface="${esc(row.id)}" data-task-feed-source="${esc(row.source)}"><div><button type="button" class="task-flow-open" data-task-flow-open="${esc(row.id)}" data-task-feed-source="${esc(row.source)}">${esc(taskFeedTitle(row).label)}</button>${taskContactMarkup(row)}${taskFeedTitle(row).description?'<p data-task-description>'+esc(taskFeedTitle(row).description)+'</p>':''}${row.company_name?'<p class="task-feed-company" data-task-company-name>'+esc(row.company_name)+'</p>':''}${taskFeedDeadline(row)}</div><span class="badge">${esc(c[row.status])}</span></div>`).join(''):`<div class="empty">${esc(empty)}</div>`;
       bindFallbackTaskCards(host,'all');
       host.querySelectorAll('[data-task-flow-open]').forEach(button=>button.onclick=()=>open(button.dataset.taskFeedSource,button.dataset.taskFlowOpen));
     }
@@ -243,9 +236,9 @@
     const emptyResult = search ? c.noMatches : status==='open' ? c.emptyOpen : status==='completed' ? c.emptyCompleted : c.empty;
     const empty=phase==='loading'||phase==='idle'?c.loading:phase==='auth'?(profile?c.auth:c.loading):phase==='forbidden'?c.denied:phase==='error'?c.error:emptyResult;
     const rendered=['ready','stale'].includes(phase)?selected:[];
-    const settings={target,source,labels:c,completionId,canOpenContact:row=>!!taskContactTarget(source,row),onOpenContact:id=>openTaskContact(source,id),empty,canMove:row=>(source==='kommo'?sourceActions(source).reschedule===true&&typeof row.source_revision==='string'&&!!row.source_revision:taskActions(source,row,sourceActions(source)).update===true)&&!pendingMove(source,row.id),moveNeedsSync:row=>source==='kommo'&&sourceActions(source).reschedule===true&&!row.source_revision,pendingMove:row=>!!pendingMove(source,row.id),onCheckMove:id=>checkMove(source,id),onMove:(id,due)=>moveDue(source,id,due),complete:sourceActions(source).complete===true,completionId,onOpen:id=>open(source,id),onEdit:id=>edit(id),onState:(id,action)=>changeState(id,action)};
+    const settings={target,source,labels:c,completionId,empty,canMove:row=>(source==='kommo'?sourceActions(source).reschedule===true&&typeof row.source_revision==='string'&&!!row.source_revision:taskActions(source,row,sourceActions(source)).update===true)&&!pendingMove(source,row.id),moveNeedsSync:row=>source==='kommo'&&sourceActions(source).reschedule===true&&!row.source_revision,pendingMove:row=>!!pendingMove(source,row.id),onCheckMove:id=>checkMove(source,id),onMove:(id,due)=>moveDue(source,id,due),complete:sourceActions(source).complete===true,completionId,onOpen:id=>open(source,id),onEdit:id=>edit(id),onState:(id,action)=>changeState(id,action)};
     if(window.tenantChakraCRM?.renderTasks)window.tenantChakraCRM.renderTasks(rendered,settings);
-    else $(target).innerHTML=rendered.length?rendered.map(row=>`<div class="task-flow-row" data-task-open-surface="${esc(row.id)}"><div><button class="task-flow-open" data-task-flow-open="${esc(row.id)}">${esc(cleanText(row.display_title||row.text))}</button><p class="sub">${taskContactMarkup(source,row)}</p>${row.company_name?'<p class="task-feed-company" data-task-company-name>'+esc(row.company_name)+'</p>':''}<p class="sub">${esc(row.deal_title||'')} ${esc(row.responsible_name||'')}</p><p class="sub">${esc(date(row.due_at))}</p></div><div><span class="badge">${esc(c[row.status])}</span>${source==='kommo'&&row.status==='open'&&sourceActions(source).complete===true?(completionId(row.id)!==null?`<button class="outline" data-task-complete="${esc(row.id)}">${esc(c.complete)}</button>`:`<p class="sub">${esc(c.unsafeComplete)}</p>`):''}</div></div>`).join(''):`<div class="empty">${esc(empty)}</div>`;
+    else $(target).innerHTML=rendered.length?rendered.map(row=>`<div class="task-flow-row" data-task-open-surface="${esc(row.id)}"><div><button class="task-flow-open" data-task-flow-open="${esc(row.id)}">${esc(taskFeedTitle(row).label)}</button>${taskContactMarkup(row)}${taskFeedTitle(row).description?'<p data-task-description>'+esc(taskFeedTitle(row).description)+'</p>':''}${row.company_name?'<p class="task-feed-company" data-task-company-name>'+esc(row.company_name)+'</p>':''}<p class="sub">${esc(row.deal_title||'')} ${esc(row.responsible_name||'')}</p>${taskFeedDeadline(row)}</div><div><span class="badge">${esc(c[row.status])}</span>${source==='kommo'&&row.status==='open'&&sourceActions(source).complete===true?(completionId(row.id)!==null?`<button class="outline" data-task-complete="${esc(row.id)}">${esc(c.complete)}</button>`:`<p class="sub">${esc(c.unsafeComplete)}</p>`):''}</div></div>`).join(''):`<div class="empty">${esc(empty)}</div>`;
     if(!window.tenantChakraCRM?.renderTasks)bindFallbackTaskCards($(target),source);
     $(target).querySelectorAll('[data-task-flow-open]').forEach(button=>button.onclick=()=>open(source,button.dataset.taskFlowOpen));
     const counter=$(source==='native'?'nativeTaskCount':'kommoTaskCount');
