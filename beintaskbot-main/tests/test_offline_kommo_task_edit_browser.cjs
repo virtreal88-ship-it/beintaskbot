@@ -2,7 +2,7 @@ const assert=require('node:assert/strict');
 const {chromium}=require(process.env.PLAYWRIGHT_PATH||'../.support-test-deps/node_modules/playwright');
 const {appHtml,installFixture}=require('./task_read_save_flow_fixture.cjs');
 function installOffline(){
- const f=window.taskFlowFixture;f.kommo[0].id='301';f.kommo[0].offline_edit_revision='a'.repeat(64);f.kommo[0].due_at='2032-01-01T11:00:00Z';
+ const f=window.taskFlowFixture;f.kommo[0].id='301';f.kommo[0].kommo_lead_id='410071';f.kommo[0].deal_readable=true;f.kommo[0].offline_edit_revision='a'.repeat(64);f.kommo[0].due_at='2032-01-01T11:00:00Z';
  f.kommo.push({...f.kommo[0],id:'302',offline_edit_revision:undefined});
  const base=window.fetch;
  const flow=window.offlineUI={writes:[],provider:[],reject:true};
@@ -26,6 +26,18 @@ function installOffline(){
  await page.evaluate(()=>window.tenantTaskFlow.open('kommo','301'));
  const save=page.locator('[data-offline-task-save]'), due=page.locator('#offlineTaskDue'), desc=page.locator('#kommoTaskText'), priority=page.locator('#offlineTaskPriority');
  assert.equal(await save.isDisabled(),true);
+ const legacy=page.locator('[data-task-open-deal]');
+ assert.equal(await legacy.textContent(),'#410071');
+ assert.equal(await page.getByText('Изменения сохраняются только в CRM.',{exact:true}).count(),0,'no technical copy above task fields');
+ const layout=await page.locator('.task-detail-fields-offline>.task-detail-field').evaluateAll(fields=>fields.map(field=>({
+  label:field.firstElementChild.getBoundingClientRect().top,
+  control:field.lastElementChild.getBoundingClientRect().top,
+ })));
+ assert.equal(layout.length,4);
+ if(width>=640)for(const [left,right] of [[layout[0],layout[1]],[layout[2],layout[3]]]){
+  assert(Math.abs(left.label-right.label)<=1,JSON.stringify(layout));
+  assert(Math.abs(left.control-right.control)<=1,JSON.stringify(layout));
+ }
  await due.fill('2034-02-02T10:00');
  await desc.fill('Сохранённое описание');
  await priority.selectOption('high');

@@ -1433,9 +1433,20 @@
     pipelineSelect.setAttribute('aria-label',({ru:'Сменить воронку',az:'Satış xəttini dəyiş',en:'Change pipeline'}[window.tenantI18n?.language]||'Change pipeline'));pipelineSelect.dataset.dealPipelinePicker='';
     dismiss.type='button';dismiss.textContent='×';dismiss.setAttribute('aria-label',({ru:'Закрыть',az:'Bağla',en:'Close'}[window.tenantI18n?.language]||'Close'));
     pickerHead.append(pipelineSelect,dismiss);sheet.append(pickerHead,choices);picker.append(sheet);stageBar.append(picker);
-    const closePicker=()=>{picker.hidden=true;trigger.setAttribute('aria-expanded','false');if(current())trigger.focus();};
-    dismiss.onclick=closePicker;picker.onclick=e=>{if(e.target===picker)closePicker();};
-    picker.onkeydown=e=>{if(e.key==='Escape'){e.preventDefault();e.stopPropagation();closePicker();}else if(e.key==='Tab'){const nodes=[...sheet.querySelectorAll('button,select')].filter(n=>!n.disabled);if(!nodes.length)return;const first=nodes[0],last=nodes[nodes.length-1];if(e.shiftKey&&document.activeElement===first){e.preventDefault();last.focus();}else if(!e.shiftKey&&document.activeElement===last){e.preventDefault();first.focus();}}};
+    const closePicker=(focus=false)=>{
+      picker.hidden=true;trigger.setAttribute('aria-expanded','false');
+      if(activeStagePopup===popup)activeStagePopup=null;
+      if(focus&&current())trigger.focus();
+    };
+    const popup={anchor:stageBar,close:closePicker};
+    const openPicker=()=>{
+      if(activeStagePopup&&activeStagePopup!==popup)activeStagePopup.close();
+      activeStagePopup=popup;
+      picker.hidden=false;trigger.setAttribute('aria-expanded','true');
+      (pipelineSelect.disabled?dismiss:pipelineSelect).focus();
+    };
+    dismiss.onclick=()=>closePicker(true);picker.onclick=e=>{if(e.target===picker)closePicker(true);};
+    picker.onkeydown=e=>{if(e.key==='Escape'){e.preventDefault();e.stopPropagation();closePicker(true);}else if(e.key==='Tab'){const nodes=[...sheet.querySelectorAll('button,select')].filter(n=>!n.disabled);if(!nodes.length)return;const first=nodes[0],last=nodes[nodes.length-1];if(e.shiftKey&&document.activeElement===first){e.preventDefault();last.focus();}else if(!e.shiftKey&&document.activeElement===last){e.preventDefault();first.focus();}}};
     let stageRow={...deal},busy=false,stageCatalog=[];
     const patchDealStage = row => {
       for(const key of ['pipeline_id','pipeline_name','status_id','stage_name','source_revision','source_updated_at','raw','local_only'])
@@ -1443,10 +1454,10 @@
     };
     if(offlinePlacement){
       const l=({
-        ru:{hint:'Смена этапа только внутри CRM',empty:'Нет доступных внутренних этапов.',unverified:'Источник сделки не подтверждён.',saved:'Этап сохранён внутри CRM.',failed:'Не удалось подтвердить перенос. Откройте карточку снова.'},
-        az:{hint:'Mərhələ yalnız CRM daxilində dəyişir',empty:'Daxili mərhələ əlçatan deyil.',unverified:'Sövdələşmənin mənbəyi təsdiqlənməyib.',saved:'Mərhələ CRM-də saxlanıldı.',failed:'Köçürmə təsdiqlənmədi. Kartı yenidən açın.'},
-        en:{hint:'Stage changes only inside CRM',empty:'No internal stages are available.',unverified:'The source of this deal is unverified.',saved:'Stage saved inside CRM.',failed:'Could not confirm the move. Reopen the deal.'},
-      })[window.tenantI18n?.language]||{hint:'Stage changes only inside CRM',empty:'No internal stages are available.',unverified:'The source of this deal is unverified.',saved:'Stage saved inside CRM.',failed:'Could not confirm the move. Reopen the deal.'};
+        ru:{empty:'Нет доступных внутренних этапов.',unverified:'Источник сделки не подтверждён.',saved:'Этап сохранён внутри CRM.',failed:'Не удалось подтвердить перенос. Откройте карточку снова.'},
+        az:{empty:'Daxili mərhələ əlçatan deyil.',unverified:'Sövdələşmənin mənbəyi təsdiqlənməyib.',saved:'Mərhələ CRM-də saxlanıldı.',failed:'Köçürmə təsdiqlənmədi. Kartı yenidən açın.'},
+        en:{empty:'No internal stages are available.',unverified:'The source of this deal is unverified.',saved:'Stage saved inside CRM.',failed:'Could not confirm the move. Reopen the deal.'},
+      })[window.tenantI18n?.language]||{empty:'No internal stages are available.',unverified:'The source of this deal is unverified.',saved:'Stage saved inside CRM.',failed:'Could not confirm the move. Reopen the deal.'};
       const canMove=/^[0-9a-f]{64}$/.test(stageRow.native_placement_revision||'')&&!stageRow.native_placement_unverified;
       let halted=false;
       const paint=()=>{
@@ -1502,15 +1513,14 @@
         };
         pipelineSelect.disabled=pipelineSelect.options.length<2;
         pipelineSelect.onchange=renderChoices;
-        trigger.disabled=false;feedback.textContent=l.hint;
+        trigger.disabled=false;
         trigger.onclick=()=>{
           if(trigger.disabled||!current())return;
-          if(!picker.hidden){closePicker();return;}
+          if(!picker.hidden){closePicker(true);return;}
           if(byPipeline.has(String(stageRow.native_placement?.pipeline_id)))pipelineSelect.value=String(stageRow.native_placement.pipeline_id);
           renderChoices();
           picker.style.top=window.matchMedia?.('(max-width:899px)').matches?trigger.getBoundingClientRect().bottom+'px':'';
-          picker.hidden=false;trigger.setAttribute('aria-expanded','true');
-          (pipelineSelect.disabled?dismiss:pipelineSelect).focus();
+          openPicker();
         };
       }).catch(()=>{if(current())feedback.textContent=l.failed;});
     } else void Promise.resolve().then(()=>api('/api/platform/crm/deal-board-preferences')).then(policy=>{
@@ -1553,7 +1563,7 @@
         }
       };
       pipelineSelect.onchange=renderChoices;
-      trigger.onclick=()=>{if(trigger.disabled||!current())return;if(!picker.hidden){closePicker();return;}render();if(window.matchMedia?.('(max-width:899px)').matches)picker.style.top=trigger.getBoundingClientRect().bottom+'px';else picker.style.top='';picker.hidden=false;trigger.setAttribute('aria-expanded','true');(pipelineSelect.disabled?dismiss:pipelineSelect).focus();};
+      trigger.onclick=()=>{if(trigger.disabled||!current())return;if(!picker.hidden){closePicker(true);return;}render();if(window.matchMedia?.('(max-width:899px)').matches)picker.style.top=trigger.getBoundingClientRect().bottom+'px';else picker.style.top='';openPicker();};
       const choose=async(targetPipeline,target)=>{
         if(busy||!current()||!permitted()||!targetsFor(targetPipeline).some(t=>String(t.stage_id)===target))return;
         if(target===String(stageRow.status_id)&&targetPipeline===String(stageRow.pipeline_id))return;

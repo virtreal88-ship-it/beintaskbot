@@ -45,8 +45,20 @@ const {chromium}=require('../.support-test-deps/node_modules/playwright');
   assert(geometry.width>0&&geometry.width<=geometry.maxWidth+1,'stage stays within its allotted width');
   assert(geometry.left>=0&&geometry.right<=geometry.limit,'stage stays in its panel without overlapping Close');
   assert.equal(await trigger.getAttribute('title'),await trigger.textContent(),'full stage available when truncated');
+  await page.evaluate(()=>{
+   const outside=document.createElement('button');outside.id='stageOutsideFixture';outside.textContent='Outside';
+   outside.style.cssText='position:fixed;bottom:12px;right:12px;z-index:2147483646';
+   document.querySelector('#dealModal .modal-card').append(outside);
+  });
   await trigger.click();
   assert(await page.locator('.deal-stage-sheet').isVisible(),'stage control opens the existing picker');
+  const outside=page.locator('#stageOutsideFixture');
+  await outside.click();
+  assert.equal(await page.locator('.deal-stage-sheet').isVisible(),false,'outside pointer closes the stage picker');
+  assert.equal(await outside.evaluate(n=>n===document.activeElement),true,'closing does not steal outside focus');
+  assert.equal(await trigger.getAttribute('aria-expanded'),'false');
+  assert.deepEqual(await page.evaluate(()=>moves),[],'outside click does not move the deal');
+  await trigger.click();
 
   await page.locator('[data-deal-pipeline-picker]').selectOption('2');assert.deepEqual(await page.evaluate(()=>moves),[],'choosing a pipeline does not write');
   const box=await page.locator('.deal-stage-sheet').boundingBox();assert(box.x>=0&&box.x+box.width<=width+1);assert(box.y>=0&&box.y+box.height<=851);assert(await page.locator('.deal-stage-sheet').evaluate(n=>n.scrollWidth<=n.clientWidth+1));
