@@ -293,11 +293,11 @@
     // newer edit; never resubmit an ambiguous write automatically.
     ++state.serial;state.promise=null;
     try{
-      if(source==='kommo'){await moveKommoDue(task,due,scope);return;}
+      if(source==='kommo'){await moveKommoDue(task,due,scope);if(current(scope))saveFeedback();return;}
       const result=await api('/api/platform/crm/native/tasks/'+encodeURIComponent(id),{method:'POST',scope,body:{action:'update',due_at:due,expected_updated_at:task.updated_at,...identity()}});
       const saved=result.task;
       if(!saved||saved.id!==id||!saved.updated_at||(due===null?saved.due_at!==null:new Date(saved.due_at).getTime()!==new Date(due).getTime()))throw Object.assign(new Error('invalid_receipt'),{unknown:true});
-      if(current(scope)){state.rows=state.rows.map(row=>row.id===id?{...row,...saved,source}:row);state.phase='ready';renderSource(source);if(activeSource==='all')renderCombined();}
+      if(current(scope)){state.rows=state.rows.map(row=>row.id===id?{...row,...saved,source}:row);state.phase='ready';renderSource(source);if(activeSource==='all')renderCombined();saveFeedback();}
     }catch(error){if(current(scope)){const box=$('tasksFlowNotice');box.textContent=error.unknown?text().unknown:error.status===409?text().conflict:text().writeDenied;box.classList.add('show');}throw error;}
     finally{movingTasks.delete(lock);}
   }
@@ -425,6 +425,11 @@
   }
   function suspendForCompletion(id){if(card?.source!=='kommo'||card.id!==id||!$('taskFlowCard')?.classList.contains('show'))return null;cardRevision++;resetCardTabs();$('taskFlowCard').classList.remove('show');return {...capture(),source:'kommo',id,routeRevision,cardRevision,origin:dealOrigin};}
   function restoreAfterCompletion(token){if(token?.origin&&current(token)&&token.cardRevision===cardRevision&&token.origin.current())return openFromDeal(token.source,token.id,token.origin);const target=routeTarget();if(!token||!current(token)||!visible()||token.routeRevision!==routeRevision||token.cardRevision!==cardRevision||target?.source!==token.source||target?.id!==token.id)return false;return open(token.source,token.id,{push:false,revision:routeRevision});}
+  function saveFeedback(fallback=''){
+    if(!window.tenantCrmSaveFeedback?.saved)return fallback;
+    window.tenantCrmSaveFeedback.saved();
+    return '';
+  }
   function operationMessage(message){receiptContext=`${profile?.member?.tenant_id}:${profile?.member?.telegram_id}`;const box=$('taskSavedNotice');box.textContent=message;box.hidden=false;box.classList.add('show');}
   function closeCard({force=false}={}){
     const value=card;
@@ -463,7 +468,7 @@
     try{const result=await api('/api/platform/crm/tasks/update'+(checking?'?'+new URLSearchParams({request_id:command.request_id}):''),{scope,method:checking?'GET':'POST',...(checking?{}:{body:command})});
       if(!current(scope)||card!==value)return;
       if(result.state!=='confirmed'||result.source!=='kommo'||result.task_id!==command.task_id||result.request_id!==command.request_id||result.text!==command.text||typeof result.source_revision!=='string'||typeof result.task_text!=='string')throw Object.assign(new Error('board_outcome_unknown'),{unknown:true});
-      sessionStorage.removeItem(storage);value.task={...row,text:result.task_text,source_revision:result.source_revision};value.textDraft=result.text;rows.kommo.rows=rows.kommo.rows.map(item=>item.id===row.id?{...item,text:result.task_text,source_revision:result.source_revision}:item);renderSource('kommo');value.message=text().saved+text()[row.status];saved=true;window.tenantCrmSaveFeedback?.saved();
+      sessionStorage.removeItem(storage);value.task={...row,text:result.task_text,source_revision:result.source_revision};value.textDraft=result.text;rows.kommo.rows=rows.kommo.rows.map(item=>item.id===row.id?{...item,text:result.task_text,source_revision:result.source_revision}:item);renderSource('kommo');value.message=saveFeedback(text().saved+text()[row.status]);saved=true;
     }catch(error){if(!current(scope)||card!==value)return;if(!checking&&!error.unknown||error.keepRequest===false)sessionStorage.removeItem(storage);value.message=error.unknown||checking&&error.keepRequest!==false?editUnconfirmed():text().conflict;value.needsRefresh=!textUpdatePending(row.id);}
     finally{if(current(scope)&&card===value){value.saving=false;if(saved&&closeAfter)closeCard({force:true});else renderCard();}}
   }
@@ -529,8 +534,8 @@
       value.task={...row,...updated,offline_edit_revision:updated.offline_edit_revision||''};
       value.offlineDraft=null;value.needsRefresh=false;
       rows.kommo.rows=rows.kommo.rows.map(item=>String(item.id)===command.task_id?{...item,...value.task}:item);
-      renderSource('kommo');if(activeSource==='all')renderCombined();window.tenantCrmSaveFeedback?.saved();
-      value.message=text().saved+text()[row.status];saved=true;
+      renderSource('kommo');if(activeSource==='all')renderCombined();
+      value.message=saveFeedback(text().saved+text()[row.status]);saved=true;
     }catch{
       if(current(scope)&&card===value){value.message=offlineTaskCopy().conflict;value.needsRefresh=true;}
     }finally{
@@ -547,7 +552,7 @@
     try{
       if(pending){const result=await api('/api/platform/crm/tasks/reschedule?'+new URLSearchParams({request_id:pending.request_id}),{scope});applyMoveReceipt(result,pending,scope);due=result.due_at;value.task={...row,due_at:due,source_revision:result.source_revision};}
       else {const result=await moveKommoDue(row,due,scope);if(!current(scope)||card!==value)return;value.task={...row,due_at:result.due_at,source_revision:result.source_revision};}
-      if(current(scope)&&card===value)value.message=text().saved+text()[row.status];
+      if(current(scope)&&card===value)value.message=saveFeedback(text().saved+text()[row.status]);
     }catch(error){if(current(scope)&&card===value){if(error.keepRequest===false)sessionStorage.removeItem(moveStorageKey('kommo',row.id));value.message=error.unknown||pending&&error.keepRequest!==false?text().unknown:text().conflict;value.needsRefresh=!pendingMove('kommo',row.id);}}
     finally{if(current(scope)&&card===value){value.saving=false;renderCard();}}
   }
@@ -1104,7 +1109,7 @@
         const task=await saveNative(row.id,sent,row.updated_at);
         if(!valid())return;
         value.task={...value.task,...task,source:'native'};value.nativeDraft=null;
-        value.actions=taskActions('native',task,value.actions);value.message=c.saved+c[task.status];
+        value.actions=taskActions('native',task,value.actions);value.message=saveFeedback(c.saved+c[task.status]);
         if(closeAfter)void refreshSource('native',{force:true});else confirmed('native',task);saved=true;
       }catch(error){
         if(!valid())return;
@@ -1535,8 +1540,15 @@
   function validCommand(source,value,request){if(!value||value.source!==source||value.request_id!==request||!['created','approval_pending','unknown','rejected','not_confirmed'].includes(value.state))return false;if(value.state!=='created')return value.task_id===null&&value.task===null&&value.cache_state==='not_applicable';return typeof value.task_id==='string'&&!!taskId(source,value.task_id)&&(value.task===null?value.cache_state==='unavailable':value.cache_state==='available'&&rowValid(source,value.task)&&value.task.id===value.task_id);}
   async function checkRequest(source,request){const data=await read(source,{request_id:request});if(data.source!==source||data.sources?.find(row=>row.source===source)?.view!==true||!validCommand(source,data.command,request))throw new Error('invalid_command');rows[source].page={...rows[source].page,sources:data.sources,limit:data.limit};return data.command;}
   function savedRoute(source,id){if(!visible()||!allowed()||!taskId(source,id))return;const previous=routeTarget();if(previous?.error)return;updateRoute(source,id,{push:previous?.source!==source||previous?.id!==id});}
-  function confirmed(source,task){window.tenantCrmSaveFeedback?.saved();receiptContext=`${profile?.member?.tenant_id}:${profile?.member?.telegram_id}`;const box=$('taskSavedNotice');box.hidden=false;box.classList.add('show');box.textContent=text().saved+text()[task.status|| (task.completed?'completed':'open')];savedRoute(source,task.id);void refreshSource(source,{force:true});}
-  function commandNotice(command){receiptContext=`${profile?.member?.tenant_id}:${profile?.member?.telegram_id}`;const box=$('taskSavedNotice');box.hidden=false;box.classList.add('show');box.textContent=text()[command.state==='created'?(command.task?'saved':'cacheUnavailable'):command.state==='approval_pending'?'pending':command.state==='rejected'?'rejected':command.state==='unknown'?'unknown':'notConfirmed'];if(command.state==='created'){if(command.task)confirmed(command.source,command.task);else savedRoute(command.source,command.task_id);void open(command.source,command.task_id,{push:false});}if(command.state==='approval_pending'){const nav=document.querySelector('.nav [data-view="approvals"]');if(nav&&!nav.hidden){const button=document.createElement('button');button.type='button';button.className='outline';button.textContent=text().approvals;button.onclick=()=>window.tenantAppNavigate('approvals',true);box.append(button);}}}
+  function confirmed(source,task){
+    const message=saveFeedback(text().saved+text()[task.status||(task.completed?'completed':'open')]);
+    if(message)operationMessage(message);
+    else{const box=$('taskSavedNotice');box.hidden=true;box.classList.remove('show');box.textContent='';}
+    savedRoute(source,task.id);void refreshSource(source,{force:true});
+  }
+  function commandNotice(command){
+    if(command.state==='created'&&command.task){confirmed(command.source,command.task);void open(command.source,command.task_id,{push:false});return;}
+    receiptContext=`${profile?.member?.tenant_id}:${profile?.member?.telegram_id}`;const box=$('taskSavedNotice');box.hidden=false;box.classList.add('show');box.textContent=text()[command.state==='created'?'cacheUnavailable':command.state==='approval_pending'?'pending':command.state==='rejected'?'rejected':command.state==='unknown'?'unknown':'notConfirmed'];if(command.state==='created'){savedRoute(command.source,command.task_id);void open(command.source,command.task_id,{push:false});}if(command.state==='approval_pending'){const nav=document.querySelector('.nav [data-view="approvals"]');if(nav&&!nav.hidden){const button=document.createElement('button');button.type='button';button.className='outline';button.textContent=text().approvals;button.onclick=()=>window.tenantAppNavigate('approvals',true);box.append(button);}}}
   async function saveNative(id,body,version,{replay=false}={}){
     const scope=capture(),command={...body,text:String(body.text||'').trim()};
     if(!id)savePending('native',command);
@@ -1623,9 +1635,10 @@
              task.priority!=='normal'||String(task.created_by)!==scope.expected_user_id||receipt.linked_deal?.source!==source.source||
              receipt.linked_deal.id!==source.id)throw Object.assign(Error('invalid_receipt'),{unknown:true});
           sessionStorage.removeItem(key);
-          if(isCurrent()){onSaved(task);window.tenantCrmSaveFeedback?.saved();}
+          let message='';
+          if(isCurrent()){onSaved(task);message=saveFeedback(words?.saved||'Tapşırıq saxlanıldı');}
           void refreshSource('native',{force:true});
-          return {clear:true,message:words?.saved||'Tapşırıq saxlanıldı'};
+          return {clear:true,message};
         }catch(e){
           if(!previous&&!e.unknown&&!e.stale)sessionStorage.removeItem(key);
           return {message:e.code==='deal_assignee_unavailable'?words?.assignee:e.code==='forbidden_assignment'||e.code==='approval_required'?words?.permission:
