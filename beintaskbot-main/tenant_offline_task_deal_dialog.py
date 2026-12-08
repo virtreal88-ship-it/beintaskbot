@@ -107,8 +107,8 @@ def present(cur, tenant, policy, source, ident, binding, route):
     from tenant_deal_dialog_links import linked_history
     if route.get('deal_link_id'):
         try:
-            return bool(linked_history(cur, tenant, policy, source, ident, binding, route['deal_link_id'],
-                                       offline=True)['messages'])
+            return linked_history(cur, tenant, policy, source, ident, binding, route['deal_link_id'],
+                                  offline=True, presence=True)
         except TenantLinearError as error:
             if error.status not in (403,404,409):
                 raise

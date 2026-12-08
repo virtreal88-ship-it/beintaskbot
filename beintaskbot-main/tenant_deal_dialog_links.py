@@ -668,8 +668,8 @@ def history(profile, source, deal_id, link_id, before=None):
     return page
 
 
-def linked_history(cur, tenant, policy, source, ident, binding, link_id, before=None, *, offline=False):
-    """Read the attributed episode; callers must verify the source binding in this transaction."""
+def linked_history(cur, tenant, policy, source, ident, binding, link_id, before=None, *, offline=False, presence=False):
+    """Read the attributed episode (or test for one stored message) under the proven source binding."""
     if not enabled(tenant) or source == 'kommo' and not binding:
         raise _unavailable()
     scope = kommo_scope(binding) if source == 'kommo' else ('', '')
@@ -690,7 +690,7 @@ def linked_history(cur, tenant, policy, source, ident, binding, link_id, before=
     episode_args = (tenant,) if episode_messages else ()
     # Both the cursor and each selected row must belong to this deal's links
     # on this exact route. No quote expansion, internal events or previews.
-    cur.execute("""
+    selected = """
         WITH links AS MATERIALIZED (
           SELECT message_id,episode_id FROM saas_crm_deal_dialog_links
           WHERE tenant_id=%s::uuid AND deal_source=%s AND deal_id=%s AND account_id=%s
@@ -699,7 +699,20 @@ def linked_history(cur, tenant, policy, source, ident, binding, link_id, before=
         ), selected AS (
           SELECT message_id FROM links WHERE message_id IS NOT NULL
           """ + episode_messages + """
-        ), anchor AS (
+        )
+    """
+    exact = (tenant, source, ident, *scope, route['channel_id'], route['conversation_id'], route['lead_id'],
+             link['contact_id'], *episode_args)
+    message_scope = (tenant, 'connect:'+route['channel_id'], route['lead_id'])
+    if presence:
+        cur.execute(selected + """
+          SELECT 1 FROM saas_crm_messages m JOIN selected s ON s.message_id=m.id
+          WHERE m.tenant_id=%s::uuid AND m.channel=%s AND m.kommo_lead_id=%s
+            AND m.direction IN ('incoming','outgoing') LIMIT 1
+        """, (*exact, *message_scope))
+        return cur.fetchone() is not None
+    cur.execute(selected + """
+        , anchor AS (
           SELECT COALESCE(m.happened_at,m.created_at) AS at,m.id
           FROM saas_crm_messages m JOIN selected s ON s.message_id=m.id
           WHERE m.tenant_id=%s::uuid AND m.channel=%s AND m.kommo_lead_id=%s AND m.id=%s::uuid
@@ -712,10 +725,7 @@ def linked_history(cur, tenant, policy, source, ident, binding, link_id, before=
           AND m.direction IN ('incoming','outgoing')
           AND (%s OR (COALESCE(m.happened_at,m.created_at),m.id)<(SELECT at,id FROM anchor))
         ORDER BY COALESCE(m.happened_at,m.created_at) DESC,m.id DESC LIMIT 51
-    """, (tenant, source, ident, *scope, route['channel_id'], route['conversation_id'], route['lead_id'],
-          link['contact_id'], *episode_args, tenant, 'connect:'+route['channel_id'], route['lead_id'],
-          identifier(before) if before else None, tenant, 'connect:'+route['channel_id'],
-          route['lead_id'], not before))
+    """, (*exact, *message_scope, identifier(before) if before else None, *message_scope, not before))
     rows = cur.fetchall()
     from tenant_operator_dialogs import _message
     messages = []
