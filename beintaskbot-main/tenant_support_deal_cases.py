@@ -1,6 +1,7 @@
 """CRM deal-origin cases do not require a provider conversation or send messages."""
 import hashlib
 import json
+import re
 from datetime import datetime, timezone
 from uuid import uuid4
 from tenant_linear_policy import TenantLinearError, identifier
@@ -11,13 +12,13 @@ from tenant_policy import TenantPolicy
 BOUND_KEYS=('source','id','account_id','connection_generation')
 
 
-def _origin(cur,profile,ref):
+def _origin(cur,profile,ref,*,offline=False):
     if not isinstance(ref,dict) or set(ref)!={'source','id'} or not isinstance(ref['id'],str):
         raise TenantLinearError('Некорректная сделка.',400)
     tenant=profile['tenant_id'];policy=TenantPolicy(profile)
     if not policy.allows_action('deals','view'):
         raise TenantLinearError('Сделка недоступна.',404)
-    if ref['source']=='native':
+    if ref['source']=='native' and not offline:
         ident=identifier(ref['id'])
         where,args=scoped_sql(profile,'deals','view','d')
         cur.execute(f'''SELECT d.contact_id::text,d.created_at,creator.display_name AS author_name
@@ -33,12 +34,20 @@ def _origin(cur,profile,ref):
         contact_id=row['contact_id']
     elif ref['source']=='kommo':
         from tenant_deal_feed_tasks import kommo_target
-        try:binding,row,fields=kommo_target(cur,profile,ref['id'])
+        try:
+            if offline:
+                from tenant_kommo_offline_deal_feed import offline_target
+                binding,row,fields=offline_target(cur,profile,ref['id'])
+            else:
+                binding,row,fields=kommo_target(cur,profile,ref['id'])
         except (CRMAccessError,ValueError):
             raise TenantLinearError('Сделка недоступна.',404) from None
         raw=row.get('raw') or {};stamp=raw.get('created_at')
         origin={'source':'kommo','id':ref['id'],'account_id':binding.account_id,'connection_generation':binding.connection_generation,
                 'created_at':datetime.fromtimestamp(stamp,timezone.utc).isoformat() if type(stamp) is int and 0<stamp<4102444800 else None}
+        if offline:
+            from tenant_kommo_offline_deal_feed import revision
+            origin.update(offline=True,offline_revision=revision(binding,ref['id']))
         contact_id=fields.get('contact_id')
     else:raise TenantLinearError('Некорректная сделка.',400)
     contact={}
@@ -52,7 +61,9 @@ def _origin(cur,profile,ref):
 
 def create(profile,data):
     from tenant_support_inbox_store import _connect,ensure_schema,_audit
-    if set(data)!={'request_id','from_deal','description'}:
+    offline='offline_revision' in data
+    if set(data)!=({'request_id','from_deal','description'}|({'offline_revision'} if offline else set())) or (
+            offline and (not isinstance(data['offline_revision'],str) or not re.fullmatch('[a-f0-9]{64}',data['offline_revision']))):
         raise TenantLinearError('Некорректные поля обращения.',400)
     request=identifier(data['request_id']);description=data['description']
     if not isinstance(description,str) or not description.strip() or len(description.strip())>1000:
@@ -61,8 +72,15 @@ def create(profile,data):
     with _connect() as conn:
         ensure_schema(conn)
         with conn.cursor() as cur:
+            if offline:
+                # Match the tenant-before-resource lock ordering of offline CRM writes.
+                from tenant_crm_relation_identity import current_binding
+                if current_binding(cur,identifier(profile.get('tenant_id'))):
+                    raise TenantLinearError('Подключение Kommo изменилось. Откройте сделку заново.',409)
             tenant,actor,policy=require_create(cur,profile)
-            origin,contact=_origin(cur,policy.profile,data['from_deal'])
+            origin,contact=_origin(cur,policy.profile,data['from_deal'],offline=offline)
+            if offline and origin.pop('offline_revision')!=data['offline_revision']:
+                raise TenantLinearError('Подключение Kommo изменилось. Откройте сделку заново.',409)
             bound=[origin.get(k) for k in BOUND_KEYS]
             digest=hashlib.sha256(json.dumps([str(actor),bound,description],ensure_ascii=False).encode()).hexdigest()
             cur.execute('SELECT pg_advisory_xact_lock(hashtextextended(%s,0))',(str(tenant)+':'+key,))
@@ -108,13 +126,26 @@ def _feed_ticket(cur,tenant,ticket_id,policy):
     return {**public(row),'can_delete':policy.profile.get('role')=='owner'}
 
 
-def listing(profile,ref):
+def creation_scope(profile,ref):
+    """No data beyond permission to create a case for this exact offline deal."""
+    from tenant_support_inbox_store import _connect,ensure_schema
+    with _connect() as conn:
+        ensure_schema(conn)
+        with conn.cursor() as cur:
+            tenant,actor,policy=require_create(cur,profile)
+            origin,_=_origin(cur,policy.profile,ref,offline=True)
+            return {'deal_scope':{'deal_source':origin['source'],'deal_id':origin['id'],
+                                  'tenant_id':str(tenant),'actor_id':str(actor)},
+                    'offline_revision':origin['offline_revision']}
+
+
+def listing(profile,ref,*,offline=False):
     from tenant_support_inbox_store import _connect,ensure_schema,public
     with _connect() as conn:
         ensure_schema(conn)
         with conn.cursor() as cur:
             tenant,actor,policy=policy_access(cur,profile)
-            origin,_=_origin(cur,policy.profile,ref)
+            origin,_=_origin(cur,policy.profile,ref,offline=offline)
             bound={key:origin[key] for key in BOUND_KEYS if key in origin}
             where,args=predicate(policy)
             cur.execute(f'''SELECT t.id::text,t.title,t.description,t.created_at,t.status,m.display_name AS creator_name
@@ -141,7 +172,8 @@ def detail(cur,profile,tenant,ticket_id,policy):
     ticket=_ticket_public(row,policy);origin=row['deal_origin']
     ticket.update(support_update_allowed=can_update,controls_allowed=False,resume_allowed=False,dialog_unavailable=True,
                   deal_created_at=origin.get('created_at'),deal_author_name=origin.get('author_name'),channel_name='CRM')
-    try:current,_=_origin(cur,policy.profile,{key:origin[key] for key in ('source','id')})
+    try:
+        current,_=_origin(cur,policy.profile,{key:origin[key] for key in ('source','id')},offline=origin.get('offline') is True)
     except TenantLinearError as error:
         if error.status not in (403,404,409):raise
     else:

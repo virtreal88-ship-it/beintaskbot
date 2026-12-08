@@ -111,7 +111,7 @@ def _note_revision(note):
     return hashlib.sha256(json.dumps([note['id'],note.get('updated_at'),note['text']],ensure_ascii=False).encode()).hexdigest()
 
 
-def local_notes(profile, ident, command, provider):
+def local_notes(profile, ident, command, provider, *, offline=False):
     from tenant_crm_native_access import CRMAccessError
     from tenant_deal_feed_tasks import kommo_target
     from tenant_kommo_deal_customer import can_edit
@@ -121,17 +121,38 @@ def local_notes(profile, ident, command, provider):
     tenant,actor=str(profile['tenant_id']),int(profile['telegram_id'])
     with _connect() as conn,conn.cursor() as cur:
         binding=current_binding(cur,tenant,lock=bool(command))
-        if not binding:
-            raise TaskFlowError('board_connection_unavailable',409)
         current,_=_profiles(cur,tenant,actor)
-        binding,effective,_=kommo_target(cur,current,ident,binding=binding)
+        if offline:
+            from tenant_kommo_offline_deal_feed import offline_target, revision
+            if binding:
+                raise TaskFlowError('board_connection_changed',409)
+            binding,effective,_=offline_target(cur,current,ident)
+            offline_revision=revision(binding,ident)
+        else:
+            if not binding:
+                raise TaskFlowError('board_connection_unavailable',409)
+            binding,effective,_=kommo_target(cur,current,ident,binding=binding)
         base,_,_=locked_snapshot(cur,binding,int(ident))
         editable=can_edit(current,base,effective)
         state=read(cur,binding,'leads',int(ident)) or {}
         notes=dict(state.get('crm_notes') or {})
+        def public_offline(row):
+            return {key:row[key] for key in ('id','text','created_at','revision')} | {'editable':False}
+        if offline:
+            if not command:
+                # Never return imported/owner-only history from this endpoint.
+                return {'notes':[public_offline(row) for row in notes.values()
+                                 if row.get('offline_created') and row.get('actor')==str(actor)
+                                 and not row.get('deleted')],
+                        'can_create':editable, 'offline_revision':offline_revision}
+            if command.get('action')!='add_note' or set(command)!={'action','request_id','text','offline_revision'}:
+                raise TaskFlowError('board_invalid_request')
+            if command['offline_revision']!=offline_revision:
+                raise TaskFlowError('board_connection_changed',409)
+            command={key:value for key,value in command.items() if key!='offline_revision'}
         if not command:
             from tenant_sales_deal_events import feed_events
-            return {'notes':[{key:val for key,val in dict(row,editable=editable).items() if key!='actor'}
+            return {'notes':[{key:val for key,val in dict(row,editable=editable).items() if key not in {'actor','offline_created'}}
                              for row in notes.values() if not row.get('deleted')],'can_create':editable,
                     'events':feed_events(cur,tenant,'kommo_lead',ident,binding,stage_catalog=TenantPolicy(current).deal_board())}
         if not editable:
@@ -148,11 +169,15 @@ def local_notes(profile, ident, command, provider):
                 old=notes[ident_note]
                 if old.get('deleted') or old['text']!=text.strip() or old.get('actor')!=str(actor):
                     raise TaskFlowError('note_changed',409)
-                return {'note':{k:v for k,v in dict(old,editable=True).items() if k!='actor'}}
+                if offline and not old.get('offline_created'):
+                    raise TaskFlowError('note_changed',409)
+                return {'note':public_offline(old) if offline else {k:v for k,v in dict(old,editable=True).items() if k not in {'actor','offline_created'}}}
             if len(notes)>=250:
                 raise TaskFlowError('notes_capacity',409)
             value={'id':ident_note,'text':text.strip(),'created_at':datetime.now(timezone.utc).isoformat(),
                     'revision':ident_note,'actor':str(actor)}
+            if offline:
+                value['offline_created']=True
             notes[ident_note]=value
             state['crm_notes']=notes
         elif action in ('edit_note','delete_note'):
@@ -195,7 +220,7 @@ def local_notes(profile, ident, command, provider):
         audit(cur,binding,actor,'crm_deal_'+action,'kommo_lead',ident,{'note_id':ident_note,
               'account_id':binding.account_id,'connection_generation':binding.connection_generation})
         conn.commit()
-        return {'deleted':ident_note} if value.get('deleted') else {'note':{k:v for k,v in dict(value,editable=True).items() if k not in {'actor','source_revision'}}}
+        return {'deleted':ident_note} if value.get('deleted') else {'note':public_offline(value) if offline else {k:v for k,v in dict(value,editable=True).items() if k not in {'actor','source_revision','offline_created'}}}
 
 
 def handler(*, member, bound_request, logger, origin=None):
@@ -207,7 +232,9 @@ def handler(*, member, bound_request, logger, origin=None):
                 if not profile:
                     raise TaskFlowError('task_forbidden',403)
                 query(request,profile,required=True)
-                if set(request.rel_url.query)!={'lead_id','local','expected_tenant_id','expected_user_id'}:
+                offline=request.rel_url.query.getall('offline', [])==['1']
+                expected={'lead_id','local','expected_tenant_id','expected_user_id'}|({'offline'} if offline else set())
+                if set(request.rel_url.query)!=expected or request.method not in ('GET','POST'):
                     raise TaskFlowError('board_invalid_request')
                 command=None
                 if request.method=='POST':
@@ -219,7 +246,7 @@ def handler(*, member, bound_request, logger, origin=None):
                 loop=asyncio.get_running_loop()
                 def provider(binding,method,path):
                     return asyncio.run_coroutine_threadsafe(bound_request(binding,method,path),loop).result()
-                response=await asyncio.to_thread(local_notes,profile,_positive(request.query['lead_id']),command,provider)
+                response=await asyncio.to_thread(local_notes,profile,_positive(request.query['lead_id']),command,provider,offline=offline)
                 return web.json_response({'success':True,**response},headers={'Cache-Control':'no-store'})
             except (TaskFlowError,CRMAccessError) as exc:
                 return web.json_response({'success':False,'code':exc.code},status=exc.status,headers={'Cache-Control':'no-store'})

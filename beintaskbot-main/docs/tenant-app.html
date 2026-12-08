@@ -1436,7 +1436,7 @@ body[data-app-ui=kwid] .app-avatar-button{position:relative;border-radius:50%}
         try{
           const response=await (primed?.notes||api(nativePath+'?'+query));if(!current())return;
           (response.notes||[]).forEach(add);view.events(response.events);
-          window.tenantKommoDealNoteCreate?.mount({container:node,leadId:x.id,scope,current,canCreate:response.can_create===true&&x.actions?.update===true,onSaved:add,inline:view.feedComposer,
+          window.tenantKommoDealNoteCreate?.mount({container:node,leadId:x.id,scope,current,canCreate:response.can_create===true,onSaved:add,inline:view.feedComposer,
             flow:{api:async(path,options)=>{
               const id=options.body?.request_id||new URL(path,location.href).searchParams.get('request_id');
               const receipt=options.method==='POST'

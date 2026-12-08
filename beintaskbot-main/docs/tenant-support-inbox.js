@@ -1373,7 +1373,7 @@
       if(version===epoch&&!modalOpen)notice(deleteCopy('done'));
     }catch(error){if(current()){notice(error.message);button.disabled=false;}}
   }
-  function mountDealComposer(view,ref,guard){
+  function mountDealComposer(view,ref,guard,{offline=false}={}){
     // Deal-origin cases are CRM records, not operator replies. Dialog rights
     // and matching customer phone numbers cannot substitute for authorization.
     const user=member,scope=identity(user),version=epoch;
@@ -1386,7 +1386,7 @@
       az:['Müraciət','Müraciətin təsviri','Yaddaşı yoxla','Müraciət yaradıldı','Nəticə təsdiqlənmədi. Eyni sorğunu yenidən yoxlaya bilərsiniz.'],
       en:['Case','Case description','Check save','Case created','The save is unconfirmed. You can check the same request again.']
     })[i18n.language]||['Case','Case description','Check save','Case created','The save is unconfirmed.'];
-    const key='deal-case:'+scope+':'+ref.source+':'+ref.id;
+    const key='deal-case:'+scope+':'+ref.source+':'+ref.id+(offline?':offline':'');
     let pending=null;
     try{const saved=JSON.parse(sessionStorage.getItem(key));if(notificationUuid(saved?.id)&&typeof saved?.text==='string'&&saved.text.length<=1000)pending=saved;}catch{}
     const inserted=new Set(),scopeMatches=proof=>proof?.tenant_id===String(user.tenant_id)&&
@@ -1429,15 +1429,17 @@
       row.append(header,label,description,status);inserted.add(ticket.id);
       view.entry(row,ticket.created_at);
     };
-    if(permittedCreate())view.feedComposer.register('case',{
+    const mountCreate=(revision='')=>view.feedComposer.register('case',{
       title:copy[0],hint:copy[1],canSubmit:()=>!!pending,pendingText:()=>pending?.text,
       label:()=>pending?copy[2]:null,
       async submit(value){
         if(!valid()||!permittedCreate())throw Error(t('noAccess'));
-        if(!pending){pending={id:crypto.randomUUID(),text:value};sessionStorage.setItem(key,JSON.stringify(pending));}
+        // Keep uncertain requests bound to the generation that was visible when submitted.
+        if(offline&&pending&&pending.offline_revision!==revision)throw Error(copy[4]);
+        if(!pending){pending={id:crypto.randomUUID(),text:value,...(offline?{offline_revision:revision}:{})};sessionStorage.setItem(key,JSON.stringify(pending));}
         const command=pending;
         try{
-          const result=await api('','POST',{from_deal:ref,description:command.text,request_id:command.id});
+          const result=await api('','POST',{from_deal:ref,description:command.text,request_id:command.id,...(offline?{offline_revision:revision}:{})});
           const receipt=result?.create_receipt;
           if(receipt?.request_id!==command.id||!scopeMatches(receipt)||typeof result.readable!=='boolean'||
              result.readable&&!notificationUuid(result.ticket?.id))throw Error(copy[4]);
@@ -1452,8 +1454,17 @@
         }
       }
     });
+    if(permittedCreate()){
+      if(offline){
+        const params=scopedParams();params.set('deal_case_create','1');params.set('deal_source',ref.source);params.set('deal_id',ref.id);
+        void api('?'+params).then(result=>{
+          if(valid()&&permittedCreate()&&scopeMatches(result?.deal_scope)&&(/^[a-f0-9]{64}$/).test(result.offline_revision||''))mountCreate(result.offline_revision);
+        }).catch(()=>{});
+      }else mountCreate();
+    }
     if(allowed()){
       const params=scopedParams();params.set('deal_cases','1');params.set('deal_source',ref.source);params.set('deal_id',ref.id);
+      if(offline)params.set('offline','1');
       void api('?'+params).then(data=>{if(valid()&&scopeMatches(data?.deal_scope)&&Array.isArray(data.tickets))data.tickets.forEach(paint);}).catch(()=>{});
     }
   }
