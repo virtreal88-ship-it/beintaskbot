@@ -37,7 +37,7 @@ def normalize(command):
     if not isinstance(command, dict) or command.get('source') not in ('native', 'kommo'):
         raise ColumnError('invalid_column_change')
     fields = {
-        'rename_pipeline': {'name'}, 'edit_stage': {'stage_id', 'name', 'color'},
+        'create_pipeline': {'name', 'initial_stage'}, 'rename_pipeline': {'name'}, 'edit_stage': {'stage_id', 'name', 'color'},
         'move_stage': {'stage_id', 'anchor_id', 'position'}, 'reset': set(),
     }
     action = command.get('action')
@@ -54,6 +54,12 @@ def normalize(command):
             raise ColumnError('invalid_column_id')
     if 'name' in result:
         result['name'] = _name(result['name'])
+    if action == 'create_pipeline':
+        if result['source'] != 'native' or not re.fullmatch(r'native-[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}', result['pipeline_id']):
+            raise ColumnError('invalid_column_change')
+        result['initial_stage'] = _name(result['initial_stage'])
+        if result['initial_stage'].casefold() in ('неразобранное', 'unsorted'):
+            raise ColumnError('invalid_column_name')
     if result.get('color') is not None:
         result['color'] = color(result['color'])
         if not result['color']:
@@ -159,6 +165,20 @@ def _native_pipeline(cur, tenant, pid):
 
 def _save_native(cur, tenant, command):
     pid, action = command['pipeline_id'], command['action']
+    if action == 'create_pipeline':
+        cur.execute("""INSERT INTO saas_tenant_pipelines(tenant_id,pipeline_id,name,settings)
+            VALUES(%s::uuid,%s,%s,'{"provider":"beintaskbot"}'::jsonb)
+            ON CONFLICT(tenant_id,pipeline_id) DO NOTHING RETURNING pipeline_id""",
+            (tenant, pid, command['name']))
+        if cur.fetchone():
+            cur.execute("""INSERT INTO saas_tenant_pipeline_stages(tenant_id,pipeline_id,stage_id,name,stage_type,settings)
+                VALUES(%s::uuid,%s,'first',%s,'open','{"visible":true}'::jsonb)""",
+                (tenant, pid, command['initial_stage']))
+        pipeline = _native_pipeline(cur, tenant, pid)
+        if pipeline['name'] != command['name'] or not any(
+                stage['stage_id'] == 'first' and stage['name'] == command['initial_stage'] for stage in pipeline['stages']):
+            raise ColumnError('pipeline_already_exists', 409)
+        return pipeline
     pipeline = _native_pipeline(cur, tenant, pid)
     if action == 'rename_pipeline':
         cur.execute("""UPDATE saas_tenant_pipelines SET name=%s,updated_at=now()

@@ -70,7 +70,7 @@ export function dealSettingsGroups(catalog) {
   return catalog.filter(p=>!secondary.has(p)).map(pipeline=>{
     const peer=pairs.get(pipeline);
     const entries=dealColumns([],peer?[pipeline,peer]:[pipeline]);
-    return {pipeline,entries:peer?coalesceDealColumns(entries):entries};
+    return {pipeline,pipelines:peer?[pipeline,peer]:[pipeline],entries:peer?coalesceDealColumns(entries):entries};
   });
 }
 

@@ -169,3 +169,25 @@ def test_lead_contact_enrichment_allowed_but_relationship_and_stage_change_denie
     for changed in ({**enriched,'status_id':5}, {**enriched,'_embedded':{'contacts':[{'id':91,'is_main':True}]}}):
         with board.cursor() as cur,pytest.raises(CRMAccessError,match='board_observation_payload_mismatch'):
             proof.record(cur,A,'leads',[{'raw':changed}],obs)
+
+
+def test_create_internal_pipeline_and_first_stage_once(board, monkeypatch):
+    import tenant_board_columns as columns
+    from tenant_crm_native_deals import deal_options
+    import tenant_crm_native_deals as deals
+    monkeypatch.setattr(columns, '_connect', lambda: board)
+    monkeypatch.setattr(deals, '_connect', lambda: board)
+    command={'source':'native','action':'create_pipeline',
+             'pipeline_id':'native-00000000-0000-4000-8000-000000000022',
+             'name':'New sales','initial_stage':'Intake'}
+    with pytest.raises(columns.ColumnError,match='column_owner_required'):
+        columns.save(A,22,command)
+    with pytest.raises(columns.ColumnError,match='invalid_column_change'):
+        columns.save(A,11,{**command,'source':'kommo'})
+    first=columns.save(A,11,command)
+    assert first==columns.save(A,11,command)
+    assert first['stages']==[{'stage_id':'first','name':'Intake','color':None}]
+    with pytest.raises(columns.ColumnError,match='pipeline_already_exists'):
+        columns.save(A,11,{**command,'name':'Cannot replace'})
+    rows=deal_options(A,actor_id=11)['workflows']
+    assert [(row['pipeline_name'],row['stage_name']) for row in rows if row['pipeline_id']==command['pipeline_id']]==[('New sales','Intake')]

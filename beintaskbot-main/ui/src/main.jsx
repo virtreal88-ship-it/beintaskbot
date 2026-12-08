@@ -922,6 +922,61 @@ const dealColumnCopy = {
   az: {columns:"Sütunlar", hint:"Mərhələləri seçin. Ayarlar yalnız sizin hesabınız üçün saxlanılır.", all:"Hamısını göstər", save:"Saxla", cancel:"Ləğv et", retry:"Yenidən yoxla", error:"Ayarlar yüklənmədi", table:"Cədvəl"},
   en: {columns:"Columns", hint:"Choose stages. Settings are saved only for your account.", all:"Show all", save:"Save", cancel:"Cancel", retry:"Retry", error:"Could not load settings", table:"Table"}
 };
+const dealPipelineKey=p=>p.original_pipeline_id?'native|'+p.original_pipeline_id:'kommo|'+p.pipeline_id;
+const pipelineCopy={
+  ru:{field:'Воронка',all:'Все воронки',create:'Создать воронку',name:'Название воронки',stage:'Первый этап',stageDefault:'Новая',save:'Создать',cancel:'Отмена',failed:'Не удалось подтвердить создание. Можно повторить тот же запрос.',selectFailed:'Воронка создана, но выбор не сохранился. Выберите её из списка.'},
+  az:{field:'Satış vərəqi',all:'Bütün vərəqlər',create:'Vərəq yarat',name:'Vərəqin adı',stage:'İlk mərhələ',stageDefault:'Yeni',save:'Yarat',cancel:'Ləğv et',failed:'Yaradılma təsdiqlənmədi. Eyni sorğunu təkrarlaya bilərsiniz.',selectFailed:'Vərəq yaradıldı, amma seçim saxlanmadı. Siyahıdan seçin.'},
+  en:{field:'Pipeline',all:'All pipelines',create:'Create pipeline',name:'Pipeline name',stage:'First stage',stageDefault:'New',save:'Create',cancel:'Cancel',failed:'Creation was not confirmed. You can retry the same request.',selectFailed:'Pipeline created, but the selection was not saved. Select it from the list.'},
+};
+function DealPipelinePicker({feed,groups,language,selected}) {
+  const c=pipelineCopy[language]||pipelineCopy.az;
+  const [draft,setDraft]=useState(null),[pending,setPending]=useState(false),[message,setMessage]=useState('');
+  const flight=useRef(false),trigger=useRef(null);
+  const member=window.tenantProfileSnapshot?.member;
+  const identity=member?.active===true&&member.role==='owner'?JSON.stringify([member.tenant_id,member.telegram_id]):'';
+  const close=()=>{if(!flight.current)setDraft(null);};
+  useEffect(()=>{setDraft(null);setMessage('');},[identity]);
+  const submit=async event=>{
+    event.preventDefault();
+    if(flight.current||!draft||!identity||!draft.name.trim()||!draft.stage.trim())return;
+    const data={source:'native',action:'create_pipeline',pipeline_id:draft.id,name:draft.name.trim(),initial_stage:draft.stage.trim()};
+    const stillCurrent=()=>{const m=window.tenantProfileSnapshot?.member;return m?.active===true&&m.role==='owner'&&identity===JSON.stringify([m.tenant_id,m.telegram_id]);};
+    const query=new URLSearchParams({expected_tenant_id:member.tenant_id,expected_user_id:String(member.telegram_id)});
+    flight.current=true;setPending(true);setMessage('');
+    try{
+      const reply=await api('/api/platform/crm/board-columns?'+query,{method:'POST',body:JSON.stringify(data)});
+      if(!stillCurrent())return;
+      if(String(reply.pipeline?.pipeline_id)!==draft.id)throw Error('invalid_pipeline_receipt');
+      setDraft(null);
+      try{if(!await feed.onPipelineCreated?.(draft.id)&&stillCurrent())setMessage(c.selectFailed);}
+      catch{if(stillCurrent())setMessage(c.selectFailed);}
+    }catch{if(stillCurrent())setMessage(c.failed);}
+    finally{flight.current=false;setPending(false);}
+  };
+  return <>
+    <Flex align="flex-end" gap="2">
+      <label><span>{c.field}</span><select aria-label={c.field} value={selected} disabled={pending||feed.preferenceBusy} onChange={e=>void feed.onPipeline(e.target.value)}>
+        <option value="all">{c.all}</option>
+        {groups.map(group=><option key={dealPipelineKey(group.pipeline)} value={dealPipelineKey(group.pipeline)}>{group.pipeline.name}</option>)}
+      </select></label>
+      {identity&&<Button ref={trigger} variant="outline" aria-label={c.create} title={c.create} disabled={pending||feed.preferenceBusy}
+        onClick={()=>{setMessage('');setDraft({id:'native-'+crypto.randomUUID(),name:'',stage:c.stageDefault});}}>+</Button>}
+    </Flex>
+    {!draft&&message&&<Text role="alert" fontSize="sm">{message}</Text>}
+    <Dialog.Root open={!!(draft&&identity)} finalFocusEl={()=>trigger.current} onOpenChange={e=>{if(!e.open)close();}} placement="center" size="sm">
+      <Portal><Dialog.Backdrop/><Dialog.Positioner><Dialog.Content bg="app.surface" color="app.ink">
+        <Dialog.Header><Dialog.Title>{c.create}</Dialog.Title></Dialog.Header>
+        {draft&&<form onSubmit={submit}><Dialog.Body><Stack gap="3">
+          <label>{c.name}<Input mt="1" value={draft.name} required maxLength={180} disabled={pending||!!message} onChange={e=>setDraft({...draft,name:e.target.value})}/></label>
+          <label>{c.stage}<Input mt="1" value={draft.stage} required maxLength={180} disabled={pending||!!message} onChange={e=>setDraft({...draft,stage:e.target.value})}/></label>
+          {message&&<Text role="alert">{message}</Text>}
+        </Stack></Dialog.Body>
+        <Dialog.Footer><Button variant="outline" type="button" disabled={pending} onClick={close}>{c.cancel}</Button>
+          <Button type="submit" loading={pending} disabled={!draft.name.trim()||!draft.stage.trim()}>{c.save}</Button></Dialog.Footer></form>}
+      </Dialog.Content></Dialog.Positioner></Portal>
+    </Dialog.Root>
+  </>;
+}
 function DealsView({ rows = [], customer = false, onOpen, feed }) {
   const loadKommo=!feed||feed.sources.includes("kommo");
   const [localMode, setMode] = useState(() => {try {return localStorage.getItem("tenant-deal-view") === "table" ? "table" : "kanban";} catch {return "kanban";}});
@@ -991,6 +1046,14 @@ function DealsView({ rows = [], customer = false, onOpen, feed }) {
   const boardRows=fullRows.filter(row=>!unsortedKeys.has(String(row.pipeline_id)+':'+row.status_id)&&!isUnsorted(row.stage_name));
   const fullCatalog=allCatalog.map(p=>({...p,stages:(p.stages||[]).filter(stage=>!isUnsorted(stage.name))}));
 
+  const groups=dealSettingsGroups(fullCatalog);
+  const chosen=groups.find(group=>(group.pipelines||[group.pipeline]).some(p=>dealPipelineKey(p)===feed?.pipeline));
+  const selectedPipeline=chosen?dealPipelineKey(chosen.pipeline):'all';
+  const ids=chosen?new Set((chosen.pipelines||[chosen.pipeline]).map(p=>String(p.pipeline_id))):null;
+  const filteredRows=ids?boardRows.filter(row=>ids.has(String(row.pipeline_id))):boardRows;
+  const filteredCatalog=ids?fullCatalog.filter(p=>ids.has(String(p.pipeline_id))):fullCatalog;
+  const pipelineTarget=document.getElementById("dealPipelineControls");
+
   if (customer) return <DealTable rows={rows} customer onOpen={onOpen} />;
   const hidden = data?.hidden_stage_keys || [];
   const nativeHidden=feed?.nativeHiddenStages||[];
@@ -999,9 +1062,9 @@ function DealsView({ rows = [], customer = false, onOpen, feed }) {
   const nativeBoardHidden=nativeCatalog.flatMap(p=>p.stages
     .filter(stage=>nativeHidden.includes(nativeStageKey(p,stage)))
     .map(stage=>String(p.pipeline_id)+':'+stage.stage_id));
-  const visibleKeys = new Set(visibleDealColumns(boardRows,fullCatalog,[...hidden,...nativeBoardHidden],
+  const visibleKeys = new Set(visibleDealColumns(filteredRows,filteredCatalog,[...hidden,...nativeBoardHidden],
     feed?.sources.includes('native')&&feed?.sources.includes('kommo')).flatMap(column=>column.rows.map(dealCardKey)));
-  const visibleRows = boardRows.filter(row=>visibleKeys.has(dealCardKey(row)));
+  const visibleRows = filteredRows.filter(row=>visibleKeys.has(dealCardKey(row)));
   const controls = <Flex data-deal-view-controls="" justify="flex-end" gap="2" wrap="nowrap">
       {(loadKommo||canChooseNative)&&<Button ref={columnTrigger} size="sm" h="44px" w="44px" minW="44px" p="0" aria-label={copy.columns} title={copy.columns} variant="outline" disabled={(loadKommo&&!data)||columnBusy} onClick={() => {setDraft([...hidden]);setNativeDraft([...nativeHidden]);setStageQuery('');setOpen(true);}}><BoardControlIcon kind="settings"/></Button>}
       <Button size="sm" h="44px" w="44px" minW="44px" p="0" aria-label={copy.table} title={copy.table} aria-pressed={mode === "table"} disabled={!!feed?.preferenceBusy} variant={mode === "table" ? "solid" : "outline"} onClick={() => changeMode("table")}><BoardControlIcon kind="table"/></Button>
@@ -1010,8 +1073,9 @@ function DealsView({ rows = [], customer = false, onOpen, feed }) {
   const controlsTarget = document.getElementById("dealViewControls");
   return <Stack gap="3">
     {controlsTarget ? createPortal(controls, controlsTarget) : controls}
+    {pipelineTarget&&feed?.onPipeline&&createPortal(<DealPipelinePicker feed={feed} groups={groups} language={language} selected={selectedPipeline}/>,pipelineTarget)}
     {loadKommo&&error && <Box role="alert"><Text color="red.500">{error}</Text>{!open && <Button onClick={load}>{copy.retry}</Button>}</Box>}
-    {mode === "kanban" ? <DealKanban rows={boardRows} catalog={fullCatalog} hidden={[...hidden,...nativeBoardHidden]} onOpen={click} feed={feed} moveTargets={data?.move_stage_targets || []} moveSources={data?.move_stage_sources || []} completionApproval={loadKommo&&data?.move_stage_completion_requires_approval===true} moveContext={loadKommo?data?.move_context:null}/> : <DealTable rows={visibleRows} onOpen={click} catalog={fullCatalog} feed={!!feed}/>}
+    {mode === "kanban" ? <DealKanban rows={filteredRows} catalog={filteredCatalog} hidden={[...hidden,...nativeBoardHidden]} onOpen={click} feed={feed} moveTargets={data?.move_stage_targets || []} moveSources={data?.move_stage_sources || []} completionApproval={loadKommo&&data?.move_stage_completion_requires_approval===true} moveContext={loadKommo?data?.move_context:null}/> : <DealTable rows={visibleRows} onOpen={click} catalog={filteredCatalog} feed={!!feed}/>}
     <Dialog.Root finalFocusEl={() => columnTrigger.current} open={open} onOpenChange={e => {if (!columnBusy) setOpen(e.open);}} placement="center" size="sm">
       <Portal><Dialog.Backdrop/><Dialog.Positioner><Dialog.Content bg="app.surface" color="app.ink">
         <Dialog.Header><Dialog.Title>{copy.columns}</Dialog.Title></Dialog.Header>
@@ -1020,7 +1084,7 @@ function DealsView({ rows = [], customer = false, onOpen, feed }) {
             placeholder={language==='ru'?'Найти этап':language==='en'?'Find stage':'Mərhələ axtar'}
             aria-label={language==='ru'?'Найти этап':language==='en'?'Find stage':'Mərhələ axtar'}/>
           <Stack maxH="55vh" overflowY="auto">
-          {dealSettingsGroups(fullCatalog).map(({pipeline:primary,entries})=>{
+          {groups.map(({pipeline:primary,entries})=>{
             const primaryNative=!!primary.original_pipeline_id;
             const primaryPipeline=primaryNative?{...primary,pipeline_id:primary.original_pipeline_id}:primary;
             const q=stageQuery.trim().toLocaleLowerCase();
