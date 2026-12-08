@@ -833,7 +833,7 @@
             if(deleting&&result.deleted===value.id){noteRows.delete(noteId);localNoteTimes.delete(noteId);row.remove();const original=noteCreation.get(noteId);if(original)entry(original.row,original.when);empty.hidden=timeline.children.length>1;}
             else if(!deleting&&result.note?.id===value.id&&result.note.text===text&&result.note.revision){value=result.note;reset(true);}
             else throw Error('invalid_note_receipt');
-            window.tenantCrmSaveFeedback?.saved();
+            if(!deleting)window.tenantCrmSaveFeedback?.saved();
           }catch{if(isCurrent())status.textContent=copy.failed;}
           finally{busy=false;[field,save,remove,cancel].forEach(el=>el.disabled=false);}
         }
@@ -1575,7 +1575,7 @@
                 const result=await offlinePlacement.move(stageRow,row);
                 if(!current())return;
                 stageRow={...stageRow,native_placement:result.native_placement,native_placement_revision:result.native_placement_revision};
-                paint();feedback.textContent=l.saved;
+                paint();feedback.textContent=window.tenantCrmSaveFeedback?.saved?'':l.saved;
               }catch{halted=true;if(current())feedback.textContent=l.failed;}
               finally{busy=false;setStageSaving(trigger,feedback,false);if(current()){trigger.disabled=halted;if(!halted)trigger.focus();}}
             };
