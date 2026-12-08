@@ -137,3 +137,37 @@ def test_imported_task_feeds_follow_local_link_not_cached_provider_deal(board, m
     assert feeds()==[[],[]]
     with board.cursor() as cur:
         assert not _rows(cur,profile,'kommo',native_deal_filter=native,limit=50)
+
+
+def test_offline_kommo_feed_only_returns_saved_same_origin_records(board,monkeypatch):
+    import tenant_platform
+    from tenant_kommo_local_deal import deal_projection
+    from tenant_kommo_local_state import migrate, write
+    from tenant_crm_relation_contract import ProviderBinding
+    monkeypatch.setattr(tenant_platform,'_connect',lambda:board)
+    monkeypatch.setenv('KOMMO_LOCAL_ACTION_TENANTS',A)
+    raw, observation=seed(board,'leads',{'id':42,'name':'Synthetic','pipeline_id':20,'status_id':201,'updated_at':100})
+    binding=observation.binding
+    for ident in (122,123,124):
+        seed(board,'tasks',{'id':ident,'text':'Task '+str(ident),'updated_at':100})
+        board.execute("UPDATE saas_crm_tasks SET kommo_lead_id=42 WHERE tenant_id=%s::uuid AND kommo_task_id=%s",(A,ident))
+    board.execute("UPDATE saas_crm_board_provenance SET connection_generation='wrong' WHERE tenant_id=%s::uuid AND resource='tasks' AND external_id=122",(A,))
+    board.execute("UPDATE saas_crm_board_provenance SET raw_digest='wrong' WHERE tenant_id=%s::uuid AND resource='tasks' AND external_id=124",(A,))
+    for generation in (binding.connection_generation,'wrong'):
+        origin=json.dumps(dict(kind='kommo_deal',id='42',account_id=binding.account_id,connection_generation=generation))
+        board.execute("INSERT INTO saas_crm_native_tasks(tenant_id,id,text,created_by,responsible_id,origin) VALUES(%s::uuid,%s::uuid,%s,11,11,%s::jsonb)",(A,str(uuid.uuid4()),'Linked' if generation==binding.connection_generation else 'Foreign',origin))
+    with board.cursor() as cur:
+        migrate(cur)
+        write(cur,binding,'leads',42,{'crm_notes':{'a':{'id':'a','text':'Saved','created_at':100},
+            'b':{'id':'b','text':'Deleted','deleted':True}}})
+        write(cur,ProviderBinding(A,'kommo',binding.account_id,'wrong'),'leads',42,{'crm_notes':{'c':{'id':'c','text':'Foreign'}}})
+    board.execute("UPDATE saas_tenant_integrations SET status='disconnected' WHERE tenant_id=%s::uuid AND provider IN ('kommo','kommo_manual')",(A,))
+    board.commit()
+    owner={**PROFILE,'tenant_id':A,'role':'owner','active':True}
+    deal={'tenant_id':A,'kommo_lead_id':42,'pipeline_id':20,'status_id':201,'name':'Synthetic','raw':raw}
+    snapshot=deal_projection(owner,deal,include_events=True)
+    assert [t['id'] for t in snapshot['feed_tasks']['kommo']]==['123']
+    assert [t['text'] for t in snapshot['feed_tasks']['linked']]==['Linked']
+    assert snapshot['feed_saved_notes']==[{'id':'a','text':'Saved','created_at':100,'editable':False}]
+    assert 'feed_saved_notes' not in deal_projection({**owner,'role':'manager'},deal,include_events=True)
+    assert 'feed_saved_notes' not in deal_projection(owner,{**deal,'raw':{**raw,'updated_at':101}},include_events=True)

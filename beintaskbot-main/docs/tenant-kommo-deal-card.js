@@ -1310,7 +1310,7 @@
       finally{busy=false;if(stillCurrent()){delete save.dataset.saving;locked.forEach(input=>input.disabled=false);save.disabled=false;form.dispatchEvent(new CustomEvent('crm-customer-settled',{detail:{saved}}));}}
     };
   }
-  function primeFeed({source,id,api,tenant,actor,signal}){
+  function primeFeed({source,id,api,tenant,actor,signal,offline=false}){
     // Start the deal-scoped reads alongside the deal detail request. Nothing
     // from these responses is rendered before the detail read authorizes the card.
     const flow=window.tenantTaskFlow,scope=flow?.capture?.(),key=String(id);
@@ -1325,7 +1325,7 @@
     if(source==='native'){
       const query=new URLSearchParams({expected_tenant_id:tenant,expected_user_id:actor,notes:'1'});
       if(api)reads.notes=start(()=>api('/api/platform/crm/native/deals/'+encodeURIComponent(key)+'?'+query,{signal}));
-    }else if(source==='kommo'&&scope){
+    }else if(source==='kommo'&&scope&&!offline){
       if(flow?.api){
         reads.notes=start(()=>flow.api('/api/platform/crm/deal/notes?local=1&lead_id='+encodeURIComponent(key),{scope,signal}));
         reads.legacyNotes=start(()=>flow.api('/api/platform/crm/deal/notes?include_events=1&lead_id='+encodeURIComponent(key),{scope,signal}));
@@ -1569,6 +1569,15 @@
     function loadNotes(){
       if(notesStarted||!current())return;notesStarted=true;
       const notes=notesPanel.querySelector('[data-related-notes]');
+      if(Array.isArray(deal.feed_saved_notes)){
+        notes.textContent=({ru:'Показаны заметки, сохранённые в CRM. Заметки, оставшиеся только в Kommo, недоступны.',
+          en:'Showing notes saved in CRM. Notes stored only in Kommo are unavailable.',
+          az:'CRM-də saxlanılan qeydlər göstərilir. Yalnız Kommo-da olan qeydlər əlçatan deyil.'})[window.tenantI18n?.language]||'Only saved CRM notes are available.';
+        notes.removeAttribute('aria-busy');
+        for(const item of deal.feed_saved_notes)view.note(item,null,{local:true});
+        view.reconcileLegacyNoteHeadings();
+        return;
+      }
       const leadId=String(deal.kommo_lead_id),path='/api/platform/crm/deal/notes?local=1&lead_id='+encodeURIComponent(leadId);
       const refreshEvents=()=>{if(current())void flow.api(path,{scope}).then(result=>{view.events(result.events);view.reconcileLegacyNoteHeadings();}).catch(()=>{});};
       modal.addEventListener('deal-feed-refresh',refreshEvents,{signal:feedLifecycle.signal});

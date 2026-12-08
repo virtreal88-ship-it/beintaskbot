@@ -115,7 +115,7 @@ def deal_projection(profile, row, *, include_events=False):
         cur.execute('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ')
         binding = current_binding(cur,profile['tenant_id'],lock=False)
         if not binding:
-            return row
+            return _offline_feed(cur,profile,row) if include_events else row
         ident=str(row['kommo_lead_id'])
         from tenant_kommo_board_provenance import revisions
         proof=revisions(cur,binding.tenant_id,'leads',[ident],binding,expected_raw={ident:row['raw']}).get(ident)
@@ -151,6 +151,54 @@ def deal_projection(profile, row, *, include_events=False):
                     for item in imported[:200]],kommo_has_more=len(imported)>200)
             result={**result,'feed_events':feed_events(cur,profile['tenant_id'],'kommo_lead',ident,binding,stage_catalog=policy.deal_board()),'feed_tasks':tasks}
         return result
+
+
+def _offline_feed(cur, profile, row):
+    """Read saved CRM activity under the exact historical Kommo binding."""
+    from tenant_crm_relation_contract import ProviderBinding
+    from tenant_crm_relation_identity import kommo_connected
+    from tenant_kommo_board_provenance import revisions
+    from tenant_kommo_local_state import enabled
+    from tenant_kommo_native_placement import ready
+    from tenant_native_task_links import deal_feed_linked_tasks
+    from tenant_sales_deal_events import feed_events
+    from tenant_task_flow import _rows
+
+    tenant, ident = str(profile['tenant_id']), str(row['kommo_lead_id'])
+    policy = TenantPolicy(profile)
+    # Do not extend employee feed permissions or revive the provider binding.
+    if (profile.get('role') != 'owner' or not policy.allows_action('deals','view')
+            or not policy.can_read_kommo_chat(row) or not enabled(tenant)
+            or kommo_connected(cur,tenant) or not ready(cur)):
+        return row
+    cur.execute("""SELECT account_id,connection_generation FROM saas_crm_board_provenance
+        WHERE tenant_id=%s::uuid AND resource='leads' AND external_id=%s""",(tenant,int(ident)))
+    evidence=cur.fetchone()
+    if not evidence:
+        return row
+    binding=ProviderBinding(tenant,'kommo',evidence['account_id'],evidence['connection_generation'])
+    proof=revisions(cur,tenant,'leads',[ident],binding,expected_raw={ident:row['raw']}).get(ident)
+    if not proof:
+        return row
+    overlay=read(cur,binding,'leads',ident) or {}
+    if not policy.can_read_kommo_chat(project(row,overlay,proof)):
+        return row
+    notes=[]
+    for channel in ('crm_notes','crm_note_overrides'):
+        for item in (overlay.get(channel) or {}).values():
+            if not item.get('deleted') and isinstance(item.get('text'),str) and item.get('id'):
+                notes.append({'id':str(item['id']),'text':item['text'][:10000],
+                              'created_at':item.get('created_at'),'editable':False})
+    tasks={'linked':[],'kommo':[],'kommo_has_more':False}
+    if policy.allows_action('tasks','view') and policy.action_scope('tasks','view') in (None,'all') and policy.kommo_task_access():
+        tasks['linked']=deal_feed_linked_tasks(cur,tenant,ident,binding=binding)
+        imported=_rows(cur,profile,'kommo',deal_filter=ident,limit=201,historical_binding=binding)
+        tasks.update(kommo=[{key:item[key] for key in
+            ('id','source','kommo_lead_id','feed_deal_id','text','description','due_at','created_at','created_by_name')}
+            for item in imported[:200]],kommo_has_more=len(imported)>200)
+    return {**row,'feed_saved_notes':notes,'feed_tasks':tasks,
+        'feed_events':feed_events(cur,tenant,'kommo_lead',ident,binding,stage_catalog=policy.deal_board())}
+
 
 
 def project_linked_contacts(profile, rows):
