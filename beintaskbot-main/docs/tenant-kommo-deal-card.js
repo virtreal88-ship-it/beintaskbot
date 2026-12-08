@@ -1213,6 +1213,16 @@
       if(block&&!block.querySelector('dl > div:not([hidden])'))block.hidden=true;
     }
   }
+  function setStageSaving(control,status,busy){
+    status.querySelector('[data-deal-stage-spinner]')?.remove();
+    if(!busy){control.removeAttribute('aria-busy');return;}
+    control.setAttribute('aria-busy','true');
+    const pending=document.createElement('span'),spinner=document.createElement('i');
+    pending.dataset.dealStageSpinner='';
+    spinner.className='crm-deal-spinner';spinner.setAttribute('aria-hidden','true');
+    const label=({ru:'Сохраняем этап…',en:'Saving stage…',az:'Mərhələ saxlanılır…'})[window.tenantI18n?.language]||'Mərhələ saxlanılır…';
+    pending.append(spinner,label);status.replaceChildren(pending);
+  }
   function bindStageAutosave(editor,{button,status,current,baseline,commit,changed,failed,form}){
     editor.trigger.dataset.dealStageAction='';
     editor.fields.title.dataset.dealEditAction='';
@@ -1221,7 +1231,7 @@
       if(stage===clean.stage_id&&pipeline===clean.pipeline_id)return;
       if(!current()||button.disabled){editor.applyStage(clean.pipeline_id,clean.stage_id);return;}
       button.disabled=editor.trigger.disabled=editor.chooser.disabled=true;
-      form.dataset.stageSaving='true';editor.trigger.setAttribute('aria-busy','true');status.textContent='';
+      form.dataset.stageSaving='true';setStageSaving(editor.trigger,status,true);
       try{
         const result=await commit(pipeline,stage,clean);
         if(!current())return;
@@ -1233,8 +1243,9 @@
         editor.applyStage(clean.pipeline_id,clean.stage_id);
         status.textContent=failed(error);
       }finally{
+        setStageSaving(editor.trigger,status,false);
         if(form.isConnected){
-          delete form.dataset.stageSaving;editor.trigger.removeAttribute('aria-busy');
+          delete form.dataset.stageSaving;
           button.disabled=editor.trigger.disabled=editor.chooser.disabled=false;
         }
       }
@@ -1502,14 +1513,14 @@
             option.append(dot,name,selected?'✓':'');
             option.onclick=async()=>{
               if(busy||halted||!current())return;
-              busy=true;trigger.disabled=true;closePicker();feedback.textContent='';
+              busy=true;trigger.disabled=true;closePicker();setStageSaving(trigger,feedback,true);
               try{
                 const result=await offlinePlacement.move(stageRow,row);
                 if(!current())return;
                 stageRow={...stageRow,native_placement:result.native_placement,native_placement_revision:result.native_placement_revision};
                 paint();feedback.textContent=l.saved;
               }catch{halted=true;if(current())feedback.textContent=l.failed;}
-              finally{busy=false;if(current()){trigger.disabled=halted;if(!halted)trigger.focus();}}
+              finally{busy=false;setStageSaving(trigger,feedback,false);if(current()){trigger.disabled=halted;if(!halted)trigger.focus();}}
             };
             choices.append(option);
           }
@@ -1571,6 +1582,7 @@
         if(busy||!current()||!permitted()||!targetsFor(targetPipeline).some(t=>String(t.stage_id)===target))return;
         if(target===String(stageRow.status_id)&&targetPipeline===String(stageRow.pipeline_id))return;
         busy=true;trigger.disabled=true;feedback.textContent='';closePicker();
+        if(target!=='142')setStageSaving(trigger,feedback,true);
         const catalog=catalogFor(targetPipeline);
         try{
           if(target==='142'){
@@ -1587,7 +1599,7 @@
           patchDealStage(stageRow);modal.dispatchEvent(new Event('deal-feed-refresh'));
 
         }catch(error){if(current())feedback.textContent=error.message||'Stage update failed';}
-        finally{busy=false;if(current()){render();if(!trigger.disabled&&(picker.contains(document.activeElement)||document.activeElement===document.body))trigger.focus();}}
+        finally{busy=false;setStageSaving(trigger,feedback,false);if(current()){render();if(!trigger.disabled&&(picker.contains(document.activeElement)||document.activeElement===document.body))trigger.focus();}}
       };
       render();
     }).catch(()=>{if(current())trigger.disabled=true;});
@@ -1715,5 +1727,5 @@
     }
     return view;
   }
-  window.tenantKommoDealCard={personMarkup,budgetSaveError,bindStageAutosave,taskFeedActivity,primeFeed,mount,layout,overview,copy,activity,mountFields,mountDealLinks,hideEditableSummary,showReadOnlyCompany};
+  window.tenantKommoDealCard={personMarkup,budgetSaveError,setStageSaving,bindStageAutosave,taskFeedActivity,primeFeed,mount,layout,overview,copy,activity,mountFields,mountDealLinks,hideEditableSummary,showReadOnlyCompany};
 })();
