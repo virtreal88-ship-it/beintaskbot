@@ -6,7 +6,8 @@ import re
 from uuid import uuid4
 
 from aiohttp import web
-from tenant_crm_relation_identity import current_binding
+from tenant_crm_relation_contract import ProviderBinding
+from tenant_crm_relation_identity import current_binding, kommo_connected
 from tenant_kommo_board_provenance import digest
 from tenant_platform_core import _connect
 from tenant_task_flow import TaskFlowError, _actor, _profiles, _require_schema, query
@@ -54,14 +55,40 @@ def _authorized(profile, *, writing=False):
                 if member["role"] != "owner" or member["active"] is not True or actor <= 0 or actor != actual_owner:
                     raise TaskFlowError("task_forbidden", 403)
                 binding = current_binding(cur, tenant, lock=writing)
-                if not binding or not ready(cur):
+                if (not binding and kommo_connected(cur, tenant)) or not ready(cur):
                     raise TaskFlowError("task_purge_unavailable", 409)
                 yield cur, tenant, actor, binding
     return transaction()
 
 
-def _verified(binding, row):
-    if row["account_id"] != binding.account_id or not row["connection_generation"]:
+def _account_context(cur, tenant, binding, rows):
+    if binding:
+        return binding.account_id, {"mode":"connected", "binding":asdict(binding)}
+    # Do not guess from numeric lead IDs or choose the largest group: every
+    # retained completed task must point to exactly the same account.
+    accounts = {row["account_id"] for row in rows}
+    if len(accounts) != 1:
+        return None, None
+    account = next(iter(accounts))
+    if not isinstance(account,str) or not re.fullmatch(r"[a-z0-9][a-z0-9.-]*",account):
+        return None, None
+    cur.execute("""SELECT provider,status,account_domain,connected_at FROM saas_tenant_integrations
+      WHERE tenant_id=%s::uuid AND provider IN ('kommo','kommo_manual') ORDER BY provider""",(tenant,))
+    hints = cur.fetchall()
+    if any(row["status"] == "connected" or row["account_domain"] not in (None,"",account) for row in hints):
+        return None, None
+    return account, {"mode":"retained", "account":account, "hints":[
+        [row["provider"], row["status"], row["account_domain"], str(row["connected_at"])] for row in hints
+    ]}
+
+
+def _verified(tenant, account, row):
+    generation=row["connection_generation"]
+    if row["account_id"] != account or not isinstance(generation,str) or not generation.startswith(("kommo:", "kommo_manual:")):
+        return False
+    try:
+        binding=ProviderBinding(tenant,"kommo",account,generation)
+    except ValueError:
         return False
     raw = row["raw"]
     if not isinstance(raw, dict) or str(raw.get("id")) != str(row["task_id"]):
@@ -69,12 +96,12 @@ def _verified(binding, row):
     checksum = digest(raw)
     return bool(checksum == row["raw_digest"] and
       row["source_revision"] == digest({
-        "binding": {**asdict(binding), "connection_generation": row["connection_generation"]},
+        "binding": asdict(binding),
         "resource": "tasks", "id": str(row["task_id"]), "raw": checksum,
       }) and (row["local_completed"] is True or raw.get("is_completed") is True))
 
 
-def _candidates(cur,tenant,binding,*,locking=False):
+def _candidates(cur,tenant,*,locking=False):
     cur.execute("""SELECT id::text,updated_at FROM saas_crm_native_tasks t
       WHERE tenant_id=%s::uuid AND status='completed' AND archived_at IS NULL
       ORDER BY id LIMIT %s"""+(" FOR UPDATE OF t" if locking else ""), (tenant,EXPECTED_NATIVE+1))
@@ -94,7 +121,7 @@ def _candidates(cur,tenant,binding,*,locking=False):
     return native,cur.fetchall()
 
 
-def _dependencies(cur,tenant,binding,native,kommo,*,writing=False):
+def _dependencies(cur,tenant,account,native,kommo,*,writing=False):
     nt=[row["id"] for row in native]
     kt=[str(row["task_id"]) for row in kommo]
     expected_generation={str(row["task_id"]):row["connection_generation"] for row in kommo}
@@ -151,18 +178,21 @@ def _dependencies(cur,tenant,binding,native,kommo,*,writing=False):
        FROM saas_crm_task_deal_bindings WHERE tenant_id=%s::uuid AND task_source='kommo'
        AND task_ref=ANY(%s::text[]) ORDER BY task_ref,task_account,task_generation""",(tenant,kt))
     links=cur.fetchall()
-    checks["unapproved_deal_bindings"]=sum(r["task_account"]!=binding.account_id or
+    checks["unapproved_deal_bindings"]=sum(r["task_account"]!=account or
       r["task_generation"]!=expected_generation[r["task_ref"]] for r in links)
     return {key:value for key,value in checks.items() if value},links,documents
 
 
 def _plan(cur,tenant,actor,binding,*,writing=False):
-    native,kommo=_candidates(cur,tenant,binding,locking=writing)
-    invalid=sum(not _verified(binding,row) for row in kommo)
+    native,kommo=_candidates(cur,tenant,locking=writing)
+    account,context=_account_context(cur,tenant,binding,kommo)
+    invalid=sum(not account or not _verified(tenant,account,row) for row in kommo)
     settings={"native":len(native),"kommo":len(kommo),"hidden":sum(r["hidden"] for r in kommo),
               "unverified":invalid,"fingerprint":None}
     if (len(native),len(kommo),settings["hidden"])!=(EXPECTED_NATIVE,EXPECTED_KOMMO,EXPECTED_HIDDEN) or invalid:
-        return settings,native,kommo,[],[]
+        if not account and kommo:
+            settings["blockers"]={"unverified_account_lineage":1}
+        return settings,native,kommo,[],[],account
     if writing:
         # Commands acquire session locks before the tenant lock. Never wait
         # in reverse order, and hold all candidate locks until this transaction commits.
@@ -174,17 +204,17 @@ def _plan(cur,tenant,actor,binding,*,writing=False):
 
     from psycopg.errors import LockNotAvailable
     try:
-        blockers,links,documents=_dependencies(cur,tenant,binding,native,kommo,writing=writing)
+        blockers,links,documents=_dependencies(cur,tenant,account,native,kommo,writing=writing)
     except LockNotAvailable:
         raise TaskFlowError("task_purge_busy",409) from None
     if blockers:
         settings["blockers"]=blockers
-        return settings,native,kommo,links,documents
+        return settings,native,kommo,links,documents,account
 
-    settings["fingerprint"]=digest(["completed_physical_purge_v1",tenant,actor,asdict(binding),
+    settings["fingerprint"]=digest(["completed_physical_purge_v2",tenant,actor,context,
       [[r["id"],str(r["updated_at"])] for r in native],
       [[r["task_id"],r["source_revision"],r["connection_generation"],r["hidden"]] for r in kommo],links,documents])
-    return settings,native,kommo,links,documents
+    return settings,native,kommo,links,documents,account
 
 
 def preview(profile):
@@ -196,12 +226,12 @@ def execute(profile,fingerprint):
     if not isinstance(fingerprint,str) or not re.fullmatch(r"[a-f0-9]{64}",fingerprint):
         raise TaskFlowError("task_purge_invalid_confirmation")
     with _authorized(profile,writing=True) as (cur,tenant,actor,binding):
-        plan,native,kommo,links,documents=_plan(cur,tenant,actor,binding,writing=True)
+        plan,native,kommo,links,documents,account=_plan(cur,tenant,actor,binding,writing=True)
         if plan["fingerprint"]!=fingerprint:
             raise TaskFlowError("task_purge_scope_changed",409)
         ids=[int(r["task_id"]) for r in kommo]
         revisions=[r["source_revision"] for r in kommo]
-        hashes=[marker(tenant,binding.account_id,ident) for ident in ids]
+        hashes=[marker(tenant,account,ident) for ident in ids]
         cur.execute("""INSERT INTO saas_crm_task_purge_markers(tenant_id,task_digest,account_task_digest)
           SELECT %s::uuid,digest,account_digest FROM unnest(%s::text[],%s::text[]) AS m(digest,account_digest)
           ON CONFLICT DO NOTHING""",(tenant,[h[0] for h in hashes],[h[1] for h in hashes]))
@@ -209,13 +239,13 @@ def execute(profile,fingerprint):
         cur.execute("""DELETE FROM saas_crm_task_deal_bindings d USING unnest(%s::text[],%s::text[]) AS v(id,revision)
           WHERE d.tenant_id=%s::uuid AND d.task_source='kommo' AND d.task_account=%s AND d.task_ref=v.id
             AND d.revision::text=v.revision RETURNING d.task_ref""",
-          ([r["task_ref"] for r in links],[r["revision"] for r in links],tenant,binding.account_id))
+          ([r["task_ref"] for r in links],[r["revision"] for r in links],tenant,account))
         if len(cur.fetchall())!=len(links):
             raise TaskFlowError("task_purge_scope_changed",409)
 
         cur.execute("""DELETE FROM saas_crm_board_provenance p USING unnest(%s::bigint[],%s::text[]) AS v(id,revision)
           WHERE p.tenant_id=%s::uuid AND p.resource='tasks' AND p.account_id=%s AND p.external_id=v.id
-            AND p.source_revision=v.revision RETURNING p.external_id""",(ids,revisions,tenant,binding.account_id))
+            AND p.source_revision=v.revision RETURNING p.external_id""",(ids,revisions,tenant,account))
         if len(cur.fetchall())!=len(ids):
             raise TaskFlowError("task_purge_scope_changed",409)
         cur.execute("""DELETE FROM saas_crm_tasks WHERE tenant_id=%s::uuid AND completed
