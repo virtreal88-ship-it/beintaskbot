@@ -199,7 +199,7 @@ def _native_where(profile):
     return read_where(profile)
 
 
-def _rows(cur, profile, source, *, task_id=None, request_id=None, limit=None, search=None, status=None, type_ids=(), offset=0, recent=False, deal_filter=None, native_deal_filter=None):
+def _rows(cur, profile, source, *, task_id=None, request_id=None, limit=None, search=None, status=None, type_ids=(), offset=0, recent=False, deal_filter=None, native_deal_filter=None, historical_binding=None):
     binding=None
     if source == 'native':
         where, args = _native_where(profile)
@@ -252,7 +252,12 @@ def _rows(cur, profile, source, *, task_id=None, request_id=None, limit=None, se
         from tenant_kommo_local_state import enabled, join
         where, args = task_filters(tenant_id=profile['tenant_id'], scope=TenantPolicy(profile).kommo_task_scope())
         completed, local_join, local_columns = 'saas_crm_tasks.completed', '', ''
-        binding = current_binding(cur, profile['tenant_id'], lock=False)
+        binding = historical_binding or current_binding(cur, profile['tenant_id'], lock=False)
+        if historical_binding:
+            where += ''' AND EXISTS (SELECT 1 FROM saas_crm_board_provenance proof
+              WHERE proof.tenant_id=saas_crm_tasks.tenant_id AND proof.resource='tasks'
+                AND proof.external_id=saas_crm_tasks.kommo_task_id AND proof.account_id=%s AND proof.connection_generation=%s)'''
+            args.extend([binding.account_id,binding.connection_generation])
         if binding and enabled(profile['tenant_id']):
             local_join, local_args = join('tasks', binding, 'saas_crm_tasks')
             args = [*local_args, *args]
@@ -325,7 +330,7 @@ def _rows(cur, profile, source, *, task_id=None, request_id=None, limit=None, se
                 row.pop('local_result_text', None)
             row['kommo_task_id'] = str(row['kommo_task_id'])
             row['source_revision'] = proof.get(row['kommo_task_id'])
-            if not row['source_revision'] and (native_deal_filter or (deal_filter and str(row.get('kommo_lead_id')) != str(deal_filter))):
+            if not row['source_revision'] and (historical_binding or native_deal_filter or (deal_filter and str(row.get('kommo_lead_id')) != str(deal_filter))):
                 continue
             if deal_filter:
                 row['feed_deal_id'] = str(deal_filter)

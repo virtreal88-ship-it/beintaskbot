@@ -6,6 +6,7 @@ function placementFixture(){
   const fetchBase=window.fetch;
   const rev='1'.repeat(64), next='2'.repeat(64), storedKey='fixture-kommo-placement';
   window.placementWrites=[];
+  window.offlineNoteRequests=[];
   window.placementOpens=[];
   const result=data=>new Response(JSON.stringify({success:true,...data}),{headers:{'Content-Type':'application/json'}});
   window.fetch=async(url,opts={})=>{
@@ -17,11 +18,17 @@ function placementFixture(){
       sessionStorage.setItem(storedKey,JSON.stringify(placement));
       return result({lead_id:command.lead_id,native_placement_revision:next,native_placement:placement});
     }
+    if(p==='/api/platform/crm/deal/notes')offlineNoteRequests.push(u.href);
     if(p==='/api/platform/crm/deal'){
       placementOpens.push(u.searchParams.get('lead_id'));
+      window.tenantTaskFlow={capture:()=>({}),current:()=>true,sourceActions:()=>({view:true}),identity:()=>'',api:window.fetch,
+        read:async()=>({sources:[]}),readLinkedTasks:async()=>({tasks:[]})};
       const moved=JSON.parse(sessionStorage.getItem(storedKey)), id=Number(u.searchParams.get('lead_id'));
       return result({deal:{kommo_lead_id:id,name:id===1?'Kommo Alpha':'Kommo Beta',pipeline_id:'1',status_id:'10',stage_name:'New',
-        ...(id===1?{native_placement:moved,native_placement_revision:moved?next:rev}:{native_placement_unverified:true})}});
+        ...(id===1?{native_placement:moved,native_placement_revision:moved?next:rev,
+          feed_saved_notes:[{id:'fixture-note',text:'Saved CRM note',editable:false}],
+          feed_tasks:{linked:[],kommo:[{id:'55',feed_deal_id:'1',text:'Saved Kommo task',description:'Saved Kommo task'}]}
+        }:{native_placement_unverified:true})}});
     }
     const response=await fetchBase(url,opts);
     if(p==='/api/platform/crm/deal-view-preferences'){
@@ -82,6 +89,10 @@ function placementFixture(){
     assert.deepEqual((await page.evaluate(()=>placementWrites)).at(-1).command,
       {lead_id:'1',pipeline_id:'1',stage_id:'20',revision:'2'.repeat(64)});
     assert.equal(await card.isVisible(),true);
+    await card.getByRole('tab',{name:'Лента',exact:true}).click();
+    await card.getByText('Saved CRM note',{exact:true}).waitFor();
+    await card.getByText('Saved Kommo task',{exact:true}).waitFor();
+    assert.deepEqual(await page.evaluate(()=>offlineNoteRequests),[]);
     await page.close();
    }
    console.log('PASS: local move preserves one original card, pipeline filter, reload, original route and unverified status');

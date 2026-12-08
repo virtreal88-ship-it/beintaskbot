@@ -2514,7 +2514,7 @@ body[data-app-ui=kwid] .app-avatar-button{position:relative;border-radius:50%}
     $('dealModal').querySelectorAll('.deal-stage-bar,.deal-stage-picker').forEach(n=>n.remove());
     $('modalTitle').removeAttribute('aria-label');$('modalTitle').classList.remove('deal-editable-heading');$('modalTitle').textContent='Sövdələşmə';$('modalContent').innerHTML='<div class="sub" role="status" style="padding:16px">Yüklənir…</div>';$('dealModal').classList.add('show');
     try{
-      const primed=window.tenantKommoDealCard?.primeFeed({source:'kommo',id,api,tenant:state.me?.tenant_id,actor:state.me?.telegram_id,signal:controller.signal});
+      const primed=window.tenantKommoDealCard?.primeFeed({source:'kommo',id,api,tenant:state.me?.tenant_id,actor:state.me?.telegram_id,signal:controller.signal,offline:kommoDealConnection()===false});
       const d=await api('/api/platform/crm/deal?feed=1&lead_id='+encodeURIComponent(id),{signal:controller.signal});
       if(!current())return;
       const x=d.deal;if(!fromTask)rememberDealCard('kommo',id);$('modalTitle').textContent=x.name||'Sövdələşmə';
