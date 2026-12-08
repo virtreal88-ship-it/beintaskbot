@@ -1,5 +1,6 @@
 """Workspace-wide pipeline and stage presentation. No deal or provider writes."""
 import re
+import uuid
 
 from tenant_crm_relation_identity import current_binding
 from tenant_platform_core import _connect, _ensure_schema, _json
@@ -38,7 +39,7 @@ def normalize(command):
         raise ColumnError('invalid_column_change')
     fields = {
         'create_pipeline': {'name', 'initial_stage'}, 'create_stage': {'stage_id', 'name'}, 'rename_pipeline': {'name'}, 'edit_stage': {'stage_id', 'name', 'color'},
-        'move_stage': {'stage_id', 'anchor_id', 'position'}, 'reset': set(),
+        'move_stage': {'stage_id', 'anchor_id', 'position'}, 'delete_stage': {'stage_id'}, 'reset': set(),
     }
     action = command.get('action')
     if not isinstance(action, str) or action not in fields:
@@ -71,6 +72,8 @@ def normalize(command):
             raise ColumnError('invalid_column_color')
     if action == 'move_stage' and result['position'] not in ('before', 'after'):
         raise ColumnError('invalid_column_position')
+    if action == 'delete_stage' and result['source'] != 'native':
+        raise ColumnError('invalid_column_change')
     if action == 'reset' and result['source'] != 'kommo':
         raise ColumnError('invalid_column_change')
     return result
@@ -168,7 +171,57 @@ def _native_pipeline(cur, tenant, pid):
     return {**pipeline, 'stages': cur.fetchall(), 'can_manage_columns': True}
 
 
-def _save_native(cur, tenant, command):
+def _delete_native_stage(cur, tenant, actor, pipeline, sid):
+    pid = pipeline['pipeline_id']
+    if not any(stage['stage_id'] == sid for stage in pipeline['stages']):
+        raise ColumnError('stage_outside_pipeline', 409)
+    if len(pipeline['stages']) <= 1:
+        raise ColumnError('last_pipeline_stage', 409)
+
+    # Pipeline/stage rows are already locked. The native-deal FK serializes
+    # inserts and moves, and imported placements use a tenant write lock plus
+    # FOR SHARE on the destination stage. Check after obtaining these locks.
+    scope = (tenant, pid, sid)
+    cur.execute('''SELECT EXISTS(
+        SELECT 1 FROM saas_crm_native_deals
+        WHERE tenant_id=%s::uuid AND pipeline_id=%s AND stage_id=%s
+        ) AS used''', scope)
+    if cur.fetchone()['used']:
+        raise ColumnError('stage_in_use', 409)
+    cur.execute("SELECT to_regclass('saas_crm_kommo_local_state') IS NOT NULL AS present")
+    if cur.fetchone()['present']:
+        # Include historical/archived overlays and all connection generations.
+        cur.execute('''SELECT EXISTS(
+            SELECT 1 FROM saas_crm_kommo_local_state
+            WHERE tenant_id=%s::uuid AND resource='leads'
+              AND value->'native_placement'->>'pipeline_id'=%s
+              AND value->'native_placement'->>'stage_id'=%s
+            ) AS used''', scope)
+        if cur.fetchone()['used']:
+            raise ColumnError('stage_in_use', 409)
+    cur.execute('''SELECT settings FROM saas_tenant_pipeline_stages
+        WHERE tenant_id=%s::uuid AND pipeline_id=%s AND stage_id=%s''', scope)
+    settings = cur.fetchone()['settings']
+    if set(settings) - {'color', 'visible'}:
+        raise ColumnError('stage_has_configuration', 409)
+    cur.execute("SELECT to_regclass('saas_ai_agents') IS NOT NULL AS present")
+    if cur.fetchone()['present']:
+        cur.execute('''SELECT EXISTS(
+            SELECT 1 FROM saas_ai_agents WHERE tenant_id=%s::uuid AND archived_at IS NULL
+              AND scopes @> jsonb_build_array(jsonb_build_object('pipeline_id',%s::text,'stage_id',%s::text))
+            ) AS used''', scope)
+        if cur.fetchone()['used']:
+            raise ColumnError('stage_has_configuration', 409)
+    cur.execute('''DELETE FROM saas_tenant_pipeline_stages
+        WHERE tenant_id=%s::uuid AND pipeline_id=%s AND stage_id=%s RETURNING name''', scope)
+    name = cur.fetchone()['name']
+    cur.execute('''INSERT INTO saas_tenant_audit_events
+        (id,tenant_id,actor_telegram_id,action,entity_type,entity_id,payload)
+        VALUES(%s::uuid,%s::uuid,%s,'native_deal_stage_deleted','pipeline_stage',%s,%s::jsonb)''',
+        (str(uuid.uuid4()), tenant, actor, sid, _json({'pipeline_id': pid, 'name': name})))
+
+
+def _save_native(cur, tenant, command, *, actor=None):
     pid, action = command['pipeline_id'], command['action']
     if action == 'create_pipeline':
         cur.execute("""INSERT INTO saas_tenant_pipelines(tenant_id,pipeline_id,name,settings)
@@ -185,7 +238,9 @@ def _save_native(cur, tenant, command):
             raise ColumnError('pipeline_already_exists', 409)
         return pipeline
     pipeline = _native_pipeline(cur, tenant, pid)
-    if action == 'rename_pipeline':
+    if action == 'delete_stage':
+        _delete_native_stage(cur, tenant, actor, pipeline, command['stage_id'])
+    elif action == 'rename_pipeline':
         cur.execute("""UPDATE saas_tenant_pipelines SET name=%s,updated_at=now()
             WHERE tenant_id=%s::uuid AND pipeline_id=%s""", (command['name'], tenant, pid))
     elif action == 'create_stage':
@@ -272,6 +327,10 @@ def save(tenant, actor, command):
     with _connect() as conn:
         _ensure_schema(conn)
         with conn.cursor() as cur:
+            if command['action'] == 'delete_stage':
+                # Same first lock as Kommo placement. Prevent a new reference
+                # between the occupancy check and deletion.
+                cur.execute('SELECT id FROM saas_tenants WHERE id=%s::uuid FOR UPDATE', (tenant,))
             binding = current_binding(cur, tenant) if command['source'] == 'kommo' else None
             cur.execute("""SELECT t.modules,t.onboarding,t.status,m.permissions,m.role,m.active
                 FROM saas_tenants t JOIN saas_tenant_members m ON m.tenant_id=t.id
@@ -281,7 +340,7 @@ def save(tenant, actor, command):
             if not current or current['status'] != 'active' or current['role'] != 'owner' or current['active'] is not True:
                 raise ColumnError('column_owner_required', 403)
             if command['source'] == 'native':
-                result = _save_native(cur, tenant, command)
+                result = _save_native(cur, tenant, command, actor=actor)
             else:
                 if not binding:
                     raise ColumnError('pipeline_unavailable', 409)
