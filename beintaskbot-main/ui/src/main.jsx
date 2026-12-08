@@ -953,9 +953,9 @@ function DealKanban({ rows = [], catalog = [], hidden = [], onOpen, moveTargets 
 }
 
 const dealColumnCopy = {
-  ru: {columns:"Столбцы", hint:"Выберите этапы. Настройка сохраняется только для вашего аккаунта.", all:"Показать все", save:"Сохранить", cancel:"Отмена", retry:"Повторить", error:"Не удалось загрузить настройки", table:"Таблица"},
-  az: {columns:"Sütunlar", hint:"Mərhələləri seçin. Ayarlar yalnız sizin hesabınız üçün saxlanılır.", all:"Hamısını göstər", save:"Saxla", cancel:"Ləğv et", retry:"Yenidən yoxla", error:"Ayarlar yüklənmədi", table:"Cədvəl"},
-  en: {columns:"Columns", hint:"Choose stages. Settings are saved only for your account.", all:"Show all", save:"Save", cancel:"Cancel", retry:"Retry", error:"Could not load settings", table:"Table"}
+  ru: {columns:"Столбцы", hint:"Выберите этапы. Настройка сохраняется только для вашего аккаунта.", save:"Сохранить", cancel:"Отмена", retry:"Повторить", error:"Не удалось загрузить настройки", table:"Таблица"},
+  az: {columns:"Sütunlar", hint:"Mərhələləri seçin. Ayarlar yalnız sizin hesabınız üçün saxlanılır.", save:"Saxla", cancel:"Ləğv et", retry:"Yenidən yoxla", error:"Ayarlar yüklənmədi", table:"Cədvəl"},
+  en: {columns:"Columns", hint:"Choose stages. Settings are saved only for your account.", save:"Save", cancel:"Cancel", retry:"Retry", error:"Could not load settings", table:"Table"}
 };
 const dealPipelineKey=p=>p.original_pipeline_id?'native|'+p.original_pipeline_id:'kommo|'+p.pipeline_id;
 const pipelineCopy={
@@ -1158,7 +1158,7 @@ function DealsView({ rows = [], customer = false, onOpen, feed }) {
             </Box>;
           })}
         </Stack>{(error||kommoColumnTools.error||nativeColumnTools.error) && <Text role="alert" color="red.500">{error||kommoColumnTools.error||nativeColumnTools.error}</Text>}</Dialog.Body>
-        <Dialog.Footer flexWrap="wrap">{(loadKommo||canChooseNative)&&<Button variant="outline" disabled={columnBusy} onClick={() => {setDraft([]);setNativeDraft([]);}}>{copy.all}</Button>}<Button variant="outline" disabled={columnBusy} onClick={() => setOpen(false)}>{copy.cancel}</Button>{(loadKommo||canChooseNative)&&<Button colorPalette="brand" loading={saving} disabled={columnBusy&&!saving} onClick={save}>{copy.save}</Button>}</Dialog.Footer>
+        <Dialog.Footer flexWrap="wrap"><Button variant="outline" disabled={columnBusy} onClick={() => setOpen(false)}>{copy.cancel}</Button>{(loadKommo||canChooseNative)&&<Button colorPalette="brand" loading={saving} disabled={columnBusy&&!saving} onClick={save}>{copy.save}</Button>}</Dialog.Footer>
       </Dialog.Content></Dialog.Positioner></Portal>
     </Dialog.Root>
   </Stack>;

@@ -46,6 +46,8 @@ function extra(){
    if(width===390)await page.evaluate(()=>document.documentElement.dataset.appTheme='dark');
    const picker=page.getByRole('combobox',{name:'Воронка',exact:true});
    await picker.locator('option[value="native|1"]').waitFor({state:'attached'});
+   assert.equal(await picker.locator('option[value="all"]').count(),1);
+   assert.equal(await page.locator('#dealFeedSource option[value="all"]').count(),1);
    await picker.selectOption('native|1');
    await page.waitForFunction(()=>document.querySelector('#dealPipelineControls select')?.value==='native|1');
    assert.equal(await page.locator('#dealsList [data-deal-source="kommo"]').count(),0);
@@ -57,6 +59,9 @@ function extra(){
    assert.equal(await groups.count(),1,'column settings follow the selected funnel');
    assert.equal(await columns.getByText('Kommo pipeline',{exact:true}).count(),0);
    assert.equal(await columns.getByText('Native pipeline',{exact:true}).count(),1);
+   assert.equal(await columns.getByRole('button',{name:'Показать все',exact:true}).count(),0);
+   assert.equal(await columns.getByRole('button',{name:'Сохранить',exact:true}).count(),1);
+   assert.equal(await columns.getByRole('button',{name:'Отмена',exact:true}).count(),1);
    assert.equal(await columns.locator('[draggable=true]').count(),0);
    const row=groups.first().locator('[data-stage-settings-row]').first();
    assert(await row.evaluate(node=>node.querySelector('[data-stage-color-dot]').getBoundingClientRect().x>
@@ -108,6 +113,7 @@ function extra(){
    assert.equal(sync,false);
    await page.getByRole('button',{name:'Столбцы',exact:true}).click();
    assert.equal(await groups.count(),2,'All lists each available internal funnel once while disconnected');
+   assert.equal(await columns.getByRole('button',{name:'Показать все',exact:true}).count(),0);
    assert.equal(await columns.getByText('Kommo pipeline',{exact:true}).count(),0);
    await page.locator('[data-pipeline-settings-id^="native-"]').getByRole('button',{name:'Настроить воронку',exact:true}).click();
    const settings=page.getByRole('dialog',{name:'Настроить воронку',exact:true});
