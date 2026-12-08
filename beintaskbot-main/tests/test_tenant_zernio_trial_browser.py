@@ -226,7 +226,23 @@ def test_owner_reads_both_existing_panes_and_never_polls_old_gateway(width,actio
                 await page.get_by_role("button",name="Назад к диалогам").click()
                 await shell.wait_for(state="hidden")
             await page.evaluate("document.querySelectorAll('aside details[open]').forEach(node=>node.open=false)")
+            tabs = page.locator("#operatorInboxModes button[data-inbox-tab]")
+            async def assert_tab_style(active):
+                await tabs.nth(1).wait_for()
+                states = await tabs.evaluate_all("""tabs => tabs.map(tab => {
+                    const style = getComputedStyle(tab);
+                    return [tab.dataset.inboxTab, tab.getAttribute('aria-pressed'),
+                            style.backgroundColor, style.borderBottomColor, style.color, tab.offsetHeight];
+                })""")
+                assert [state[0] for state in states] == ["chats", "comments"]
+                for name, pressed, background, underline, color, height in states:
+                    assert pressed == str(name == active).lower()
+                    assert background == "rgba(0, 0, 0, 0)"
+                    assert underline == (color if name == active else "rgba(0, 0, 0, 0)")
+                    assert height >= 44
+            await assert_tab_style("chats")
             await page.locator("#operatorInboxModes").get_by_role("button",name="Комментарии",exact=True).click()
+            await assert_tab_style("comments")
             await page.get_by_role("button",name="Synthetic post TikTok").click()
             await page.get_by_text("Synthetic top-level comment").wait_for()
             if width < 900:
