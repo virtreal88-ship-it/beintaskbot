@@ -54,6 +54,15 @@ function extra(){
    await page.reload();
    await page.waitForFunction(()=>document.querySelector('#dealPipelineControls select')?.selectedOptions[0]?.textContent==='Sales CRM');
    assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));
+   await page.evaluate(async()=>{
+    taskFlowFixture.profile.integrations=[{provider:'kommo',status:'awaiting_oauth'}];
+    tenantRequestCoordinator.reset();
+    await tenantReloadProfile();
+   });
+   await page.waitForFunction(()=>document.querySelector('#dealFeedSource option[value="kommo"]').hidden);
+   assert.equal(await picker.locator('option[value^="kommo|"]').count(),0);
+   assert.equal(await page.locator('#dealsList [data-deal-source="kommo"]').count(),0);
+   assert.equal(await picker.locator('option:checked').textContent(),'Sales CRM');
    await page.close();
   }
   console.log('PASS: select, persist, create pipeline with first stage, and restore on desktop and mobile');

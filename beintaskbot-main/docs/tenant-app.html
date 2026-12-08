@@ -684,7 +684,11 @@ body[data-app-ui=kwid] .app-avatar-button{position:relative;border-radius:50%}
   let dealsMounted=false;
   function renderDeals(target,rows,customer){if(target==='dealsList')dealsMounted=true;const activate=id=>openDeal(id,{editCustomer:!customer});if(window.tenantChakraCRM?.renderDeals){window.tenantChakraCRM.renderDeals(target,rows,customer,activate);return;}if(!customer&&window.tenantDealBoard){rows=window.tenantDealBoard.render($(target),rows,activate);if(rows===null)return;}$(target).innerHTML=rows.length?rows.map(d=>row(d,customer)).join(''):'<div class="empty">Bu filtr üzrə məlumat tapılmadı.</div>';$(target).querySelectorAll('[data-deal]').forEach(el=>el.onclick=()=>activate(el.dataset.deal));}
   document.addEventListener('tenant-deals-view-change',renderDealFeeds);
-  function canLoadKommoDeals(){return state.capabilities.kommo_deals??!!(state.capabilities.modules?.deals||state.capabilities.modules?.customers)}
+  function kommoDealConnection(){
+    const integrations=window.tenantProfileSnapshot?.integrations;
+    return !Array.isArray(integrations)?null:integrations.some(row=>['kommo','kommo_manual'].includes(row.provider)&&row.status==='connected');
+  }
+  function canLoadKommoDeals(){return kommoDealConnection()!==false&&(state.capabilities.kommo_deals??!!(state.capabilities.modules?.deals||state.capabilities.modules?.customers))}
   let dealAccessState='loading',dealReadFailed={native:false,kommo:false},dealWarnings={};
   window.tenantListPagination = (footer, load) => {
     const view = footer.closest('.view');
@@ -769,13 +773,14 @@ body[data-app-ui=kwid] .app-avatar-button{position:relative;border-radius:50%}
     const selected=selectedDealSources(),select=$('dealFeedSource');
     select.value=dealActive;select.options[0].textContent=({ru:'Все',en:'All',az:'Hamısı'}[window.tenantI18n?.language]||'Hamısı');
     select.disabled=dealPrefBusy||!available.length;
-    for(const option of select.options)option.disabled=option.value==='all'?!available.length:!available.includes(option.value);
+    for(const option of select.options){option.disabled=option.value==='all'?!available.length:!available.includes(option.value);if(option.value==='kommo')option.hidden=kommoDealConnection()===false;}
     $('dealFeedSourceLabel').textContent=c.source;$('dealFeedPreferenceNotice').textContent=dealPrefBusy?c.saving:dealPrefMessage;
     $('kommoDealSourcePanel').hidden=!available.length&&dealAccessState!=='loading';
     $('nativeDealSourcePanel').hidden=true;renderDealNotice();
     if(renderRows){
       const kommo=selected.includes('kommo')&&dealLoaded.kommo?filteredDealFeed('kommo'):[];
-      const native=selected.includes('native')&&dealLoaded.native?filteredDealFeed('native').filter(row=>showNativeDealStage(row.pipeline_id,row.stage_id)):[];
+      const permittedStages=kommoDealConnection()===false?new Set(nativeDealBoardCatalog.workflows.map(row=>nativeDealStageKey(row.pipeline_id,row.stage_id))):null;
+      const native=selected.includes('native')&&dealLoaded.native?filteredDealFeed('native').filter(row=>(!permittedStages||permittedStages.has(nativeDealStageKey(row.pipeline_id,row.stage_id)))&&showNativeDealStage(row.pipeline_id,row.stage_id)):[];
       const openNative=id=>openNativeEntityCard('deal',id);
       const open=(source,id)=>source==='native'?openNative(id):openDeal(id,{editCustomer:true});
       const move=nativeDealMoveScope(),{tenant,actor}=move;

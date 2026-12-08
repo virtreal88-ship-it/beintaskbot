@@ -189,5 +189,13 @@ def test_create_internal_pipeline_and_first_stage_once(board, monkeypatch):
     assert first['stages']==[{'stage_id':'first','name':'Intake','color':None}]
     with pytest.raises(columns.ColumnError,match='pipeline_already_exists'):
         columns.save(A,11,{**command,'name':'Cannot replace'})
+    board.execute("""INSERT INTO saas_tenant_pipelines(tenant_id,pipeline_id,name)
+      VALUES(%s::uuid,'987654321','Old Kommo')""",(A,))
+    board.execute("""INSERT INTO saas_tenant_pipeline_stages(tenant_id,pipeline_id,stage_id,name)
+      VALUES(%s::uuid,'987654321','1','Old stage')""",(A,))
+    board.execute("""UPDATE saas_tenant_integrations SET status='awaiting_oauth'
+      WHERE tenant_id=%s::uuid AND provider IN ('kommo','kommo_manual')""",(A,))
+    board.commit()
     rows=deal_options(A,actor_id=11)['workflows']
+    assert not any(row['pipeline_id']=='987654321' for row in rows)
     assert [(row['pipeline_name'],row['stage_name']) for row in rows if row['pipeline_id']==command['pipeline_id']]==[('New sales','Intake')]
