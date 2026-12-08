@@ -20,7 +20,11 @@
         const result=await flow.api('/api/platform/crm/deal/notes'+(checking?'?'+new URLSearchParams({request_id:command.request_id}):''),{scope,method:checking?'GET':'POST',...(checking?{}:{body:command})});
         if(result.state!=='confirmed'||result.request_id!==command.request_id||String(result.lead_id)!==String(leadId)||!result.note?.id||result.note.text!==command.text)throw Object.assign(Error('unknown'),{unknown:true});
         sessionStorage.removeItem(key);pending=null;
-        if(current())return {clear:true,message:c.saved,note:result.note};
+        if(current()){
+          const global=window.tenantCrmSaveFeedback;
+          if(global?.saved)global.saved();
+          return {clear:true,message:global?.saved?'':c.saved,note:result.note};
+        }
         return {};
       }catch(error){
         if(error.keepRequest===false||error.keepRequest!==true&&!checking&&!error.unknown){sessionStorage.removeItem(key);pending=null;}

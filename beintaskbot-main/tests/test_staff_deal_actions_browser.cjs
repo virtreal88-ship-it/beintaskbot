@@ -55,7 +55,10 @@ function staffFixture(writable,moveAllowed){
    if(moveAllowed){
     await stage.click();
     await modal.getByRole('option',{name:'Incoming',exact:true}).click();
-    await modal.getByText('Этап сохранён внутри CRM.',{exact:true}).waitFor();
+    const success=page.locator('#crmSaveSuccess');
+    await success.waitFor();
+    assert.equal(await success.innerText(),'Успешно сохранено в Beintaskbot.');
+    assert.equal(await modal.getByText('Этап сохранён внутри CRM.',{exact:true}).count(),0);
     assert.equal((await page.evaluate(()=>staffDealWrites))[0].stage_id,'new');
    }else{
     assert(await stage.isDisabled());

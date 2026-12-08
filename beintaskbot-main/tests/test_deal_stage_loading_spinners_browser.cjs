@@ -106,7 +106,13 @@ function choicesFixture(){
     await release();await wait.waitFor({state:'detached'});
     assert.equal(await stage.getAttribute('aria-busy'),null);
     if(fail)await card.getByText(/Не удалось подтвердить перенос/).waitFor();
-    else await card.getByText('Этап сохранён внутри CRM.',{exact:true}).waitFor();
+    else{
+      const success=page.locator('#crmSaveSuccess');
+      await success.waitFor();
+      assert.equal(await success.innerText(),'Успешно сохранено в Beintaskbot.');
+      assert.equal(await card.getByText('Этап сохранён внутри CRM.',{exact:true}).count(),0,
+        'the stage must not show a second inline success notice');
+    }
    }
    await page.close();console.log('PASS filter/source/save loading, success/failure '+width+'px');
   }
