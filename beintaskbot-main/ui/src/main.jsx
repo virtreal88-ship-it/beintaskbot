@@ -704,7 +704,7 @@ const dealSourceName = row => dealCardSource(row)==='native' ? 'Beintaskbot' : '
 const nativeDealDisplay = (row, previous=null) => ({...previous, _nativeDeal:row, name:row.title,
   pipeline_id:nativeDealPipeline(row.pipeline_id), status_id:row.stage_id, stage_name:row.stage_name ?? previous?.stage_name,
   pipeline_name:row.pipeline_name, contact_name:row.contact_name, phone:row.phone||row.contact_phone,
-  last_message:row.last_message, source_updated_at:row.updated_at, synced_at:row.created_at});
+  last_message:row.last_message, last_note:row.last_note, source_updated_at:row.updated_at, synced_at:row.created_at});
 function nativeDealCatalog(workflows){
   const grouped=new Map();
   for(const row of workflows||[]){
@@ -739,7 +739,7 @@ function DealTable({ rows = [], customer = false, onOpen, catalog = [], feed = f
                 {customer ? "Müştəri" : "Sövdələşmə"}
               </Table.ColumnHeader>
               <Table.ColumnHeader>Mərhələ</Table.ColumnHeader>
-              <Table.ColumnHeader>Son mesaj</Table.ColumnHeader>
+              <Table.ColumnHeader>{({ru:'Переписка и заметки',az:'Yazışma və qeydlər',en:'Messages and notes'})[document.documentElement.lang] || 'Yazışma və qeydlər'}</Table.ColumnHeader>
               <Table.ColumnHeader>Yenilənib</Table.ColumnHeader>
             </Table.Row>
           </Table.Header>
@@ -767,9 +767,8 @@ function DealTable({ rows = [], customer = false, onOpen, catalog = [], feed = f
                   <DealStageBadge name={stages.get(`${deal.pipeline_id}:${deal.status_id}`)?.name || deal.stage_name || "Mərhələ"} appearance={stages.get(`${deal.pipeline_id}:${deal.status_id}`)?.appearance}/>
                 </Table.Cell>
                 <Table.Cell maxW="330px">
-                  <Text truncate color="app.muted">
-                    {deal.last_message || "Son mesaj yoxdur"}
-                  </Text>
+                  {hasDealActivity(deal) ? <DealCardActivity deal={deal}/> :
+                    <Text truncate color="app.muted">{deal.last_message || "Son mesaj yoxdur"}</Text>}
                 </Table.Cell>
                 <Table.Cell whiteSpace="nowrap">
                   {formatDate(deal.source_updated_at || deal.synced_at)}
@@ -781,6 +780,25 @@ function DealTable({ rows = [], customer = false, onOpen, catalog = [], feed = f
       </Table.ScrollArea>
     </Card.Root>
   );
+}
+
+const externalActivityText = value => typeof value==='string' ? value.trim() : '';
+const hasDealActivity = deal =>
+  (externalActivityText(deal.last_message) || externalActivityText(deal.last_note?.text));
+function DealCardActivity({deal}) {
+  const message=externalActivityText(deal.last_message);
+  const note=externalActivityText(deal.last_note?.text);
+  const labels=({ru:['Последнее сообщение','Последняя заметка'],az:['Son mesaj','Son qeyd'],en:['Latest message','Latest note']})[document.documentElement.lang] || ['Son mesaj','Son qeyd'];
+  return <Stack gap="2" mt="2" minW="0">
+    {message && <Box data-deal-last-message="" minW="0">
+      <Text fontSize="xs" color="app.muted" mb="0.5">{labels[0]}</Text>
+      <Text data-deal-preview="" data-deal-message-text="" fontSize="sm" color="app.ink" lineClamp="2" overflowWrap="anywhere">{message}</Text>
+    </Box>}
+    {note && <Box data-deal-last-note="" style={{backgroundColor:"color-mix(in srgb, var(--app-surface, white) 87%, #f4ac45 13%)",borderInlineStart:"3px solid #e8a54d"}} borderRadius="md" px="2" py="1.5" minW="0">
+      <Text fontSize="xs" fontWeight="600" color="app.ink" mb="0.5">{labels[1]}</Text>
+      <Text data-deal-note-text="" fontSize="sm" color="app.ink" lineClamp="2" overflowWrap="anywhere">{note}</Text>
+    </Box>}
+  </Stack>;
 }
 
 function dealCardPreview(deal) {
@@ -928,7 +946,8 @@ function DealKanban({ rows = [], catalog = [], hidden = [], onOpen, moveTargets 
                   <Text fontSize="sm" color="app.muted">
                     {deal.phone || "Telefon yoxdur"}{feed&&<span> · {dealSourceName(deal)}</span>}
                   </Text>
-                  {!!dealCardPreview(deal) && dealCardPreview(deal)!==(deal.contact_name||dealCardPreview({...deal,last_message:''})) && <Text data-deal-preview="" mt="2" fontSize="xs" color="app.muted" lineClamp="2">
+                  {hasDealActivity(deal) ? <DealCardActivity deal={deal}/> :
+                    !!dealCardPreview(deal) && dealCardPreview(deal)!==(deal.contact_name||dealCardPreview({...deal,last_message:''})) && <Text data-deal-preview="" mt="2" fontSize="xs" color="app.muted" lineClamp="2">
                     {dealCardPreview(deal)}
                   </Text>}
                   <Flex
