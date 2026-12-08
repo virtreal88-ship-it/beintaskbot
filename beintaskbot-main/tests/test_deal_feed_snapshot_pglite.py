@@ -169,5 +169,13 @@ def test_offline_kommo_feed_only_returns_saved_same_origin_records(board,monkeyp
     assert [t['id'] for t in snapshot['feed_tasks']['kommo']]==['123']
     assert [t['text'] for t in snapshot['feed_tasks']['linked']]==['Linked']
     assert snapshot['feed_saved_notes']==[{'id':'a','text':'Saved','created_at':100,'editable':False}]
-    assert 'feed_saved_notes' not in deal_projection({**owner,'role':'manager'},deal,include_events=True)
+    staff={**owner,'role':'admin','permissions':['deals:view']}
+    staff_snapshot=deal_projection(staff,deal,include_events=True)
+    assert staff_snapshot['feed_saved_notes']==snapshot['feed_saved_notes']
+    assert staff_snapshot['feed_tasks']==snapshot['feed_tasks']
+    assert staff_snapshot['feed_events']==snapshot['feed_events']
+    for denied in ({**staff,'active':False},{**staff,'tenant_id':B}):
+        hidden=deal_projection(denied,deal,include_events=True)
+        assert not {'feed_saved_notes','feed_tasks','feed_events'}.intersection(hidden)
+    assert 'feed_saved_notes' not in deal_projection(staff,deal,include_events=False)
     assert 'feed_saved_notes' not in deal_projection(owner,{**deal,'raw':{**raw,'updated_at':101}},include_events=True)

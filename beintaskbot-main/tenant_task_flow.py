@@ -202,7 +202,13 @@ def _native_where(profile):
     return read_where(profile)
 
 
-def _rows(cur, profile, source, *, task_id=None, request_id=None, limit=None, search=None, status=None, type_ids=(), offset=0, recent=False, deal_filter=None, native_deal_filter=None, historical_binding=None):
+def _rows(cur, profile, source, *, task_id=None, request_id=None, limit=None, search=None, status=None, type_ids=(), offset=0, recent=False, deal_filter=None, native_deal_filter=None, historical_binding=None, retained_deal_feed=False):
+    if retained_deal_feed and (
+        source != 'kommo' or not historical_binding or not deal_filter
+        or native_deal_filter or task_id or request_id or search
+        or limit != 201 or str(historical_binding.tenant_id) != str(profile['tenant_id'])
+    ):
+        raise ValueError('retained deal feed requires an exact verified deal and bounded historical binding')
     binding=None
     if source == 'native':
         where, args = _native_where(profile)
@@ -253,7 +259,10 @@ def _rows(cur, profile, source, *, task_id=None, request_id=None, limit=None, se
     else:
         from tenant_crm_relation_identity import current_binding
         from tenant_kommo_local_state import enabled, join
-        where, args = task_filters(tenant_id=profile['tenant_id'], scope=TenantPolicy(profile).kommo_task_scope())
+        # The retained deal card authorizes reading the exact linked task
+        # summaries, not opening them through the ordinary task routes.
+        scope = None if retained_deal_feed else TenantPolicy(profile).kommo_task_scope()
+        where, args = task_filters(tenant_id=profile['tenant_id'], scope=scope)
         completed, local_join, local_columns = 'saas_crm_tasks.completed', '', ''
         binding = historical_binding or current_binding(cur, profile['tenant_id'], lock=False)
         if historical_binding:
