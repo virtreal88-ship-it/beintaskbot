@@ -73,7 +73,7 @@ function placementFixture(){
     await card.getByRole('button',{name:'Закрыть',exact:true}).click();
     await first.click();
     await change.click();
-    await card.getByRole('button',{name:'Native stage',exact:true}).click();
+    await card.getByRole('option',{name:'Native stage',exact:true}).click();
     await card.getByText('Этап сохранён внутри CRM.',{exact:true}).waitFor();
     await card.getByRole('button',{name:'Закрыть',exact:true}).click();
     await target.waitFor();
@@ -92,7 +92,7 @@ function placementFixture(){
     await tableRow.getByText('Kommo Alpha',{exact:true}).click();
     await page.waitForFunction(()=>placementOpens.includes('1'));
     await change.click();
-    await card.getByRole('button',{name:'Second internal',exact:true}).click();
+    await card.getByRole('option',{name:'Second internal',exact:true}).click();
     await card.getByText('Этап сохранён внутри CRM.',{exact:true}).waitFor();
     assert.equal(await change.innerText(),'Second internal');
     assert.deepEqual((await page.evaluate(()=>placementWrites)).at(-1).command,
