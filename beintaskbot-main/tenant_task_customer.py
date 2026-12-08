@@ -124,7 +124,7 @@ def _row_values(row, inherited, override):
             for key,original in zip(FIELDS,inherited)}
 
 
-def _local_contacts(cur, profile, ids):
+def _local_contacts(cur, profile, ids, *, lock=False):
     if not ids or not TenantPolicy(profile).allows_action('customers','view'):
         return {}
     from tenant_crm_native_access import scoped_sql
@@ -132,11 +132,11 @@ def _local_contacts(cur, profile, ids):
     cur.execute(f'''SELECT c.id::text,c.display_name,COALESCE(c.phone,'') AS phone
         FROM saas_crm_native_contacts c
         WHERE c.tenant_id=%s::uuid AND c.id=ANY(%s::uuid[])
-          AND c.archived_at IS NULL AND ({where})''',[profile['tenant_id'],ids,*args])
+          AND c.archived_at IS NULL AND ({where})''' + (' FOR SHARE OF c' if lock else ''),[profile['tenant_id'],ids,*args])
     return {row['id']:row for row in cur.fetchall()}
 
 
-def project(cur, profile, source, rows, *, detail):
+def project(cur, profile, source, rows, *, detail, retained=None, raw_tasks=None):
     if not rows:
         return
     tenant = profile['tenant_id']
@@ -146,22 +146,46 @@ def project(cur, profile, source, rows, *, detail):
     ready = (cur.fetchone() or {}).get('ready') is True
     eligible = [row['id'] for row in rows if source=='native' or (binding and row.get('source_revision'))]
     overrides = _read_overrides(cur,tenant,source,eligible,scope) if ready else {}
-    contacts = _local_contacts(cur,profile,list({o['linked_contact_id'] for o in overrides.values()
-        if source=='kommo' and o.get('contact_selected') and o.get('linked_contact_id')}))
+    retained = retained or {}
+    buckets = {}
+    for ident, (historical, _proof, _overlay, _allow) in retained.items():
+        buckets.setdefault(_identity(historical), []).append(ident)
+    if ready:
+        for historical_scope, ids in buckets.items():
+            overrides.update(_read_overrides(cur,tenant,source,ids,historical_scope))
+    if retained:
+        from tenant_retained_task_customer import origins
+        legacy = origins(cur,profile,rows,retained,raw_tasks or {},overrides)
+    else:
+        legacy = {}
+    contact_ids = {o['linked_contact_id'] for o in overrides.values()
+                   if source=='kommo' and o.get('contact_selected') and o.get('linked_contact_id')}
+    contact_ids.update(ident for ident in legacy.values() if ident)
+    contacts = _local_contacts(cur,profile,list(contact_ids))
     for row in rows:
         inherited = _inherited(cur,profile,row) if detail else (row.get('contact_name') or '',row.get('phone') or '')
         override = overrides.get(row['id'],{})
-        if source=='kommo' and override.get('contact_selected'):
-            linked=contacts.get(override.get('linked_contact_id')) or {}
+        explicit = source=='kommo' and override.get('contact_selected')
+        legacy_known = row['id'] in legacy
+        if explicit or legacy_known:
+            row.pop('contact_card_id',None)
+            row.pop('related_contact',None)
+            target = override.get('linked_contact_id') if explicit else legacy[row['id']]
+            linked=contacts.get(target) or {}
             info=dict(zip(FIELDS,(linked.get('display_name',''),linked.get('phone',''))))
             if linked:
                 row['contact_card_id']=linked['id']
+                row['contact_card_phone']=linked['phone']
                 row['related_contact']={'id':linked['id'],'name':linked['display_name'],'ordinary_read':True}
-            if detail:
-                row['has_local_customer_link']=bool(override.get('linked_contact_id'))
+            if detail and explicit:
+                row['has_local_customer_link']=bool(target)
+            if detail and legacy_known:
+                row['_retained_inherited_contact'] = target
         else:
             info = _row_values(row,inherited,override)
         row.update(info,contact_name=info['customer_name'],phone=info['customer_phone'])
+        if detail and ready and row['id'] in retained:
+            row['_retained_contact_override'] = override
         if detail:
             editable=ready and _can_edit(profile,row,binding)
             if editable and source=='kommo':
@@ -337,7 +361,41 @@ def link_contact(profile,data):
     return _attempt(profile,operation)
 
 
-def search_contacts(profile, ident, value):
+def _retained_revision(value):
+    if not isinstance(value,str) or not re.fullmatch("[a-f0-9]{64}",value):
+        raise TaskFlowError("task_invalid_customer")
+    return value
+
+
+def set_retained_contact(profile, data):
+    if not isinstance(data,dict) or set(data)!={'action','source','task_id','contact_id','expected_customer_revision'}:
+        raise TaskFlowError("task_invalid_customer")
+    if data["action"]!="set_retained_contact" or data["source"]!="kommo" or not isinstance(data["task_id"],str):
+        raise TaskFlowError("task_invalid_customer")
+    from tenant_kommo_task_unlink import retained_task_authority, save_retained_contact
+    from tenant_kommo_local_state import audit
+    ident, contact = _positive(data["task_id"]), _uuid(data["contact_id"])
+    expected = _retained_revision(data["expected_customer_revision"])
+
+    def operation(cur,current,_all):
+        binding,row = retained_task_authority(cur,current,ident,write=True,relation="contact")
+        if row.get("offline_customer_revision") != expected:
+            raise TaskFlowError("task_customer_changed",409)
+        if contact not in _local_contacts(cur,current,[contact],lock=True):
+            raise TaskFlowError("task_contact_unavailable",404)
+        if (row.get("related_contact") or {}).get("id") != contact:
+            save_retained_contact(cur,current,ident,binding,contact)
+            audit(cur,binding,int(current["telegram_id"]),"kommo_task_offline_set_contact",
+                  "kommo_task",int(ident),{"connection_generation":binding.connection_generation})
+        fresh = _rows(cur,current,"kommo",task_id=ident)[0]
+        if fresh.get("related_contact",{}).get("id") != contact:
+            raise TaskFlowError("task_contact_unavailable",404)
+        return fresh
+
+    return _attempt(profile,operation,lock_binding=True)
+
+
+def search_contacts(profile, ident, value, retained_revision=None):
     from tenant_crm_native_tasks import NativeTaskAccessError, _task_customer_search
     from tenant_crm_native_access import scoped_sql
     ident=_positive(ident)
@@ -346,14 +404,20 @@ def search_contacts(profile, ident, value):
     except NativeTaskAccessError:
         raise TaskFlowError('task_invalid_customer') from None
     def operation(cur,current,_all):
-        _kommo_link_task(cur,current,ident)
+        if retained_revision is None:
+            _kommo_link_task(cur,current,ident)
+        else:
+            from tenant_kommo_task_unlink import retained_task_authority
+            _,row = retained_task_authority(cur,current,ident,relation="contact")
+            if row.get("offline_customer_revision") != _retained_revision(retained_revision):
+                raise TaskFlowError("task_customer_changed",409)
         where,scope=scoped_sql(current,'customers','view','c')
         cur.execute(f'''SELECT c.id::text,c.display_name,COALESCE(c.phone,'') AS phone
             FROM saas_crm_native_contacts c WHERE c.tenant_id=%s::uuid
             AND c.archived_at IS NULL AND ({where}) AND ({matches})
             ORDER BY c.display_name,c.id LIMIT 8''',[current['tenant_id'],*scope,*params])
         return cur.fetchall()
-    return _attempt(profile,operation)
+    return _attempt(profile,operation,lock_binding=retained_revision is not None)
 
 
 def handler(*, member, origin, logger):
@@ -369,10 +433,13 @@ def handler(*, member, origin, logger):
             expected={'expected_tenant_id','expected_user_id'}
             if request.method=='GET':
                 terms=request.query.getall('customer_search',[])
-                if (set(request.query)!=expected|{'task_id','source','customer_search'}
-                    or set(args)!=expected|{'task_id','source'} or args['source']!='kommo' or len(terms)!=1):
+                revisions=request.query.getall('retained_revision',[])
+                optional={'retained_revision'} if revisions else set()
+                if (set(request.query)!=expected|{'task_id','source','customer_search'}|optional
+                    or set(args)!=expected|{'task_id','source'} or args['source']!='kommo'
+                    or len(terms)!=1 or len(revisions)>1):
                     raise TaskFlowError('task_invalid_query')
-                found=await record_read_io.run(search_contacts,profile,args['task_id'],terms[0])
+                found=await record_read_io.run(search_contacts,profile,args['task_id'],terms[0],next(iter(revisions),None))
                 return response({'success':True,'customers':found})
             if (request.method!='PUT' or request.content_type!='application/json'
                     or request.headers.get('Origin','').rstrip('/')!=origin.rstrip('/')):
@@ -383,7 +450,10 @@ def handler(*, member, origin, logger):
                 data=await request.json()
             except (ValueError,TypeError):
                 raise TaskFlowError('task_invalid_customer') from None
-            result=await record_read_io.run(link_contact if isinstance(data,dict) and data.get('action')=='set_contact' else update,profile,data)
+            action=data.get('action') if isinstance(data,dict) else None
+            operation=(set_retained_contact if action=='set_retained_contact' else
+                       link_contact if action=='set_contact' else update)
+            result=await record_read_io.run(operation,profile,data)
             return response({'success':True,'task':result})
         except TaskFlowError as exc:
             return response({'success':False,'error':exc.code},exc.status)

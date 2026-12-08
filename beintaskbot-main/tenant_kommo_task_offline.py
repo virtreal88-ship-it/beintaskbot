@@ -180,7 +180,7 @@ def update(profile, body):
     return _attempt(profile, operation, lock_binding=True)
 
 
-def handler(*, member, origin, logger):
+def handler(*, member, origin, logger, action=update):
     async def route(request):
         headers = {"Cache-Control": "no-store"}
         try:
@@ -192,7 +192,7 @@ def handler(*, member, origin, logger):
                 body = await request.json()
             except ValueError:
                 raise TaskFlowError("board_invalid_request") from None
-            result = await asyncio.to_thread(update, profile, body)
+            result = await asyncio.to_thread(action, profile, body)
             return web.json_response({"success": True, **result}, headers=headers)
         except TaskFlowError as error:
             return web.json_response({"success": False, "error": error.code, "code": error.code}, status=error.status, headers=headers)
