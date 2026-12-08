@@ -1,6 +1,7 @@
 """Read-only HTTP boundary for tenant CRM deals and sync status."""
 from collections.abc import Callable
 from dataclasses import dataclass
+import re
 
 from aiohttp import web
 from worker_crm_capacity import CapacityUnavailable, record_read_io, session_io, with_capacity_response
@@ -71,7 +72,11 @@ def handlers(context: DealApiContext) -> dict[str, Callable]:
         denied = context_error(request, profile)
         if denied is not None:
             return denied
-        should_refresh = str(request.rel_url.query.get("refresh") or "").lower() in {"1", "true", "yes"}
+        internal_pipeline = request.rel_url.query.get('native_placement_pipeline')
+        if internal_pipeline is not None and (not re.fullmatch(r'[a-zA-Z0-9_-]{1,120}',internal_pipeline)
+                or not context.policy(profile).allows_action('deals','view')):
+            return web.json_response({'success':False,'error':'invalid_native_pipeline'},status=400)
+        should_refresh = internal_pipeline is None and str(request.rel_url.query.get("refresh") or "").lower() in {"1", "true", "yes"}
         sync_error = ""
         if should_refresh:
             try:
@@ -96,6 +101,7 @@ def handlers(context: DealApiContext) -> dict[str, Callable]:
             pipeline_ids=pipeline_ids, status_ids=status_ids, limit=limit, offset=offset,
             scope=context.policy(profile).kommo_pipeline_scope(),
             creator_id=context.policy(profile).kommo_user_id(),
+            **({'native_placement_pipeline':internal_pipeline} if internal_pipeline is not None else {}),
         )
         if context.linked_contacts and rows:
             rows=await record_read_io.run(context.linked_contacts,profile,rows)

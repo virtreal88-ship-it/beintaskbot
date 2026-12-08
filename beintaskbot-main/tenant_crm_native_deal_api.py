@@ -107,9 +107,13 @@ def handler(member_from_request,origin,logger,*,company_relation=False):
                     if (len(raw) != 1 or not raw[0].isascii() or not raw[0].isdecimal()
                             or len(raw[0]) > 10 or int(raw[0]) > 2_147_483_647):
                         raise ValueError('invalid_offset')
+                    pipeline = request.query.get('pipeline_id')
+                    if pipeline is not None and (not 1<=len(pipeline)<=180 or pipeline!=pipeline.strip() or not pipeline.isprintable()):
+                        raise ValueError('invalid_pipeline')
                     offset, limit = int(raw[0]), 50
                     deals = await record_read_io.run(list_deals, tenant_id, request.query.get('search', ''),
-                                                    limit + 1, actor_id=actor, offset=offset)
+                                                    limit + 1, actor_id=actor, offset=offset,
+                                                    **({'pipeline_id':pipeline} if pipeline is not None else {}))
                     result = {'deals': deals[:limit],
                               'next_offset': offset + limit if len(deals) > limit else None}
                 return web.json_response({'success':True, **_jsonable(result)},headers={'Cache-Control':'no-store'})

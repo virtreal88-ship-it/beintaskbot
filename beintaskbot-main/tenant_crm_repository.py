@@ -66,7 +66,8 @@ class CRMRepository:
 
     def list_deals(self, *, tenant_id: str, search: str = '', pipeline_ids: list[int] | None = None,
                    status_ids: list[int] | None = None, limit: int = 100, offset: int = 0,
-                   scope: list[dict] | None = None, creator_id: int | None = None) -> tuple[list[dict], int]:
+                   scope: list[dict] | None = None, creator_id: int | None = None,
+                   native_placement_pipeline: str | None = None) -> tuple[list[dict], int]:
         safe_limit = max(1, min(int(limit or 100), 200))
         safe_offset = max(0, int(offset or 0))
         where, values = deal_filters(tenant_id=tenant_id, search=search, pipeline_ids=pipeline_ids,
@@ -76,6 +77,22 @@ class CRMRepository:
             with conn.cursor() as cur:
                 from tenant_kommo_local_state import enabled, join
                 from tenant_crm_relation_identity import current_binding
+                if native_placement_pipeline is not None:
+                    from tenant_crm_relation_identity import kommo_connected
+                    from tenant_kommo_native_placement import project_rows, ready
+                    if not enabled(tenant_id) or kommo_connected(cur,tenant_id) or not ready(cur):
+                        return [], 0
+                    # Restrict candidates in SQL, then verify current source proof before pagination.
+                    cur.execute(f'''SELECT d.* FROM saas_crm_deals d WHERE {where}
+                        AND EXISTS (SELECT 1 FROM saas_crm_board_provenance b
+                           JOIN saas_crm_kommo_local_state l USING(tenant_id,resource,external_id,account_id,connection_generation)
+                           WHERE b.tenant_id=d.tenant_id AND b.external_id=d.kommo_lead_id AND b.resource='leads'
+                           AND l.value->'native_placement'->>'pipeline_id'=%s)
+                        ORDER BY last_message_at DESC NULLS LAST, source_updated_at DESC NULLS LAST,
+                                 synced_at DESC, kommo_lead_id DESC''', [*values,native_placement_pipeline])
+                    placed = [row for row in project_rows(cur,tenant_id,cur.fetchall())
+                              if (row.get('native_placement') or {}).get('pipeline_id')==native_placement_pipeline]
+                    return [self.payload(row) for row in placed[safe_offset:safe_offset+safe_limit]], len(placed)
                 binding = current_binding(cur,tenant_id,lock=False) if enabled(tenant_id) else None
                 table = 'saas_crm_deals'
                 prefix = ''

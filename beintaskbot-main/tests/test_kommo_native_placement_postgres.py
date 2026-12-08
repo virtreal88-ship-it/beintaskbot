@@ -130,3 +130,46 @@ def test_move_does_not_mutate_tasks_explicit_detach_or_outboxes(offline):
     assert snapshots()==before
     with db.cursor() as cur:
         assert [item['id'] for item in deal_feed_linked_tasks(cur,A,'12',binding=binding)]==[linked]
+
+def test_filter_placement_before_count_and_pagination(offline):
+    db, obs, raw, repo = offline
+    for i in range(21,32):
+        cache(db, 'leads', {'id':i, 'name':'Newer unrelated', 'pipeline_id':20, 'status_id':201, 'updated_at':150+i})
+    db.execute("UPDATE saas_tenant_integrations SET status='connected' WHERE tenant_id=%s",(A,))
+    raw2, obs2=seed(db,'leads',{'id':99,'name':'Second matching deal','pipeline_id':20,'status_id':201,'updated_at':199})
+    db.execute("UPDATE saas_crm_deals SET pipeline_id=20,status_id=201 WHERE tenant_id=%s",(A,))
+    db.execute("UPDATE saas_tenant_integrations SET status='disconnected' WHERE tenant_id=%s",(A,))
+    db.commit()
+    for ident in (12,99):
+        rev=repo.get_deal(tenant_id=A,kommo_lead_id=ident)['native_placement_revision']
+        placement.move(A,11,{'lead_id':str(ident),'pipeline_id':'local','stage_id':'one','revision':rev})
+    def page(**kw):
+        return repo.list_deals(tenant_id=A,native_placement_pipeline='local',limit=1,**kw)
+    first, total=page()
+    second, next_total=page(offset=1)
+    assert total==next_total==2
+    assert {first[0]['kommo_lead_id'],second[0]['kommo_lead_id']}=={12,99}
+    assert page(scope=[{'pipeline_id':99,'status_ids':[101]}])==([],0)
+    db.execute("UPDATE saas_crm_deals SET name='Second matching deal' WHERE tenant_id=%s AND kommo_lead_id=99",(A,))
+    match, matched=page(search='Second matching')
+    assert matched==1 and match[0]['kommo_lead_id']==99
+    cache(db,'leads',{**raw2,'updated_at':200})
+    db.commit()
+    rows, total=page()
+    assert total==1 and rows[0]['kommo_lead_id']==12
+    db.execute("UPDATE saas_tenant_integrations SET status='connected' WHERE tenant_id=%s",(A,))
+    db.commit()
+    assert page()==([],0)
+
+def test_native_pipeline_filter_before_page(offline,monkeypatch):
+    import tenant_crm_native_deals as native
+    db,_,_,_=offline
+    monkeypatch.setattr(native,'_connect',lambda: db)
+    db.execute("""INSERT INTO saas_crm_native_deals(tenant_id,id,title,pipeline_id,stage_id)
+        VALUES(%s::uuid,gen_random_uuid(),'Native A','local','one'),(%s::uuid,gen_random_uuid(),'Native B','local','two'),
+              (%s::uuid,gen_random_uuid(),'Other','legacy','one'),(%s::uuid,gen_random_uuid(),'Other tenant','foreign','one')""",(A,A,A,B))
+    db.commit()
+    first=native.list_deals(A,limit=1,actor_id=11,pipeline_id='local')
+    second=native.list_deals(A,limit=1,actor_id=11,pipeline_id='local',offset=1)
+    assert {first[0]['title'],second[0]['title']}=={'Native A','Native B'}
+    assert native.list_deals(A,actor_id=11,pipeline_id='foreign')==[]

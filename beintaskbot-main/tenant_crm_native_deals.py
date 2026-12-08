@@ -289,10 +289,11 @@ def read_deal(cur, tenant_id, deal_id, *, actor_id=None):
     return public_deal(cur.fetchone(), profile)
 
 
-def list_deals(tenant_id, search='', limit=50, *, actor_id=None, offset=0):
+def list_deals(tenant_id, search='', limit=50, *, actor_id=None, offset=0, pipeline_id=None):
     from tenant_crm_queries import search_predicate
     predicate, terms = search_predicate(search, ('d.title','d.client_name_override','d.client_phone_override','c.display_name','co.name','c.phone','co.phone','d.dialog_phone','d.stage_id','stage.name'),
                                         ('d.client_phone_override','c.phone','co.phone','d.dialog_phone')) if search else ('TRUE', [])
+    pipeline_filter, pipeline_params = ('d.pipeline_id=%s', [pipeline_id]) if pipeline_id is not None else ('TRUE', [])
     with _connect() as conn:
         _ensure_schema(conn)
         with conn.cursor() as cur:
@@ -310,9 +311,9 @@ def list_deals(tenant_id, search='', limit=50, *, actor_id=None, offset=0):
                 LEFT JOIN saas_tenant_pipeline_stages stage ON stage.tenant_id=d.tenant_id
                   AND stage.pipeline_id=d.pipeline_id AND stage.stage_id=d.stage_id
                 WHERE d.tenant_id=%s::uuid AND d.archived_at IS NULL AND ({where})
-                AND {predicate}
+                AND {predicate} AND {pipeline_filter}
                 ORDER BY d.updated_at DESC,d.id LIMIT %s OFFSET %s""",
-                [*action_params, *contact_params, *company_params, tenant_id, *params, *terms, max(1, min(int(limit), 100)), offset])
+                [*action_params, *contact_params, *company_params, tenant_id, *params, *terms, *pipeline_params, max(1, min(int(limit), 100)), offset])
             return [public_deal(row, profile) for row in cur.fetchall()]
 
 
