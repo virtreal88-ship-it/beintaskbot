@@ -1,4 +1,8 @@
-"""CRM-only board placement for authenticated, offline, proven Kommo snapshots."""
+"""CRM-only board placement for authenticated, offline, proven Kommo snapshots.
+
+Does not change provider or native deal lifecycle; no stage-entry rules fire.
+Imported tasks, explicit task links/detaches, notes, and exports stay untouched.
+"""
 import re
 import uuid
 
@@ -86,6 +90,19 @@ def project_rows(cur, tenant, rows):
             item['native_placement'].update({key:proof[key] for key in ('pipeline_name','stage_name','stage_color')})
         result.append(item)
     return result
+
+
+def for_profile(profile, row):
+    """Do not reveal internal stage names via otherwise permitted legacy reads."""
+    keys={'native_placement','native_placement_revision','native_placement_unverified'}
+    if not keys.intersection(row):
+        return row
+    policy=TenantPolicy(profile)
+    if not policy.allows_action('deals','view'):
+        return {key:value for key,value in row.items() if key not in keys}
+    if profile.get('role')!='owner' or not policy.allows_action('deals','update'):
+        return {key:value for key,value in row.items() if key not in keys-{'native_placement'}}
+    return row
 
 
 def move(tenant, actor, data):

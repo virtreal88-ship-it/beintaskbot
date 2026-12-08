@@ -93,3 +93,40 @@ def test_old_overlay_never_follows_new_account_generation(offline):
     row=repo.get_deal(tenant_id=A,kommo_lead_id=12)
     assert 'native_placement' not in row
     assert row['native_placement_revision']!=rev
+
+
+def test_move_does_not_mutate_tasks_explicit_detach_or_outboxes(offline):
+    from uuid import uuid4
+    from tenant_native_task_links import deal_feed_linked_tasks
+    from tenant_task_deal_binding import migrate as migrate_links, _save_link
+
+    db,obs,raw,repo=offline
+    linked,detached=str(uuid4()),str(uuid4())
+    binding=obs.binding
+    origin=json.dumps({'kind':'kommo_deal','id':'12','account_id':binding.account_id,
+                       'connection_generation':binding.connection_generation})
+    for ident in (linked,detached):
+        db.execute("""INSERT INTO saas_crm_native_tasks(tenant_id,id,text,created_by,responsible_id,origin)
+            VALUES(%s::uuid,%s::uuid,'Existing CRM task',11,11,%s::jsonb)""",(A,ident,origin))
+    db.execute("""INSERT INTO saas_crm_tasks(tenant_id,kommo_task_id,kommo_lead_id,text)
+        VALUES(%s::uuid,701,12,'Existing imported task')""",(A,))
+    with db.cursor() as cur:
+        migrate_links(cur)
+        profile={'tenant_id':A,'telegram_id':11}
+        _save_link(cur,profile,'native',linked,{'source':'kommo','id':'12'},binding)
+        _save_link(cur,profile,'native',detached,None,binding)
+        assert [item['id'] for item in deal_feed_linked_tasks(cur,A,'12',binding=binding)]==[linked]
+    db.commit()
+    tables=['saas_crm_tasks','saas_crm_native_tasks','saas_crm_task_deal_bindings',
+            'saas_crm_sync_outbox','saas_crm_relation_outbox','saas_crm_scalar_outbox']
+    def snapshots():
+        return {table:db.execute(f'SELECT to_jsonb(t) AS row FROM {table} t WHERE tenant_id=%s::uuid ORDER BY to_jsonb(t)::text',(A,))
+                for table in tables}
+    before=snapshots()
+    row=repo.get_deal(tenant_id=A,kommo_lead_id=12)
+    result=placement.move(A,11,{'lead_id':'12','pipeline_id':'local','stage_id':'one',
+                                    'revision':row['native_placement_revision']})
+    assert result['native_placement']['stage_id']=='one'
+    assert snapshots()==before
+    with db.cursor() as cur:
+        assert [item['id'] for item in deal_feed_linked_tasks(cur,A,'12',binding=binding)]==[linked]
