@@ -1,4 +1,5 @@
 """Shared personal CRM source storage. No grants or resource access are changed."""
+import json
 from tenant_platform_core import _json, TenantPlatformError
 
 
@@ -12,7 +13,26 @@ TASK_STATUSES = ('all', 'open', 'completed')
 DEAL_MODES = ('kanban', 'table')
 
 
+def validate_native_stage_keys(value):
+    if not isinstance(value, list) or len(value) > 500:
+        raise TenantPlatformError('Mərhələ seçimi düzgün deyil.')
+    result = []
+    for key in value:
+        if not isinstance(key, str) or len(key) > 512:
+            raise TenantPlatformError('Mərhələ seçimi düzgün deyil.')
+        try:
+            pair = json.loads(key)
+        except ValueError:
+            raise TenantPlatformError('Mərhələ seçimi düzgün deyil.') from None
+        if not isinstance(pair, list) or len(pair) != 2 or any(
+                not isinstance(part, str) or not part or len(part) > 180 or not part.isprintable() for part in pair):
+            raise TenantPlatformError('Mərhələ seçimi düzgün deyil.')
+        result.append(json.dumps(pair, ensure_ascii=False, separators=(',', ':')))
+    return list(dict.fromkeys(result))
+
+
 def source_preferences(*, kind, tenant_id, actor_id, policy, allowed, connect, source=None, status=None, mode=None,
+                       hidden_native_stages=None,
                        invalid_message='Tapşırıq mənbəyi düzgün deyil.',
                        forbidden_message='Tapşırıq mənbəyi üçün icazə yoxdur.'):
     # Static allowlist: callers cannot choose an arbitrary member policy subkey.
@@ -48,6 +68,16 @@ def source_preferences(*, kind, tenant_id, actor_id, policy, allowed, connect, s
             if mode not in DEAL_MODES:
                 raise TenantPlatformError('Sövdələşmə görünüşü düzgün deyil.')
             updates['mode'] = mode
+        if 'native' in allowed:
+            if 'hidden_native_stages' in existing:
+                try:
+                    result['hidden_native_stages'] = validate_native_stage_keys(existing['hidden_native_stages'])
+                except TenantPlatformError:
+                    result['hidden_native_stages'] = []
+            if hidden_native_stages is not None:
+                updates['hidden_native_stages'] = validate_native_stage_keys(hidden_native_stages)
+        elif hidden_native_stages is not None:
+            raise TenantPlatformError(forbidden_message)
     if updates:
         actor_key = str(int(actor_id))
         value = _json(updates)

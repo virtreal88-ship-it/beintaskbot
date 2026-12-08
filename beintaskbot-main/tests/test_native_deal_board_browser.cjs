@@ -41,7 +41,7 @@ async function checkColumnSettings(browser,source){
        stage_name:s.name,color:s.color,can_manage_columns:true})));
      tenantChakraCRM.renderDealFeed([],()=>{},{
       sources:['native'],mode:'kanban',nativeRows:[{id:'kept',title:'Same deal',pipeline_id:'10',stage_id:'100'}],
-      nativeWorkflows:workflows,onNativeColumnsSaved:()=>renderBoard()});
+      nativeWorkflows:workflows,nativeHiddenStages:[],onNativeStageVisibility:async()=>true,onNativeColumnsSaved:()=>renderBoard()});
     }else{
      tenantChakraCRM.renderDeals('dealsList',[{kommo_lead_id:55,name:'Same deal',pipeline_id:'10',status_id:'100'}],false,()=>{});
     }
