@@ -1,4 +1,4 @@
-"""Offline, owner-authorized import of already fetched Kommo deal notes.
+"""Owner-authorized import of already fetched Kommo deal notes.
 
 Does not connect to Kommo, alter source credentials, mutate provider data,
 or create client/deal records. Caller must obtain the one-time export using
@@ -61,19 +61,25 @@ def normalize(records):
     return batch
 
 
-def import_batch(conn, tenant, actor, account, records, *, dry_run=True):
+def import_batch(conn, tenant, actor, account, records, *, dry_run=True, expected_binding=None):
     """Return aggregate counts; successes are immutable and retries idempotent."""
     if not isinstance(account,str) or not _HOST.fullmatch(account) or not enabled(tenant):
         raise CRMAccessError()
     batch=normalize(records)
     totals=dict(inserted=0,already_saved=0,skipped_unverified=0,preserved_local_override=0,conflicts=0)
     with conn.cursor() as cur:
-        # Fence activation of regular sync for the duration of this batch.
-        current_binding(cur,tenant)
+        # Keep the separately verified provider account and exact connection fixed.
+        live=current_binding(cur,tenant)
         profile=current_access(cur,tenant,actor,'deals','update')
         cur.execute("SELECT 1 FROM saas_tenants WHERE id=%s::uuid AND owner_telegram_id=%s AND status='active'",(tenant,actor))
-        if not cur.fetchone() or profile.get('role')!='owner' or kommo_connected(cur,tenant):
+        if not cur.fetchone() or profile.get('role')!='owner':
             raise CRMAccessError()
+        if expected_binding is None:
+            if kommo_connected(cur,tenant):
+                raise CRMAccessError('kommo_connection_changed',409)
+        elif (not isinstance(expected_binding,ProviderBinding) or live!=expected_binding
+              or live.account_id!=account or str(live.tenant_id)!=str(tenant)):
+            raise CRMAccessError('kommo_connection_changed',409)
         for lead, incoming in sorted(batch.items()):
             cur.execute("""SELECT b.account_id,b.connection_generation,b.raw_digest,d.raw
                 FROM saas_crm_board_provenance b
@@ -112,7 +118,7 @@ def import_batch(conn, tenant, actor, account, records, *, dry_run=True):
     return totals
 
 
-def import_manifest(connect, tenant, actor, account, expected_account_id, manifest, *, dry_run=True):
+def import_manifest(connect, tenant, actor, account, expected_account_id, manifest, *, dry_run=True, expected_binding=None):
     if (not isinstance(manifest,dict) or set(manifest)!={'account_id','account_domain','notes'}
             or manifest.get('account_domain')!=account
             or _number(manifest.get('account_id'))!=_number(expected_account_id)
@@ -133,7 +139,7 @@ def import_manifest(connect, tenant, actor, account, expected_account_id, manife
     tally=dict(inserted=0,already_saved=0,skipped_unverified=0,preserved_local_override=0,conflicts=0)
     for start in range(0,len(submitted),_MAX_BATCH):
         with connect() as conn:
-            batch=import_batch(conn,tenant,actor,account,submitted[start:start+_MAX_BATCH],dry_run=dry_run)
+            batch=import_batch(conn,tenant,actor,account,submitted[start:start+_MAX_BATCH],dry_run=dry_run,expected_binding=expected_binding)
             if not dry_run:
                 conn.commit()
         for key,value in batch.items():

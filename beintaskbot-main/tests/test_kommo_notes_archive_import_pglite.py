@@ -40,3 +40,26 @@ def test_validates_owner_account_and_note_shape_before_write(offline):
         import_manifest(lambda:db,A,11,account,123,{'account_id':456,'account_domain':account,'notes':[note()]})
     with pytest.raises(ValueError,match='duplicate'):
         import_manifest(lambda:db,A,11,account,123,{'account_id':123,'account_domain':account,'notes':[note(),note(text='Duplicate')]})
+
+
+def test_connected_import_requires_exact_live_binding(offline):
+    from dataclasses import replace
+    from tenant_crm_relation_identity import current_binding
+    db,obs,raw,_=offline
+    account=obs.binding.account_id
+    db.execute("UPDATE saas_tenant_integrations SET status='connected' WHERE tenant_id=%s",(A,))
+    db.commit()
+    with db.cursor() as cur:
+        active=current_binding(cur,A,lock=False)
+    assert active is not None
+    with pytest.raises(CRMAccessError,match='kommo_connection_changed'):
+        import_batch(db,A,11,account,[note()])
+    db.rollback()
+    with pytest.raises(CRMAccessError,match='kommo_connection_changed'):
+        import_batch(db,A,11,account,[note()],expected_binding=replace(active,connection_generation='old'))
+    db.rollback()
+    assert import_batch(db,A,11,account,[note()],expected_binding=active,dry_run=False)['inserted']==1
+    db.commit()
+    db.execute("UPDATE saas_tenant_integrations SET status='disconnected' WHERE tenant_id=%s",(A,))
+    db.commit()
+    assert import_batch(db,A,11,account,[note()])['already_saved']==1
