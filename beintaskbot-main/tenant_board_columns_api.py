@@ -1,4 +1,4 @@
-"""Authenticated, owner-only board column commands."""
+"""Authenticated board column commands with transaction-bound authorization."""
 import asyncio
 
 from aiohttp import web
@@ -17,7 +17,7 @@ def handler(member, origin, logger):
         try:
             require_json_post(request, origin)
             current = await session_io.run(member, request)
-            if not current or current.get('role') != 'owner' or current.get('active') is not True:
+            if not current or current.get('active') is not True:
                 raise ColumnError('column_owner_required', 403)
             if set(request.query) != {'expected_tenant_id', 'expected_user_id'}:
                 raise CRMContextError('contacts_context_changed', 409)

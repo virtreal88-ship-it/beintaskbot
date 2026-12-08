@@ -1556,7 +1556,8 @@ body[data-app-ui=kwid] .app-avatar-button{position:relative;border-radius:50%}
     if(index<0)return;
     const others=workflows.filter(row=>String(row.pipeline_id)!==pid);
     others.splice(index,0,...pipeline.stages.map((stage,sort_order)=>({pipeline_id:pid,pipeline_name:pipeline.name,
-      stage_id:stage.stage_id,stage_name:stage.name,color:stage.color,sort_order,can_manage_columns:true})));
+      stage_id:stage.stage_id,stage_name:stage.name,color:stage.color,sort_order,can_manage_columns:pipeline.can_manage_columns===true,
+      can_edit_stage_layout:stage.can_edit_stage_layout===true})));
     nativeDealBoardCatalog={...nativeDealBoardCatalog,workflows:others};
     renderDealFeeds();
   }

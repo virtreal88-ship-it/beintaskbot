@@ -1,4 +1,5 @@
 """Workspace-wide pipeline and stage presentation. No deal or provider writes."""
+import os
 import re
 import uuid
 
@@ -22,6 +23,59 @@ def migrate(cur):
         overrides JSONB NOT NULL DEFAULT '{}'::jsonb,
         PRIMARY KEY (tenant_id,account_id)
     )""")
+
+
+def staff_stage_layout_allowed(profile, pipeline_id):
+    """Tenant opt-in. Only users who can see this internal pipeline qualify."""
+    if not profile or profile.get('active') is not True or profile.get('tenant_status') != 'active':
+        return False
+    tenants = {item.strip() for item in os.getenv('CRM_STAFF_STAGE_LAYOUT_TENANTS', '').split(',') if item.strip()}
+    if str(profile.get('tenant_id')) not in tenants:
+        return False
+    policy = TenantPolicy(profile)
+    if not policy.allows_action('deals', 'view'):
+        return False
+    view_scope = policy.action_scope('deals', 'view')
+    if view_scope == 'all':
+        return True
+    assigned = policy.member_settings.get('pipeline_ids')
+    if isinstance(assigned, list) and assigned:
+        return str(pipeline_id) in {str(item) for item in assigned}
+    return view_scope is None
+
+
+def _staff_layout_save(cur, tenant, actor, command):
+    from tenant_scoped_access_store import read_access_profile
+    action, pid = command['action'], command['pipeline_id']
+    rename = action == 'edit_stage' and 'name' in command and 'color' not in command
+    if command['source'] != 'native' or not (rename or action == 'move_stage'):
+        raise ColumnError('column_owner_required', 403)
+    profile = read_access_profile(cur, tenant, actor, lock=True)
+    if not staff_stage_layout_allowed(profile, pid):
+        raise ColumnError('column_owner_required', 403)
+    pipeline = _native_pipeline(cur, tenant, pid)
+    cur.execute("""SELECT stage_id FROM saas_tenant_pipeline_stages
+        WHERE tenant_id=%s::uuid AND pipeline_id=%s
+          AND settings->'visible' IS DISTINCT FROM 'false'::jsonb
+          AND LOWER(TRIM(name)) NOT IN ('неразобранное','unsorted')""", (tenant, pid))
+    visible = {str(row['stage_id']) for row in cur.fetchall()}
+    if command['stage_id'] not in visible or (action == 'move_stage' and command['anchor_id'] not in visible):
+        raise ColumnError('stage_outside_pipeline', 409)
+    if rename and command['name'].casefold() in ('неразобранное', 'unsorted'):
+        raise ColumnError('invalid_column_name')
+    result = _save_native(cur, tenant, command, actor=actor)
+    result['can_manage_columns'] = False
+    for item in result['stages']:
+        item['can_edit_stage_layout'] = str(item['stage_id']) in visible
+    audit_value = {'pipeline_id': pid, **({ 'name': command['name'] } if rename else
+                                         {'anchor_id': command['anchor_id'], 'position': command['position']})}
+    cur.execute("""INSERT INTO saas_tenant_audit_events
+        (id,tenant_id,actor_telegram_id,action,entity_type,entity_id,payload)
+        VALUES(%s::uuid,%s::uuid,%s,%s,'pipeline_stage',%s,%s::jsonb)""",
+        (str(uuid.uuid4()), tenant, actor,
+         'native_deal_stage_renamed' if rename else 'native_deal_stage_reordered',
+         command['stage_id'], _json(audit_value)))
+    return result
 
 
 def color(value):
@@ -338,8 +392,8 @@ def save(tenant, actor, command):
                 FOR SHARE OF t,m""", (tenant, actor, actor))
             current = cur.fetchone()
             if not current or current['status'] != 'active' or current['role'] != 'owner' or current['active'] is not True:
-                raise ColumnError('column_owner_required', 403)
-            if command['source'] == 'native':
+                result = _staff_layout_save(cur, tenant, actor, command)
+            elif command['source'] == 'native':
                 result = _save_native(cur, tenant, command, actor=actor)
             else:
                 if not binding:
