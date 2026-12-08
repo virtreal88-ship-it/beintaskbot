@@ -3,7 +3,7 @@ from contextlib import contextmanager
 
 import pytest
 from psycopg.sql import Composable
-from test_retained_kommo_chat_scope_pglite import A, board, chat, database, db, seed, source
+from test_retained_kommo_chat_scope_pglite import A, B, board, chat, database, db, seed, source
 from tenant_board_columns import migrate as catalog_migrate
 from tenant_kommo_local_state import migrate as state_migrate
 from tenant_task_customer import migrate as customer_migrate
@@ -146,3 +146,185 @@ def test_integrated_completed_then_pipeline_requires_private_receipt(cohort,monk
     assert result['status']=='purged' and result['task_count']==1
     assert board.execute("SELECT count(*) n FROM saas_crm_deals WHERE kommo_lead_id=79")[0]['n']==1
     assert board.execute("SELECT count(*) n FROM saas_crm_messages WHERE kommo_lead_id=78")[0]['n']==1
+
+def _seed_read_cursors(board):
+    board.execute("""CREATE TABLE IF NOT EXISTS saas_operator_dialog_reads(
+      tenant_id uuid NOT NULL, telegram_id bigint NOT NULL, provider text NOT NULL,
+      channel_id text NOT NULL, conversation_id text NOT NULL, lead_id bigint NOT NULL,
+      last_read_message_id uuid, last_read_at timestamptz NOT NULL DEFAULT now(),
+      PRIMARY KEY(tenant_id,telegram_id,provider,channel_id,conversation_id,lead_id))""")
+    pointer=board.execute("SELECT id FROM saas_crm_messages WHERE tenant_id=%s::uuid AND kommo_lead_id=78",(A,))[0]['id']
+    for actor,lead,message,route in [(11,78,pointer,'a'),(11,78,None,'b'),(11,9999,None,'a')]:
+        board.execute("""INSERT INTO saas_operator_dialog_reads
+          (tenant_id,telegram_id,provider,channel_id,conversation_id,lead_id,last_read_message_id,last_read_at)
+          VALUES(%s::uuid,%s,'kommo','kommo',%s,%s,%s::uuid,now())""",(A,actor,route,lead,message))
+    board.execute("""INSERT INTO saas_operator_dialog_reads
+       (tenant_id,telegram_id,provider,channel_id,conversation_id,lead_id,last_read_at)
+       VALUES(%s::uuid,22,'kommo','kommo','',78,now())""",(B,))
+    board.commit()
+
+
+def test_exact_pipeline_removes_all_and_only_confirmed_tasks_and_two_read_cursors(cohort):
+    board,args=cohort
+    conn=Adapter(board)
+    _seed_read_cursors(board)
+    seed(board,'leads',{'id':79,'name':'Outside hidden pipeline','updated_at':100})
+    seed(board,'tasks',{'id':92,'entity_id':79,'updated_at':100,'is_completed':True})
+    board.execute("UPDATE saas_crm_tasks SET completed=true,kommo_lead_id=79 WHERE kommo_task_id=92")
+    board.commit()
+    old_plan=purge.prepare(conn,*args,key=KEY)
+    assert old_plan['blockers']['saas_operator_dialog_reads.lead_id']==2
+    with pytest.raises(ValueError,match='receipt_read_cursor_scope_changed'):
+        purge.prepare(conn,*args,receipt=old_plan['receipt'],key=KEY,exact_read_count=2)
+    exact=purge.prepare(conn,*args,key=KEY,exact_read_count=2)
+    assert not exact['blockers'] and exact['read_state']['count']==2
+    receipt=exact['receipt']
+    assert receipt['data']['read_state']==exact['read_state']
+    before_messages=purge.message_snapshot(conn,A,[78])
+    retained=conn.execute("SELECT * FROM saas_operator_dialog_reads WHERE tenant_id<>%s::uuid OR lead_id<>78 ORDER BY tenant_id,lead_id",(A,)).fetchall()
+    result=purge.apply(conn,*args,prior=exact['fingerprint'],receipt=receipt,key=KEY,
+                       expected_histories=1,expected_messages=1,exact_read_count=2)
+    assert result['status']=='purged' and result['task_count']==2 and result['operator_read_cursors']==2
+    assert before_messages==purge.message_snapshot(conn,A,[78])
+    assert conn.execute("SELECT * FROM saas_operator_dialog_reads ORDER BY tenant_id,lead_id").fetchall()==retained
+    assert conn.execute("SELECT kommo_task_id FROM saas_crm_tasks").fetchall()==[{'kommo_task_id':92}]
+    assert conn.execute("SELECT kommo_lead_id FROM saas_crm_deals").fetchall()==[{'kommo_lead_id':79}]
+    assert conn.execute("SELECT count(*) n FROM saas_crm_task_purge_markers").fetchone()['n']==2
+
+
+@pytest.mark.parametrize('kind',['changed','wrong_pointer','wrong_provider','wrong_count','tampered_receipt'])
+def test_exact_pipeline_fails_before_touching_any_data_on_bad_read_scope(cohort,kind):
+    board,args=cohort
+    conn=Adapter(board)
+    _seed_read_cursors(board)
+    prepared=purge.prepare(conn,*args,key=KEY,exact_read_count=2)
+    receipt=prepared['receipt']
+    if kind=='changed':
+        board.execute("UPDATE saas_operator_dialog_reads SET last_read_at=last_read_at+interval '1 second' WHERE telegram_id=11 AND lead_id=78")
+    elif kind=='wrong_pointer':
+        board.execute("UPDATE saas_operator_dialog_reads SET last_read_message_id=gen_random_uuid() WHERE telegram_id=11 AND lead_id=78")
+    elif kind=='wrong_provider':
+        board.execute("UPDATE saas_operator_dialog_reads SET provider='connect' WHERE telegram_id=11 AND lead_id=78")
+    elif kind=='wrong_count':
+        board.execute("INSERT INTO saas_operator_dialog_reads (tenant_id,telegram_id,provider,channel_id,conversation_id,lead_id,last_read_at) VALUES(%s::uuid,11,'kommo','kommo','c',78,now())",(A,))
+    else:
+        receipt['data']['read_state']['count']=3
+    board.commit()
+    snapshot=conn.execute("SELECT * FROM saas_operator_dialog_reads ORDER BY tenant_id,lead_id,telegram_id,conversation_id").fetchall()
+    if kind in {'wrong_pointer','wrong_provider','wrong_count'}:
+        assert 'unverified_operator_read_cursors' in purge.prepare(conn,*args,key=KEY,exact_read_count=2)['blockers']
+    with pytest.raises(ValueError,match='receipt_read_cursor_scope_changed|receipt_authentication_failed'):
+        purge.apply(conn,*args,prior=prepared['fingerprint'],receipt=receipt,key=KEY,
+                    expected_histories=1,expected_messages=1,exact_read_count=2)
+    assert conn.execute("SELECT * FROM saas_operator_dialog_reads ORDER BY tenant_id,lead_id,telegram_id,conversation_id").fetchall()==snapshot
+    assert conn.execute("SELECT count(*) n FROM saas_crm_deals").fetchone()['n']==1
+    assert conn.execute("SELECT count(*) n FROM saas_crm_tasks").fetchone()['n']==2
+    assert conn.execute("SELECT count(*) n FROM saas_crm_retained_kommo_chat_scope").fetchone()['n']==0
+
+def _prepare_exact_message_fixture(board):
+    from tenant_kommo_message_purge_marker import migrate
+    with board.cursor() as cur:
+        migrate(cur)
+    board.execute("""UPDATE saas_crm_messages SET raw='{"id":"file-ref","chat_id":"exact-chat","origin":"kommo"}'
+      WHERE tenant_id=%s::uuid AND kommo_lead_id=78""",(A,))
+    board.execute("""INSERT INTO saas_tenant_audit_events
+      (id,tenant_id,actor_telegram_id,action,entity_type,entity_id,payload,created_at)
+      VALUES(gen_random_uuid(),%s::uuid,11,'integration_connected','integration','kommo_manual',
+        '{"account_domain":"synthetic.kommo.com"}',now()-interval '1 day')""",(A,))
+    board.execute("UPDATE saas_tenant_integrations SET provider='kommo_manual' WHERE tenant_id=%s::uuid AND provider='kommo'",(A,))
+    _seed_read_cursors(board)
+
+
+def test_exact_hidden_purge_removes_messages_and_prevents_same_account_replay(cohort):
+    from tenant_crm_repository import CRMRepository
+    from tenant_crm_sync_store import connection_id
+    from tenant_crm_native_access import CRMAccessError
+    board,args=cohort
+    _prepare_exact_message_fixture(board)
+    conn=Adapter(board)
+    _foreign=conn.execute("""INSERT INTO saas_crm_messages
+      (id,tenant_id,kommo_lead_id,external_id,direction,channel,body,raw)
+      VALUES(gen_random_uuid(),%s::uuid,901,'unrelated','incoming','kommo','UNTOUCHED',
+        '{"id":"unrelated","chat_id":"other-chat"}') RETURNING id""",(A,)).fetchone()['id']
+    board.commit()
+    before=purge.prepare(conn,*args,key=KEY,exact_read_count=2,exact_message_count=1)
+    assert not before['blockers'],before['blockers']
+    receipt=before['receipt']
+    assert receipt['data']['messages_to_remove']['count']==1
+    assert 'file-ref' not in str(receipt) and 'exact-chat' not in str(receipt)
+    result=purge.apply(conn,*args,prior=before['fingerprint'],receipt=receipt,key=KEY,
+        expected_histories=1,expected_messages=1,exact_read_count=2,exact_message_count=1)
+    assert result['status']=='purged' and result['deleted_messages']==1 and result['deleted_threads']==1
+    assert result['retained_messages']==0 and result['operator_read_cursors']==2
+    assert not purge.message_snapshot(conn,A,[78])
+    assert len(purge.message_snapshot(conn,A,[901]))==1
+    assert conn.execute("SELECT count(*) n FROM saas_crm_retained_kommo_chat_scope").fetchone()['n']==0
+    board.commit()
+    with board.cursor() as cur:
+        expected=connection_id(cur,A)
+    board.commit()
+    repo=CRMRepository(lambda:board,lambda c:None)
+    item={'id':'file-ref','channel':'kommo','raw':{'id':'file-ref','chat_id':'exact-chat'}}
+    def write(record=item,binding=expected,lead=78):
+        return repo.upsert_messages(tenant_id=A,kommo_lead_id=lead,messages=[record],expected_connection=binding)
+    assert write()==0
+    board.execute("UPDATE saas_tenant_integrations SET connected_at=connected_at+interval '1 day' WHERE tenant_id=%s::uuid AND provider='kommo_manual'",(A,))
+    board.commit()
+    with pytest.raises(CRMAccessError,match='kommo_message_binding_changed'):
+        write()
+    board.rollback()
+    with board.cursor() as cur:
+        reconnected=connection_id(cur,A)
+    board.commit()
+    assert write(binding=reconnected)==0
+    with pytest.raises(CRMAccessError,match='kommo_message_tombstone_identity_ambiguous'):
+        write({**item,'raw':{}},binding=reconnected)
+    board.rollback()
+    with pytest.raises(CRMAccessError,match='kommo_message_provider_conflict'):
+        write({**item,'channel':'connect:other'},binding=reconnected)
+    board.rollback()
+    # An equal external ID on a distinct chat/lead remains ordinary data.
+    assert write({**item,'raw':{'id':'file-ref','chat_id':'other-chat'}},binding=reconnected,lead=901)==1
+    board.execute("UPDATE saas_tenant_integrations SET account_domain='different.kommo.com',connected_at=connected_at+interval '1 day' WHERE tenant_id=%s::uuid AND provider='kommo_manual'",(A,))
+    board.commit()
+    with pytest.raises(CRMAccessError,match='kommo_message_binding_changed'):
+        write()
+    board.rollback()
+    with board.cursor() as cur:
+        different=connection_id(cur,A)
+    board.commit()
+    assert write(binding=different)==1
+
+
+@pytest.mark.parametrize('kind',['shared_chat','shared_media','unknown_id','second_message','unknown_account','oauth_footprint'])
+def test_exact_message_scope_fails_closed_without_removing_other_history(cohort,kind):
+    board,args=cohort
+    _prepare_exact_message_fixture(board)
+    if kind in ('shared_chat','shared_media'):
+        chat='exact-chat' if kind=='shared_chat' else 'other-chat'
+        media='https://example.invalid/file' if kind=='shared_media' else ''
+        board.execute("""INSERT INTO saas_crm_messages
+          (id,tenant_id,kommo_lead_id,external_id,direction,channel,body,raw,media_url)
+          VALUES(gen_random_uuid(),%s::uuid,901,'unrelated','incoming','kommo','UNTOUCHED',
+            jsonb_build_object('id','unrelated','chat_id',%s::text),%s)""",(A,chat,media))
+    elif kind=='unknown_id':
+        board.execute("UPDATE saas_crm_messages SET raw='{}' WHERE tenant_id=%s::uuid AND kommo_lead_id=78",(A,))
+    elif kind=='unknown_account':
+        board.execute("DELETE FROM saas_tenant_audit_events WHERE tenant_id=%s::uuid AND entity_type='integration'",(A,))
+    elif kind=='oauth_footprint':
+        board.execute("INSERT INTO saas_tenant_integrations(tenant_id,provider,status,account_domain,connected_at) VALUES(%s::uuid,'kommo','disconnected','synthetic.kommo.com',now())",(A,))
+    else:
+        board.execute("""INSERT INTO saas_crm_messages
+          (id,tenant_id,kommo_lead_id,external_id,direction,channel,body,raw)
+          VALUES(gen_random_uuid(),%s::uuid,78,'extra','incoming','kommo','UNTOUCHED',
+            '{"id":"extra","chat_id":"exact-chat"}')""",(A,))
+    board.commit()
+    conn=Adapter(board)
+    before=purge.prepare(conn,*args,key=KEY,exact_read_count=2,exact_message_count=1)
+    assert before['blockers']
+    snapshot=conn.execute("SELECT * FROM saas_crm_messages ORDER BY id").fetchall()
+    with pytest.raises(ValueError,match='dependency_conflict'):
+        purge.apply(conn,*args,prior=before['fingerprint'],receipt=before['receipt'],key=KEY,
+            expected_histories=1,expected_messages=1,exact_read_count=2,exact_message_count=1)
+    assert conn.execute("SELECT * FROM saas_crm_messages ORDER BY id").fetchall()==snapshot
+    assert conn.execute("SELECT count(*) n FROM saas_crm_kommo_message_purge_markers").fetchone()['n']==0

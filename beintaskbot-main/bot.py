@@ -17533,10 +17533,12 @@ async def _sync_tenant_chat(profile: dict, lead_id: int, *, recent=False) -> lis
     """Compatibility wrapper; bounded reader and cache service live separately."""
     from tenant_chat_sync import sync
     from tenant_crm_store import update_chat_preview
+    from tenant_kommo_message_purge_marker import connection_snapshot
     return await sync(profile, lead_id, _tenant_kommo_request, tenant_member,
                       get_tenant_crm_deal, list_tenant_crm_messages,
                       upsert_tenant_crm_messages, update_chat_preview,
-                      _tenant_normalize_talk_message, _tenant_talk_channel, recent=recent)
+                      _tenant_normalize_talk_message, _tenant_talk_channel, recent=recent,
+                      connection_snapshot=connection_snapshot)
 
 
 # Tenant chat HTTP handling is composed in start_webhook_server.

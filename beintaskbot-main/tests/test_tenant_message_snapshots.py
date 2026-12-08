@@ -61,9 +61,12 @@ class MessageStorageTests(unittest.TestCase):
         self.cur = self.conn.cursor.return_value.__enter__.return_value
         self.ns = {'_connect': self.connect, '_ensure_schema': Mock(), '_json': json.dumps, 'uuid': uuid}
         exec(compile(ast.Module(body=[node], type_ignores=[]), '<message-storage>', 'exec'), self.ns)
+        from unittest.mock import patch
+        fence=patch('tenant_kommo_message_purge_marker.filter_batch',side_effect=lambda cur,tenant,expected,rows:rows)
+        fence.start(); self.addCleanup(fence.stop)
 
     def save(self, messages, lead=7):
-        return self.ns['upsert_crm_messages'](tenant_id='company-a', kommo_lead_id=lead, messages=messages)
+        return self.ns['upsert_crm_messages'](tenant_id='company-a', kommo_lead_id=lead, messages=messages,expected_connection='test-binding')
 
     def test_250_messages_use_one_batch_and_one_transaction(self):
         self.assertEqual(self.save([{'id': str(i)} for i in range(250)]), 250)
