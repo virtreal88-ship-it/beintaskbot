@@ -99,6 +99,8 @@ def handlers(context: DealApiContext) -> dict[str, Callable]:
         )
         if context.linked_contacts and rows:
             rows=await record_read_io.run(context.linked_contacts,profile,rows)
+        from tenant_kommo_native_placement import for_profile
+        rows=[for_profile(profile,row) for row in rows]
         return web.json_response({"success": True, "deals": rows, "total": total,
                                   "stale": bool(sync_error), "warning": sync_error})
 
@@ -131,6 +133,7 @@ def handlers(context: DealApiContext) -> dict[str, Callable]:
             from tenant_kommo_local_deal import deal_projection
             row = await record_read_io.run(deal_projection, profile, row,
                 **({'include_events':True} if request.query.get('feed')=='1' else {}))
-        return web.json_response({"success": True, "deal": row}, headers={'Cache-Control': 'no-store'})
+        from tenant_kommo_native_placement import for_profile
+        return web.json_response({"success": True, "deal": for_profile(profile,row)}, headers={'Cache-Control': 'no-store'})
 
     return {"sync_status": sync_status, "deals": deals, "deal": deal}

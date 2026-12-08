@@ -715,7 +715,51 @@ function nativeDealCatalog(workflows){
   }
   return [...grouped.values()];
 }
-function DealTable({ rows = [], customer = false, onOpen, catalog = [], feed = false }) {
+const placementLabel = {
+  ru:{choose:'Внутренний этап',move:'Перенести внутри CRM',refresh:'Не удалось подтвердить перенос. Проверьте обновлённую карточку.',unverified:'Перенос недоступен: источник этой сделки не подтверждён.'},
+  en:{choose:'Internal stage',move:'Move inside CRM',refresh:'Could not confirm the move. Check the refreshed card.',unverified:'Cannot move: the source of this deal is unverified.'},
+  az:{choose:'Daxili mərhələ',move:'CRM daxilində köçür',refresh:'Köçürmə təsdiqlənmədi. Yenilənmiş kartı yoxlayın.',unverified:'Bu sövdələşmənin mənbəyi təsdiqlənməyib.'},
+};
+
+function DealPlacementControl({deal,feed}) {
+  const [target,setTarget]=useState(''),[busy,setBusy]=useState(false),[error,setError]=useState('');
+  const flight=useRef(false);
+  const c=placementLabel[document.documentElement.lang]||placementLabel.az;
+  if(deal._nativeDeal||!feed?.onKommoPlacement)return null;
+  if(deal.native_placement_unverified)return <Text fontSize="xs" color="app.muted">{c.unverified}</Text>;
+  if(!deal.native_placement_revision)return null;
+  const encode=row=>JSON.stringify([row.pipeline_id,row.stage_id]);
+  const key=deal.native_placement?encode(deal.native_placement):'';
+  const choices=feed.nativeWorkflows.filter(row=>row.can_manage_columns&&
+    !['неразобранное','unsorted'].includes(String(row.stage_name).normalize('NFKC').trim().toLowerCase()));
+  const picked=choices.find(row=>encode(row)===target);
+  if(!choices.length)return null;
+  const submit=async event=>{
+    event.stopPropagation();
+    if(!picked||target===key||flight.current)return;
+    flight.current=true;setBusy(true);setError('');
+    try{
+      await feed.onKommoPlacement(deal,picked);
+      setTarget('');
+    }catch{setError(c.refresh);}
+    finally{flight.current=false;setBusy(false);}
+  };
+  return <Stack mt="2" gap="1" onClick={event=>event.stopPropagation()} onKeyDown={event=>event.stopPropagation()}>
+    <select aria-label={c.choose} disabled={busy} value={picked?target:''} onChange={event=>{setTarget(event.target.value);setError('');}}>
+      <option value="">{c.choose}</option>
+      {choices.map(row=><option key={encode(row)} value={encode(row)}>{row.pipeline_name} · {row.stage_name}</option>)}
+    </select>
+    <Button size="xs" type="button" variant="outline" disabled={!picked||target===key||busy} loading={busy} onClick={submit}>{c.move}</Button>
+    {error&&<Text fontSize="xs" role="alert">{error}</Text>}
+  </Stack>;
+}
+
+const placedKommoDisplay = row => row.native_placement?{...row,
+  pipeline_id:nativeDealPipeline(row.native_placement.pipeline_id),status_id:row.native_placement.stage_id,
+  pipeline_name:row.native_placement.pipeline_name,stage_name:row.native_placement.stage_name,
+  stage_color:row.native_placement.stage_color}:row;
+
+function DealTable({ rows = [], customer = false, onOpen, catalog = [], feed = false, placementFeed }) {
   const cardActivation=useDealCardActivation(onOpen);
   const stages = new Map(dealColumns(rows, catalog).map(stage => [stage.key, stage]));
   if (!rows.length) return <Empty>Bu filtr üzrə məlumat tapılmadı.</Empty>;
@@ -760,6 +804,7 @@ function DealTable({ rows = [], customer = false, onOpen, catalog = [], feed = f
                 </Table.Cell>
                 <Table.Cell>
                   <DealStageBadge name={stages.get(`${deal.pipeline_id}:${deal.status_id}`)?.name || deal.stage_name || "Mərhələ"} appearance={stages.get(`${deal.pipeline_id}:${deal.status_id}`)?.appearance}/>
+                  <DealPlacementControl deal={deal} feed={placementFeed}/>
                 </Table.Cell>
                 <Table.Cell maxW="330px">
                   <Text truncate color="app.muted">
@@ -893,6 +938,7 @@ function DealKanban({ rows = [], catalog = [], hidden = [], onOpen, moveTargets 
                   <Text fontSize="sm" color="app.muted">
                     {deal.phone || "Telefon yoxdur"}{feed&&<span> · {dealSourceName(deal)}</span>}
                   </Text>
+                  <DealPlacementControl deal={deal} feed={feed}/>
                   {!!dealCardPreview(deal) && dealCardPreview(deal)!==(deal.contact_name||dealCardPreview({...deal,last_message:''})) && <Text data-deal-preview="" mt="2" fontSize="xs" color="app.muted" lineClamp="2">
                     {dealCardPreview(deal)}
                   </Text>}
@@ -1038,7 +1084,7 @@ function DealsView({ rows = [], customer = false, onOpen, feed }) {
   const nativeColumnTools=useBoardColumnTools('native',pipeline=>feed?.onNativeColumnsSaved?.(pipeline));
   const columnBusy=saving||kommoColumnTools.busy||nativeColumnTools.busy;
   const nativeCatalog = useMemo(()=>nativeDealCatalog(feed?.nativeWorkflows),[feed?.nativeWorkflows]);
-  const fullRows = useMemo(()=>feed?[...rows,...feed.nativeRows.map(row=>nativeDealDisplay(row)),...(feed.savedNative||[]).map(row=>nativeDealDisplay(row))]:rows,[rows,feed?.nativeRows,feed?.savedNative]);
+  const fullRows = useMemo(()=>feed?[...rows.map(placedKommoDisplay),...feed.nativeRows.map(row=>nativeDealDisplay(row)),...(feed.savedNative||[]).map(row=>nativeDealDisplay(row))]:rows,[rows,feed?.nativeRows,feed?.savedNative]);
   const click = key => feed?onOpen(String(key).slice(0,String(key).indexOf('|')),String(key).slice(String(key).indexOf('|')+1)):onOpen(key);
   const catalog = loadKommo ? data?.catalog || [] : [];
   const allCatalog=[...catalog,...nativeCatalog];
@@ -1080,7 +1126,7 @@ function DealsView({ rows = [], customer = false, onOpen, feed }) {
     {pipelineTarget&&feed?.onPipeline&&createPortal(<DealPipelinePicker feed={feed} groups={groups} language={language} selected={selectedPipeline}/>,pipelineTarget)}
     {loadKommo&&error && <Box role="alert"><Text color="red.500">{error}</Text>{!open && <Button onClick={load}>{copy.retry}</Button>}</Box>}
     {offlineKommo&&!chosen&&rows.length>0&&<Text data-offline-kommo-deals="" fontSize="sm" color="app.muted">{({ru:'Сделки Kommo показаны без синхронизации',az:'Kommo sövdələşmələri sinxronizasiya edilmədən göstərilir',en:'Kommo deals shown without sync'})[language]}</Text>}
-    {mode === "kanban" ? <DealKanban rows={filteredRows} catalog={filteredCatalog} hidden={[...hidden,...nativeBoardHidden]} onOpen={click} feed={feed} moveTargets={data?.move_stage_targets || []} moveSources={data?.move_stage_sources || []} completionApproval={loadKommo&&data?.move_stage_completion_requires_approval===true} moveContext={loadKommo?data?.move_context:null}/> : <DealTable rows={visibleRows} onOpen={click} catalog={filteredCatalog} feed={!!feed}/>}
+    {mode === "kanban" ? <DealKanban rows={filteredRows} catalog={filteredCatalog} hidden={[...hidden,...nativeBoardHidden]} onOpen={click} feed={feed} moveTargets={data?.move_stage_targets || []} moveSources={data?.move_stage_sources || []} completionApproval={loadKommo&&data?.move_stage_completion_requires_approval===true} moveContext={loadKommo?data?.move_context:null}/> : <DealTable rows={visibleRows} onOpen={click} catalog={filteredCatalog} feed={!!feed} placementFeed={feed}/>}
     <Dialog.Root finalFocusEl={() => columnTrigger.current} open={open} onOpenChange={e => {if (!columnBusy) setOpen(e.open);}} placement="center" size="sm">
       <Portal><Dialog.Backdrop/><Dialog.Positioner><Dialog.Content bg="app.surface" color="app.ink">
         <Dialog.Header><Dialog.Title>{copy.columns}</Dialog.Title></Dialog.Header>

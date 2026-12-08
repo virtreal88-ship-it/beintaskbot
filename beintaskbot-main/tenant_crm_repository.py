@@ -106,6 +106,8 @@ class CRMRepository:
                     rows = [project(row,row.pop('local_value'),proof.get(str(row['kommo_lead_id']))) for row in rows]
                 else:
                     rows = [{**row,'source_revision':proof.get(str(row['kommo_lead_id']))} for row in rows]
+                from tenant_kommo_native_placement import project_rows
+                rows=project_rows(cur,tenant_id,rows)
         return [self.payload(row) for row in rows], total
 
     def _one(self, sql: str, parameters: tuple) -> dict | None:
@@ -128,6 +130,8 @@ class CRMRepository:
                     proof = revisions(cur, tenant_id, 'leads', [row['kommo_lead_id']],
                                       expected_raw={str(row['kommo_lead_id']): row.get('raw') or {}})
                     row = {**row, 'source_revision': proof.get(str(row['kommo_lead_id']))}
+                    from tenant_kommo_native_placement import project_rows
+                    row=project_rows(cur,tenant_id,[row])[0]
         return self.payload(row) if row else None
 
     def get_task(self, *, tenant_id: str, kommo_task_id: int) -> dict | None:
