@@ -314,7 +314,11 @@ def list_deals(tenant_id, search='', limit=50, *, actor_id=None, offset=0, pipel
                 AND {predicate} AND {pipeline_filter}
                 ORDER BY d.updated_at DESC,d.id LIMIT %s OFFSET %s""",
                 [*action_params, *contact_params, *company_params, tenant_id, *params, *terms, *pipeline_params, max(1, min(int(limit), 100)), offset])
-            return [public_deal(row, profile) for row in cur.fetchall()]
+            rows=[public_deal(row,profile) for row in cur.fetchall()]
+            if not profile:
+                return rows
+            from tenant_deal_last_note import native_previews
+            return native_previews(cur,tenant_id,rows)
 
 
 def deal_options(tenant_id, *, actor_id=None, action='view'):
