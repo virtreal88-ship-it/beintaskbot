@@ -380,8 +380,12 @@ def _step(tenant, signal, now):
         if result != state:
             cur.execute("""UPDATE saas_owner_operational_alert_checkpoints SET value=%s::jsonb,updated_at=now()
               WHERE tenant_id=%s::uuid AND signal=%s""", (json.dumps(result),tenant,signal))
-        if signal == 'sync' and item and item['kind'] == 'down':
-            item['sync_groups'] = _sync_groups(sample)
+        if signal == 'sync' and item:
+            # The same bounded sample drives the alert and its wording. A
+            # below-threshold recovery is not proof that all writes succeeded.
+            item['count'] = value
+            if sample:
+                item['sync_groups'] = _sync_groups(sample)
         return item
 
 
@@ -402,7 +406,44 @@ def _still_owner(tenant, item):
         return _owner(cur, tenant) == item['recipient_id']
 
 
+def _sync_message(item):
+    issue = 'Ошибки или неподтверждённые изменения за последние 30 минут'
+    check = ('Проверьте операции в CRM и в системе назначения. '
+             'При конфликте сравните обе версии. '
+             'Не повторяйте неподтверждённую операцию до сверки.')
+    count = item.get('count')
+    if item['kind'] == 'up':
+        if count == 0:
+            title = 'CRM · Активной тревоги нет: синхронизация'
+            detail = 'За последние 30 минут новых ошибок или неподтверждённых изменений не обнаружено.'
+        else:
+            title = 'CRM · Тревога снята: синхронизация'
+            detail = (f"{issue}: {count}. Отдельные проблемы остаются."
+                      if type(count) is int and count > 0 else
+                      'Текущие проверки не показывают массовой проблемы.')
+        caution = 'Это не подтверждает, что прежние изменения сохранились.'
+    else:
+        title = 'CRM · Есть проблема: ошибки синхронизации'
+        detail = f"{issue}: {CAP if count > CAP else count}{'+' if count > CAP else ''}."
+        caution = ''
+    lines = [title, detail]
+    groups = item.get('sync_groups')
+    if groups:
+        selected = sorted(groups.items(), key=lambda entry: (-entry[1], entry[0]))[:5]
+        lines.extend(f"{n} × {provider}: {target}, {status}. Причина: {reason}."
+                     for (provider, target, status, reason), n in selected)
+        if count > CAP:
+            lines.append('Показана часть записей.')
+        elif len(groups) > len(selected):
+            lines.append(f"Другие записи: {count - sum(n for _, n in selected)}.")
+    if caution:
+        lines.append(caution)
+    return '\n'.join([*lines, f'Что делать: {check}', 'https://crm.pro.az/app'])
+
+
 def _message(signal, item):
+    if signal == 'sync':
+        return _sync_message(item)
     label = DIALOG_OPERATION_LABELS.get(signal, SIGNS.get(signal, ('', ()))[0])
     if signal in DIALOG_OPERATION_LABELS:
         at = datetime.now(ZoneInfo('Asia/Baku')).strftime('%Y-%m-%d %H:%M')
@@ -423,21 +464,9 @@ def _message(signal, item):
     details = {
         'send':'Не подтверждено принятие провайдером или отправка зависла',
         'queue':'Задания задержаны минимум на 5 минут',
-        'sync':'За последние 30 минут есть ошибки или неподтверждённые изменения',
         'hot_order_reward':'завершённые заказы и связанные внутренние начисления не согласованы',
     }[signal]
-    message = f"CRM: {label}. {details}: {count}."
-    groups = item.get('sync_groups') if signal == 'sync' else None
-    if groups:
-        selected = sorted(groups.items(), key=lambda entry: (-entry[1], entry[0]))[:5]
-        lines = [f"{n} × {provider}: {target}, {status}. Причина: {reason}."
-                 for (provider, target, status, reason), n in selected]
-        if item['count'] > CAP:
-            lines.append('Показана часть записей.')
-        elif len(groups) > len(selected):
-            lines.append(f"Другие записи: {item['count'] - sum(n for _, n in selected)}.")
-        message += '\n' + '\n'.join(lines)
-    return message + '\nhttps://crm.pro.az/app'
+    return f"CRM: {label}. {details}: {count}.\nhttps://crm.pro.az/app"
 
 
 async def deliver(bot, logger):
