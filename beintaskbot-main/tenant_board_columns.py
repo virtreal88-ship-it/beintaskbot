@@ -227,7 +227,7 @@ def _new_order(stages, command):
     return order if order != original else None
 
 
-def _native_pipeline(cur, tenant, pid):
+def _native_pipeline(cur, tenant, pid, *, include_stage_visibility=False):
     cur.execute("""SELECT pipeline_id,name FROM saas_tenant_pipelines
         WHERE tenant_id=%s::uuid AND pipeline_id=%s AND active
           AND (settings->>'provider'='beintaskbot'
@@ -239,7 +239,14 @@ def _native_pipeline(cur, tenant, pid):
     cur.execute("""SELECT stage_id,name,settings->>'color' AS color,
           settings->'visible' IS DISTINCT FROM 'false'::jsonb AS visible FROM saas_tenant_pipeline_stages
         WHERE tenant_id=%s::uuid AND pipeline_id=%s ORDER BY sort_order,name,stage_id FOR UPDATE""", (tenant, pid))
-    return {**pipeline, 'stages': cur.fetchall(), 'can_manage_columns': True}
+    stages = cur.fetchall()
+    if not include_stage_visibility:
+        stages = [_public_native_stage(stage) for stage in stages]
+    return {**pipeline, 'stages': stages, 'can_manage_columns': True}
+
+
+def _public_native_stage(stage):
+    return {key: stage[key] for key in ('stage_id', 'name', 'color')}
 
 
 def _check_stage_configuration(cur, tenant, pid, sid):
@@ -425,10 +432,12 @@ def _save_native(cur, tenant, command, *, actor=None):
                 stage['stage_id'] == 'first' and stage['name'] == command['initial_stage'] for stage in pipeline['stages']):
             raise ColumnError('pipeline_already_exists', 409)
         return pipeline
-    pipeline = _native_pipeline(cur, tenant, pid)
+    pipeline = _native_pipeline(cur, tenant, pid,
+                                include_stage_visibility=action in ('preview_delete_stage', 'delete_stage'))
     if action == 'preview_delete_stage':
         preview, _, _ = _stage_delete_plan(cur, tenant, actor, pipeline, command['stage_id'])
-        return {**pipeline, 'deletion_preview': preview}
+        return {**pipeline, 'stages': [_public_native_stage(stage) for stage in pipeline['stages']],
+                'deletion_preview': preview}
     if action == 'delete_stage':
         _delete_native_stage(cur, tenant, actor, pipeline, command)
     elif action == 'rename_pipeline':
