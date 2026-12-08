@@ -14,7 +14,8 @@ test('task dialogue uses the confirmed matching customer in place of the channel
  const h=mount({source:'native',row});await flush();
  assert.equal(host.querySelector('.support-linked-source-title').textContent,'Verified customer');
  assert.equal(host.querySelector('.task-chat-header strong').textContent,'Verified customer');
- assert.equal(host.querySelector('.task-chat-source-badge').textContent,'Sales inbox');
+ assert.equal(host.querySelector('.task-chat-source-badge').textContent,'WhatsApp');
+ assert.match(host.querySelector('.support-linked-source-sub').textContent,/Sales inbox/);
  assert.match(host.querySelector('.task-chat-header small').textContent,/050/);
  h.release();
  const mismatched=mount({source:'native',row:{...row,phone:'055 123 45 67'}});await flush();

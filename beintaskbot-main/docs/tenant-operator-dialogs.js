@@ -2921,7 +2921,8 @@
   }
 
   function dialogueHeaderIdentity(route,{name=conversationHeaderName(route),phone=visualDialogPhone(route),interactive=false,showAvatar=false}={}){
-    const group=isDialogGroup(route),channel=route.channel_name||'';
+    const group=isDialogGroup(route),session=embeddedConversation;
+    const channel=session?.headerSource&&sameDialog(session.route,route)?session.headerSource(route):(route.channel_name||'');
     const avatar=`<span class="operator-row-avatar operator-header-avatar" aria-hidden="true">${group?'◉':esc(name.slice(0,1).toLocaleUpperCase())}${showAvatar?avatarMarkup(route):''}</span>`;
     const label=esc(clientCardText('title'));
     const avatarControl=interactive?`<button type="button" id="operatorClientCardOpen" title="${label}" aria-label="${label}" aria-controls="operatorClientCard" aria-expanded="false">${avatar}</button>`:avatar;
@@ -4299,14 +4300,14 @@
   function parkConversation(){
     if(currentDialog||pendingDialogRoute||$('operatorTransferConfirmation'))closeDialog(false,true);
   }
-  function mountConversation(host,route,{snapshot=null,onAccessLost=()=>{},onPhoneLookup=null,supportCase=false,headerName=null}={}){
+  function mountConversation(host,route,{snapshot=null,onAccessLost=()=>{},onPhoneLookup=null,supportCase=false,headerName=null,headerSource=null}={}){
     if(embeddedConversation||!hasRight('dialogs'))return null;
     install();
     const pane=$('operatorConversationPane'),origin=pane?.parentElement;
     if(!origin)return null;
     const previousSelection=selectedDialog,previousOwner=selectedDialogOwner;
     parkConversation();
-    const session={host,route,headerName,controller:new AbortController(),snapshot,onAccessLost,onPhoneLookup,supportCase,refreshing:null};
+    const session={host,route,headerName,headerSource,controller:new AbortController(),snapshot,onAccessLost,onPhoneLookup,supportCase,refreshing:null};
     embeddedConversation=session;
     host.append(pane);
     return {

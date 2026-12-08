@@ -148,8 +148,18 @@
       }
       return {avatar,content};
     }
+    const headerSource=route=>({connect:'WhatsApp',kommo:'Kommo',tiktok:'TikTok',instagram:'Instagram',operator_widget:'Operator'})[route?.provider]||'';
     function showHeader(route){
       const {avatar,content}=routeIdentity(route);
+      const channel=content.querySelector('[data-deal-dialogue-channel]');
+      if(channel)channel.remove();
+      const label=headerSource(route);
+      if(label){
+        const source=document.createElement('small');
+        source.dataset.dealDialogueChannel='';
+        source.textContent=label;
+        content.append(source);
+      }
       linkedHeader.replaceChildren(avatar,content);
       linkedHeader.hidden=false;
     }
@@ -550,7 +560,7 @@
       if(route.deal_link_id)tools.append(button(linkedCopy.scoped,()=>show(route)));
       const cached=snapshots.get(routeKey(route));
       conversation=window.tenantOperator?.mountConversation(body,cached?.dialog||route,{
-        snapshot:cached,
+        snapshot:cached,headerSource,
         onPhoneLookup:canFindWhatsApp&&route.provider==='kommo'?messageId=>findWhatsApp(route,messageId):null,
         onAccessLost:error=>{
           snapshots.delete(routeKey(route));

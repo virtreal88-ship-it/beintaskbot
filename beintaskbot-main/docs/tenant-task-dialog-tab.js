@@ -198,6 +198,7 @@
     const customerPhone=route=>isGroup(route)?'':route?.customer_phone||route?.phone||
       (sameContact(route)?row?.contact_card_phone||row?.customer_phone||row?.phone:'')||'';
     const avatar=(name,cls)=>{const icon=node('span',cls,[...String(name).trim()][0]?.toLocaleUpperCase()||'•');icon.setAttribute('aria-hidden','true');return icon;};
+    const headerSource=route=>({connect:'WhatsApp',kommo:'Kommo',tiktok:'TikTok',instagram:'Instagram',operator_widget:'Operator'})[route?.provider]||'';
     const sourceTone=route=>route?.provider==='kommo'?'archive':route?.provider==='connect'?'whatsapp':'other';
     const archiveCopy=({ru:'Архив',az:'Arxiv',en:'Archive'})[window.tenantI18n?.language]||'Arxiv';
     const sourceLabel=(route,readOnly=false)=>[channelName(route),readOnly&&route?.provider==='kommo'?archiveCopy:''].filter(Boolean).join(' · ');
@@ -208,7 +209,7 @@
       const phoneLabel=customerPhone(route);
       if(phoneLabel&&phoneLabel!==title)text.append(node('small','',phoneLabel));
       heading.append(avatar(title,'support-linked-source-avatar'),text);
-      const label=sourceLabel(route,true);
+      const label=headerSource(route);
       if(label)heading.append(node('span','task-chat-source-badge',label));
       return heading;
     }
@@ -356,7 +357,7 @@
       try{
         // The same operator pane used in support cases. It owns all
         // permissions, composer behaviour, message loading and access revocation.
-        embedded=window.tenantOperator?.mountConversation?.(conversation,route,{supportCase:true,hideCompanyPanel:true,onAccessLost:unavailable,headerName:customerName});
+        embedded=window.tenantOperator?.mountConversation?.(conversation,route,{supportCase:true,hideCompanyPanel:true,onAccessLost:unavailable,headerName:customerName,headerSource});
         session=embedded||null;
         if(!embedded){unavailable();return;}
         return Promise.resolve(embedded.open()).then(opened=>{
