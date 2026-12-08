@@ -63,6 +63,7 @@ def test_kommo_deal_snapshot_uses_confirmed_task_text_not_empty_provider_payload
     deal={'tenant_id':A,'kommo_lead_id':42,'pipeline_id':20,'status_id':201,'name':'Synthetic','raw':raw}
     snapshot=deal_projection(profile,deal,include_events=True)
     task,=snapshot['feed_tasks']['kommo']
+    assert task['status']=='open'
     assert (task['description'],task['text'])==('Confirmed task text','Confirmed task text')
     event,=snapshot['feed_events']
     assert (event['stage_from'],event['stage_to'])==('Sent','Accepted')

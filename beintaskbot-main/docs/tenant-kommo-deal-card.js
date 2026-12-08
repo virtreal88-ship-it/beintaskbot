@@ -471,8 +471,17 @@
     const words=({ru:['Задача создана','Срок','Описание не указано'],az:['Tapşırıq yaradıldı','Son tarix','Təsvir göstərilməyib'],en:['Task created','Due','No description']})[lang]||['Task created','Due','No description'];
     const description=taskFeedDescription(task);
     const due=date(task.due_at);
-    const label=[words[0],taskFeedCreator(task),due?words[1]+': '+due:''].filter(Boolean).join(' · ');
+    const label=[words[0],taskFeedCreator(task)].filter(Boolean).join(' · ');
     const node=activity(label);
+    if(due){
+      const dueNode=document.createElement('span');
+      dueNode.textContent=due;
+      if(task.status==='open'&&task.completed!==true&&Date.parse(task.due_at)<Date.now()){
+        dueNode.dataset.taskOverdue='';
+        dueNode.style.color='var(--app-danger,var(--danger,#b42318))';
+      }
+      node.firstElementChild.append(' · '+words[1]+': ',dueNode);
+    }
     if(description){
       const body=document.createElement('span');
       body.className='deal-task-description';body.textContent=description;node.append(body);

@@ -59,6 +59,56 @@ class SignalTests(unittest.TestCase):
         self.assertIn('Показана часть записей', capped)
         self.assertIn('20+', capped)
 
+
+    def test_sync_recovery_explains_zero_residual_and_unknown_without_false_ok(self):
+        zero = alerts._message('sync', dict(kind='up', count=0))
+        self.assertIn('Активной тревоги нет', zero)
+        self.assertIn('За последние 30 минут', zero)
+        self.assertIn('Это не подтверждает', zero)
+        self.assertIn('Что делать:', zero)
+        residual = dict(provider='kommo', entity='deal', operation='update',
+                        state='needs_verification', error_code='scalar_previous_outcome_unknown')
+        one = alerts._message('sync', dict(kind='up', count=1, sync_groups=alerts._sync_groups([residual])))
+        self.assertIn('Отдельные проблемы остаются', one)
+        self.assertIn('1 × Kommo: сделка, изменение полей, нужна сверка.', one)
+        self.assertIn('Не повторяйте неподтверждённую операцию до сверки.', one)
+        self.assertNotIn('не обнаружено', one)
+        unknown = alerts._message('sync', dict(kind='up'))
+        self.assertNotIn('не обнаружено', unknown)
+        self.assertIn('Это не подтверждает', unknown)
+
+    def test_sync_step_uses_same_bounded_sample_and_dedupes_residual_recovery(self):
+        from contextlib import nullcontext
+        import json
+        import sys
+
+        class Cursor:
+            state = dict(incident='abc', recipient=39, acknowledged=True)
+            calls = 0
+            def execute(self, sql, params):
+                self.calls += 1
+                if sql.startswith('UPDATE'):
+                    self.state = json.loads(params[0])
+            def fetchone(self):
+                return {'value':self.state}
+
+        cur = Cursor()
+        now = [dict(provider='kommo', entity='deal', operation='update',
+                    state='unknown', error_code='scalar_outcome_unknown')]
+        conn = SimpleNamespace(cursor=lambda:nullcontext(cur))
+        with patch.dict(sys.modules, {'tenant_connect_health':SimpleNamespace(_owner=lambda *_:39)}), \
+                patch.object(alerts, '_db', return_value=nullcontext(conn)), \
+                patch.object(alerts, '_sync_sample', side_effect=[now, now, now, None]) as sample:
+            self.assertIsNone(alerts._step('tenant', 'sync', 0))
+            up = alerts._step('tenant', 'sync', 60)
+            self.assertEqual((up['kind'], up['count'], up['recipient_id']), ('up', 1, 39))
+            self.assertEqual(up['sync_groups'], alerts._sync_groups(now))
+            self.assertIsNone(alerts._step('tenant', 'sync', 120))
+            untouched = cur.calls
+            self.assertIsNone(alerts._step('tenant', 'sync', 180))
+            self.assertEqual(cur.calls, untouched)
+            self.assertEqual(sample.call_count, 4)
+
     def test_count_only_returns_aggregate_from_each_scoped_queue(self):
         class Cursor:
             statements=[]
