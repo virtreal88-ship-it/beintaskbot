@@ -154,3 +154,84 @@ def test_connected_staff_notes_retain_existing_local_behavior(staff_feed):
     assert stored['text']==command['text'] and stored['editable'] is True
     assert 'offline_created' not in stored
     assert notes.local_notes(staff,'12',command,no_provider)['note']==stored
+
+
+
+@pytest.mark.parametrize('placed',[False,True])
+def test_retained_deal_manager_can_create_contact_note_and_case(staff_feed,monkeypatch,placed):
+    from tenant_crm_native_contacts import create_contact
+    import tenant_crm_native_contacts as contacts
+    import tenant_platform_core
+    from tenant_scoped_access_store import read_access_profile
+    from tenant_kommo_deal_customer import update_offline_people
+    from tenant_kommo_local_deal import locked_snapshot
+    from tenant_kommo_deal_customer import offline_people
+
+    db, observation=staff_feed
+    monkeypatch.setattr(tenant_platform_core,'_connect',lambda:db)
+    monkeypatch.setattr(contacts,'_connect',lambda:db)
+    db.execute("UPDATE saas_tenant_members SET role='manager' WHERE tenant_id=%s AND telegram_id=77",(A,))
+    db.execute("""UPDATE saas_crm_deals SET contact_name='Unlinked provider-only name',phone='+994500002299'
+      WHERE tenant_id=%s AND kommo_lead_id=12""",(A,))
+    db.execute("""UPDATE saas_tenant_workflow_policies
+       SET value=jsonb_set(value,'{77,access_scopes}',%s::jsonb)
+       WHERE tenant_id=%s AND policy_key='members'""",
+       (json.dumps({'deals':{'view':'all','update':'all'},'customers':{'view':'all','create':'self'},
+                    'support':{'create':'self','view':'none'}}),A))
+    if placed:
+        with db.cursor() as cur:
+            overlay=read(cur,observation.binding,'leads',12)
+            write(cur,observation.binding,'leads',12,{**overlay,'native_placement':{
+                'pipeline_id':'local','stage_id':'one','revision':'synthetic-stage-version',
+            }})
+    db.commit()
+    def current():
+        with db.cursor() as cur:
+            profile=read_access_profile(cur,A,77)
+        db.commit()
+        return profile
+    def people(profile):
+        with db.cursor() as cur:
+            raw_row,proof,overlay=locked_snapshot(cur,observation.binding,12)
+            model=offline_people(cur,profile,{**raw_row,'kommo_lead_id':12},observation.binding,proof,overlay)
+        db.commit()
+        return model
+    def add_case(description,profile=None):
+        profile=profile or current();ref={'source':'kommo','id':'12'}
+        scope=cases.creation_scope(profile,ref);db.commit()
+        return cases.create(profile,{'request_id':str(uuid4()),'from_deal':ref,'description':description,
+          'offline_revision':scope['offline_revision']})
+    profile=current()
+    existing=people(profile)
+    assert existing['contact'] is None and existing['can_link_contact']
+    assert existing['can_assign_responsible'] is placed
+    before=add_case('Before CRM contact',profile)
+    assert before['readable'] is False and 'ticket' not in before
+
+    with pytest.raises(CRMAccessError):
+        create_contact(A,'No create permission','+994500002232',actor_id=80)
+    db.rollback()
+    contact_id=str(uuid4())
+    created=create_contact(A,'New CRM customer','+994500002231',contact_id=contact_id,actor_id=77)
+    assert str(created['id'])==contact_id
+    assert str(create_contact(A,'New CRM customer','+994500002231',contact_id=contact_id,actor_id=77)['id'])==contact_id
+    linked=update_offline_people(profile,{'lead_id':'12','expected_people_revision':existing['revision'],
+      'offline_person':{'field':'contact_id','id':contact_id}})
+    assert linked['contact']['id']==contact_id and people(current())==linked
+
+    info=notes.local_notes(profile,'12',None,no_provider,offline=True);db.commit()
+    command={'action':'add_note','request_id':str(uuid4()),'text':'CRM-only manager note','offline_revision':info['offline_revision']}
+    saved=notes.local_notes(profile,'12',command,no_provider,offline=True)
+    assert saved['note']['text']==command['text']
+    assert notes.local_notes(profile,'12',command,no_provider,offline=True)==saved
+    assert add_case('After CRM contact')['readable'] is False
+    assert add_case('Without customer visibility',actor(78))['readable'] is False
+    rows=db.execute("""SELECT description,customer_display_name,customer_phone FROM saas_support_tickets
+      WHERE tenant_id=%s AND deal_origin->>'id'='12' ORDER BY description""",(A,))
+    assert rows==[
+      {'description':'After CRM contact','customer_display_name':'New CRM customer','customer_phone':'+994500002231'},
+      {'description':'Before CRM contact','customer_display_name':'','customer_phone':''},
+      {'description':'Without customer visibility','customer_display_name':'','customer_phone':''},
+    ]
+    assert db.execute("SELECT count(*) AS n FROM saas_crm_native_contacts WHERE tenant_id=%s AND id=%s",(A,contact_id))[0]['n']==1
+    assert db.execute("SELECT count(*) AS n FROM saas_crm_scalar_outbox WHERE tenant_id=%s AND internal_id=%s",(A,contact_id))[0]['n']==0
