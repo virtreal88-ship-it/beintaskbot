@@ -3208,7 +3208,8 @@ body:has(.modal.show) :is(#nativeTasksNotice,#nativeDealsNotice,#nativeCompanies
       const disabled=!target||target.disabled;if(button.disabled!==disabled)button.disabled=disabled;
       button.onclick=()=>{if(actionable(target)&&!target.disabled&&modal.classList.contains('show'))target.click();};
     };
-    const deal=modal.id==='dealModal'||modal.id==='nativeEntityCard'&&modal.dataset.type==='deal';
+    const retained=modal.id==='dealModal'&&modal.querySelector('[data-retained-deal-controls]');
+    const deal=!retained&&(modal.id==='dealModal'||modal.id==='nativeEntityCard'&&modal.dataset.type==='deal');
     const stage=deal?[...modal.querySelectorAll('[data-deal-stage-action]')].find(el=>!el.closest('[hidden]')&&!el.disabled):null;
     const edit=deal?[...modal.querySelectorAll('[data-deal-edit-action]')].find(el=>!el.closest('[hidden]')&&!el.disabled):null;
     const [editLabel,moveLabel]=({ru:['Редактировать','Изменить этап'],en:['Edit','Change stage'],az:['Redaktə et','Mərhələni dəyiş']}[window.tenantI18n?.language]||['Redaktə et','Mərhələni dəyiş']);

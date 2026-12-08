@@ -1,5 +1,5 @@
 const {chromium}=require('../.support-test-deps/node_modules/playwright');
-const assert=require('node:assert/strict');
+const assert=require('node:assert/strict'),fs=require('node:fs');
 const {html,installFixture,installDeals}=require('./deal_source_picker_fixture.cjs');
 
 function retainedFixture({selected,canUpdate=true}){
@@ -14,6 +14,7 @@ function retainedFixture({selected,canUpdate=true}){
  };
  const initial='a'.repeat(64),next='b'.repeat(64);
  let current=stage.one,currentRev=initial;
+ const events=[];
  const snapshot=(id,revision)=>({kommo_lead_id:id,name:id===1?'Retained manager deal':'Unverified retained deal',
    pipeline_id:31,status_id:41,native_placement:current,native_placement_revision:revision});
  const base=window.fetch,reply=(data,status=200)=>new Response(JSON.stringify(data),{status,headers:{'Content-Type':'application/json'}});
@@ -31,6 +32,8 @@ function retainedFixture({selected,canUpdate=true}){
      if(url.searchParams.get('refresh'))retainedDrag.external.push(path+'?refresh');
      return reply({success:true,deals:[snapshot(1,currentRev),snapshot(2,null)],total:2});
    }
+   if(path==='/api/platform/crm/deal'&&url.searchParams.get('feed')==='1')
+     return reply({success:true,deal:{...snapshot(1,currentRev),stage_name:current.stage_name,feed_events:events}});
    if(path==='/api/platform/crm/deals/native-placement'){
      const cmd=JSON.parse(opt.body);
      retainedDrag.writes.push({cmd,intent:Object.fromEntries(url.searchParams)});
@@ -38,8 +41,11 @@ function retainedFixture({selected,canUpdate=true}){
      if(retainedDrag.fail)return reply({success:false,error:'Fixture move denied'},409);
      if(!canUpdate||cmd.lead_id!=='1'||cmd.pipeline_id!=='sales'||cmd.revision!==currentRev||
        ![stage.one.stage_id,stage.two.stage_id].includes(cmd.stage_id))return reply({success:false,error:'Forbidden target'},403);
+     const previous=current;
      current=cmd.stage_id===stage.two.stage_id?stage.two:stage.one;currentRev=next;
-     return reply({success:true,lead_id:'1',native_placement_revision:next,native_placement:current});
+     const event={id:'placement-1',kind:'stage_changed',stage_from:previous.stage_name,stage_to:current.stage_name,actor:'Rufat'};
+     events.unshift(event);
+     return reply({success:true,lead_id:'1',native_placement_revision:next,native_placement:current,feed_event:event});
    }
    if(method!=='GET')retainedDrag.external.push(path);
    return base(input,opt);
@@ -52,7 +58,8 @@ function retainedFixture({selected,canUpdate=true}){
    for(const selected of [true,false]){
      const page=await browser.newPage({viewport:{width:1700,height:930}});
      await page.addInitScript('('+installFixture.toString()+')({});('+installDeals.toString()+')({});('+retainedFixture.toString()+')('+JSON.stringify({selected})+')');
-     await page.route('**/*',route=>route.request().isNavigationRequest()?route.fulfill({contentType:'text/html',body:html()}):route.abort());
+     const shell=html().replace('</body>',()=>'<script>'+fs.readFileSync('docs/tenant-kommo-deal-card.js','utf8').replace(/<\/script/gi,'<\\/script')+'</script></body>');
+     await page.route('**/*',route=>route.request().isNavigationRequest()?route.fulfill({contentType:'text/html',body:shell}):route.abort());
      await page.goto('https://fixture.test/app?view=deals&lang=ru');
      const card=page.locator('[data-deal-open-surface="1"][data-deal-source="kommo"]');
      const column=(pipeline,stage)=>page.locator(`[data-native-pipeline="${pipeline}"][data-native-stage="${stage}"]`);
@@ -84,6 +91,12 @@ function retainedFixture({selected,canUpdate=true}){
      assert.equal(await column('sales','review').locator('[data-deal-open-surface="1"]').count(),1);
      assert.equal(await page.evaluate(()=>retainedDrag.writes.length),2,'reject/refresh never replays a write');
      assert.deepEqual(await page.evaluate(()=>retainedDrag.external),[],'no provider board operations in offline Kanban');
+     await card.click();
+     const deal=page.locator('#dealModal');
+     await deal.getByRole('tab',{name:'Лента',exact:true}).click();
+     const history=deal.locator('[data-deal-event="stage_changed"]');
+     await history.getByText(/New → Review.*Rufat/).waitFor();
+     assert.equal(await history.count(),1,'the rejected move neither records nor duplicates history');
      await page.close();
    }
    const denied=await browser.newPage({viewport:{width:1400,height:900}});

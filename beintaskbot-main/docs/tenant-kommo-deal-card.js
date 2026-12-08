@@ -154,6 +154,8 @@
     .deal-stage-menu button{display:grid;grid-template-columns:10px minmax(0,1fr) auto;align-items:center;gap:8px;width:100%;min-height:38px;text-align:start;padding:5px 10px;border-radius:6px;color:var(--ink);background:transparent;font:inherit;overflow-wrap:anywhere}
     .deal-stage-menu button:is(:hover,:focus-visible,[aria-selected=true]){background:var(--app-raised,var(--paper))}
     .deal-stage-menu button[aria-selected=true]{font-weight:650}
+    #retainedDealStageOptions{inset-inline-start:auto;inset-inline-end:0;width:min(274px,calc(100vw - 32px));box-sizing:border-box}
+    #retainedDealStageOptions button{grid-template-columns:minmax(0,1fr) auto 8px;min-height:34px;padding-block:4px}
     .deal-entity-link-label{display:block;margin-bottom:4px}
     .deal-person:not(:empty){display:flex;align-items:center;gap:14px;min-width:0;margin:4px 0 14px;text-align:start}
     .deal-person-avatar{display:grid;place-items:center;width:36px;height:36px;flex:none;border-radius:50%;background:var(--app-accent-soft,#dceff8);color:var(--app-accent,#007fbd);font-size:15px;font-weight:700}
@@ -1552,6 +1554,7 @@
     if(Array.isArray(deal.feed_events))view.events(deal.feed_events);
     const integrations=window.tenantProfileSnapshot?.integrations;
     const offline=Array.isArray(integrations)&&!integrations.some(row=>['kommo','kommo_manual'].includes(row.provider)&&row.status==='connected');
+    if(offline&&(deal.native_placement||offlinePlacement))stageBar.dataset.retainedDealControls='';
     window.tenantSupportInbox?.mountDealComposer?.(view,{source:'kommo',id:String(deal.kommo_lead_id)},isCurrent,{offline});
     if(!retained)customerEditor({general,deal,api,current,view,autoOpen:editCustomer,identity:flow?.identity?.()});
     const peopleLinks=deal.offline_people&&offlinePeopleEditor({general,deal,api,current,identity:flow?.identity?.(),view,retained});
@@ -1569,7 +1572,7 @@
     const pickerHead=document.createElement('header'),pipelineSelect=document.createElement('select'),dismiss=document.createElement('button'),choices=document.createElement('div');
     pipelineSelect.setAttribute('aria-label',({ru:'Сменить воронку',az:'Satış xəttini dəyiş',en:'Change pipeline'}[window.tenantI18n?.language]||'Change pipeline'));pipelineSelect.dataset.dealPipelinePicker='';
     dismiss.type='button';dismiss.textContent='×';dismiss.setAttribute('aria-label',({ru:'Закрыть',az:'Bağla',en:'Close'}[window.tenantI18n?.language]||'Close'));
-    pickerHead.append(pipelineSelect,dismiss);sheet.append(pickerHead,choices);picker.append(sheet);stageBar.append(picker);
+    pickerHead.append(pipelineSelect,dismiss);sheet.append(pickerHead,choices);picker.append(sheet);if(!offlinePlacement)stageBar.append(picker);
     const closePicker=(focus=false)=>{
       picker.hidden=true;trigger.setAttribute('aria-expanded','false');
       if(activeStagePopup===popup)activeStagePopup=null;
@@ -1636,51 +1639,78 @@
         if(!current())return;
         if(!displayStages.length){displayStages=rows;paint();}
         if(!rows.length){feedback.textContent=l.empty;return;}
+        const menu=document.createElement('div');
+        menu.id='retainedDealStageOptions';menu.className='deal-stage-menu';menu.hidden=true;
+        menu.setAttribute('role','listbox');menu.setAttribute('aria-label',stageLabel);
+        trigger.setAttribute('aria-controls',menu.id);stageBar.append(menu);
         const byPipeline=new Map();
         for(const row of rows){
           const id=String(row.pipeline_id);
-          if(!byPipeline.has(id)){
-            byPipeline.set(id,[]);
-            pipelineSelect.add(new Option(row.pipeline_name,id));
-          }
-          byPipeline.get(id).push(row);
+          if(!byPipeline.has(id))byPipeline.set(id,[]);
+          const group=byPipeline.get(id);
+          if(!group.some(item=>String(item.stage_id)===String(row.stage_id)))group.push(row);
         }
-        const renderChoices=()=>{
-          choices.replaceChildren();
-          for(const row of byPipeline.get(pipelineSelect.value)||[]){
-            const was=stageRow.native_placement;
-            const selected=String(was?.pipeline_id)===String(row.pipeline_id)&&String(was?.stage_id)===String(row.stage_id);
-            const option=document.createElement('button'),dot=document.createElement('span'),name=document.createElement('span');
-            option.type='button';option.className='deal-stage-choice';option.disabled=selected||busy||halted;
-            option.setAttribute('aria-pressed',String(selected));
-            dot.className='deal-stage-dot'; if(/^#[a-f0-9]{6}$/i.test(row.color||''))dot.style.setProperty('--stage-color',row.color);
-            name.className='deal-stage-choice-name';name.textContent=row.stage_name;
-            option.append(dot,name,selected?'✓':'');
-            option.onclick=async()=>{
-              if(busy||halted||!current())return;
-              busy=true;trigger.disabled=true;closePicker();setStageSaving(trigger,feedback,true);
-              try{
-                const result=await offlinePlacement.move(stageRow,row);
-                if(!current())return;
-                stageRow={...stageRow,native_placement:result.native_placement,native_placement_revision:result.native_placement_revision};
-                paint();feedback.textContent=window.tenantCrmSaveFeedback?.saved?'':l.saved;
-              }catch{halted=true;if(current())feedback.textContent=l.failed;}
-              finally{busy=false;setStageSaving(trigger,feedback,false);if(current()){trigger.disabled=halted;if(!halted)trigger.focus();}}
-            };
-            choices.append(option);
+        const selected=row=>String(stageRow.native_placement?.pipeline_id)===String(row.pipeline_id)&&
+          String(stageRow.native_placement?.stage_id)===String(row.stage_id);
+        const hasTarget=()=>[...byPipeline.values()].some(group=>group.some(row=>!selected(row)));
+        const close=(focus=false)=>{
+          menu.hidden=true;trigger.setAttribute('aria-expanded','false');
+          if(activeStagePopup===retainedPopup)activeStagePopup=null;
+          if(focus&&current()&&!trigger.disabled)trigger.focus();
+        };
+        const retainedPopup={anchor:stageBar,close};
+        const choose=async row=>{
+          if(busy||halted||!current()||menu.hidden)return;
+          if(selected(row)){close(true);return;}
+          busy=true;trigger.disabled=true;close();setStageSaving(trigger,feedback,true);
+          try{
+            const result=await offlinePlacement.move(stageRow,row);
+            if(!current())return;
+            stageRow={...stageRow,native_placement:result.native_placement,native_placement_revision:result.native_placement_revision};
+            paint();feedback.textContent=window.tenantCrmSaveFeedback?.saved?'':l.saved;
+            if(result.feed_event)view.events([result.feed_event]);
+          }catch{halted=true;if(current())feedback.textContent=l.failed;}
+          finally{busy=false;setStageSaving(trigger,feedback,false);if(current()){trigger.disabled=halted||!hasTarget();if(!trigger.disabled)trigger.focus();}}
+        };
+        const open=()=>{
+          if(trigger.disabled||!current()||!menu.hidden)return;
+          if(activeStagePopup&&activeStagePopup!==retainedPopup)activeStagePopup.close();
+          activeStagePopup=retainedPopup;menu.replaceChildren();
+          for(const [id,group] of byPipeline){
+            const section=document.createElement('div'),heading=document.createElement('div');
+            const label=group[0].pipeline_name||id;
+            section.className='deal-stage-menu-group';section.setAttribute('role','group');section.setAttribute('aria-label',label);
+            heading.className='deal-stage-menu-heading';heading.textContent=label;section.append(heading);
+            for(const [index,row] of group.entries()){
+              const option=document.createElement('button'),caption=document.createElement('span'),mark=document.createElement('span'),dot=document.createElement('span');
+              option.type='button';option.setAttribute('role','option');option.setAttribute('aria-selected',String(selected(row)));
+              option.dataset.pipelineId=id;option.dataset.stageId=String(row.stage_id);
+              caption.textContent=row.stage_name||String(row.stage_id);
+              mark.className='deal-stage-menu-mark';mark.textContent='✓';mark.setAttribute('aria-hidden','true');
+              dot.className='deal-stage-dot';dot.setAttribute('aria-hidden','true');
+              const color=/^#[a-f0-9]{6}$/i.test(row.color||'')?row.color:window.tenantChakraCRM?.stageStyle?.('',index)?.color;
+              if(/^#[a-f0-9]{6}$/i.test(color||''))dot.style.setProperty('--stage-color',color);
+              option.append(caption,mark,dot);option.onclick=()=>void choose(row);section.append(option);
+            }
+            menu.append(section);
           }
+          menu.hidden=false;trigger.setAttribute('aria-expanded','true');
+          menu.style.translate='';
+          const bounds=menu.getBoundingClientRect(),gutter=8;
+          const offset=Math.max(gutter-bounds.left,Math.min(0,innerWidth-gutter-bounds.right));
+          if(offset)menu.style.translate=offset+'px';
+          (menu.querySelector('[aria-selected=true]')||menu.querySelector('[role=option]'))?.focus();
         };
-        pipelineSelect.disabled=pipelineSelect.options.length<2;
-        pipelineSelect.onchange=renderChoices;
-        trigger.disabled=false;
-        trigger.onclick=()=>{
-          if(trigger.disabled||!current())return;
-          if(!picker.hidden){closePicker(true);return;}
-          if(byPipeline.has(String(stageRow.native_placement?.pipeline_id)))pipelineSelect.value=String(stageRow.native_placement.pipeline_id);
-          renderChoices();
-          if(!retainedStage)picker.style.top=window.matchMedia?.('(max-width:899px)').matches?trigger.getBoundingClientRect().bottom+'px':'';
-          openPicker();
+        trigger.disabled=!hasTarget();
+        trigger.onclick=()=>menu.hidden?open():close(true);
+        trigger.onkeydown=event=>{if(event.key==='ArrowDown'&&menu.hidden){event.preventDefault();open();}};
+        menu.onkeydown=event=>{
+          const options=[...menu.querySelectorAll('[role=option]')],position=options.indexOf(document.activeElement);
+          if(event.key==='Escape'){event.preventDefault();event.stopPropagation();close(true);return;}
+          const next={ArrowDown:Math.min(position+1,options.length-1),ArrowUp:Math.max(position-1,0),Home:0,End:options.length-1}[event.key];
+          if(next!==undefined){event.preventDefault();options[next]?.focus();}
         };
+        stageBar.addEventListener('focusout',event=>{if(event.relatedTarget&&!stageBar.contains(event.relatedTarget))close();});
       }).catch(()=>{if(current())feedback.textContent=l.failed;});
     } else void Promise.resolve().then(()=>api('/api/platform/crm/deal-board-preferences')).then(policy=>{
       if(!current())return;

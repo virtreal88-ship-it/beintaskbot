@@ -49,6 +49,13 @@ def can_target_internal_pipeline(profile, pipeline_id):
                      and str(pipeline_id) in {str(item) for item in assigned}))
 
 
+def internal_stage_history_scope(profile):
+    if profile.get('role') == 'owner':
+        return None
+    assigned = TenantPolicy(profile).member_settings.get('pipeline_ids')
+    return {str(item) for item in assigned} if isinstance(assigned,list) else set()
+
+
 def ready(cur):
     if not proof_ready(cur):
         return False
@@ -200,16 +207,23 @@ def move(tenant, actor, data):
         target=cur.fetchone()
         if not target:
             raise CRMAccessError('native_placement_stage_unavailable',404)
+        receipt={}
         if not previous or (pipeline,stage)!=(previous['pipeline_id'],previous['stage_id']):
             placement={'pipeline_id':pipeline,'stage_id':stage,'revision':str(uuid.uuid4())}
             write(cur,binding,'leads',ident,{**overlay,'native_placement':placement})
-            audit(cur,binding,actor,'kommo_deal_native_placement','kommo_lead',ident,
+            from tenant_sales_deal_events import PLACEMENT_ACTION, feed_events
+            event_id=audit(cur,binding,actor,PLACEMENT_ACTION,'kommo_lead',ident,
                   {'from':{k:previous[k] for k in ('pipeline_id','stage_id')} if previous else None,
                    'to':{'pipeline_id':pipeline,'stage_id':stage},
                    'account_id':binding.account_id,'connection_generation':binding.connection_generation})
             actual=revision(proof['source_revision'],placement)
+            if previous:
+                events=feed_events(cur,tenant,'kommo_lead',ident,binding,event_id=event_id,
+                                   placement_pipeline_ids=internal_stage_history_scope(profile))
+                if events:
+                    receipt['feed_event']=events[0]
         conn.commit()
-    return {'lead_id':str(ident),'native_placement_revision':actual,
+    return {**receipt,'lead_id':str(ident),'native_placement_revision':actual,
             'native_placement':{'pipeline_id':pipeline,'stage_id':stage,**target}}
 
 

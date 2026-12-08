@@ -159,7 +159,7 @@ def _offline_feed(cur, profile, row):
     from tenant_crm_relation_identity import kommo_connected
     from tenant_kommo_board_provenance import revisions
     from tenant_kommo_local_state import enabled
-    from tenant_kommo_native_placement import ready
+    from tenant_kommo_native_placement import internal_stage_history_scope, ready
     from tenant_native_task_links import deal_feed_linked_tasks
     from tenant_sales_deal_events import feed_events
     from tenant_task_flow import _rows
@@ -201,7 +201,8 @@ def _offline_feed(cur, profile, row):
         ('id','source','kommo_lead_id','feed_deal_id','text','description','status','due_at','created_at','created_by_name')}
         for item in imported[:200]],'kommo_has_more':len(imported)>200}
     return {**row,**({'offline_people':people} if people else {}),'feed_saved_notes':notes,'feed_tasks':tasks,
-        'feed_events':feed_events(cur,tenant,'kommo_lead',ident,binding,stage_catalog=policy.deal_board())}
+        'feed_events':feed_events(cur,tenant,'kommo_lead',ident,binding,stage_catalog=policy.deal_board(),
+                                   placement_pipeline_ids=internal_stage_history_scope(profile))}
 
 
 
