@@ -49,6 +49,32 @@ def _saved(cur, tenant, source, ident, scope):
     return cur.fetchone()
 
 
+def feed_match(cur, task_source, target_source, deal_id, binding, legacy, legacy_args):
+    """Match the saved relation first, including an explicit detach."""
+    cur.execute("SELECT to_regclass('saas_crm_task_deal_bindings') IS NOT NULL AS ready")
+    if not cur.fetchone()['ready']:
+        return legacy, legacy_args
+    if task_source == 'native':
+        row = 't'
+        ref = 't.id::text'
+    else:
+        row = 'saas_crm_tasks'
+        ref = 'saas_crm_tasks.kommo_task_id::text'
+    task_scope = _scope(binding if task_source == 'kommo' else None)
+    deal_scope = _scope(binding if target_source == 'kommo' else None)
+    key = f"link.tenant_id={row}.tenant_id AND link.task_source=%s AND link.task_account=%s AND link.task_generation=%s"
+    # Candidate IDs for the exact destination; legacy rows only if no saved row exists.
+    target = f"""{ref} IN (SELECT link.task_ref FROM saas_crm_task_deal_bindings link
+        WHERE {key} AND link.deal_source=%s AND link.deal_ref=%s
+        AND link.deal_account=%s AND link.deal_generation=%s)"""
+    target_args = [task_source, *task_scope, target_source, str(deal_id), *deal_scope]
+    if legacy == 'FALSE':
+        return target, target_args
+    saved = f"SELECT 1 FROM saas_crm_task_deal_bindings link WHERE {key} AND link.task_ref={ref}"
+    return f"({target}) OR (({legacy}) AND NOT EXISTS ({saved}))", [
+        *target_args, *legacy_args, task_source, *task_scope]
+
+
 def project(cur, profile, row, binding=None):
     tenant,source=profile['tenant_id'],row['source']
     cur.execute("SELECT to_regclass('saas_crm_task_deal_bindings') IS NOT NULL AS ready")

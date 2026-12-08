@@ -66,3 +66,74 @@ def test_kommo_deal_snapshot_uses_confirmed_task_text_not_empty_provider_payload
     assert (task['description'],task['text'])==('Confirmed task text','Confirmed task text')
     event,=snapshot['feed_events']
     assert (event['stage_from'],event['stage_to'])==('Sent','Accepted')
+
+
+def test_kommo_deal_feeds_follow_current_native_task_link_after_move_and_detach(db):
+    from tenant_task_deal_binding import migrate, _save_link
+    task=str(uuid.uuid4())
+    binding=SimpleNamespace(account_id='acct',connection_generation='current')
+    profile={'tenant_id':A,'telegram_id':11}
+    origin=json.dumps(dict(kind='kommo_deal',id='42',account_id='acct',connection_generation='current'))
+    db.execute("INSERT INTO saas_crm_native_tasks(tenant_id,id,text,created_by,responsible_id,origin) VALUES(%s::uuid,%s::uuid,'Current task',11,11,%s::jsonb)",(A,task,origin))
+    with db.cursor() as cur:
+        migrate(cur)
+
+        def feeds():
+            return [[x['id'] for x in deal_feed_linked_tasks(cur,A,lead,binding=binding)] for lead in ('42','43')]
+
+        assert feeds()==[[task],[]]
+        _save_link(cur,profile,'native',task,{'source':'kommo','id':'43'},binding)
+        assert feeds()==[[],[task]]
+        _save_link(cur,profile,'native',task,None,binding)
+        assert feeds()==[[],[]]
+        cur.execute("SELECT origin FROM saas_crm_native_tasks WHERE tenant_id=%s::uuid AND id=%s::uuid",(A,task))
+        assert cur.fetchone()['origin']==json.loads(origin)
+
+
+def test_imported_task_feeds_follow_local_link_not_cached_provider_deal(board, monkeypatch):
+    import tenant_platform
+    from tenant_kommo_local_deal import deal_projection
+    from tenant_kommo_local_state import migrate as migrate_kommo
+    from tenant_task_deal_binding import migrate, _save_link
+    from tenant_task_flow import _rows
+    monkeypatch.setattr(tenant_platform,'_connect',lambda:board)
+    monkeypatch.setenv('KOMMO_LOCAL_ACTION_TENANTS',A)
+    profile={**PROFILE,'tenant_id':A,'telegram_id':11,'active':True,'role':'owner'}
+    native=str(uuid.uuid4())
+    deal={}
+    for lead in (42,43):
+        raw,observation=seed(board,'leads',{'id':lead,'name':str(lead),'pipeline_id':20,'status_id':201,'updated_at':100})
+        deal[lead]={'tenant_id':A,'kommo_lead_id':lead,'pipeline_id':20,'status_id':201,'name':str(lead),'raw':raw}
+    seed(board,'tasks',{'id':123,'text':'Imported task body','updated_at':100})
+    board.execute("UPDATE saas_crm_deals SET pipeline_id=20,status_id=201 WHERE tenant_id=%s::uuid",(A,))
+    board.execute("UPDATE saas_crm_tasks SET kommo_lead_id=42 WHERE tenant_id=%s::uuid AND kommo_task_id=123",(A,))
+    with board.cursor() as cur:
+        migrate(cur)
+        migrate_kommo(cur)
+    board.commit()
+
+    def feeds():
+        return [[x['id'] for x in deal_projection(profile,deal[lead],include_events=True)['feed_tasks']['kommo']]
+                for lead in (42,43)]
+
+    def link(source, ident):
+        with board.cursor() as cur:
+            _save_link(cur,profile,'kommo','123',{'source':source,'id':ident} if source else None,observation.binding)
+        board.commit()
+
+    assert feeds()==[['123'],[]]
+    link('kommo','43')
+    assert feeds()==[[],['123']]
+    item,=deal_projection(profile,deal[43],include_events=True)['feed_tasks']['kommo']
+    assert item['feed_deal_id']=='43' and item['kommo_lead_id']=='42'
+    assert item['description']=='Imported task body'
+    link('native',native)
+    assert feeds()==[[],[]]
+    with board.cursor() as cur:
+        row,=_rows(cur,profile,'kommo',native_deal_filter=native,limit=50)
+        assert row['id']=='123'
+        assert not _rows(cur,{**profile,'tenant_id':B},'kommo',native_deal_filter=native,limit=50)
+    link(None,None)
+    assert feeds()==[[],[]]
+    with board.cursor() as cur:
+        assert not _rows(cur,profile,'kommo',native_deal_filter=native,limit=50)

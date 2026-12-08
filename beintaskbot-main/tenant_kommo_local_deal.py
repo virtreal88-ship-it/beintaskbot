@@ -147,7 +147,7 @@ def deal_projection(profile, row, *, include_events=False):
             if policy.kommo_task_access():
                 imported=_rows(cur,profile,'kommo',deal_filter=ident,limit=201)
                 tasks.update(kommo=[{key:item[key] for key in
-                    ('id','source','kommo_lead_id','text','description','due_at','created_at','created_by_name')}
+                    ('id','source','kommo_lead_id','feed_deal_id','text','description','due_at','created_at','created_by_name')}
                     for item in imported[:200]],kommo_has_more=len(imported)>200)
             result={**result,'feed_events':feed_events(cur,profile['tenant_id'],'kommo_lead',ident,binding,stage_catalog=policy.deal_board()),'feed_tasks':tasks}
         return result

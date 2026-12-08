@@ -134,13 +134,19 @@ def _linked_task_rows(cur,match,args):
 
 
 
+def _deal_task_match(cur,deal_id,binding=None):
+    from tenant_task_deal_binding import feed_match
+    if binding is None:
+        return feed_match(cur,'native','native',identifier(deal_id),None,'t.deal_id=%s::uuid',[identifier(deal_id)])
+    legacy="t.origin->>'kind'='kommo_deal' AND t.origin->>'id'=%s AND t.origin->>'account_id'=%s AND t.origin->>'connection_generation'=%s"
+    return feed_match(cur,'native','kommo',deal_id,binding,legacy,[str(deal_id),binding.account_id,binding.connection_generation])
+
+
 def deal_feed_linked_tasks(cur,tenant,deal_id,*,binding=None):
     """Reuse linked-task scope after the caller has proved this exact deal."""
     from tenant_task_flow import public
-    if binding is None:
-        return public(_linked_task_rows(cur,'t.deal_id=%s::uuid',[tenant,identifier(deal_id)]))
-    match="t.origin->>'kind'='kommo_deal' AND t.origin->>'id'=%s AND t.origin->>'account_id'=%s AND t.origin->>'connection_generation'=%s"
-    return public(_linked_task_rows(cur,match,[tenant,str(deal_id),binding.account_id,binding.connection_generation]))
+    match,args=_deal_task_match(cur,deal_id,binding)
+    return public(_linked_task_rows(cur,match,[tenant,*args]))
 
 
 def linked_tasks(profile,ref,*,target_id=None,tiktok_thread=None):
@@ -151,12 +157,12 @@ def linked_tasks(profile,ref,*,target_id=None,tiktok_thread=None):
         origin_binding=proof(cur,profile,ref,tiktok_thread=tiktok_thread)
         args=[tenant]
         kind=ref['kind']
-        if kind in {'deal','contact','company'}:
+        if kind in {'deal','kommo_deal'}:
+            match,relation_args=_deal_task_match(cur,ref['id'],origin_binding if kind=='kommo_deal' else None)
+            args.extend(relation_args)
+        elif kind in {'contact','company'}:
             match=f"t.{kind}_id=%s::uuid"
             args.append(identifier(ref['id']))
-        elif kind=='kommo_deal':
-            match="t.origin->>'kind'='kommo_deal' AND t.origin->>'id'=%s AND t.origin->>'account_id'=%s AND t.origin->>'connection_generation'=%s"
-            args.extend([str(ref['id']),origin_binding.account_id,origin_binding.connection_generation])
         elif kind=='case':
             match="t.origin->>'kind'='case' AND t.origin->>'id'=%s"
             args.append(identifier(ref['id']))
@@ -182,7 +188,7 @@ def linked_tasks(profile,ref,*,target_id=None,tiktok_thread=None):
                 match+=" AND t.origin->>'account_id'=%s AND t.origin->>'connection_generation'=%s"
                 args.extend([binding.account_id,binding.connection_generation])
         if target_id:
-            match+=' AND t.id=%s::uuid'
+            match=f'({match}) AND t.id=%s::uuid'
             args.append(identifier(target_id))
         rows=_linked_task_rows(cur,match,args)
         if target_id and not rows:
