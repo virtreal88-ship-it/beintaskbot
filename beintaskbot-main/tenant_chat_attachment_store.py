@@ -40,6 +40,11 @@ def load(session: dict, lead_id: object, message_id: object, *, channel_id=None,
             policy = TenantPolicy(profile)
             selected_scope=policy.action_scope('dialogs','view')
             allowed = (selected_scope!='none' if selected_scope is not None else policy.legacy_allows('dialogs')) if is_connect else policy.can_read_kommo_chat(deal)
+            retained_host=None
+            if not is_connect and not deal and not linked_task_id:
+                from tenant_retained_kommo_chat_scope import authorize_read
+                retained_host=authorize_read(cur,tenant,policy,lead,attachment=True)
+                allowed=bool(retained_host)
             link=None
             if linked_task_id:
                 from tenant_native_task_links import exact_dialog,task_for_read
@@ -100,13 +105,14 @@ def load(session: dict, lead_id: object, message_id: object, *, channel_id=None,
                     raise TenantLinearError('Fayl bu dialoqda mövcud deyil.', 404)
                 return {'provider': 'connect', 'row': dict(row), 'route': route, 'message_id': reference}
             from tenant_dialog_access import require_kommo_lead_read
-            if not link:require_kommo_lead_read(cur,tenant,policy,lead,deal)
+            if not link and not retained_host:require_kommo_lead_read(cur,tenant,policy,lead,deal)
             if str(row.get('channel') or '').startswith('connect:'):
                 raise TenantLinearError('Fayl bu dialoqda mövcud deyil.', 404)
             cur.execute('''SELECT account_domain,connected_at,status,secrets FROM saas_tenant_integrations
               WHERE tenant_id=%s::uuid AND provider='kommo' FOR SHARE''', (tenant,))
             connection = cur.fetchone()
-            if not connection or connection['status'] != 'connected' or not connection['secrets']:
+            if (not connection or connection['status'] != 'connected' or not connection['secrets']
+                    or (retained_host and connection['account_domain'] != retained_host)):
                 raise TenantLinearError('Kommo bağlantısını yoxlayın.', 409)
         conn.commit()
     return {'row': dict(row), 'connection': dict(connection)}

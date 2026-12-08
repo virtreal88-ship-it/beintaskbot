@@ -36,14 +36,18 @@ class CRMRepository:
         self.payload = payload
         self.id_factory = id_factory
 
-    def _write(self, sql: str, rows: list) -> int:
+    def _write(self, sql: str, rows: list, *, kommo_lead_tenant=None) -> int:
         if not rows:
             return 0
         with self.connect() as conn:
             self.ensure_schema(conn)
             with conn.cursor() as cur:
                 # psycopg pipelines executemany: one batch, one transaction.
-                cur.executemany(sql, rows)
+                if kommo_lead_tenant is not None:
+                    from tenant_lead_purge_marker import skip_ids
+                    blocked=skip_ids(cur,kommo_lead_tenant,[row[1] for row in rows])
+                    rows=[row for row in rows if int(row[1]) not in blocked]
+                if rows: cur.executemany(sql, rows)
             conn.commit()
         return len(rows)
 
@@ -62,7 +66,7 @@ class CRMRepository:
                         channel = EXCLUDED.channel, last_message = EXCLUDED.last_message,
                         last_message_at = EXCLUDED.last_message_at,
                         source_updated_at = EXCLUDED.source_updated_at, raw = EXCLUDED.raw, synced_at = clock_timestamp()
-                """, rows)
+                """, rows, kommo_lead_tenant=tenant_id)
 
     def list_deals(self, *, tenant_id: str, search: str = '', pipeline_ids: list[int] | None = None,
                    status_ids: list[int] | None = None, limit: int = 100, offset: int = 0,
