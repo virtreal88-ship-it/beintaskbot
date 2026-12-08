@@ -2612,10 +2612,9 @@ body[data-app-ui=kwid] .app-avatar-button{position:relative;border-radius:50%}
       const contact=()=>{const item=x.offline_people?.contact||x.linked_contact_preview;return item?.display_name&&item?.phone?{name:item.display_name,phone:item.phone}:null;};
       const direct={customer_name:contact()?.name||x.contact_name||x.name,customer_phone:contact()?.phone||x.contact_phone||x.phone,
         assignee_name:x.responsible_name||x.created_by_name,channel_name:'Kommo',relation:'direct'};
-      const archiveChannel=typeof x.channel==='string'&&x.channel&&!x.channel.startsWith('connect:')?x.channel:'';
-      const archive=kommoDealConnection()===false&&x.native_placement&&archiveChannel&&x.last_message_at;
+      const archive=kommoDealConnection()===false&&x.native_placement;
       bindDealDialogue(view,'kommo',x.kommo_lead_id,current,$('dealModal'),kommoDealConnection()===true?direct:
-        (archive?{...direct,savedKommo:true,archiveChannel}:null),openLegacyChat,contact);
+        (archive?{...direct,savedKommo:true}:null),openLegacyChat,contact);
 
     }catch(e){if(current()){controller.abort();$('modalContent').setAttribute('role','status');$('modalContent').textContent=dealOpenError(e);}}
   }

@@ -20,10 +20,14 @@ def handler(member_from_request, logger):
 
         try:
             session = await session_io.run(require_read_session, request, member_from_request)
-            attempted = True
+            archived = request.query.get('retained_archive')
+            if archived not in (None, '1') or archived is None and 'archive_key' in request.query:
+                raise ValueError('Invalid archive query')
+            attempted = archived is None
+            options = {'retained_archive':True, 'archive_key':request.query.get('archive_key','')} if archived else {}
             result = await dialog_io.run(page, session, request.query.get('lead_id'),
-                request.query.get('cursor', ''), request.query.get('limit', '120'))
-            observe(False)
+                request.query.get('cursor', ''), request.query.get('limit', '120'), **options)
+            if attempted: observe(False)
             return web.json_response({'success':True, **result}, headers=headers)
         except TenantLinearError as error:
             if attempted:
