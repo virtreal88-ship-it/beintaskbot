@@ -1,0 +1,67 @@
+const fs=require('node:fs'),path=require('node:path'),assert=require('node:assert/strict');
+const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'../.support-test-deps/node_modules/playwright');
+const root=path.join(__dirname,'..');
+const html=fs.readFileSync(path.join(root,'docs/tenant-app.html'),'utf8').replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi,'');
+const modeStyle=mode=>mode.evaluate(button=>{
+  const style=getComputedStyle(button);
+  return {layout:getComputedStyle(button.parentElement).display,radius:style.borderRadius,
+    top:style.borderTopWidth,bottom:style.borderBottomWidth,bg:style.backgroundColor,minHeight:style.minHeight};
+});
+(async()=>{
+ const browser=await chromium.launch({executablePath:process.env.CHROMIUM_EXECUTABLE_PATH,headless:true});
+ try{
+  for(const width of [360,390,1440]){
+   const page=await browser.newPage({viewport:{width,height:800}});
+   page.setDefaultTimeout(8000);
+   await page.route('**/*',async route=>{
+    const request=route.request(),url=new URL(request.url());
+    if(request.isNavigationRequest())return route.fulfill({contentType:'text/html',body:html});
+    if(!url.hostname.endsWith('.example'))return route.abort();
+    const ok=result=>route.fulfill({json:{success:true,result}});
+    if(url.pathname.endsWith('/me'))return route.fulfill({json:{member:{
+      tenant_id:'tenant',telegram_id:33,role:'owner',active:true
+    },capabilities:{modules:{dialogs:true},instagram_inbox:'fixture'}}});
+    if(url.pathname.endsWith('/dialogs/preferences'))return ok({channel:'',agent:'',state:'',lifecycle:'all'});
+    if(url.pathname.endsWith('/dialogs'))return ok({dialogs:[],agents:[],channels:[],total_count:0,unread_count:0,next_offset:null});
+    return ok({});
+   });
+   await page.goto('https://dialog-test.example/app?view=dialogs');
+   await page.evaluate(()=>{
+     const view=document.querySelector('#view-dialogs');
+     view.classList.add('active');view.style.display='block';
+     document.querySelectorAll('aside').forEach(node=>node.style.display='none');
+     document.querySelector('.shell').style.gridTemplateColumns='minmax(0,1fr)';
+   });
+   for(const name of ['tenant-operator-i18n','tenant-comment-publications','tenant-instagram-comments','tenant-operator-dialogs'])
+     await page.addScriptTag({path:path.join(root,'docs/'+name+'.js')});
+   const modes=page.locator('#operatorInboxModes button[data-inbox-tab]');
+   const chats=modes.nth(0),comments=modes.nth(1);
+   await comments.waitFor();
+   assert.deepEqual(await modes.allTextContents(),['Çatlar','Şərhlər']);
+   assert.equal(await chats.getAttribute('aria-pressed'),'true');
+   if(width<=900){
+     assert.deepEqual(await modeStyle(chats),{layout:'flex',radius:'999px',
+       top:'1px',bottom:'1px',bg:'rgb(217, 253, 211)',minHeight:'36px'});
+     await page.evaluate(()=>document.documentElement.dataset.theme='dark');
+     assert.equal((await modeStyle(chats)).bg,'rgb(16, 53, 41)');
+     await page.evaluate(()=>delete document.documentElement.dataset.theme);
+     assert(await page.locator('#operatorInboxModes').evaluate(bar=>bar.scrollWidth<=bar.clientWidth));
+   }else{
+     assert.deepEqual(await modeStyle(chats),{layout:'grid',radius:'0px',
+       top:'0px',bottom:'2px',bg:'rgba(0, 0, 0, 0)',minHeight:'44px'});
+   }
+   await comments.click();
+   assert.equal(await comments.getAttribute('aria-pressed'),'true');
+   assert.equal(await chats.getAttribute('aria-pressed'),'false');
+   if(width<=900){
+     assert.equal((await modeStyle(comments)).bg,'rgb(217, 253, 211)');
+     assert.notEqual((await modeStyle(chats)).bg,'rgb(217, 253, 211)');
+   }
+   await chats.focus();
+   await chats.press('Enter');
+   assert.equal(await chats.getAttribute('aria-pressed'),'true');
+   await page.close();
+  }
+  console.log('PASS compact mobile inbox tabs, dark theme, desktop unchanged, and keyboard tab switching');
+ }finally{await browser.close();}
+})().catch(error=>{console.error(error);process.exitCode=1;});
