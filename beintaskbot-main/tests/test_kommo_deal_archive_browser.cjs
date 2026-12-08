@@ -1,7 +1,8 @@
 const assert=require('node:assert/strict'),fs=require('node:fs');
 const {chromium}=require('../.support-test-deps/node_modules/playwright');
 const {html,installFixture,installDeals}=require('./deal_source_picker_fixture.cjs');
-function placementFixture(){
+function placementFixture(options){
+  if(options.staff)taskFlowFixture.profile.role='manager';
   taskFlowFixture.profile.integrations=[{provider:'kommo',status:'disconnected'}];
   taskFlowFixture.profile.capabilities.actions.deals.delete=true;
   const fetchBase=window.fetch;
@@ -58,7 +59,7 @@ function placementFixture(){
  const browser=await chromium.launch({executablePath:process.env.CHROMIUM_EXECUTABLE_PATH||'/usr/bin/chromium',args:['--no-sandbox']});
  try{
     const page=await browser.newPage({viewport:{width:1440,height:900}});
-    await page.addInitScript('('+installFixture.toString()+')({});('+installDeals.toString()+')({});('+placementFixture.toString()+')()');
+    await page.addInitScript('('+installFixture.toString()+')({});('+installDeals.toString()+')({});('+placementFixture.toString()+')('+JSON.stringify({staff:process.env.DEAL_ARCHIVE_STAFF==='1'})+')');
     const cardScript=fs.readFileSync('docs/tenant-kommo-deal-card.js','utf8');
     const shell=html().replace('</body>',()=>'<script>'+cardScript.replace(/<\/script/gi,'<\\/script')+'</script></body>');
     await page.route('**/*',r=>r.request().isNavigationRequest()?r.fulfill({contentType:'text/html',body:shell}):r.abort());

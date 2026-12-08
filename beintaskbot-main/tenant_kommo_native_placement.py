@@ -19,6 +19,28 @@ NATIVE_PIPELINE = """(p.settings->>'provider'='beintaskbot'
               OR (COALESCE(p.settings->>'provider','')='' AND p.pipeline_id !~ '^[1-9][0-9]*$'))"""
 
 
+def can_archive_offline(profile, source, effective, responsibility=None):
+    # A legacy coarse "deals" grant never unlocks this employee action.
+    # A configured Delete scope or explicit granular grant is required.
+    policy=TenantPolicy(profile or {})
+    if (not policy.kommo_access() or not policy.allows_action('deals','view')
+            or not policy.allows_action('deals','delete')
+            or not policy.can_read_kommo_chat(source) or not policy.can_read_kommo_chat(effective)):
+        return False
+    if profile.get('role')=='owner':
+        return True
+    delete_scope=policy.action_scope('deals','delete')
+    if delete_scope is None:
+        settings=policy.member_settings.get('native_crm_actions') or {}
+        actions=settings.get('deals') if isinstance(settings,dict) else None
+        explicit=(isinstance(actions,dict) and actions.get('delete') is True)
+        if not explicit and not {'deals:delete','deals:manage'}.intersection(profile.get('permissions') or []):
+            return False
+    resource={**(responsibility or {}),'tenant_id':source['tenant_id']}
+    return (policy.allows_resource('deals','view',resource)
+            and policy.allows_resource('deals','delete',resource))
+
+
 def can_target_internal_pipeline(profile, pipeline_id):
     policy = TenantPolicy(profile or {})
     assigned = policy.member_settings.get('pipeline_ids')
@@ -73,10 +95,13 @@ def project_rows(cur, tenant, rows):
     if not ids:
         return rows
     cur.execute(f"""SELECT b.external_id,b.raw_digest,b.source_revision,l.value,
-            p.name AS pipeline_name,s.name AS stage_name,s.settings->>'color' AS stage_color
+            p.name AS pipeline_name,s.name AS stage_name,s.settings->>'color' AS stage_color,
+        assignee.telegram_id AS responsible_member_id,assignee.department_id AS responsible_department_id
         FROM saas_crm_board_provenance b
         LEFT JOIN saas_crm_kommo_local_state l ON l.tenant_id=b.tenant_id AND l.resource=b.resource
             AND l.external_id=b.external_id AND l.account_id=b.account_id AND l.connection_generation=b.connection_generation
+        LEFT JOIN saas_tenant_members assignee ON assignee.tenant_id=b.tenant_id
+            AND assignee.telegram_id::text=l.value->'deal_fields'->>'responsible_id'
         LEFT JOIN saas_tenant_pipelines p ON p.tenant_id=b.tenant_id AND p.active AND {NATIVE_PIPELINE}
             AND p.pipeline_id=l.value->'native_placement'->>'pipeline_id'
         LEFT JOIN saas_tenant_pipeline_stages s ON s.tenant_id=p.tenant_id AND s.pipeline_id=p.pipeline_id
@@ -93,6 +118,8 @@ def project_rows(cur, tenant, rows):
             continue
         placement=native_placement(proof.get('value'))
         item={**row,'native_placement_revision':revision(proof['source_revision'],placement)}
+        item['_native_placement_archive_responsibility']={
+            key:proof.get(key) for key in ('responsible_member_id','responsible_department_id')}
         # The exact effective Kommo coordinates are used only for action authorization.
         if (proof.get('value') or {}).get('revision'):
             item['_native_placement_kommo_stage'] = {key:proof['value'].get(key) for key in ('pipeline_id','status_id')}
@@ -107,15 +134,17 @@ def for_profile(profile, row):
     """Do not reveal internal stage names via otherwise permitted legacy reads."""
     keys={'native_placement','native_placement_revision','native_placement_unverified'}
     effective_stage = row.get('_native_placement_kommo_stage') or {}
-    if '_native_placement_kommo_stage' in row:
-        row = {key:value for key,value in row.items() if key != '_native_placement_kommo_stage'}
+    responsibility=row.get('_native_placement_archive_responsibility')
+    if '_native_placement_kommo_stage' in row or '_native_placement_archive_responsibility' in row:
+        row = {key:value for key,value in row.items()
+               if key not in {'_native_placement_kommo_stage','_native_placement_archive_responsibility'}}
     if not keys.intersection(row):
         return row
     from tenant_kommo_deal_customer import can_edit_offline
     policy=TenantPolicy(profile)
     if not policy.allows_action('deals','view'):
         return {key:value for key,value in row.items() if key not in keys}
-    if profile.get('role')=='owner' and policy.allows_action('deals','delete') and row.get('native_placement_revision'):
+    if row.get('native_placement_revision') and can_archive_offline(profile,row,{**row,**effective_stage},responsibility):
         row={**row,'kommo_archive_revision':row['native_placement_revision']}
     if not can_edit_offline(profile,row,{**row,**effective_stage}):
         return {key:value for key,value in row.items() if key not in keys-{'native_placement'}}
