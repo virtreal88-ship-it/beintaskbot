@@ -109,13 +109,13 @@ export function useBoardColumnTools(source, onSaved) {
 }
 
 export function BoardPipelineTools({pipeline, source, tools}) {
-  const [open,setOpen]=useState(false),[name,setName]=useState('');
+  const [open,setOpen]=useState(false),[name,setName]=useState(''),[newStage,setNewStage]=useState(null);
   const trigger=useRef(null),c=copy();
   const title=({ru:'Настроить воронку',en:'Pipeline settings',az:'Vərəq ayarları'})[document.documentElement.lang]||'Vərəq ayarları';
   const closeAfter=async action=>{if(await action)setOpen(false);};
   return <>
     <button type="button" className="outline" ref={trigger} disabled={tools.busy} title={title} aria-label={title}
-      aria-expanded={open} onClick={()=>{setName(pipeline.name);setOpen(true);}}>⋯</button>
+      aria-expanded={open} onClick={()=>{setName(pipeline.name);setNewStage(null);setOpen(true);}}>⋯</button>
     <Dialog.Root open={open} onOpenChange={event=>{if(!tools.busy)setOpen(event.open);}} finalFocusEl={()=>trigger.current} placement="center" size="sm">
       <Portal><Dialog.Backdrop/><Dialog.Positioner><Dialog.Content bg="app.surface" color="app.ink" borderRadius="lg">
         <Dialog.Header><Dialog.Title>{title}</Dialog.Title></Dialog.Header>
@@ -124,6 +124,14 @@ export function BoardPipelineTools({pipeline, source, tools}) {
             <Stack gap="2"><label>{c.pipeline}<input value={name} required maxLength={180} onChange={event=>setName(event.target.value)}/></label>
               <Button type="submit" disabled={tools.busy||!name.trim()||name.trim()===pipeline.name.trim()}>{c.save}</Button></Stack>
           </form>
+          {source==='native'&&(newStage?<form onSubmit={async event=>{
+            event.preventDefault();
+            if(newStage.name.trim()&&await tools.save(pipeline.pipeline_id,{action:'create_stage',stage_id:newStage.id,name:newStage.name.trim()}))setNewStage(null);
+          }}><Stack mt="3" gap="2"><label>{c.stage}<input value={newStage.name} maxLength={180} required
+              disabled={tools.busy} onChange={event=>setNewStage({...newStage,name:event.target.value})}/></label>
+            <Button type="submit" disabled={tools.busy||!newStage.name.trim()}>{c.save}</Button>
+          </Stack></form>:<Button type="button" variant="outline" mt="3" disabled={tools.busy}
+            onClick={()=>setNewStage({id:'stage-'+crypto.randomUUID(),name:''})}>{({ru:'+ Добавить этап',en:'+ Add stage',az:'+ Mərhələ əlavə et'})[document.documentElement.lang]||'+ Mərhələ əlavə et'}</Button>)}
           {source==='kommo'&&pipeline.has_column_overrides&&<Button variant="outline" mt="3" height="auto" minH="44px" whiteSpace="normal"
             disabled={tools.busy} onClick={()=>void closeAfter(tools.save(pipeline.pipeline_id,{action:'reset'}))}>{c.reset}</Button>}
           {tools.error&&<p role="alert">{tools.error}</p>}

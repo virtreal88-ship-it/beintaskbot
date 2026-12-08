@@ -37,7 +37,7 @@ def normalize(command):
     if not isinstance(command, dict) or command.get('source') not in ('native', 'kommo'):
         raise ColumnError('invalid_column_change')
     fields = {
-        'create_pipeline': {'name', 'initial_stage'}, 'rename_pipeline': {'name'}, 'edit_stage': {'stage_id', 'name', 'color'},
+        'create_pipeline': {'name', 'initial_stage'}, 'create_stage': {'stage_id', 'name'}, 'rename_pipeline': {'name'}, 'edit_stage': {'stage_id', 'name', 'color'},
         'move_stage': {'stage_id', 'anchor_id', 'position'}, 'reset': set(),
     }
     action = command.get('action')
@@ -59,6 +59,11 @@ def normalize(command):
             raise ColumnError('invalid_column_change')
         result['initial_stage'] = _name(result['initial_stage'])
         if result['initial_stage'].casefold() in ('неразобранное', 'unsorted'):
+            raise ColumnError('invalid_column_name')
+    if action == 'create_stage':
+        if result['source'] != 'native' or not re.fullmatch(r'stage-[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}', result['stage_id']):
+            raise ColumnError('invalid_column_change')
+        if result['name'].casefold() in ('неразобранное', 'unsorted'):
             raise ColumnError('invalid_column_name')
     if result.get('color') is not None:
         result['color'] = color(result['color'])
@@ -183,6 +188,17 @@ def _save_native(cur, tenant, command):
     if action == 'rename_pipeline':
         cur.execute("""UPDATE saas_tenant_pipelines SET name=%s,updated_at=now()
             WHERE tenant_id=%s::uuid AND pipeline_id=%s""", (command['name'], tenant, pid))
+    elif action == 'create_stage':
+        existing = next((row for row in pipeline['stages'] if row['stage_id'] == command['stage_id']), None)
+        if existing:
+            if existing['name'] != command['name']:
+                raise ColumnError('stage_already_exists', 409)
+        else:
+            cur.execute("""INSERT INTO saas_tenant_pipeline_stages
+                (tenant_id,pipeline_id,stage_id,name,stage_type,sort_order,settings)
+                SELECT %s::uuid,%s,%s,%s,'open',COALESCE(MAX(sort_order),0)+1,'{"visible":true}'::jsonb
+                FROM saas_tenant_pipeline_stages WHERE tenant_id=%s::uuid AND pipeline_id=%s""",
+                (tenant, pid, command['stage_id'], command['name'], tenant, pid))
     elif action == 'edit_stage':
         if not any(str(row['stage_id']) == command['stage_id'] for row in pipeline['stages']):
             raise ColumnError('stage_outside_pipeline', 409)

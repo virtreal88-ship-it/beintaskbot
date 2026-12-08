@@ -199,3 +199,22 @@ def test_create_internal_pipeline_and_first_stage_once(board, monkeypatch):
     rows=deal_options(A,actor_id=11)['workflows']
     assert not any(row['pipeline_id']=='987654321' for row in rows)
     assert [(row['pipeline_name'],row['stage_name']) for row in rows if row['pipeline_id']==command['pipeline_id']]==[('New sales','Intake')]
+
+
+def test_owner_can_add_and_edit_internal_stages(board, monkeypatch):
+    import tenant_board_columns as columns
+    monkeypatch.setattr(columns, '_connect', lambda: board)
+    scope = {'source':'native','pipeline_id':'native-00000000-0000-4000-8000-000000000024'}
+    columns.save(A,11,{**scope,'action':'create_pipeline','name':'Local','initial_stage':'Intake'})
+    command = {**scope,'action':'create_stage','stage_id':'stage-00000000-0000-4000-8000-000000000025','name':'Proposal'}
+    with pytest.raises(columns.ColumnError,match='column_owner_required'):
+        columns.save(A,22,command)
+    with pytest.raises(columns.ColumnError,match='invalid_column_change'):
+        columns.save(A,11,{**command,'source':'kommo'})
+    result=columns.save(A,11,command)
+    assert result==columns.save(A,11,command)
+    assert [s['name'] for s in result['stages']]==['Intake','Proposal']
+    with pytest.raises(columns.ColumnError,match='stage_already_exists'):
+        columns.save(A,11,{**command,'name':'Different'})
+    result=columns.save(A,11,{**scope,'action':'edit_stage','stage_id':command['stage_id'],'name':'Quote','color':'#123456'})
+    assert result['stages'][-1]=={'stage_id':command['stage_id'],'name':'Quote','color':'#123456'}

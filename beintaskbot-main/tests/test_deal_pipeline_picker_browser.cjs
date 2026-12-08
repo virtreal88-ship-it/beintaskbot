@@ -10,8 +10,14 @@ function extra(){
   if(p==='/api/platform/crm/board-columns'){
    const payload=JSON.parse(opt.body);
    state.writes.push(payload);
-   sessionStorage.setItem('fixture-pipeline-created',JSON.stringify(payload));
-   return reply({pipeline:{pipeline_id:payload.pipeline_id}});
+   const stages=created?.stages||[];
+   let next=created;
+   if(payload.action==='create_pipeline')next={...payload,stages:[{stage_id:'first',name:payload.initial_stage}]};
+   if(payload.action==='rename_pipeline')next={...created,name:payload.name};
+   if(payload.action==='create_stage')next={...created,stages:[...stages,{stage_id:payload.stage_id,name:payload.name}]};
+   if(payload.action==='edit_stage')next={...created,stages:stages.map(stage=>stage.stage_id===payload.stage_id?{...stage,...payload}:stage)};
+   sessionStorage.setItem('fixture-pipeline-created',JSON.stringify(next));
+   return reply({pipeline:{pipeline_id:next.pipeline_id,name:next.name,stages:next.stages,can_manage_columns:true}});
   }
   if(p==='/api/platform/crm/deal-view-preferences'){
    const patch=opt.body?JSON.parse(opt.body):{};
@@ -20,7 +26,7 @@ function extra(){
   }
   if(p==='/api/platform/crm/native/deals'&&u.searchParams.has('options')&&created){
     const data=await (await base(url,opt)).json();
-    return reply({...data,workflows:[...data.workflows,{pipeline_id:created.pipeline_id,pipeline_name:created.name,stage_id:'first',stage_name:created.initial_stage,can_manage_columns:true}]});
+    return reply({...data,workflows:[...data.workflows,...created.stages.map(stage=>({pipeline_id:created.pipeline_id,pipeline_name:created.name,stage_id:stage.stage_id,stage_name:stage.name,color:stage.color,can_manage_columns:true}))]});
   }
   return base(url,opt);
  };
@@ -59,10 +65,28 @@ function extra(){
     tenantRequestCoordinator.reset();
     await tenantReloadProfile();
    });
-   await page.waitForFunction(()=>document.querySelector('#dealFeedSource option[value="kommo"]').hidden);
+   await page.waitForFunction(()=>document.querySelector('#dealFeedSource option[value="kommo"]').textContent.includes('без синхронизации'));
    assert.equal(await picker.locator('option[value^="kommo|"]').count(),0);
-   assert.equal(await page.locator('#dealsList [data-deal-source="kommo"]').count(),0);
    assert.equal(await picker.locator('option:checked').textContent(),'Sales CRM');
+   await picker.selectOption('all');
+   await page.locator('[data-offline-kommo-deals] [data-deal-source="kommo"]').first().waitFor();
+   assert.equal(await page.locator('[data-offline-kommo-deals] [data-deal-source="kommo"]').count(),2);
+   const sync=await page.evaluate(async()=>{
+    const previous=window.fetch, requests=[];
+    window.fetch=(input,options)=>{requests.push(new URL(input,location.href));return previous(input,options);};
+    document.getElementById('dealsRefresh').click();
+    await new Promise(resolve=>setTimeout(resolve,100));
+    return requests.some(r=>r.pathname==='/api/platform/crm/deals'&&r.searchParams.has('refresh'));
+   });
+   assert.equal(sync,false);
+   await page.getByRole('button',{name:'Столбцы',exact:true}).click();
+   await page.locator('[data-pipeline-settings-id^="native-"]').getByRole('button',{name:'Настроить воронку',exact:true}).click();
+   const settings=page.getByRole('dialog',{name:'Настроить воронку',exact:true});
+   await settings.getByRole('button',{name:'+ Добавить этап',exact:true}).click();
+   await settings.getByLabel('Название этапа').fill('Negotiate');
+   await settings.locator('form').last().getByRole('button',{name:'Сохранить',exact:true}).click();
+   await page.waitForFunction(()=>pipelineFixture.writes.some(w=>w.action==='create_stage'&&w.name==='Negotiate'));
+
    await page.close();
   }
   console.log('PASS: select, persist, create pipeline with first stage, and restore on desktop and mobile');
