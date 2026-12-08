@@ -298,6 +298,15 @@ main { --crm-table-gutter-savings: clamp(6px, 2vw, 26px); }
   #appStartup a[hidden]{display:none}
 </style>
 <style>[data-column-drop-target]{outline:2px dashed var(--brand,#3182ce);outline-offset:-2px}</style>
+  <style>
+    @media(max-width:900px){
+      #view-dialogs #operatorInboxModes{display:flex;align-items:center;flex:none;flex-wrap:wrap;gap:6px;margin:0 0 8px;padding:0 2px}
+      #view-dialogs #operatorInboxModes button[data-inbox-tab]{width:auto;flex:0 0 auto;min-width:0;min-height:36px;margin:0;padding:6px 13px;line-height:1.25;font-size:13px;font-weight:600;white-space:nowrap;border:1px solid var(--border,var(--line));border-radius:999px;background:var(--panel,var(--card));color:var(--muted);box-shadow:none}
+      #view-dialogs #operatorInboxModes button[data-inbox-tab][aria-pressed=true]{background:#d9fdd3;color:#176644;border-color:#d9fdd3;font-weight:700}
+      [data-theme="dark"] #view-dialogs #operatorInboxModes button[data-inbox-tab][aria-pressed=true]{background:#103529;color:#a5efc8;border-color:#103529}
+      #view-dialogs #operatorInboxModes button[data-inbox-tab]:focus-visible{outline:2px solid var(--brand);outline-offset:2px}
+    }
+  </style>
 </head>
 <body data-app-ui="kwid">
 <div id="appStartup">
