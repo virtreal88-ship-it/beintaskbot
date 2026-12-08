@@ -186,7 +186,11 @@ class SyncPageStore:
                 if deleted else ([item['raw'] for item in snapshots] if resource=='contacts' else (deal_rows if resource == 'leads' else task_rows)(tenant, snapshots, json.dumps)))
         switch_phase = done and resource == 'leads' and not deleted
         done = done and not switch_phase
+        last_input_task = max((int(row[1]) for row in rows), default=0) if resource == 'tasks' else 0
         with self.conn.cursor() as cur:
+            if resource == 'tasks' and observation is None:
+                from tenant_task_purge_marker import lock_tenant
+                lock_tenant(cur,tenant)
             if pipeline_catalog is not None and resource == 'leads' and not deleted:
                 from tenant_crm_import_provenance import board_observation_digest, validate_observation
                 pipelines, catalog_observation = pipeline_catalog
@@ -253,7 +257,13 @@ class SyncPageStore:
                         OR EXCLUDED.source_updated_at>saas_crm_deals.source_updated_at)''',
                     [(*item, observed_account, observed_account, self.row.get('page_started_at')) for item in rows])
             elif rows:
-                cur.executemany('''INSERT INTO saas_crm_tasks
+                from tenant_task_purge_marker import skip_ids
+                blocked=skip_ids(cur,tenant,[row[1] for row in rows],observation.binding if observation else None)
+                if blocked:
+                    rows=[row for row in rows if int(row[1]) not in blocked]
+                    snapshots=[item for item in snapshots if int(item['kommo_task_id']) not in blocked]
+                if rows:
+                    cur.executemany('''INSERT INTO saas_crm_tasks
                     (tenant_id,kommo_task_id,kommo_lead_id,text,due_at,responsible_id,completed,raw)
                     VALUES (%s::uuid,%s,%s,%s,%s::timestamptz,%s,%s,%s::jsonb)
                     ON CONFLICT (tenant_id,kommo_task_id) DO UPDATE SET kommo_lead_id=EXCLUDED.kommo_lead_id,
@@ -277,7 +287,7 @@ class SyncPageStore:
                 ,last_full_sync=CASE WHEN %s AND window_from=0 AND window_to>0 THEN window_to ELSE last_full_sync END
                 WHERE tenant_id=%s::uuid AND resource=%s AND run_id=%s::uuid''',
                 ('done' if done else 'queued',
-                 max((int(item.get('id') or 0) for item in rows) if resource=='contacts' else (int(item[1]) for item in rows),
+                 last_input_task or max((int(item.get('id') or 0) for item in rows) if resource=='contacts' else (int(item[1]) for item in rows),
                      default=int(self.row.get('last_record_id') or 0)),
                  len(rows), done, done, done, tenant, resource, str(self.row['run_id'])))
             if done:
