@@ -9,7 +9,7 @@ try{for(const width of [390,1440])for(const manager of [false,true]){
  const context=await browser.newContext({viewport:{width,height:844}});await context.tracing.start({screenshots:true,snapshots:true});const page=await context.newPage(),errors=[];page.on('pageerror',e=>errors.push(e.message));
  await page.addInitScript(installFixture,{manager});
  await page.addInitScript(()=>{
-  const f=taskFlowFixture,original=fetch;f.profile.capabilities.modules.deals=true;f.profile.capabilities.modules.dialogs=true;
+  const f=taskFlowFixture,original=fetch;f.profile.capabilities.modules.deals=true;f.profile.capabilities.modules.dialogs=true;f.profile.integrations=[{provider:'kommo',status:'connected'}];
   window.testChat={calls:[],denied:false,fail:false,hold:false,releases:[],delay:1200,length:120,rows:[],loaded:0};
   testChat.rows=Array.from({length:120},(_,i)=>({external_id:String(i+1).padStart(4,'0'),body:'Synthetic message '+(i+1),channel:'allowed-source',direction:'incoming',message_type:'text',happened_at:'2026-11-16T00:00:00Z'}));
   const success=data=>new Response(JSON.stringify({success:true,...data}),{headers:{'Content-Type':'application/json'}});
