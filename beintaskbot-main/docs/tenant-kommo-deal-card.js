@@ -471,8 +471,17 @@
     const words=({ru:['Задача создана','Срок','Описание не указано'],az:['Tapşırıq yaradıldı','Son tarix','Təsvir göstərilməyib'],en:['Task created','Due','No description']})[lang]||['Task created','Due','No description'];
     const description=taskFeedDescription(task);
     const due=date(task.due_at);
-    const label=[words[0],taskFeedCreator(task),due?words[1]+': '+due:''].filter(Boolean).join(' · ');
+    const label=[words[0],taskFeedCreator(task)].filter(Boolean).join(' · ');
     const node=activity(label);
+    if(due){
+      const dueNode=document.createElement('span');
+      dueNode.textContent=due;
+      if(task.status==='open'&&task.completed!==true&&Date.parse(task.due_at)<Date.now()){
+        dueNode.dataset.taskOverdue='';
+        dueNode.style.color='var(--app-danger,var(--danger,#b42318))';
+      }
+      node.firstElementChild.append(' · '+words[1]+': ',dueNode);
+    }
     if(description){
       const body=document.createElement('span');
       body.className='deal-task-description';body.textContent=description;node.append(body);
@@ -824,7 +833,7 @@
             if(deleting&&result.deleted===value.id){noteRows.delete(noteId);localNoteTimes.delete(noteId);row.remove();const original=noteCreation.get(noteId);if(original)entry(original.row,original.when);empty.hidden=timeline.children.length>1;}
             else if(!deleting&&result.note?.id===value.id&&result.note.text===text&&result.note.revision){value=result.note;reset(true);}
             else throw Error('invalid_note_receipt');
-            window.tenantCrmSaveFeedback?.saved();
+            if(!deleting)window.tenantCrmSaveFeedback?.saved();
           }catch{if(isCurrent())status.textContent=copy.failed;}
           finally{busy=false;[field,save,remove,cancel].forEach(el=>el.disabled=false);}
         }
@@ -1566,7 +1575,7 @@
                 const result=await offlinePlacement.move(stageRow,row);
                 if(!current())return;
                 stageRow={...stageRow,native_placement:result.native_placement,native_placement_revision:result.native_placement_revision};
-                paint();feedback.textContent=l.saved;
+                paint();feedback.textContent=window.tenantCrmSaveFeedback?.saved?'':l.saved;
                 if(result.feed_event)view.events([result.feed_event]);
               }catch{halted=true;if(current())feedback.textContent=l.failed;}
               finally{busy=false;setStageSaving(trigger,feedback,false);if(current()){trigger.disabled=halted;if(!halted)trigger.focus();}}
