@@ -2,6 +2,7 @@ const assert=require('node:assert/strict');
 const {chromium}=require('../.support-test-deps/node_modules/playwright');
 const {html,installFixture,installDeals}=require('./deal_source_picker_fixture.cjs');
 function extra(){
+ if(sessionStorage.getItem('fixture-empty-catalog'))taskFlowFixture.profile.integrations=[{provider:'kommo',status:'not_connected'}];
  const base=window.fetch, state=window.pipelineFixture={writes:[],preferred:sessionStorage.getItem('fixture-pipeline')||'all'};
  window.fetch=async(url,opt={})=>{
   const u=new URL(url,location.href),p=u.pathname;
@@ -23,6 +24,9 @@ function extra(){
    const patch=opt.body?JSON.parse(opt.body):{};
    if(patch.pipeline){state.preferred=patch.pipeline;sessionStorage.setItem('fixture-pipeline',patch.pipeline);}
    return reply({...await (await base(url,opt)).json(),pipeline:state.preferred});
+  }
+  if(p==='/api/platform/crm/native/deals'&&u.searchParams.has('options')&&sessionStorage.getItem('fixture-empty-catalog')){
+    return reply({...await (await base(url,opt)).json(),workflows:[]});
   }
   if(p==='/api/platform/crm/native/deals'&&u.searchParams.has('options')&&created){
     const data=await (await base(url,opt)).json();
@@ -94,6 +98,11 @@ function extra(){
    await settings.locator('form').last().getByRole('button',{name:'Сохранить',exact:true}).click();
    await page.waitForFunction(()=>pipelineFixture.writes.some(w=>w.action==='create_stage'&&w.name==='Negotiate'));
 
+   await page.evaluate(()=>sessionStorage.setItem('fixture-empty-catalog','1'));
+   await page.reload();
+   await page.locator('[data-offline-kommo-deals]').waitFor();
+   await page.getByRole('button',{name:'Столбцы',exact:true}).click();
+   await page.getByText('Нет активных внутренних воронок.',{exact:false}).waitFor();
    await page.close();
   }
   console.log('PASS: select, persist, create pipeline with first stage, and restore on desktop and mobile');

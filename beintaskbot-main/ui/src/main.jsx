@@ -1059,6 +1059,9 @@ function DealsView({ rows = [], customer = false, onOpen, feed }) {
   const hidden = loadKommo ? data?.hidden_stage_keys || [] : [];
   const nativeHidden=feed?.nativeHiddenStages||[];
   const canChooseNative=Boolean(feed?.onNativeStageVisibility&&nativeCatalog.length);
+  const showColumnSettings=loadKommo||canChooseNative||Boolean(feed?.sources.includes('native'));
+  const emptyColumnSettings=({ru:'Нет активных внутренних воронок. Создайте воронку кнопкой «+» рядом со списком.',en:'No active internal pipelines. Use “+” next to the pipeline picker to create one.',az:'Aktiv daxili vərəq yoxdur. Yeni vərəq yaratmaq üçün siyahının yanındakı «+» düyməsinə basın.'})[language]||'Aktiv daxili vərəq yoxdur.';
+
   const nativeStageKey=(p,stage)=>JSON.stringify([String(p.original_pipeline_id),String(stage.stage_id)]);
   const nativeBoardHidden=nativeCatalog.flatMap(p=>p.stages
     .filter(stage=>nativeHidden.includes(nativeStageKey(p,stage)))
@@ -1067,7 +1070,7 @@ function DealsView({ rows = [], customer = false, onOpen, feed }) {
     feed?.sources.includes('native')&&feed?.sources.includes('kommo')).flatMap(column=>column.rows.map(dealCardKey)));
   const visibleRows = filteredRows.filter(row=>visibleKeys.has(dealCardKey(row)));
   const controls = <Flex data-deal-view-controls="" justify="flex-end" gap="2" wrap="nowrap">
-      {(loadKommo||canChooseNative)&&<Button ref={columnTrigger} size="sm" h="44px" w="44px" minW="44px" p="0" aria-label={copy.columns} title={copy.columns} variant="outline" disabled={(loadKommo&&!data)||columnBusy} onClick={() => {setDraft([...hidden]);setNativeDraft([...nativeHidden]);setStageQuery('');setOpen(true);}}><BoardControlIcon kind="settings"/></Button>}
+      {showColumnSettings&&<Button ref={columnTrigger} size="sm" h="44px" w="44px" minW="44px" p="0" aria-label={copy.columns} title={copy.columns} variant="outline" disabled={(loadKommo&&!data)||columnBusy} onClick={() => {setDraft([...hidden]);setNativeDraft([...nativeHidden]);setStageQuery('');setOpen(true);}}><BoardControlIcon kind="settings"/></Button>}
       <Button size="sm" h="44px" w="44px" minW="44px" p="0" aria-label={copy.table} title={copy.table} aria-pressed={mode === "table"} disabled={!!feed?.preferenceBusy} variant={mode === "table" ? "solid" : "outline"} onClick={() => changeMode("table")}><BoardControlIcon kind="table"/></Button>
       <Button size="sm" h="44px" w="44px" minW="44px" p="0" aria-label="Kanban" title="Kanban" aria-pressed={mode === "kanban"} disabled={!!feed?.preferenceBusy} variant={mode === "kanban" ? "solid" : "outline"} onClick={() => changeMode("kanban")}><BoardControlIcon kind="kanban"/></Button>
     </Flex>;
@@ -1081,10 +1084,10 @@ function DealsView({ rows = [], customer = false, onOpen, feed }) {
     <Dialog.Root finalFocusEl={() => columnTrigger.current} open={open} onOpenChange={e => {if (!columnBusy) setOpen(e.open);}} placement="center" size="sm">
       <Portal><Dialog.Backdrop/><Dialog.Positioner><Dialog.Content bg="app.surface" color="app.ink">
         <Dialog.Header><Dialog.Title>{copy.columns}</Dialog.Title></Dialog.Header>
-        <Dialog.Body><Text fontSize="sm" mb="3">{copy.hint}</Text>
-          <Input type="search" size="sm" my="2" value={stageQuery} onChange={event=>setStageQuery(event.target.value)}
+        <Dialog.Body><Text fontSize="sm" mb="3">{loadKommo||canChooseNative?copy.hint:emptyColumnSettings}</Text>
+          {(loadKommo||canChooseNative)&&<Input type="search" size="sm" my="2" value={stageQuery} onChange={event=>setStageQuery(event.target.value)}
             placeholder={language==='ru'?'Найти этап':language==='en'?'Find stage':'Mərhələ axtar'}
-            aria-label={language==='ru'?'Найти этап':language==='en'?'Find stage':'Mərhələ axtar'}/>
+            aria-label={language==='ru'?'Найти этап':language==='en'?'Find stage':'Mərhələ axtar'}/>}
           <Stack maxH="55vh" overflowY="auto">
           {groups.map(({pipeline:primary,entries})=>{
             const primaryNative=!!primary.original_pipeline_id;
