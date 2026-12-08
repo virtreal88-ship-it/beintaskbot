@@ -184,11 +184,15 @@ def _offline_feed(cur, profile, row):
     if not policy.can_read_kommo_chat(project(row,overlay,proof)):
         return row
     notes=[]
-    for channel in ('crm_notes','crm_note_overrides'):
-        for item in (overlay.get(channel) or {}).values():
+    overrides=overlay.get('crm_note_overrides') or {}
+    for channel in ('crm_notes','crm_note_overrides','crm_imported_notes'):
+        for note_key,item in (overlay.get(channel) or {}).items():
+            if channel=='crm_imported_notes' and note_key in overrides:
+                continue
             if not item.get('deleted') and isinstance(item.get('text'),str) and item.get('id'):
                 notes.append({'id':str(item['id']),'text':item['text'][:10000],
-                              'created_at':item.get('created_at'),'editable':False})
+                              'created_at':item.get('created_at'),'editable':False,
+                              **({'created_by':item.get('created_by'),'imported_from':'kommo'} if channel=='crm_imported_notes' else {})})
     tasks={'linked':[],'kommo':[],'kommo_has_more':False}
     if policy.allows_action('tasks','view') and policy.action_scope('tasks','view') in (None,'all') and policy.kommo_task_access():
         tasks['linked']=deal_feed_linked_tasks(cur,tenant,ident,binding=binding)
