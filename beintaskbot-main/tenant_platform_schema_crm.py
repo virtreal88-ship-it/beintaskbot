@@ -13,6 +13,8 @@ def migrate_crm_schema(cur) -> None:
     from tenant_board_columns import migrate as migrate_board_columns
     from tenant_kommo_board_provenance import migrate as migrate_board_provenance
     migrate_board_provenance(cur)
+    from tenant_kommo_task_offline_archive import migrate as migrate_kommo_task_archives
+    migrate_kommo_task_archives(cur)
     from tenant_kommo_local_state import migrate as migrate_local_kommo
     migrate_local_kommo(cur)
     from tenant_task_purge_marker import migrate as migrate_task_purge_marker

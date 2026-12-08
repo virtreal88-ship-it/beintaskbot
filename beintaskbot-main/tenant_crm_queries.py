@@ -106,7 +106,10 @@ def deal_filters(*, tenant_id: str, search: str = '', pipeline_ids: list[int] | 
 
 def task_filters(*, tenant_id: str, responsible_id: int | None = None,
                  scope: dict | None = None) -> tuple[str, list]:
+    from tenant_kommo_task_offline_archive import visible_sql
+
     clauses = ['tenant_id = %s::uuid']
+    clauses.append(visible_sql())
     clauses.append('NOT EXISTS (SELECT 1 FROM saas_crm_deals deleted WHERE deleted.tenant_id=saas_crm_tasks.tenant_id '
                    'AND deleted.kommo_lead_id=saas_crm_tasks.kommo_lead_id AND deleted.deleted_at IS NOT NULL)')
     values: list = [tenant_id]
