@@ -43,8 +43,9 @@ class Adapter:
 def cohort(chat,monkeypatch):
     board,account,_=chat
     monkeypatch.setenv('CRM_HIDDEN_PIPELINE_PURGE_TENANT',A)
+    seed(board,'leads',{'id':78,'pipeline_id':20,'name':'Synthetic Deal Title','updated_at':100,'created_by':701})
     for task in (90,91):
-        seed(board,'tasks',{'id':task,'entity_id':78,'updated_at':100,'is_completed':task==90})
+        seed(board,'tasks',{'id':task,'entity_id':78,'entity_type':'leads','updated_at':100,'is_completed':task==90})
     board.execute("UPDATE saas_crm_tasks SET kommo_lead_id=78,completed=(kommo_task_id=90) WHERE tenant_id=%s::uuid",(A,))
     with board.cursor() as cur:
         catalog_migrate(cur); state_migrate(cur); customer_migrate(cur); task_migrate(cur); lead_migrate(cur)
@@ -283,8 +284,13 @@ def test_exact_hidden_purge_removes_messages_and_prevents_same_account_replay(co
     with pytest.raises(CRMAccessError,match='kommo_message_provider_conflict'):
         write({**item,'channel':'connect:other'},binding=reconnected)
     board.rollback()
-    # An equal external ID on a distinct chat/lead remains ordinary data.
-    assert write({**item,'raw':{'id':'file-ref','chat_id':'other-chat'}},binding=reconnected,lead=901)==1
+    # Same account plus external ID on a changed route isn't a verified re-key.
+    with pytest.raises(CRMAccessError,match='kommo_message_tombstone_identity_ambiguous'):
+        write({**item,'raw':{'id':'file-ref','chat_id':'other-chat'}},binding=reconnected,lead=901)
+    board.rollback()
+    new_item={'id':'fresh-external','channel':'kommo','raw':{'id':'fresh-external','chat_id':'exact-chat'}}
+    assert write(new_item,binding=reconnected)==0
+    assert write(new_item,binding=reconnected,lead=902)==1
     board.execute("UPDATE saas_tenant_integrations SET account_domain='different.kommo.com',connected_at=connected_at+interval '1 day' WHERE tenant_id=%s::uuid AND provider='kommo_manual'",(A,))
     board.commit()
     with pytest.raises(CRMAccessError,match='kommo_message_binding_changed'):
@@ -328,3 +334,54 @@ def test_exact_message_scope_fails_closed_without_removing_other_history(cohort,
             expected_histories=1,expected_messages=1,exact_read_count=2,exact_message_count=1)
     assert conn.execute("SELECT * FROM saas_crm_messages ORDER BY id").fetchall()==snapshot
     assert conn.execute("SELECT count(*) n FROM saas_crm_kommo_message_purge_markers").fetchone()['n']==0
+
+
+
+@pytest.mark.parametrize('case', ['deal_raw_id','deal_raw_pipeline','deal_revision',
+                                   'task_raw_id','task_raw_lead','task_entity_type','task_revision'])
+def test_exact_purge_rejects_denormalized_observation_mismatch(cohort,case):
+    import json
+
+    board,args=cohort
+    resource,table,key,ident = (('leads','saas_crm_deals','kommo_lead_id',78)
+        if case.startswith('deal') else ('tasks','saas_crm_tasks','kommo_task_id',90))
+    if case.endswith('revision'):
+        board.execute("""UPDATE saas_crm_board_provenance SET source_revision=repeat('a',64)
+            WHERE tenant_id=%s::uuid AND resource=%s AND external_id=%s""",(A,resource,ident))
+    else:
+        from tenant_kommo_board_provenance import digest
+        field,wrong = {
+            'deal_raw_id':('id',79), 'deal_raw_pipeline':('pipeline_id',21),
+            'task_raw_id':('id',89), 'task_raw_lead':('entity_id',79), 'task_entity_type':('entity_type','contacts'),
+        }[case]
+        original=board.execute(f"SELECT raw FROM {table} WHERE tenant_id=%s::uuid AND {key}=%s",(A,ident))[0]['raw']
+        raw={**original, field:wrong}
+        proof=board.execute("""SELECT account_id,connection_generation FROM saas_crm_board_provenance
+          WHERE tenant_id=%s::uuid AND resource=%s AND external_id=%s""",(A,resource,ident))[0]
+        # Correct cryptographic digests are not scope proof after raw/cached relation drift.
+        raw_hash=digest(raw)
+        rev=digest(dict(binding=dict(tenant_id=A,provider='kommo',**proof),
+                        resource=resource,id=str(raw['id']),raw=raw_hash))
+        board.execute(f"UPDATE {table} SET raw=%s::jsonb WHERE tenant_id=%s::uuid AND {key}=%s",(json.dumps(raw),A,ident))
+        board.execute("""UPDATE saas_crm_board_provenance SET raw_digest=%s,source_revision=%s
+            WHERE tenant_id=%s::uuid AND resource=%s AND external_id=%s""",(raw_hash,rev,A,resource,ident))
+    with pytest.raises(ValueError,match=case.split('_')[0]+'_not_verified'):
+        purge.prepare(Adapter(board),*args,key=KEY,exact_read_count=0,exact_message_count=0)
+
+
+def test_exact_pipeline_blocks_unverified_native_task_origin_without_deleting(cohort):
+    board,args=cohort
+    _prepare_exact_message_fixture(board)
+    conn=Adapter(board)
+    before=purge.prepare(conn,*args,key=KEY,exact_read_count=2,exact_message_count=1)
+    assert not before['blockers']
+    board.execute("""INSERT INTO saas_crm_native_tasks(tenant_id,text,responsible_id,status,origin)
+        VALUES(%s::uuid,'Synthetic native task',11,'open',
+        '{"kind":"kommo_deal","id":"78","account_id":"ambiguous.kommo.com"}')""",(A,))
+    after=purge.prepare(conn,*args,key=KEY,exact_read_count=2,exact_message_count=1)
+    assert after['blockers']=={'saas_crm_native_tasks.origin':1}
+    with pytest.raises(ValueError,match='preview_changed'):
+        purge.apply(conn,*args,prior=before['fingerprint'],receipt=before['receipt'],key=KEY,
+            expected_histories=1,expected_messages=1,exact_read_count=2,exact_message_count=1)
+    assert conn.execute("SELECT count(*) n FROM saas_crm_native_tasks WHERE tenant_id=%s::uuid",(A,)).fetchone()['n']==1
+    assert len(purge.message_snapshot(conn,A,[78]))==1

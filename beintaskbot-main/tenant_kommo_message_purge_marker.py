@@ -58,6 +58,8 @@ def filter_batch(cur, tenant, expected, rows):
         raise CRMAccessError('kommo_message_binding_changed',409)
     if any(str(row[5]).startswith('connect:') for row in rows):
         raise CRMAccessError('kommo_message_provider_conflict',409)
+    from tenant_lead_purge_marker import skip_ids
+    purged_leads=skip_ids(cur,tenant,[row[2] for row in rows],binding,lock=False)
     externals=[_digest([tenant,'kommo',binding.account_id,row[3]]) for row in rows]
     cur.execute("""SELECT account_external_digest,account_route_digest
       FROM saas_crm_kommo_message_purge_markers WHERE tenant_id=%s::uuid
@@ -68,11 +70,14 @@ def filter_batch(cur, tenant, expected, rows):
     accepted=[]
     for scope,row in zip(externals,rows):
         if scope not in seen:
-            accepted.append(row)
+            if row[2] not in purged_leads:
+                accepted.append(row)
             continue
         ref=identity(row[2],row[3],json.loads(row[-1]))
         if not ref:
             raise CRMAccessError('kommo_message_tombstone_identity_ambiguous',409)
         if marker(tenant,binding.account_id,ref)[1] not in seen[scope]:
-            accepted.append(row)
+            # The cache's uniqueness key is tenant/external ID. A changed route
+            # cannot prove a distinct provider message for the same account.
+            raise CRMAccessError('kommo_message_tombstone_identity_ambiguous',409)
     return accepted

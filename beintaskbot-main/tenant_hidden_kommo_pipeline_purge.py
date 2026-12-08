@@ -24,6 +24,28 @@ def digest(value):
         separators=(',', ':'), default=str).encode()).hexdigest()
 
 
+def _raw_id_matches(value, expected):
+    return type(value) in (int, str) and str(value) == str(expected)
+
+
+def _raw_board_proof(tenant, account, resource, row):
+    from tenant_kommo_board_provenance import digest as board_digest
+
+    raw = row['raw']
+    generation = row['connection_generation']
+    if (not isinstance(raw, dict) or row['account_id'] != account
+            or not isinstance(generation, str) or not generation
+            or not _raw_id_matches(raw.get('id'), row['id'])):
+        return False
+    raw_hash = board_digest(raw)
+    expected = board_digest({
+        'binding': {'tenant_id': str(tenant), 'provider': 'kommo',
+                    'account_id': account, 'connection_generation': generation},
+        'resource': resource, 'id': str(raw['id']), 'raw': raw_hash,
+    })
+    return raw_hash == row['raw_digest'] and expected == row['source_revision']
+
+
 def preflight(conn, tenant, actor, account, pipeline, expected_name,
               *, expected_deals, expected_tasks, expected_open, check_overlap=None, receipt_factory=None, exact_read_count=None,
               exact_message_count=None):
@@ -63,9 +85,9 @@ def preflight(conn, tenant, actor, account, pipeline, expected_name,
         raise ValueError('deal_count_changed')
     for d in deals:
         if (d['deleted_at'] is not None or d['crm_archived_account'] is not None
-                or d['account_id'] != account or not d['connection_generation']
-                or not d['source_revision'] or not isinstance(d['raw'], dict)
-                or d['raw'].get('source') == 'connect' or digest(d['raw']) != d['raw_digest']):
+                or not _raw_board_proof(tenant, account, 'leads', d)
+                or d['raw'].get('source') == 'connect'
+                or not _raw_id_matches(d['raw'].get('pipeline_id'), pipeline)):
             raise ValueError('deal_not_verified')
     ids = [d['id'] for d in deals]
     tasks = rows("""SELECT k.kommo_task_id AS id,k.kommo_lead_id AS deal_id,k.completed,k.raw,to_jsonb(k) AS snapshot,
@@ -77,9 +99,10 @@ def preflight(conn, tenant, actor, account, pipeline, expected_name,
     if len(tasks)>expected_tasks or (not check_overlap and len(tasks)!=expected_tasks) or sum(not k['completed'] for k in tasks)!=expected_open:
         raise ValueError('task_count_changed')
     for k in tasks:
-        if (k['account_id'] != account or not k['connection_generation']
-                or not k['source_revision'] or not isinstance(k['raw'], dict)
-                or digest(k['raw']) != k['raw_digest']):
+        if (not _raw_board_proof(tenant, account, 'tasks', k)
+                or type(k['raw'].get('entity_type')) not in (str, int)
+                or k['raw']['entity_type'] not in ('leads', 2, '2')
+                or not _raw_id_matches(k['raw'].get('entity_id'), k['deal_id'])):
             raise ValueError('task_not_verified')
     lead_digest=digest(deals)
     overlap=check_overlap(lead_digest,deals,tasks) if check_overlap else 0
@@ -120,6 +143,11 @@ def preflight(conn, tenant, actor, account, pipeline, expected_name,
         tenant,list(map(str,ids)))[0]['n']
     if cases:
         blockers['saas_support_tickets.deal_origin'] = cases
+    native_tasks = rows("""SELECT count(*) n FROM saas_crm_native_tasks
+        WHERE tenant_id=%s::uuid AND origin->>'kind'='kommo_deal'
+        AND origin->>'id'=ANY(%s::text[])""", tenant, list(map(str,ids)))[0]['n']
+    if native_tasks:
+        blockers['saas_crm_native_tasks.origin'] = native_tasks
     for table, source, column, keys in (
             ('saas_crm_task_deal_bindings','deal_source','deal_ref',ids),
             ('saas_crm_task_deal_bindings','task_source','task_ref',owned),
@@ -358,7 +386,7 @@ def _snapshot_locks(conn, tenant, *, exact_messages=False):
         'saas_crm_kommo_board_catalog','saas_crm_kommo_local_state','saas_tenant_pipelines',
         'saas_tenant_integrations','saas_crm_relation_identities','saas_crm_entity_links',
         'saas_crm_retained_kommo_chat_scope','saas_crm_lead_purge_markers','saas_crm_task_purge_markers',
-        'saas_task_commands'}
+        'saas_task_commands','saas_crm_native_tasks'}
     if exact_messages:
         names=conn.execute("""SELECT DISTINCT c.table_name FROM information_schema.columns c
            JOIN information_schema.tables t USING(table_schema,table_name)
@@ -538,7 +566,8 @@ def main():
         if args.receipt_file and mode!='receipt':
             receipt=read_receipt(args.receipt_file)
         options='-c lock_timeout=2000 -c statement_timeout=15000'
-        if mode!='apply':
+        locked_receipt = mode=='receipt' and variant=='exact'
+        if mode!='apply' and not locked_receipt:
             options+=' -c default_transaction_read_only=on'
         with psycopg.connect(os.environ['DATABASE_URL'],connect_timeout=3,row_factory=dict_row,options=options) as conn:
             if mode=='apply':
@@ -546,7 +575,12 @@ def main():
                     prior=args.confirm,receipt=receipt,key=key,exact_read_count=exact_read_count,
                     exact_message_count=exact_message_count)
             else:
-                conn.execute('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY')
+                if locked_receipt:
+                    # No row mutations; briefly freeze the same writers as apply
+                    # when binding an exact-scope receipt to the dependency set.
+                    _snapshot_locks(conn,tenant,exact_messages=True)
+                else:
+                    conn.execute('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY')
                 plan=prepare(conn,tenant,args.actor,args.account,args.pipeline,args.name,expected,
                     receipt=receipt,key=key if mode=='receipt' or receipt else None,exact_read_count=exact_read_count,
                     exact_message_count=exact_message_count)

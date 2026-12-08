@@ -9,6 +9,8 @@ from test_hidden_kommo_pipeline_purge_apply_pglite import (
     A, board, chat, cohort, db, source, _prepare_exact_message_fixture,
     test_exact_hidden_purge_removes_messages_and_prevents_same_account_replay,
     test_exact_message_scope_fails_closed_without_removing_other_history,
+    test_exact_purge_rejects_denormalized_observation_mismatch,
+    test_exact_pipeline_blocks_unverified_native_task_origin_without_deleting,
     test_integrated_completed_then_pipeline_requires_private_receipt,
     test_receipt_verified_overlap_and_same_message_rows, test_rejects_stale_preview_before_mutating,
 )
@@ -43,6 +45,13 @@ def test_real_pg_message_purge_and_writer_fence_do_not_interleave(cohort):
     with psycopg.connect(board.dsn,row_factory=dict_row) as holder, psycopg.connect(board.dsn,row_factory=dict_row) as writer:
         writer.execute("SET LOCAL lock_timeout='125ms'")
         holder.execute("UPDATE saas_crm_messages SET raw=raw WHERE tenant_id=%s::uuid AND kommo_lead_id=78",(A,))
+        with pytest.raises(LockNotAvailable):
+            purge._snapshot_locks(writer,A,exact_messages=True)
+        holder.rollback()
+        writer.rollback()
+        writer.execute("SET LOCAL lock_timeout='125ms'")
+        holder.execute("""INSERT INTO saas_crm_native_tasks(tenant_id,text,responsible_id,status,origin)
+            VALUES(%s::uuid,'Synthetic native task',11,'open','{"kind":"kommo_deal","id":"78"}')""",(A,))
         with pytest.raises(LockNotAvailable):
             purge._snapshot_locks(writer,A,exact_messages=True)
         holder.rollback()
