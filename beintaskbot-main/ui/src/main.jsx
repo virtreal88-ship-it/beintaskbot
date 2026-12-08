@@ -711,7 +711,7 @@ function nativeDealCatalog(workflows){
     const id=String(row.pipeline_id);
     if(!grouped.has(id))grouped.set(id,{pipeline_id:nativeDealPipeline(id),original_pipeline_id:id,
       name:row.pipeline_name,can_manage_columns:row.can_manage_columns,stages:[]});
-    grouped.get(id).stages.push({stage_id:row.stage_id,name:row.stage_name,color:row.color});
+    grouped.get(id).stages.push({stage_id:row.stage_id,name:row.stage_name,color:row.color,can_edit_stage_layout:row.can_edit_stage_layout===true});
   }
   return [...grouped.values()];
 }
@@ -1140,7 +1140,9 @@ function DealsView({ rows = [], customer = false, onOpen, feed }) {
                 const {pipelineRecord:p,stageRecord:stage,key,appearance}=entry;
                 const native=!!p.original_pipeline_id,tools=native?nativeColumnTools:kommoColumnTools;
                 const pipeline=native?{...p,pipeline_id:p.original_pipeline_id}:p;
-                const index=p.stages.indexOf(stage);
+                const reorderable=p.can_manage_columns?p.stages:p.stages.filter(s=>s.can_edit_stage_layout===true);
+                const index=reorderable.indexOf(stage);
+                const mayEdit=p.can_manage_columns===true||native&&stage.can_edit_stage_layout===true;
                 const aliases=entry.aliases||[entry];
                 const kommoKeys=aliases.filter(x=>!x.pipelineRecord.original_pipeline_id).map(x=>x.key);
                 const nativeKeys=aliases.filter(x=>x.pipelineRecord.original_pipeline_id).map(x=>nativeStageKey(x.pipelineRecord,x.stageRecord));
@@ -1153,9 +1155,9 @@ function DealsView({ rows = [], customer = false, onOpen, feed }) {
                   }}/></Flex>;
                 return <Box key={key} data-stage-settings-row="" data-stage-settings-id={String(stage.stage_id)}
                     borderRadius="md" px="1" py="1" css={{'&[data-column-drop-target]':{background:'var(--app-accent-soft)'}}}
-                    {...(p.can_manage_columns?tools.dropProps(pipeline.pipeline_id,stage.stage_id,'y'):{})}>
-                  {p.can_manage_columns?<BoardColumnTools inline tools={tools} pipeline={pipeline} stage={stage} appearance={appearance} source={native?'native':'kommo'}
-                    previous={p.stages[index-1]?.stage_id} next={p.stages[index+1]?.stage_id}>{body}</BoardColumnTools>:body}
+                    {...(mayEdit?tools.dropProps(pipeline.pipeline_id,stage.stage_id,'y'):{})}>
+                  {mayEdit?<BoardColumnTools inline tools={tools} pipeline={pipeline} stage={stage} appearance={appearance} source={native?'native':'kommo'}
+                    previous={reorderable[index-1]?.stage_id} next={reorderable[index+1]?.stage_id}>{body}</BoardColumnTools>:body}
                 </Box>;
               })}
             </Box>;
