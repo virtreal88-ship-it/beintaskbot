@@ -32,6 +32,10 @@ def can_edit(profile, original, effective):
     return in_scope(original) and in_scope(effective)
 
 
+def can_edit_offline(profile, original, effective):
+    return TenantPolicy(profile).allows_action('deals','view') and can_edit(profile,original,effective)
+
+
 def _inherited(row):
     snapshot=snapshot_fields(row)
     return (snapshot.get('contact_name') or '', snapshot.get('contact_phone') or '')
@@ -253,12 +257,9 @@ def offline_people(cur, profile, row, binding, proof, overlay):
     """Only verified deals already on an internal stage have this editor."""
     from tenant_kommo_native_placement import native_placement
     policy = TenantPolicy(profile)
-    if (profile.get('role') != 'owner' or not can_edit(profile, row, row)
-            or not native_placement(overlay) or not proof):
-        return None
-    cur.execute("SELECT 1 FROM saas_tenants WHERE id=%s::uuid AND owner_telegram_id=%s AND status='active'",
-                (binding.tenant_id, profile['telegram_id']))
-    if not cur.fetchone():
+    from tenant_kommo_local_deal import project
+    if (not native_placement(overlay) or not proof
+            or not can_edit_offline(profile, row, project(row,overlay,proof))):
         return None
     fields = (overlay or {}).get('deal_fields') or {}
     contact = None
@@ -305,7 +306,7 @@ def update_offline_people(profile, data):
         except (ValueError, TypeError):
             raise TaskFlowError('deal_invalid_fields') from None
     tenant, actor = str(profile['tenant_id']), int(profile['telegram_id'])
-    if profile.get('role') != 'owner' or not enabled(tenant):
+    if not enabled(tenant):
         raise TaskFlowError('kommo_deal_unavailable', 404)
     try:
         with _connect() as conn, conn.cursor() as cur:
@@ -313,6 +314,8 @@ def update_offline_people(profile, data):
             if kommo_connected(cur, tenant) or not ready(cur):
                 raise TaskFlowError('kommo_deal_unavailable', 409)
             current = current_access(cur, tenant, actor, 'deals', 'update')
+            if current.get('role') != profile.get('role'):
+                raise TaskFlowError('kommo_deal_unavailable',404)
             cur.execute("""SELECT tenant_id,kommo_lead_id,pipeline_id,status_id,raw FROM saas_crm_deals
                 WHERE tenant_id=%s::uuid AND kommo_lead_id=%s AND deleted_at IS NULL FOR UPDATE""", (tenant, ident))
             row = cur.fetchone()

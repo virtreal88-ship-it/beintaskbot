@@ -730,7 +730,7 @@ function DealPlacementControl({deal,feed}) {
   if(!deal.native_placement_revision)return null;
   const encode=row=>JSON.stringify([row.pipeline_id,row.stage_id]);
   const key=deal.native_placement?encode(deal.native_placement):'';
-  const choices=feed.nativeWorkflows.filter(row=>row.can_manage_columns&&
+  const choices=feed.nativeWorkflows.filter(row=>(row.can_place_kommo===true||row.can_manage_columns===true)&&
     !['неразобранное','unsorted'].includes(String(row.stage_name).normalize('NFKC').trim().toLowerCase()));
   const picked=choices.find(row=>encode(row)===target);
   if(!choices.length)return null;

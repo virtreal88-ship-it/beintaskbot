@@ -1214,6 +1214,8 @@
     }
   }
   function bindStageAutosave(editor,{button,status,current,baseline,commit,changed,failed,form}){
+    editor.trigger.dataset.dealStageAction='';
+    editor.fields.title.dataset.dealEditAction='';
     editor.chooser.addEventListener('change',async()=>{
       const clean=baseline(),{stage_id:stage,pipeline_id:pipeline}=editor.read();
       if(stage===clean.stage_id&&pipeline===clean.pipeline_id)return;
@@ -1319,7 +1321,7 @@
       az:['Təyin edilməyib','Məsul əməkdaş dəyişdirilmədi.','Əməkdaşlar yüklənmədi.']})[language]||
       ['Unassigned','Could not change the assignee.','Could not load employees.'];
     const responsible=general.querySelector('[data-deal-assignee]'),select=document.createElement('select'),status=document.createElement('span');
-    select.setAttribute('aria-label',copy().responsible);select.disabled=true;
+    select.setAttribute('aria-label',copy().responsible);select.disabled=true;select.dataset.dealEditAction='';
     status.setAttribute('role','status');
     responsible?.replaceChildren(select,status);
     let membersReady=false;
@@ -1408,7 +1410,7 @@
     const stageBar=document.createElement('div');stageBar.className='deal-stage-bar';
     const stageLabel=({ru:'Этап сделки',az:'Sövdələşmə mərhələsi',en:'Deal stage'}[window.tenantI18n?.language]||'Deal stage');
     const trigger=document.createElement('button'),feedback=document.createElement('span');
-    trigger.type='button';trigger.className='deal-stage-trigger';trigger.setAttribute('aria-label',stageLabel);trigger.setAttribute('aria-haspopup','listbox');trigger.setAttribute('aria-expanded','false');trigger.disabled=true;
+    trigger.type='button';trigger.className='deal-stage-trigger';trigger.dataset.dealStageAction='';trigger.setAttribute('aria-label',stageLabel);trigger.setAttribute('aria-haspopup','listbox');trigger.setAttribute('aria-expanded','false');trigger.disabled=true;
     const triggerLabel=document.createElement('span');triggerLabel.className='deal-stage-trigger-label';triggerLabel.textContent=deal.stage_name||stageLabel;trigger.title=triggerLabel.textContent;trigger.replaceChildren(triggerLabel);
     feedback.setAttribute('role','status');stageBar.append(trigger,feedback);
     const view=layout({host,deal,sections,chat,stage:stageBar,isCurrent});
