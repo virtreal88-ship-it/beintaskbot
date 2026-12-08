@@ -10,9 +10,9 @@ const labels = {
 const copy = () => labels[document.documentElement.lang] || labels.az;
 const deleteLabels={"ru":{"title":"Удалить этап","confirm":"Удалить","cancel":"Отмена","body":"Можно удалить только пустой этап. Сделки не удаляются.","used":"Этап используется сделками или настройками. Удаление недоступно.","last":"Последний этап воронки удалить нельзя."},"az":{"title":"Mərhələni sil","confirm":"Sil","cancel":"Ləğv et","body":"Yalnız boş mərhələ silinə bilər. Sövdələşmələr silinmir.","used":"Mərhələ sövdələşmələrdə və ya ayarlarda istifadə olunur.","last":"Vərəqin son mərhələsini silmək olmaz."},"en":{"title":"Delete stage","confirm":"Delete","cancel":"Cancel","body":"Only an empty stage can be deleted. Deals are not deleted.","used":"This stage is in use by deals or settings.","last":"The last stage in a pipeline cannot be deleted."}};
 const eraseCopy=()=>deleteLabels[document.documentElement.lang]||deleteLabels.az;
-const scope = () => {
+const scope = source => {
   const member = window.tenantProfileSnapshot?.member;
-  return member?.active === true && member.role === 'owner' ? member : null;
+  return member?.active === true && (source==='native'||member.role === 'owner') ? member : null;
 };
 
 export function useBoardColumnTools(source, onSaved) {
@@ -41,7 +41,7 @@ export function useBoardColumnTools(source, onSaved) {
   }, []);
 
   function identity() {
-    const member = scope();
+    const member = scope(source);
     const integrations = window.tenantProfileSnapshot?.integrations;
     const integration = (Array.isArray(integrations)?integrations:[]).filter(row=>['kommo','kommo_manual'].includes(row.provider))
       .map(({provider,account_domain,connected_at,status})=>[provider,account_domain,connected_at,status]);
@@ -49,7 +49,7 @@ export function useBoardColumnTools(source, onSaved) {
   }
 
   async function save(pipelineId, change) {
-    const member = scope();
+    const member = scope(source);
     if(!member||request.current)return false;
     const controller = new AbortController();
     const current = identity();
@@ -101,7 +101,7 @@ export function useBoardColumnTools(source, onSaved) {
 
   function startDrag(event, pipelineId, stageId) {
     event.stopPropagation();
-    if(!scope()||busy){event.preventDefault();return;}
+    if(!scope(source)||busy){event.preventDefault();return;}
     const column = {pipelineId:String(pipelineId),stageId:String(stageId)};
     drag.current=column;setDragging(column);
     event.dataTransfer.effectAllowed='move';
@@ -154,10 +154,11 @@ export function BoardColumnTools({tools, pipeline, stage, appearance, source, pr
   const [automatic,setAutomatic] = useState(false);
   const [confirming,setConfirming]=useState(false);
   const c = copy(), d=eraseCopy(), trigger = useRef(null);
-  if(pipeline.can_manage_columns!==true)return null;
+  const ownerTools=pipeline.can_manage_columns===true;
+  if(!ownerTools&&(source!=='native'||stage.can_edit_stage_layout!==true))return null;
   const currentAutomatic=source==='kommo'?!stage.has_color_override:!stage.color;
   const nameChanged=stageName.trim()!==stage.name.trim();
-  const colorChanged=automatic!==currentAutomatic||!automatic&&color!==appearance.color;
+  const colorChanged=ownerTools&&(automatic!==currentAutomatic||!automatic&&color!==appearance.color);
   const changeOpen = nextOpen => {
     if(nextOpen){
       setPipelineName(pipeline.name);
@@ -170,10 +171,10 @@ export function BoardColumnTools({tools, pipeline, stage, appearance, source, pr
   const closeAfter = async action => {if(await action)setOpen(false);};
   const editStage = () => tools.save(pipeline.pipeline_id,{
     action:'edit_stage',stage_id:String(stage.stage_id),
-    ...(nameChanged?{name:stageName}:{}),...(colorChanged?{color:automatic?null:color}:{})
+    ...(nameChanged?{name:stageName.trim()}:{}),...(colorChanged?{color:automatic?null:color}:{})
   });
   const forms=<Stack gap="3">
-          {!inline&&<form onSubmit={event=>{event.preventDefault();void closeAfter(tools.save(pipeline.pipeline_id,{action:'rename_pipeline',name:pipelineName}));}}>
+          {!inline&&ownerTools&&<form onSubmit={event=>{event.preventDefault();void closeAfter(tools.save(pipeline.pipeline_id,{action:'rename_pipeline',name:pipelineName}));}}>
             <Stack gap="2"><label>{c.pipeline}<input value={pipelineName} required maxLength={180} onChange={event=>setPipelineName(event.target.value)}/></label>
               <Button type="submit" disabled={tools.busy||!pipelineName.trim()||pipelineName.trim()===pipeline.name.trim()}>{c.save}</Button></Stack>
           </form>}
@@ -182,10 +183,10 @@ export function BoardColumnTools({tools, pipeline, stage, appearance, source, pr
               <label style={{display:'grid',gap:6}}><span>{c.stage}</span><input value={stageName} required maxLength={180}
                 style={{width:'100%',padding:'8px 10px',border:'1px solid var(--line)',borderRadius:8,background:'var(--card)'}}
                 onChange={event=>setStageName(event.target.value)}/></label>
-              <label style={{display:'flex',alignItems:'center',gap:10}}><span>{c.color}</span><input type="color" value={color} disabled={automatic}
+              {ownerTools&&<><label style={{display:'flex',alignItems:'center',gap:10}}><span>{c.color}</span><input type="color" value={color} disabled={automatic}
                 style={{width:44,height:32,padding:3,border:'1px solid var(--line)',borderRadius:7,background:'var(--card)',cursor:automatic?'default':'pointer'}}
                 onChange={event=>setColor(event.target.value)}/></label>
-              <label style={{display:'flex',alignItems:'center',gap:8}}><input type="checkbox" checked={automatic} onChange={event=>setAutomatic(event.target.checked)}/> <span>{c.auto}</span></label>
+              <label style={{display:'flex',alignItems:'center',gap:8}}><input type="checkbox" checked={automatic} onChange={event=>setAutomatic(event.target.checked)}/> <span>{c.auto}</span></label></>}
               <Button type="submit" disabled={tools.busy||!stageName.trim()||!nameChanged&&!colorChanged}>{c.save}</Button></Stack>
           </form>
           {!inline&&<div style={{display:'flex',flexWrap:'wrap',gap:8}}>
@@ -220,7 +221,7 @@ export function BoardColumnTools({tools, pipeline, stage, appearance, source, pr
         <Dialog.Footer>
           {confirming?<><Button type="button" variant="outline" disabled={tools.busy} onClick={()=>setConfirming(false)}>{d.cancel}</Button>
             <Button type="button" colorPalette="red" loading={tools.busy} disabled={tools.busy} onClick={()=>void closeAfter(tools.save(pipeline.pipeline_id,{action:'delete_stage',stage_id:String(stage.stage_id)}))}>{d.confirm}</Button></>:
-            <>{source==='native'&&pipeline.stages?.length>1&&<Button type="button" variant="outline" colorPalette="red" disabled={tools.busy} onClick={()=>setConfirming(true)}>{d.title}</Button>}
+            <>{ownerTools&&source==='native'&&pipeline.stages?.length>1&&<Button type="button" variant="outline" colorPalette="red" disabled={tools.busy} onClick={()=>setConfirming(true)}>{d.title}</Button>}
             <Button type="button" variant="outline" disabled={tools.busy} onClick={()=>changeOpen(false)}>{c.cancel}</Button></>}
         </Dialog.Footer>
       </Dialog.Content></Dialog.Positioner></Portal>
