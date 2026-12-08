@@ -1084,6 +1084,7 @@ function DealsView({ rows = [], customer = false, onOpen, feed }) {
 
   const groups=dealSettingsGroups(fullCatalog);
   const chosen=groups.find(group=>(group.pipelines||[group.pipeline]).some(p=>dealPipelineKey(p)===feed?.pipeline));
+  const settingsGroups=chosen?[chosen]:groups;
   const selectedPipeline=chosen?dealPipelineKey(chosen.pipeline):'all';
   const ids=chosen?new Set((chosen.pipelines||[chosen.pipeline]).map(p=>String(p.pipeline_id))):null;
   const filteredRows=ids?boardRows.filter(row=>ids.has(String(row.pipeline_id))):boardRows;
@@ -1124,7 +1125,7 @@ function DealsView({ rows = [], customer = false, onOpen, feed }) {
             placeholder={language==='ru'?'Найти этап':language==='en'?'Find stage':'Mərhələ axtar'}
             aria-label={language==='ru'?'Найти этап':language==='en'?'Find stage':'Mərhələ axtar'}/>}
           <Stack maxH="55vh" overflowY="auto">
-          {groups.map(({pipeline:primary,entries})=>{
+          {settingsGroups.map(({pipeline:primary,entries})=>{
             const primaryNative=!!primary.original_pipeline_id;
             const primaryPipeline=primaryNative?{...primary,pipeline_id:primary.original_pipeline_id}:primary;
             const q=stageQuery.trim().toLocaleLowerCase();
