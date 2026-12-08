@@ -822,26 +822,55 @@ function DealKanban({ rows = [], catalog = [], hidden = [], onOpen, moveTargets 
     if(!observed||!canIdentifyKommoDeal(observed)||String(observed.pipeline_id)!==String(failure.row.pipeline_id)||String(observed.status_id)!==String(failure.stage)||observed.source_revision===failure.row.source_revision||observed.source_revision===failure.checkedRevision)return;
     failure.checkedRevision=observed.source_revision;void checkFailure(failure);
   },[rows,moveError,pending]);
-  useEffect(()=>{setDisplayRows(previous=>rows.map(row=>{const key=dealCardKey(row),snapshot=moveSnapshots.current.get(key);if(!snapshot)return row;if(snapshot.confirmed&&snapshot.sourceRevision&&row.source_revision===snapshot.sourceRevision){moveSnapshots.current.delete(key);return row;}if(snapshot.confirmed&&snapshot.baseRevision&&row.source_revision&&row.source_revision!==snapshot.baseRevision&&row.source_revision!==snapshot.sourceRevision){moveSnapshots.current.delete(key);return row;}return snapshot.row||previous.find(item=>dealCardKey(item)===key)||row;}));},[rows]);
+  const moveRevision=row=>feed?.offlineKommo===true&&row.native_placement?row.native_placement_revision:row.source_revision;
+  useEffect(()=>{setDisplayRows(previous=>rows.map(row=>{const key=dealCardKey(row),snapshot=moveSnapshots.current.get(key),observed=moveRevision(row);if(!snapshot)return row;if(snapshot.confirmed&&snapshot.sourceRevision&&observed===snapshot.sourceRevision){moveSnapshots.current.delete(key);return row;}if(snapshot.confirmed&&snapshot.baseRevision&&observed&&observed!==snapshot.baseRevision&&observed!==snapshot.sourceRevision){moveSnapshots.current.delete(key);return row;}return snapshot.row||previous.find(item=>dealCardKey(item)===key)||row;}));},[rows]);
   useEffect(()=>{alive.current=true;setDisplayRows(rows);const clear=()=>{revision.current++;drag.current=null;moveSnapshots.current.clear();moveFailure.current=null;busy.current=false;setPending('');setMoveError('');setDisplayRows([]);};let scope=dealProfileScope();const changed=event=>{const next=dealProfileScope(event.detail||{});if(!event.detail?.member||next!==scope){scope=next;clear();}};const invalid=()=>clear();document.addEventListener('tenant-profile',changed);document.addEventListener('tenant-auth-invalid',invalid);return()=>{alive.current=false;clear();document.removeEventListener('tenant-profile',changed);document.removeEventListener('tenant-auth-invalid',invalid);};},[]);
   const targets=row=>row._nativeDeal?(feed?.nativeUpdate===true&&row._nativeDeal.actions?.update===true?catalog.find(p=>p.pipeline_id===row.pipeline_id)?.stages?.map(t=>({...t,pipeline_id:row.pipeline_id}))||[]:[]):moveSources.some(s=>String(s.pipeline_id)===String(row.pipeline_id)&&String(s.stage_id)===String(row.status_id))?moveTargets.filter(t=>String(t.pipeline_id)===String(row.pipeline_id)):[];
   const identifiable=row=>row._nativeDeal?!!row._nativeDeal.updated_at:canIdentifyKommoDeal(row);
   const editable=row=>!!(row._nativeDeal?feed?.onNativeMove:moveContext)&&targets(row).length>0;
-  const movable=row=>editable(row)&&identifiable(row)&&!busy.current&&!!(row._nativeDeal||row.raw?.updated_at||row.source_updated_at);
+  const retained=row=>feed?.offlineKommo===true&&!row._nativeDeal&&!!row.native_placement;
+  const retainedTargets=row=>{
+    const pipeline=String(row.native_placement?.pipeline_id||'');
+    if(!retained(row)||!feed.onRetainedMove||feed.nativeUpdate!==true||!pipeline||
+       !/^[a-f0-9]{64}$/.test(row.native_placement_revision||'')||row.pipeline_id!==nativeDealPipeline(pipeline))return [];
+    const visible=catalog.find(entry=>entry.pipeline_id===row.pipeline_id)?.stages||[];
+    return (feed.nativeWorkflows||[]).filter(stage=>stage.can_place_kommo===true&&String(stage.pipeline_id)===pipeline&&
+      String(stage.stage_id)!==String(row.status_id)&&visible.some(item=>String(item.stage_id)===String(stage.stage_id)))
+      .map(stage=>({...stage,pipeline_id:row.pipeline_id}));
+  };
+  const dragTargets=row=>retained(row)?retainedTargets(row):targets(row);
+  const movable=row=>!busy.current&&(retained(row)?retainedTargets(row).length>0:
+    editable(row)&&identifiable(row)&&!!(row._nativeDeal||row.raw?.updated_at||row.source_updated_at));
   const move=async(row,stage)=>{
-    if(!row._nativeDeal&&moveFailure.current){void checkFailure(moveFailure.current);return;}
-    if(!movable(row)||String(row.status_id)===String(stage)||!targets(row).some(t=>String(t.stage_id)===String(stage)))return;
-    const serial=revision.current,key=dealCardKey(row),optimistic={...row,status_id:stage};busy.current=true;moveSnapshots.current.set(key,{row:optimistic,confirmed:false,sourceRevision:''});setPending(key);setMoveError('');
+    const local=retained(row);
+    if(!local&&!row._nativeDeal&&moveFailure.current){void checkFailure(moveFailure.current);return;}
+    const target=dragTargets(row).find(t=>String(t.stage_id)===String(stage));
+    if(!movable(row)||String(row.status_id)===String(stage)||!target)return;
+    const serial=revision.current,key=dealCardKey(row),optimistic=local?placedKommoDisplay({...row,
+      native_placement:{...row.native_placement,stage_id:stage,stage_name:target.stage_name,stage_color:target.color}}):{...row,status_id:stage};
+    busy.current=true;moveSnapshots.current.set(key,{row:optimistic,confirmed:false,sourceRevision:''});setPending(key);setMoveError('');
     setDisplayRows(values=>values.map(item=>dealCardKey(item)===key?optimistic:item));
-    try{const result=row._nativeDeal?nativeDealDisplay({...row._nativeDeal,...await feed.onNativeMove(row._nativeDeal,stage)},row):await moveKommoDeal(row,stage,moveContext);if(alive.current&&serial===revision.current){if(row._nativeDeal)moveSnapshots.current.delete(key);else moveSnapshots.current.set(key,{row:result,confirmed:true,baseRevision:row.source_revision,sourceRevision:result.source_revision});setDisplayRows(values=>values.map(item=>dealCardKey(item)===key?result:item));}}
-    catch(e){if(alive.current&&serial===revision.current){moveSnapshots.current.delete(key);if(!row._nativeDeal&&hasPendingKommoDealMove(row,stage,moveContext))moveFailure.current={row,stage,context:moveContext,checkedRevision:null};setDisplayRows(values=>values.map(item=>dealCardKey(item)===key?row:item));setMoveError(e.message);}}
-    finally{if(alive.current&&serial===revision.current){busy.current=false;setPending('');}}
+    try{
+      const result=local?placedKommoDisplay({...row,...await feed.onRetainedMove(row,stage)}):
+        row._nativeDeal?nativeDealDisplay({...row._nativeDeal,...await feed.onNativeMove(row._nativeDeal,stage)},row):await moveKommoDeal(row,stage,moveContext);
+      if(alive.current&&serial===revision.current){
+        if(row._nativeDeal)moveSnapshots.current.delete(key);
+        else moveSnapshots.current.set(key,{row:result,confirmed:true,baseRevision:moveRevision(row),sourceRevision:moveRevision(result)});
+        setDisplayRows(values=>values.map(item=>dealCardKey(item)===key?result:item));
+      }
+    }catch(e){
+      if(alive.current&&serial===revision.current){
+        moveSnapshots.current.delete(key);
+        if(!local&&!row._nativeDeal&&hasPendingKommoDealMove(row,stage,moveContext))moveFailure.current={row,stage,context:moveContext,checkedRevision:null};
+        setDisplayRows(values=>values.map(item=>dealCardKey(item)===key?row:item));setMoveError(e.message);
+      }
+    }finally{if(alive.current&&serial===revision.current){busy.current=false;setPending('');}}
   };
   const combined=feed?.sources.includes('native')&&feed?.sources.includes('kommo');
   const groups = useMemo(() => {
     return visibleDealColumns(displayRows,catalog,hidden,combined);
   }, [displayRows,catalog,hidden,combined]);
-  const dropStage=(row,key)=>row?dealDropStage(row,groups.find(group=>group.key===key),targets(row)):null;
+  const dropStage=(row,key)=>row?dealDropStage(row,groups.find(group=>group.key===key),dragTargets(row)):null;
   const dealDrop=(board,event)=>{
     const row=drag.current,key=kanbanDropColumn(board,'[data-deal-drop-column]',event,dealDragFootprint.current)?.dataset.dealDropColumn;
     const stage=dropStage(row,key);
@@ -894,6 +923,7 @@ function DealKanban({ rows = [], catalog = [], hidden = [], onOpen, moveTargets 
                 <Card.Body p="4">
                   <Text fontWeight="600">{deal.contact_name || dealCardPreview({...deal,last_message: ''}) || (document.documentElement.lang === 'ru' ? 'Сделка' : document.documentElement.lang === 'en' ? 'Deal' : 'Sövdələşmə')}</Text>
                   {!editable(deal)&&<DealStageBadge name={stage} appearance={appearance}/>}
+                  {retained(deal)&&pending===dealCardKey(deal)&&<Spinner size="xs" data-retained-deal-move-spinner="" aria-hidden="true"/>}
                   {editable(deal)&&<Box><DealStageSelect compact appearance={appearance} aria-label={document.documentElement.lang==='ru'?'Изменить этап':document.documentElement.lang==='en'?'Change stage':'Mərhələni dəyiş'} disabled={!!pending||!identifiable(deal)} title={!identifiable(deal)?(document.documentElement.lang==='ru'?'Сначала синхронизируйте и обновите сделки':document.documentElement.lang==='en'?'Sync and refresh deals first':'Əvvəlcə sövdələşmələri sinxronlaşdırıb yeniləyin'):undefined} value={deal.status_id} onChange={event=>move(deal,event.target.value)} >{catalog.filter(p=>String(p.pipeline_id)===String(deal.pipeline_id)).flatMap(p=>(p.stages||[]).filter(t=>String(t.stage_id)===String(deal.status_id)||targets(deal).some(a=>String(a.stage_id)===String(t.stage_id))).map(t=><option key={t.stage_id} value={t.stage_id}>{t.name}</option>))}</DealStageSelect>{!identifiable(deal)&&<Text fontSize="xs" color="app.muted">{document.documentElement.lang==='ru'?'Сначала синхронизируйте и обновите сделки':document.documentElement.lang==='en'?'Sync and refresh deals first':'Əvvəlcə sövdələşmələri sinxronlaşdırıb yeniləyin'}</Text>}</Box>}
                   <Text fontSize="sm" color="app.muted">
                     {deal.phone || "Telefon yoxdur"}{feed&&<span> · {dealSourceName(deal)}</span>}
