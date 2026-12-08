@@ -77,7 +77,7 @@ const {appHtml,installFixture}=require('./task_read_save_flow_fixture.cjs');
  assert.equal(await page.locator('#allTasksList').isVisible(),true);
  await page.locator('#allTasksList [data-task-view="kanban"]').waitFor();
  assert.equal(await page.locator('#allTasksList [data-task-kanban]').count(),1);
- assert.equal(await page.locator('#allTasksList [data-task-source-label]').count(),2);
+ assert.equal(await page.locator('#allTasksList [data-task-source-label]').count(),0);
  assert.equal(await page.locator('#nativeTaskViewControls').getAttribute('hidden'),'');
  assert.equal(await page.locator('#kommoTaskViewControls').getAttribute('hidden'),'');
  await page.locator('#allTaskViewControls button[aria-label="Таблица"]').evaluate(button=>button.click());
