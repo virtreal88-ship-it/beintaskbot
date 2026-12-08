@@ -31,6 +31,32 @@ def validate_native_stage_keys(value):
     return list(dict.fromkeys(result))
 
 
+def _deal_stage_key(value, allowed):
+    message = 'Mərhələ seçimi düzgün deyil.'
+    if value == '':
+        return ''
+    if not isinstance(value, str) or len(value) > 4096:
+        raise TenantPlatformError(message)
+    try:
+        parts = json.loads(value)
+    except (ValueError, RecursionError):
+        raise TenantPlatformError(message) from None
+    if not isinstance(parts, list) or len(parts) != 3:
+        raise TenantPlatformError(message)
+    source, pipeline_id, stage_id = parts
+    if source not in ('native', 'kommo') or any(
+            not isinstance(part, str) or not part or len(part) > 180 or not part.isprintable()
+            for part in (pipeline_id, stage_id)):
+        raise TenantPlatformError(message)
+    if source not in allowed:
+        raise TenantPlatformError('Sövdələşmə mənbəyi üçün icazə yoxdur.')
+    if source == 'kommo' and any(
+            len(part) > 18 or not part.isascii() or not part.isdecimal()
+            for part in (pipeline_id, stage_id)):
+        raise TenantPlatformError(message)
+    return json.dumps(parts, ensure_ascii=False, separators=(',', ':'))
+
+
 def _pipeline_source(value):
     if value == 'all':
         return 'all'
@@ -42,7 +68,7 @@ def _pipeline_source(value):
 
 
 def source_preferences(*, kind, tenant_id, actor_id, policy, allowed, connect, source=None, status=None, mode=None,
-                       hidden_native_stages=None, pipeline=None,
+                       hidden_native_stages=None, pipeline=None, stage_key=None,
                        invalid_message='Tapşırıq mənbəyi düzgün deyil.',
                        forbidden_message='Tapşırıq mənbəyi üçün icazə yoxdur.'):
     # Static allowlist: callers cannot choose an arbitrary member policy subkey.
@@ -72,6 +98,12 @@ def source_preferences(*, kind, tenant_id, actor_id, policy, allowed, connect, s
                 raise TenantPlatformError('Tapşırıq vəziyyəti düzgün deyil.')
             updates['status'] = status
     if kind == 'deals':
+        try:
+            result['stage_key'] = _deal_stage_key(existing.get('stage_key', ''), allowed)
+        except TenantPlatformError:
+            result['stage_key'] = ''
+        if stage_key is not None:
+            updates['stage_key'] = _deal_stage_key(stage_key, allowed)
         if 'pipeline' in existing:
             try:
                 selected = existing['pipeline']

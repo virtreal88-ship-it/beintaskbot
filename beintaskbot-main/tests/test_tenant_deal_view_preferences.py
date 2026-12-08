@@ -40,9 +40,17 @@ def test_deal_api_authenticated_identity_csrf_and_input():
     selection = asyncio.run(call(Request('POST', {'hidden_native_stages':stages})))
     assert selection.status == 200 and json.loads(selection.body)['hidden_native_stages'] == stages
     save.assert_called_with(tenant_id=TENANT, actor_id=17, source=None, hidden_native_stages=stages)
+    stage_key = '["native","sales","new"]'
+    save.return_value = {'source': 'all', 'stage_key': stage_key}
+    selection = asyncio.run(call(Request('POST', {'stage_key': stage_key})))
+    assert selection.status == 200 and json.loads(selection.body)['stage_key'] == stage_key
+    save.assert_called_with(tenant_id=TENANT, actor_id=17, source=None, stage_key=stage_key)
+    save.return_value = {'source': 'all', 'stage_key': ''}
+    assert asyncio.run(call(Request('POST', {'stage_key': ''}))).status == 200
+    save.assert_called_with(tenant_id=TENANT, actor_id=17, source=None, stage_key='')
     save.reset_mock()
     assert asyncio.run(call(Request('POST', {'source': 'native'}, 'https://foreign.test'))).status == 403
-    for data in ({'mode':'grid'}, {'status':'open'}, {'source': None}, {'source': []}, {'source': 'unexpected'}, {'source': 'native', 'tenant_id': OTHER}):
+    for data in ({'mode':'grid'}, {'status':'open'}, {'stage_key':None}, {'stage_key':['native','sales','new']}, {'source': None}, {'source': []}, {'source': 'unexpected'}, {'source': 'native', 'tenant_id': OTHER}):
         assert asyncio.run(call(Request('POST', data))).status == 400
     assert asyncio.run(call(Request(tenant=OTHER))).status == 409
     assert asyncio.run(call(Request(actor='18'))).status == 409
@@ -60,7 +68,7 @@ def test_source_access_is_native_scoped_and_kommo_independent(monkeypatch):
     monkeypatch.setattr(store, 'member', member)
     connect = Mock(); monkeypatch.setattr(store, '_connect', connect)
     # A saved source becoming unavailable remains a presentation preference.
-    assert store.preferences(tenant_id=TENANT, actor_id=17) == {'source': 'native', 'mode':'kanban'}
+    assert store.preferences(tenant_id=TENANT, actor_id=17) == {'source': 'native', 'mode':'kanban', 'stage_key': ''}
     member.assert_called_with(TENANT, 17)
     with pytest.raises(TenantPlatformError):
         store.preferences(tenant_id=TENANT, actor_id=17, source='native')
@@ -76,17 +84,42 @@ def test_native_grant_does_not_grant_kommo_and_no_read_rewrites(monkeypatch):
     current = profile({'deal_view': {'source': 'kommo'}})
     monkeypatch.setattr(store, 'member', lambda *_: current)
     connect = Mock(); monkeypatch.setattr(store, '_connect', connect)
-    assert store.preferences(tenant_id=TENANT, actor_id=17) == {'source': 'kommo', 'mode':'kanban'}
+    assert store.preferences(tenant_id=TENANT, actor_id=17) == {'source': 'kommo', 'mode':'kanban', 'stage_key': ''}
     with pytest.raises(TenantPlatformError):
         store.preferences(tenant_id=TENANT, actor_id=17, source='kommo')
     current['workflow'] = {}
-    assert store.preferences(tenant_id=TENANT, actor_id=17) == {'source': 'all', 'mode':'kanban'}
+    assert store.preferences(tenant_id=TENANT, actor_id=17) == {'source': 'all', 'mode':'kanban', 'stage_key': ''}
     current['permissions'] = {'deals': True}
     with pytest.raises(TenantPlatformError):
         store.preferences(tenant_id=TENANT, actor_id=17)
     current['active'] = False
     with pytest.raises(TenantPlatformError):
         store.preferences(tenant_id=TENANT, actor_id=17)
+    connect.assert_not_called()
+
+
+@pytest.mark.parametrize('key', [
+    'unscoped', '["native","stage"]', '["other","pipeline","stage"]',
+    '["native","pipeline",""]', '["native","pipeline",null]',
+    '["native","pipeline","bad\\nvalue"]', '["kommo","pipeline","65"]',
+    '["kommo","51","６５"]', 'x' * 4097,
+])
+def test_malformed_stage_key_does_not_write(monkeypatch, key):
+    monkeypatch.setattr(store, 'member', lambda *_: profile({'deal_view': {'stage_key': key}}, role='owner'))
+    connect = Mock(); monkeypatch.setattr(store, '_connect', connect)
+    assert store.preferences(tenant_id=TENANT, actor_id=17)['stage_key'] == ''
+    with pytest.raises(TenantPlatformError):
+        store.preferences(tenant_id=TENANT, actor_id=17, stage_key=key)
+    connect.assert_not_called()
+
+
+def test_saved_kommo_stage_requires_existing_kommo_read_grant(monkeypatch):
+    key = '["kommo","51","65"]'
+    monkeypatch.setattr(store, 'member', lambda *_: profile({'deal_view': {'stage_key': key}}))
+    connect = Mock(); monkeypatch.setattr(store, '_connect', connect)
+    assert store.preferences(tenant_id=TENANT, actor_id=17)['stage_key'] == ''
+    with pytest.raises(TenantPlatformError):
+        store.preferences(tenant_id=TENANT, actor_id=17, stage_key=key)
     connect.assert_not_called()
 
 
@@ -110,7 +143,7 @@ def test_shared_storage_keeps_task_deal_preferences_grants_and_tenants_independe
         for tenant in (TENANT, OTHER):
             database.query("INSERT INTO saas_tenant_workflow_policies VALUES(%s::uuid,'members',%s::jsonb,17,now())", (tenant, json.dumps(initial)))
         store.preferences(tenant_id=TENANT, actor_id=17, source='native')
-        assert store.preferences(tenant_id=TENANT, actor_id=17) == {'source': 'native', 'mode':'kanban'}
+        assert store.preferences(tenant_id=TENANT, actor_id=17) == {'source': 'native', 'mode':'kanban', 'stage_key': ''}
         assert task_store.preferences(tenant_id=TENANT, actor_id=17) == {'source': 'kommo', 'status': 'open'}
         def saved(tenant):
             return database.query("SELECT value FROM saas_tenant_workflow_policies WHERE tenant_id=%s::uuid", (tenant,))[0]['value']
@@ -118,7 +151,7 @@ def test_shared_storage_keeps_task_deal_preferences_grants_and_tenants_independe
         assert saved(OTHER) == initial
         task_store.preferences(tenant_id=TENANT, actor_id=17, source='native')
         store.preferences(tenant_id=TENANT, actor_id=17, source='all')
-        assert store.preferences(tenant_id=TENANT, actor_id=17) == {'source':'all','mode':'kanban'}
+        assert store.preferences(tenant_id=TENANT, actor_id=17) == {'source':'all','mode':'kanban','stage_key':''}
         assert saved(TENANT)['17'] == {**initial['17'], 'task_view': {'source': 'native'}, 'deal_view': {'source': 'all'}}
         key = '["pipeline:with-colon","hidden"]'
         assert store.preferences(tenant_id=TENANT, actor_id=17, hidden_native_stages=[key,key])['hidden_native_stages'] == [key]
@@ -129,6 +162,13 @@ def test_shared_storage_keeps_task_deal_preferences_grants_and_tenants_independe
         assert store.preferences(tenant_id=TENANT, actor_id=17)['pipeline'] == 'native|own'
         assert 'pipeline' not in store.preferences(tenant_id=OTHER, actor_id=17)
         assert 'pipeline' not in store.preferences(tenant_id=TENANT, actor_id=18)
+        stage_key = '["native","own","İlkin mərhələ"]'
+        assert store.preferences(tenant_id=TENANT, actor_id=17, stage_key='["native", "own", "İlkin mərhələ"]')['stage_key'] == stage_key
+        assert store.preferences(tenant_id=TENANT, actor_id=17)['stage_key'] == stage_key
+        assert store.preferences(tenant_id=OTHER, actor_id=17)['stage_key'] == ''
+        assert store.preferences(tenant_id=TENANT, actor_id=18)['stage_key'] == ''
+        assert store.preferences(tenant_id=TENANT, actor_id=17, stage_key='')['stage_key'] == ''
+        assert store.preferences(tenant_id=TENANT, actor_id=17)['stage_key'] == ''
         with pytest.raises(TenantPlatformError):
             store.preferences(tenant_id=TENANT, actor_id=17, pipeline='unsupported|own')
         assert saved(TENANT)['17']['kommo_deal_board'] == initial['17']['kommo_deal_board']
@@ -143,5 +183,5 @@ def test_shared_storage_keeps_task_deal_preferences_grants_and_tenants_independe
 def test_malformed_saved_preference_uses_default_without_write(monkeypatch, value):
     monkeypatch.setattr(store, 'member', lambda *_: profile({'deal_view': value}))
     connect = Mock(); monkeypatch.setattr(store, '_connect', connect)
-    assert store.preferences(tenant_id=TENANT, actor_id=17) == {'source': 'all', 'mode':'kanban'}
+    assert store.preferences(tenant_id=TENANT, actor_id=17) == {'source': 'all', 'mode':'kanban', 'stage_key': ''}
     connect.assert_not_called()

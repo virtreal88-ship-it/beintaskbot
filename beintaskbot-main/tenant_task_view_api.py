@@ -39,7 +39,7 @@ def handler(context: TaskViewContext):
                 return response({'success': False, 'error': 'Sorğunun mənbəyi düzgün deyil.'}, 403)
             try:
                 data = await request.json()
-                fields = {'source', 'mode', 'hidden_native_stages', 'pipeline'} if context.modes else {'source', 'status'}
+                fields = {'source', 'mode', 'hidden_native_stages', 'pipeline', 'stage_key'} if context.modes else {'source', 'status'}
                 if not isinstance(data, dict) or not data or set(data) - fields:
                     raise ValueError()
                 if 'source' in data and data['source'] not in context.sources:
@@ -51,6 +51,8 @@ def handler(context: TaskViewContext):
                 if 'hidden_native_stages' in data and not isinstance(data['hidden_native_stages'], list):
                     raise ValueError()
                 if 'pipeline' in data and not isinstance(data['pipeline'], str):
+                    raise ValueError()
+                if 'stage_key' in data and not isinstance(data['stage_key'], str):
                     raise ValueError()
                 options.update(data)
             except Exception:
