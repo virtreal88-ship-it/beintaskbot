@@ -237,6 +237,7 @@ test('offline Kommo task uses exact read-only history and has no provider send p
   const {mount,host,dom}=fixture(async (url,options)=>{
     const query=new URL(url,'https://crm.test').searchParams;
     assert.equal(options.method,'GET');
+    if(query.get('task_deal_cache'))return response({success:true,result:{dialogs:[]}});
     requests.push(query);
     const result=query.get('history')?{dialog:linked,messages:[{id:'m1',body:'Saved local message'}]}:
       {dialogs:[linked],compose_phone:''};

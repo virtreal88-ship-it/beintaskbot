@@ -10,7 +10,8 @@
   const uuid=value=>typeof value==='string'&&/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(value);
   const id=value=>/^[1-9][0-9]{0,18}$/.test(String(value??''));
   const exactRoute=r=>!!(r&&['connect','kommo','operator_widget','tiktok','instagram'].includes(r.provider)
-    &&typeof r.channel_id==='string'&&r.channel_id&&typeof r.conversation_id==='string'&&r.conversation_id
+    &&typeof r.channel_id==='string'&&typeof r.conversation_id==='string'
+    &&((r.provider==='kommo'&&/^[a-f0-9]{64}$/.test(r.task_deal_cache_key||''))||(r.channel_id&&r.conversation_id))
     &&(id(r.lead_id)||['tiktok','instagram'].includes(r.provider)));
   const routeKey=r=>JSON.stringify([r.provider,String(r.lead_id??''),r.channel_id,r.conversation_id,r.source_revision||'',r.deal_link_id||'']);
   function node(tag,cls,copy=''){
@@ -106,6 +107,14 @@
       if(!page?.dialog?.[key]||routeKey(page.dialog)!==routeKey(route)
           ||page.dialog.task_deal_history_key!==route.task_deal_history_key)throw new Error('invalid_task_dialog');
       return page;
+    };
+    const kommoDealCache=route=>async(cursor,signal)=>{
+      const {result:page}=await get('/api/platform/ai/dialogs/new',
+        {task_source:'kommo',task_id:row.id,task_deal_cache:'1',
+          task_deal_cache_key:route.task_deal_cache_key,...(cursor?{cursor}:{})},signal);
+      if(!page?.dialog||routeKey(page.dialog)!==routeKey(route)
+          ||page.dialog.task_deal_cache_key!==route.task_deal_cache_key)throw new Error('invalid_task_dialog');
+      return {messages:page.messages,next_before:page.next_cursor};
     };
     const zernioHistory=route=>async(before,signal)=>{
       const actor=member||window.tenantOperator?.member;
@@ -262,6 +271,7 @@
       const retry=()=>select(entry);
       if(entry.kind==='case-history'){transcript(caseHistory,active,{retry});return;}
       if(entry.kind==='task-history'){transcript(taskHistory(route),active,{route,retry,attachments:true,allowOpen:false});return;}
+      if(route.task_deal_cache_key){transcript(kommoDealCache(route),active,{route,retry,allowOpen:false});return;}
       if(route.task_deal_history_key){transcript(offlineComposedHistory(route),active,{route,retry,allowOpen:false});return;}
       if(entry.kind==='deal-history'){transcript(dealHistory(route),active,{route,retry,allowOpen:!route.offline_read_only});return;}
       if(route.offline_task_history||route.offline_composed_history){transcript(offlineComposedHistory(route),active,{route,retry,allowOpen:false});return;}
@@ -346,6 +356,8 @@
         const integrations=window.tenantProfileSnapshot?.integrations;
         const kommoOffline=Array.isArray(integrations)&&!integrations.some(item=>
           ['kommo','kommo_manual'].includes(item.provider)&&item.status==='connected');
+      const retained=kommoOffline||Boolean(row?.offline_edit_revision||row?.offline_customer_revision||row?.offline_unlink);
+      let exactSourceFailed=false;
 
       if(source==='native'&&uuid(row?.id)&&direct)entries.push({key:routeKey(direct),route:direct,
         kind:row.ordinary_dialog_read===true?'operator':'task-history',taskFallback:!['operator_widget','tiktok'].includes(direct.provider)});
@@ -395,10 +407,30 @@
             if(canCompose())void enableCompose();
           }catch(error){
             if(!relevant())return;
+            if(!entries.length&&![400,401,403,404,409].includes(error.status)){
+              if(!retained)throw error;
+              exactSourceFailed=true; // The separate exact-deal cache can still be readable.
+            }
+          }
+        }
+        if(source==='kommo'&&id(row?.id)&&retained){
+          try{
+            const {result}=await get('/api/platform/ai/dialogs/new',
+              {task_source:'kommo',task_id:row.id,task_deal_cache:'1'},controller.signal);
+            if(!relevant())return;
+            if(Array.isArray(result?.dialogs))for(const route of result.dialogs.filter(exactRoute))
+              if(route.task_deal_cache_key)entries.push({key:routeKey(route),kind:'kommo-cache',route});
+          }catch(error){
+            if(!relevant())return;
             if(!entries.length&&![400,401,403,404,409].includes(error.status))throw error;
           }
         }
-        if(relevant())render(entries,source==='kommo'&&kommoOffline?entries.find(entry=>entry.route?.offline_task_history&&!entry.route.task_deal_history_key):null);
+        if(relevant()){
+          const direct=source==='kommo'&&retained?entries.find(entry=>entry.route?.offline_task_history&&!entry.route.task_deal_history_key):null;
+          const cached=entries.find(entry=>entry.route?.task_deal_cache_key);
+          if(!entries.length&&exactSourceFailed)setNotice(c.error,false,resolve);
+          else render(entries,direct||cached);
+        }
       }catch(error){
         if(!relevant())return;
         if(entries.length)render(entries);

@@ -532,7 +532,22 @@ def handler(member_from_request,canonical_origin,request_provider,wait_slot,logg
                     ident=query.get('task_id','')
                     if not re.fullmatch(r'[1-9][0-9]{0,18}',ident) or int(ident)>=2**63:
                         raise TenantLinearError('Invalid task.',400)
-                    result=await asyncio.to_thread(_kommo_task_dialogs,profile,ident,history)
+                    if query.get('task_deal_cache')=='1':
+                        from tenant_chat_history_store import task_kommo_page
+                        from worker_crm_capacity import CapacityUnavailable, dialog_io
+                        proof=query.get('task_deal_cache_key','')
+                        cursor=query.get('cursor','')
+                        if (history is not None or 'lead_id' in query or 'deal_id' in query
+                                or proof and not re.fullmatch(r'[a-f0-9]{64}',proof) or cursor and not proof):
+                            raise TenantLinearError('Некорректный запрос.',400)
+                        try:
+                            result=await dialog_io.run(task_kommo_page,profile,ident,proof,cursor)
+                        except CapacityUnavailable:
+                            raise TenantLinearError('История временно недоступна. Повторите запрос.',503) from None
+                        except (TypeError,ValueError,KeyError):
+                            raise TenantLinearError('Некорректная страница истории.',400) from None
+                    else:
+                        result=await asyncio.to_thread(_kommo_task_dialogs,profile,ident,history)
                 else:
                     result=await asyncio.to_thread(_channel_options,profile)
                 return web.json_response({'success':True,'result':result},headers=headers)
