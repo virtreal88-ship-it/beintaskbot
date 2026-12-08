@@ -33,7 +33,8 @@ class CRMStorage(unittest.TestCase):
         self.connect.assert_called_once_with()
         self.schema.assert_called_once_with(self.conn)
         self.cur.executemany.assert_called_once()
-        self.cur.execute.assert_not_called()
+        self.cur.execute.assert_called_once()
+        self.assertIn('saas_crm_lead_purge_markers',self.cur.execute.call_args.args[0])
         self.conn.commit.assert_called_once_with()
 
     def test_failed_write_propagates_and_exits_transaction_without_commit(self):

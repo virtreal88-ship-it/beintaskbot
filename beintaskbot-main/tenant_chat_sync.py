@@ -11,7 +11,7 @@ async def sync(profile: dict, lead_id: int, request: Callable[..., Awaitable[dic
                member: Callable[[str, int], dict | None], get_deal: Callable[..., dict | None],
                list_messages: Callable[..., list[dict]], upsert_messages: Callable[..., int],
                update_preview: Callable[..., int], normalize: Callable[[dict, str], dict],
-               channel: Callable[[dict], str], *, recent=False) -> list[dict]:
+               channel: Callable[[dict], str], *, recent=False, connection_snapshot=None) -> list[dict]:
     tenant = str(profile['tenant_id'])
 
     async def authorize() -> tuple[dict, dict]:
@@ -22,6 +22,7 @@ async def sync(profile: dict, lead_id: int, request: Callable[..., Awaitable[dic
         return current, deal
 
     _, snapshot = await authorize()
+    expected_connection = await asyncio.to_thread(connection_snapshot,tenant) if connection_snapshot else None
     if recent:
         # Overlap the cached watermark to include same-second arrivals. No
         # provider URL, conversation name or phone number is used as identity.
@@ -52,9 +53,10 @@ async def sync(profile: dict, lead_id: int, request: Callable[..., Awaitable[dic
     if int(live.get('id') or 0) != lead_id or not TenantPolicy(current).can_read_kommo_chat({**live, 'tenant_id':tenant}):
         raise TenantPlatformError('Sövdələşmənin vərəqi və ya mərhələsi dəyişib.')
     if normalized:
-        await asyncio.to_thread(upsert_messages, tenant_id=tenant, kommo_lead_id=lead_id, messages=normalized)
+        stored = await asyncio.to_thread(upsert_messages, tenant_id=tenant, kommo_lead_id=lead_id, messages=normalized,
+            **({'expected_connection':expected_connection} if connection_snapshot else {}))
         latest = max(normalized, key=lambda item: item.get('happened_at') or '')
-        if not deal.get('last_message_at') or str(latest.get('happened_at') or '') >= str(deal['last_message_at']):
+        if (not connection_snapshot or stored == len(normalized)) and (not deal.get('last_message_at') or str(latest.get('happened_at') or '') >= str(deal['last_message_at'])):
             await asyncio.to_thread(update_preview, tenant_id=tenant, lead_id=lead_id,
                 body=latest.get('body') or '', happened_at=latest.get('happened_at'),
                 channel=latest.get('channel') or '')

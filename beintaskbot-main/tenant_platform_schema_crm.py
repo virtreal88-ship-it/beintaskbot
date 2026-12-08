@@ -15,6 +15,14 @@ def migrate_crm_schema(cur) -> None:
     migrate_board_provenance(cur)
     from tenant_kommo_local_state import migrate as migrate_local_kommo
     migrate_local_kommo(cur)
+    from tenant_task_purge_marker import migrate as migrate_task_purge_marker
+    migrate_task_purge_marker(cur)
+    from tenant_lead_purge_marker import migrate as migrate_lead_purge_marker
+    migrate_lead_purge_marker(cur)
+    from tenant_kommo_message_purge_marker import migrate as migrate_kommo_message_purge_marker
+    migrate_kommo_message_purge_marker(cur)
+    from tenant_retained_kommo_chat_scope import migrate as migrate_retained_kommo_chat
+    migrate_retained_kommo_chat(cur)
     from tenant_task_customer import migrate as migrate_task_customer
     migrate_task_customer(cur)
     from tenant_task_deal_binding import migrate as migrate_task_deal_binding
