@@ -19,6 +19,12 @@ d.querySelectorAll('input[type=checkbox]')[1].closest('label').click();await tic
 button('Столбцы').click();await until(()=>d.querySelectorAll('input[type=checkbox]').length===3);d.querySelectorAll('input[type=checkbox]')[1].closest('label').click();await tick();await until(()=>!d.querySelectorAll('input[type=checkbox]')[1].checked);fail=true;button('Сохранить').click();await until(()=>d.body.textContent.includes('SAVE ERROR'));assert(d.querySelector('[role=dialog]'));assert(d.getElementById('deals').textContent.includes('Empty'));
 fail=false;button('Сохранить').click();await until(()=>!d.querySelector('[role=dialog]'));assert.deepEqual(stored,['1:20']);assert(!d.getElementById('deals').textContent.includes('Empty'));
 w.document.dispatchEvent(new w.CustomEvent('tenant-profile'));await until(()=>button('Столбцы')&&!button('Столбцы').disabled);assert(!d.getElementById('deals').textContent.includes('Empty'));
-button('Столбцы').click();await until(()=>button('Показать все'));button('Показать все').click();await tick();button('Сохранить').click();await until(()=>!d.querySelector('[role=dialog]'));assert.deepEqual(stored,[]);assert(d.getElementById('deals').textContent.includes('Empty'));
-assert.equal(errors.length,0,errors.join('\n'));console.log('PASS: actual shipped UI empty stages, separate equal names, cancel, failed-save draft retention, server save/reload/reset');
+button('Столбцы').click();await until(()=>d.querySelectorAll('input[type=checkbox]').length===3);
+assert.equal(button('Показать все'),undefined,'visibility settings must not have a Show all reset action');
+const hiddenStage=d.querySelectorAll('input[type=checkbox]')[1];assert.equal(hiddenStage.checked,false);
+assert.deepEqual(stored,['1:20'],'opening settings must preserve the saved hidden stage');
+const previousPosts=posts;
+hiddenStage.closest('label').click();await tick();await until(()=>hiddenStage.checked);
+button('Сохранить').click();await until(()=>posts===previousPosts+1&&!d.querySelector('[role=dialog]'));assert.deepEqual(stored,[]);assert(d.getElementById('deals').textContent.includes('Empty'));
+assert.equal(errors.length,0,errors.join('\n'));console.log('PASS: actual shipped UI empty stages, separate equal names, cancel, failed-save draft retention, server save/reload and individual stage visibility');
 })().catch(e=>{console.error(e);process.exitCode=1}).finally(()=>w.close());
