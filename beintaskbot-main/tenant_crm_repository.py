@@ -159,7 +159,7 @@ class CRMRepository:
 
     def upsert_tasks(self, *, tenant_id: str, tasks: list[dict]) -> int:
         rows = task_rows(tenant_id, tasks, self.serialize)
-        return self._write("""
+        sql = """
                     INSERT INTO saas_crm_tasks
                     (tenant_id, kommo_task_id, kommo_lead_id, text, due_at, responsible_id, completed, raw, synced_at)
                     VALUES (%s::uuid, %s, %s, %s, %s::timestamptz, %s, %s, %s::jsonb, now())
@@ -167,7 +167,21 @@ class CRMRepository:
                         kommo_lead_id = EXCLUDED.kommo_lead_id, text = EXCLUDED.text, due_at = EXCLUDED.due_at,
                         responsible_id = EXCLUDED.responsible_id, completed = EXCLUDED.completed,
                         raw = EXCLUDED.raw, synced_at = clock_timestamp()
-                """, rows)
+                """
+        if not rows:
+            return 0
+        from tenant_task_purge_marker import lock_tenant, ready, skip_ids
+        with self.connect() as conn:
+            self.ensure_schema(conn)
+            with conn.cursor() as cur:
+                if ready(cur):
+                    lock_tenant(cur,tenant_id)
+                    blocked=skip_ids(cur,tenant_id,[row[1] for row in rows])
+                    rows=[row for row in rows if int(row[1]) not in blocked]
+                if rows:
+                    cur.executemany(sql,rows)
+            conn.commit()
+        return len(rows)
 
     def list_tasks(self, *, tenant_id: str, responsible_id: int | None = None,
                    scope: dict | None = None, limit: int = 100) -> list[dict]:

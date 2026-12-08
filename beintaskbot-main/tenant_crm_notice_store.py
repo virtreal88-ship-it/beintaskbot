@@ -136,6 +136,11 @@ def observe() -> int:
             if not scan:
                 conn.commit(); return 0
             tenant, positions = str(scan['tenant_id']), dict(scan['positions'])
+            # On the one opted-in tenant, no in-flight scanner may retain a
+            # notice/finding from rows which the physical purge just removed.
+            from tenant_task_purge_marker import purge_enabled, lock_tenant
+            if purge_enabled(tenant):
+                lock_tenant(cur,tenant)
             from tenant_dialog_rollout import guard as rollout_guard
             rollout_guard(cur, tenant)
             connection = connection_id(cur, tenant)
