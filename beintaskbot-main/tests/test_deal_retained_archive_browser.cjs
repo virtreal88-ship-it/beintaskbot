@@ -44,7 +44,7 @@ const script=path.resolve(__dirname,'../docs/tenant-deal-dialogue.js');
       assert.deepEqual(await page.evaluate(()=>window.requests.filter(r=>r[0].includes('/crm/chat/history'))),[['/api/platform/crm/chat/history','42','fixture-tenant','31','GET']]);
       await panel.locator('.deal-linked-dialog-tools button').click();
       await panel.getByText('Earlier archive').waitFor();
-      assert.deepEqual(await panel.locator('.deal-message>div').allTextContents(),['Earlier archive','Exact stored archive']);
+      assert.deepEqual(await panel.locator('.deal-archive-bubble p').allTextContents(),['Earlier archive','Exact stored archive']);
       await page.close();
     }
     console.log('PASS saved history: exact deal and channel, separate Kommo subtitle, read-only pagination, 390/1440');

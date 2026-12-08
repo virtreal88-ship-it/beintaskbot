@@ -2878,7 +2878,7 @@ body[data-app-ui=kwid] .app-avatar-button{position:relative;border-radius:50%}
 }
 #taskFlowCard #taskFlowCardBody:has(.task-detail-completion-native)>:not(.task-detail-lower){flex:none}
 #taskFlowCard #taskFlowCardBody:has(.task-detail-completion-native) :is(.task-detail-lower,.task-detail-description,[data-task-description]){
-  flex:1 0 auto
+  flex:0 0 auto
 }
 #taskFlowCard #taskFlowCardBody:has(.task-detail-completion-native) :is(.task-detail-description,[data-task-description]){margin-bottom:0}
 #taskFlowCard #taskFlowCardBody .task-detail-completion-native{
@@ -2951,7 +2951,9 @@ body[data-app-ui=kwid] .app-avatar-button{position:relative;border-radius:50%}
    background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12'%3E%3Cpath d='m2.5 4.5 3.5 3.5 3.5-3.5' fill='none' stroke='%23677380' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E")!important;
  }
 #taskFlowCard #taskFlowCardBody:has(.task-detail-completion-native) .task-detail-description textarea[data-task-description]{flex:none}
-#taskFlowCard #taskFlowCardBody .task-detail-description :is(textarea[data-task-description],#kommoTaskText),
+#taskFlowCard #taskFlowCardBody .task-detail-description :is(textarea[data-task-description],#kommoTaskText){
+  box-sizing:border-box;height:clamp(132px,27dvh,188px);min-height:64px;resize:vertical
+}
 #nativeTaskModal:has(#nativeTaskId:not([value=""])) #nativeTaskText{
   box-sizing:border-box;height:76px;min-height:64px;resize:vertical
 }
@@ -2998,7 +3000,7 @@ body:has(.modal.show) :is(#nativeTasksNotice,#nativeDealsNotice,#nativeCompanies
 <script>
 (()=>{
   const maps={
-    taskFlowCard:['[data-native-card-save],[data-task-text-save]','[data-task-card-close],[data-task-card-dismiss]','[data-task-card-archive],[data-task-offline-archive]'],
+    taskFlowCard:['[data-native-card-save],[data-task-text-save],[data-offline-task-save]','[data-task-card-close],[data-task-card-dismiss]','[data-task-card-archive],[data-task-offline-archive]'],
     nativeTaskModal:['#nativeTaskSave','[data-crm-close]','[data-crm-editor-delete]'],
     nativeDealModal:['#nativeDealForm [type=submit]','[data-crm-close]','[data-crm-editor-delete]'],
     nativeCompanyModal:['#nativeCompanySave','[data-crm-close]','[data-crm-editor-delete]'],

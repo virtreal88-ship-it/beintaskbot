@@ -56,7 +56,7 @@ const script=path.resolve(__dirname,'../docs/tenant-deal-dialogue.js');
       await transcript.locator('text=Transcript 11').waitFor();
       assert.deepEqual(await rows.locator('strong').allTextContents(),names);
       assert.equal(await title.textContent(),names[0]);
-      assert.equal(await page.locator('.deal-linked-chat-header [data-deal-dialogue-channel]').textContent(),'Rüfət Staff');
+      assert.equal(await page.locator('.deal-linked-chat-header [data-deal-dialogue-channel]').textContent(),'WhatsApp');
       assert.equal(await rows.first().locator('[data-deal-dialogue-channel]').textContent(),'Rüfət Staff');
       assert.equal(await rows.first().locator('small').last().textContent(),'Напрямую');
       for(let i=1;i<names.length;i++){
