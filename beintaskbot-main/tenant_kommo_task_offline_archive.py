@@ -59,7 +59,11 @@ def _allowed(cur, profile, row, binding):
             or scope.get('kommo_user_id') and positive_id(raw.get('created_by')) == scope['kommo_user_id']):
         return True
     lead = row.get('kommo_lead_id')
-    if not lead:
+    entity_id = raw.get('entity_id')
+    # A cached foreign key alone is not an authority proof. The exact observed
+    # provider snapshot must agree before following a pipeline-based grant.
+    if (not lead or raw.get('entity_type') not in ('leads', 2, '2') or type(entity_id) not in (int, str)
+            or not re.fullmatch(r'[1-9][0-9]{0,18}', str(entity_id)) or int(entity_id) != int(lead)):
         return False
     cur.execute("""SELECT tenant_id,kommo_lead_id,pipeline_id,status_id,raw FROM saas_crm_deals
       WHERE tenant_id=%s::uuid AND kommo_lead_id=%s AND deleted_at IS NULL""", (tenant, int(lead)))
@@ -85,7 +89,7 @@ def archive_revision(cur, profile, row, info):
     from tenant_kommo_board_provenance import digest
 
     return digest(['retained-kommo-task-archive-v1', vars(binding), str(row['kommo_task_id']),
-                   proof, str(row.get('kommo_lead_id') or ''), bool(row['completed']),
+                   proof, str(row.get('kommo_lead_id') or ''), bool(row['completed'] or overlay.get('completed')),
                    overlay, str(profile['telegram_id'])])
 
 

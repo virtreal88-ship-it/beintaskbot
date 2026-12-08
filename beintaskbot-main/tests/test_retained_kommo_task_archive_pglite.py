@@ -32,6 +32,7 @@ def _request(db, actor=11, ident='41'):
         row=cur.fetchone()
         info=lookup(cur,current,[row],known_offline=True).get(ident)
         revision=archive_revision(cur,current,row,info)
+        assert ordinary[0].get("offline_archive_revision")==revision
     db.commit()
     return {'task_id':ident,'expected_revision':revision} if revision else None
 
@@ -139,6 +140,7 @@ def test_manager_pipeline_needs_same_generation_and_visible_effective_pipeline(a
     monkeypatch.setenv('TENANT_SCOPED_ACCESS_ENABLED','1')
     db.execute("UPDATE saas_tenant_integrations SET status='connected' WHERE tenant_id=%s::uuid",(A,))
     seed(db,'leads',{'id':23,'pipeline_id':20,'status_id':201,'updated_at':102})
+    seed(db,'tasks',{'id':41,'entity_type':'leads','entity_id':23,'text':'Scoped archive','updated_at':102})
     db.execute("UPDATE saas_tenant_integrations SET status='disconnected' WHERE tenant_id=%s::uuid",(A,))
     db.execute("UPDATE saas_crm_deals SET pipeline_id=20,status_id=201 WHERE tenant_id=%s::uuid AND kommo_lead_id=23",(A,))
     db.execute("UPDATE saas_crm_tasks SET kommo_lead_id=23 WHERE tenant_id=%s::uuid AND kommo_task_id=41",(A,))
@@ -157,6 +159,13 @@ def test_manager_pipeline_needs_same_generation_and_visible_effective_pipeline(a
     command=_request(db,77)
     assert command
     with db.cursor() as cur:
+        from tenant_kommo_task_offline_archive import _allowed
+        current,_=flow._profiles(cur,A,77)
+        cur.execute("SELECT kommo_lead_id,raw FROM saas_crm_tasks WHERE tenant_id=%s::uuid AND kommo_task_id=41",(A,))
+        frame=cur.fetchone()
+        assert _allowed(cur,current,frame,binding)
+        assert not _allowed(cur,current,{**frame,'raw':{**frame['raw'],'entity_id':24}},binding)
+        assert not _allowed(cur,current,{**frame,'raw':{**frame['raw'],'entity_type':'contacts'}},binding)
         write(cur,binding,'leads',23,{'revision':'moved','pipeline_id':21,'status_id':211,'stage_name':'Other'})
     db.commit()
     assert _request(db,77) is None

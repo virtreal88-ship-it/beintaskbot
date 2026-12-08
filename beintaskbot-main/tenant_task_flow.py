@@ -364,9 +364,14 @@ def _rows(cur, profile, source, *, task_id=None, request_id=None, limit=None, se
             task_title_fields(row)
             # Catalog labels are presentation only. Both readers use the same confirmed text.
             row['text']=str(row['description'] or '')[:4000]
-            if row['kommo_task_id'] in offline:
+            if info := offline.get(row['kommo_task_id']):
                 from tenant_kommo_task_offline import project
-                project(row, offline[row['kommo_task_id']])
+                project(row, info)
+                if task_id and not binding and not historical_binding and not retained_deal_feed:
+                    from tenant_kommo_task_offline_archive import archive_revision
+                    revision = archive_revision(cur, profile, row, info)
+                    if revision:
+                        row['offline_archive_revision'] = revision
             row.pop('raw',None)
             row['kommo_lead_id'] = str(row['kommo_lead_id']) if row.get('kommo_lead_id') else None
         if source == 'native':
