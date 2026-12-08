@@ -828,8 +828,14 @@
     body.hidden=activeTaskTab!=='details';$('taskFlowCardActions').hidden=body.hidden;host.hidden=!body.hidden;
     $('taskFlowCard').toggleAttribute('data-task-dialog-active',activeTaskTab==='dialog');
   }
-  function selectTaskTab(key){
-    if(!card?.task||taskTabOwner!==card||key===activeTaskTab||!allowed())return;
+  const taskDialogCustomerKey=row=>{
+    const current=Object.hasOwn(row||{},'related_contact')?row.related_contact?.id
+      :Object.hasOwn(row||{},'contact_id')?row.contact_id:row?.contact_card_id;
+    return JSON.stringify([current||'',row?.customer_phone||row?.contact_card_phone||row?.contact_phone||'']);
+  };
+  let displayedTaskDialogCustomer='';
+  function selectTaskTab(key,refresh=false){
+    if(!card?.task||taskTabOwner!==card||key===activeTaskTab&&!refresh||!allowed())return;
     activeTaskTab=key;releaseTaskTab();renderCardTabs();
     const host=$('taskAlternatePanel');host.replaceChildren();
     if(key==='details')return;
@@ -843,7 +849,10 @@
       window.tenantAppNavigate?.('dialogs',true);
       return window.tenantOperator?.openDialog(route,false,'',{replaceHistoryEntry:true});
     };
-    if(key==='dialog')mountedTaskTab=window.tenantTaskDialogTab.mount(host,{source:value.source,row:value.task,isCurrent,api:scopedApi,scope,member:profile.member,openFull});
+    if(key==='dialog'){
+      displayedTaskDialogCustomer=taskDialogCustomerKey(value.task);
+      mountedTaskTab=window.tenantTaskDialogTab.mount(host,{source:value.source,row:value.task,isCurrent,api:scopedApi,scope,member:profile.member,openFull});
+    }
     else {
       const workspace=document.createElement('div');host.append(workspace);
       mountedTaskTab=window.tenantTaskCompanyTab.mount(workspace,{source:value.source,row:value.task,scope,isCurrent,onSaved:receipt=>{
@@ -1430,6 +1439,7 @@
     if(inlineNative)renderNativeCardEditor(body,card,description,footer);
     renderCustomer(body,card);
     renderCardTabs();
+    if(activeTaskTab==='dialog'&&displayedTaskDialogCustomer!==taskDialogCustomerKey(row))selectTaskTab('dialog',true);
     if(source==='native'&&card.stateSaving)footer.querySelectorAll('button').forEach(button=>button.disabled=true);
     if(source==='kommo')add(c.close,closeCard,'data-task-card-dismiss');
     if(source==='kommo'&&(card.saving||pendingMove('kommo',row.id)))$('taskFlowCard').querySelectorAll('#taskFlowCardActions button, #taskFlowCardBody [data-task-complete]').forEach(button=>{if(!button.hasAttribute('data-task-due-check')||card.saving)button.disabled=true;});
