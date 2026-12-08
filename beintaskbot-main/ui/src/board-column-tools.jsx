@@ -11,6 +11,11 @@ const labels = {
 const copy = () => labels[document.documentElement.lang] || labels.az;
 const deleteLabels={"ru":{"title":"Удалить этап","confirm":"Удалить","cancel":"Отмена","body":"Можно удалить только пустой этап. Сделки не удаляются.","used":"Этап используется сделками или настройками. Удаление недоступно.","last":"Последний этап воронки удалить нельзя."},"az":{"title":"Mərhələni sil","confirm":"Sil","cancel":"Ləğv et","body":"Yalnız boş mərhələ silinə bilər. Sövdələşmələr silinmir.","used":"Mərhələ sövdələşmələrdə və ya ayarlarda istifadə olunur.","last":"Vərəqin son mərhələsini silmək olmaz."},"en":{"title":"Delete stage","confirm":"Delete","cancel":"Cancel","body":"Only an empty stage can be deleted. Deals are not deleted.","used":"This stage is in use by deals or settings.","last":"The last stage in a pipeline cannot be deleted."}};
 const eraseCopy=()=>deleteLabels[document.documentElement.lang]||deleteLabels.az;
+const stageMoveCopy=()=>({
+  ru:{loading:'Проверяем сделки…',refresh:'Перепроверить',changed:'Список сделок или порядок этапов изменился. Проверьте ещё раз.',move:'Перенести и удалить',warning:(n,t)=>'Сделок будет перенесено: '+n+'. Этап назначения: «'+t+'» в этой же воронке. Сделки не удаляются.'},
+  az:{loading:'Sövdələşmələr yoxlanılır…',refresh:'Yenidən yoxla',changed:'Sövdələşmələr və ya mərhələ sırası dəyişib. Yenidən yoxlayın.',move:'Köçür və sil',warning:(n,t)=>n+' sövdələşmə bu vərəqin «'+t+'» mərhələsinə köçürüləcək. Sövdələşmələr silinmir.'},
+  en:{loading:'Checking deals…',refresh:'Check again',changed:'The deals or the stage order changed. Check again.',move:'Move and delete',warning:(n,t)=>n+' deal(s) will move to “'+t+'” in this pipeline. Deals are not deleted.'},
+})[document.documentElement.lang]||{loading:'Yoxlanılır…',refresh:'Yenidən yoxla',changed:'Siyahı dəyişib. Yenidən yoxlayın.',move:'Köçür və sil',warning:(n,t)=>n+' sövdələşmə «'+t+'» mərhələsinə köçürüləcək.'};
 const scope = source => {
   const member = window.tenantProfileSnapshot?.member;
   return member?.active === true && (source==='native'||member.role === 'owner') ? member : null;
@@ -62,10 +67,15 @@ export function useBoardColumnTools(source, onSaved) {
         signal:controller.signal,headers:{'Content-Type':'application/json'},
         body:JSON.stringify({source,pipeline_id:String(pipelineId),...change})});
       const result = await response.json();
-      if(change.action==='delete_stage'&&response.status===409){const d=eraseCopy();deletionError=result.error==='last_pipeline_stage'?d.last:d.used;}
+      if(['delete_stage','preview_delete_stage'].includes(change.action)&&response.status===409){const d=eraseCopy();deletionError=result.error==='last_pipeline_stage'?d.last:result.error==='stage_delete_preview_changed'?stageMoveCopy().changed:d.used;}
       if(!response.ok||result.success!==true||String(result.pipeline?.pipeline_id)!==String(pipelineId)
           ||!Array.isArray(result.pipeline.stages)||change.action==='delete_stage'&&result.pipeline.stages.some(stage=>String(stage.stage_id)===change.stage_id))throw Error();
       if(controller.signal.aborted||identity()!==current)return false;
+      if(change.action==='preview_delete_stage'){
+        const p=result.pipeline.deletion_preview;
+        if(!p||String(p.stage_id)!==change.stage_id||!p.target_stage_id||String(p.target_stage_id)===change.stage_id||typeof p.target_stage_name!=='string'||!p.target_stage_name.trim()||!Number.isSafeInteger(p.deal_count)||p.deal_count<0||!(/^[0-9a-f]{64}$/).test(p.confirmation_token||''))throw Error('Invalid stage deletion preview');
+        return p;
+      }
       onSaved(result.pipeline);
       return true;
     } catch {
@@ -199,8 +209,8 @@ export function BoardColumnTools({tools, pipeline, stage, appearance, source, pr
   const [stageName,setStageName] = useState('');
   const [color,setColor] = useState('');
   const [automatic,setAutomatic] = useState(false);
-  const [confirming,setConfirming]=useState(false);
-  const c = copy(), d=eraseCopy(), trigger = useRef(null);
+  const [confirming,setConfirming]=useState(false),[preview,setPreview]=useState(null);
+  const c = copy(), d=eraseCopy(), m=stageMoveCopy(), trigger = useRef(null);
   const ownerTools=pipeline.can_manage_columns===true;
   if(!ownerTools&&(source!=='native'||stage.can_edit_stage_layout!==true))return null;
   const currentAutomatic=source==='kommo'?!stage.has_color_override:!stage.color;
@@ -213,9 +223,21 @@ export function BoardColumnTools({tools, pipeline, stage, appearance, source, pr
       setColor(appearance.color);
       setAutomatic(currentAutomatic);
     }
-    setConfirming(false);setOpen(nextOpen);
+    setConfirming(false);setPreview(null);setOpen(nextOpen);
   };
   const closeAfter = async action => {if(await action)setOpen(false);};
+  const stageId=String(stage.stage_id);
+  const reviewDeletion=async()=>{
+    setConfirming(true);setPreview(null);
+    const result=await tools.save(pipeline.pipeline_id,{action:'preview_delete_stage',stage_id:stageId});
+    if(result)setPreview(result);
+  };
+  const confirmDeletion=async()=>{
+    if(!preview||tools.busy)return;
+    const confirmed=await tools.save(pipeline.pipeline_id,{action:'delete_stage',stage_id:stageId,confirmation_token:preview.confirmation_token,confirm_move:preview.deal_count>0});
+    if(confirmed)setOpen(false);
+    else setPreview(null);
+  };
   const editStage = () => tools.save(pipeline.pipeline_id,{
     action:'edit_stage',stage_id:String(stage.stage_id),
     ...(nameChanged?{name:stageName.trim()}:{}),...(colorChanged?{color:automatic?null:color}:{})
@@ -264,12 +286,16 @@ export function BoardColumnTools({tools, pipeline, stage, appearance, source, pr
       <Portal><Dialog.Backdrop/><Dialog.Positioner><Dialog.Content bg="app.surface" color="app.ink" borderRadius="lg">
         <Dialog.Header><Dialog.Title>{confirming?d.title+': '+stage.name:c.settings}</Dialog.Title></Dialog.Header>
         <Dialog.Body px="5" py="3" css={{'& input[type="color"]::-webkit-color-swatch':{borderRadius:"4px",border:0}}}>
-          {confirming?<Stack><Dialog.Description>{d.body}</Dialog.Description>{tools.error&&<p role="alert">{tools.error}</p>}</Stack>:forms}
+          {confirming?<Stack>
+            {preview?<Dialog.Description>{preview.deal_count>0?m.warning(preview.deal_count,preview.target_stage_name):d.body}</Dialog.Description>:tools.busy?<p role="status">{m.loading}</p>:null}
+            {tools.error&&<p role="alert">{tools.error}</p>}
+          </Stack>:forms}
         </Dialog.Body>
         <Dialog.Footer>
-          {confirming?<><Button type="button" variant="outline" disabled={tools.busy} onClick={()=>setConfirming(false)}>{d.cancel}</Button>
-            <Button type="button" colorPalette="red" loading={tools.busy} disabled={tools.busy} onClick={()=>void closeAfter(tools.save(pipeline.pipeline_id,{action:'delete_stage',stage_id:String(stage.stage_id)}))}>{d.confirm}</Button></>:
-            <>{ownerTools&&source==='native'&&pipeline.stages?.length>1&&<Button type="button" variant="outline" colorPalette="red" disabled={tools.busy} onClick={()=>setConfirming(true)}>{d.title}</Button>}
+          {confirming?<><Button type="button" variant="outline" disabled={tools.busy} onClick={()=>{setConfirming(false);setPreview(null);}}>{d.cancel}</Button>
+            {!preview&&!tools.busy?<Button type="button" variant="outline" onClick={()=>void reviewDeletion()}>{m.refresh}</Button>:
+              <Button type="button" colorPalette="red" loading={tools.busy} disabled={tools.busy||!preview} onClick={()=>void confirmDeletion()}>{preview?.deal_count>0?m.move:d.confirm}</Button>}</>:
+            <>{ownerTools&&source==='native'&&pipeline.stages?.length>1&&<Button type="button" variant="outline" colorPalette="red" disabled={tools.busy} onClick={()=>void reviewDeletion()}>{d.title}</Button>}
             <Button type="button" variant="outline" disabled={tools.busy} onClick={()=>changeOpen(false)}>{c.cancel}</Button></>}
         </Dialog.Footer>
       </Dialog.Content></Dialog.Positioner></Portal>

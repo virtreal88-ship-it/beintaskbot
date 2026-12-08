@@ -13,12 +13,15 @@ function removalFixture(){
     if(u.pathname==='/api/platform/crm/deal-view-preferences')return Promise.resolve(response({source:'native',mode:'kanban',pipeline:'all',hidden_native_stages:[]}));
     if(u.pathname==='/api/platform/crm/native/deals'){
       if(u.searchParams.has('options'))return Promise.resolve(response({workflows:stages.map(s=>({pipeline_id:'own',pipeline_name:'Board',stage_id:s.stage_id,stage_name:s.name,can_manage_columns:true}))}));
-      return Promise.resolve(response({deals:[{id:'10000000-0000-4000-8000-000000000101',title:'Existing deal',pipeline_id:'own',stage_id:'keep'}],next_offset:null}));
+      return Promise.resolve(response({deals:[{id:'10000000-0000-4000-8000-000000000101',title:'Existing deal',pipeline_id:'own',stage_id:stages.some(s=>s.stage_id==='empty')?'empty':'keep'}],next_offset:null}));
     }
     if(u.pathname==='/api/platform/crm/deals')return Promise.resolve(response({deals:[],total:0}));
     if(u.pathname==='/api/platform/crm/board-columns'&&opt.method==='POST'){
-      const body=JSON.parse(opt.body);flow.writes.push(body);
-      if(flow.reject)return Promise.resolve(response({error:'stage_in_use'},409));
+      const body=JSON.parse(opt.body);if(body.action==='preview_delete_stage'){
+        return Promise.resolve(response({pipeline:{...pipeline(),deletion_preview:{stage_id:'empty',target_stage_id:'keep',target_stage_name:'Existing stage',deal_count:2,confirmation_token:'a'.repeat(64)}}}));
+      }
+      flow.writes.push(body);
+      if(flow.reject)return Promise.resolve(response({error:'stage_delete_preview_changed'},409));
       stages=stages.filter(s=>s.stage_id!==body.stage_id);
       return Promise.resolve(response({pipeline:pipeline()}));
     }
@@ -42,19 +45,23 @@ function removalFixture(){
       const dlg=page.getByRole('dialog',{name:'Stage settings',exact:true});
       await dlg.getByRole('button',{name:'Delete stage',exact:true}).click();
       const confirm=page.getByRole('dialog',{name:'Delete stage: Empty stage',exact:true});
+      await confirm.getByText('2 deal(s) will move to “Existing stage” in this pipeline. Deals are not deleted.',{exact:true}).waitFor();
       await confirm.getByRole('button',{name:'Cancel',exact:true}).click();
       assert.equal(await page.evaluate(()=>stageRemovalFixture.writes.length),0);
       await dlg.getByRole('button',{name:'Delete stage',exact:true}).click();
-      await confirm.getByRole('button',{name:'Delete',exact:true}).click();
-      await confirm.getByRole('alert').getByText('This stage is in use by deals or settings.').waitFor();
+      await confirm.getByRole('button',{name:'Move and delete',exact:true}).click();
+      await confirm.getByRole('alert').getByText('The deals or the stage order changed. Check again.').waitFor();
+      assert.equal(await confirm.getByRole('button',{name:'Move and delete',exact:true}).count(),0);
       await page.evaluate(()=>stageRemovalFixture.reject=false);
-      await confirm.getByRole('button',{name:'Delete',exact:true}).click();
+      await confirm.getByRole('button',{name:'Check again',exact:true}).click();
+      await confirm.getByRole('button',{name:'Move and delete',exact:true}).click();
       await confirm.waitFor({state:'hidden'});
       await page.locator('[data-stage-settings-row][data-stage-settings-id="empty"]').waitFor({state:'detached'});
-      assert.deepEqual(await page.evaluate(()=>stageRemovalFixture.writes),Array(2).fill({source:'native',pipeline_id:'own',action:'delete_stage',stage_id:'empty'}));
+      assert.deepEqual(await page.evaluate(()=>stageRemovalFixture.writes),Array(2).fill({source:'native',pipeline_id:'own',action:'delete_stage',stage_id:'empty',confirmation_token:'a'.repeat(64),confirm_move:true}));
       await open('keep');
       await dlg.waitFor();
       assert.equal(await dlg.getByRole('button',{name:'Delete stage',exact:true}).count(),0);
+      await page.locator('[data-native-stage="keep"]').getByText('Existing deal',{exact:true}).waitFor();
       assert.equal(await page.getByText('Existing deal',{exact:true}).count(),1);
       await page.close();
     }
