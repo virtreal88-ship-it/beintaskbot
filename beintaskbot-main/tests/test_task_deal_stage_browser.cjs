@@ -58,7 +58,12 @@ function stageFixture(){
         return {aligned:Math.abs(rect.y+rect.height/2-title.y-title.height/2)<=7,border:style.borderTopWidth,fill:style.backgroundColor};
       });
       assert.deepEqual(geometry,{aligned:true,border:'0px',fill:'rgba(0, 0, 0, 0)'});
-      assert.equal(await page.locator('#taskFlowCard .modal-head').evaluate(header=>getComputedStyle(header).paddingTop),width===390?'10px':'14px');
+      const headerAlignment=await page.locator('#taskFlowCard .modal-head').evaluate(header=>{
+        const center=e=>{const b=e.getBoundingClientRect();return b.top+b.height/2;};
+        const heading=header.querySelector('.task-card-heading'),actions=header.querySelector('.crm-header-actions');
+        return {aligned:Math.abs(center(heading)-center(actions))<=1,actionInset:getComputedStyle(actions).marginTop};
+      });
+      assert.deepEqual(headerAlignment,{aligned:true,actionInset:'10px'});
       await priority.selectOption('urgent');
       assert.equal(await priority.locator('..').getAttribute('data-priority'),'urgent');
       await stage.selectOption('two');
