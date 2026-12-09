@@ -217,3 +217,60 @@ def test_disconnected_with_removed_integration_row_uses_only_exact_historical_ev
     plan=purge.preview(owner())
     assert plan["fingerprint"] and plan["unverified"]==0
     assert purge.execute(owner(),plan["fingerprint"])["purged"]==3
+
+
+def test_post_pipeline_purge_proves_prior_batch_and_preserves_native_deal(fixture, monkeypatch):
+    import json
+    import tenant_hidden_kommo_pipeline_purge as pipeline
+
+    db,_=fixture
+    monkeypatch.setenv("CRM_COMPLETED_TASK_PURGE_POST_PIPELINE","1")
+    monkeypatch.setenv("CRM_HIDDEN_PIPELINE_PURGE_PIPELINE_ID","999")
+    monkeypatch.setattr(pipeline,"EXPECTED_PIPELINE",(3,3,2))
+    monkeypatch.setattr(purge,"EXPECTED_KOMMO",3)
+    assert purge.preview(owner())["blockers"]=={"pipeline_purge_not_verified":1}
+    audit={"deal_count":3,"task_count":3,"open_task_count":2,
+           "deleted_messages":pipeline.EXPECTED_EXACT_MESSAGES,
+           "operator_read_cursors":pipeline.EXPECTED_EXACT_READ_CURSORS}
+    db.execute('''INSERT INTO saas_tenant_audit_events
+      (tenant_id,id,actor_telegram_id,action,entity_type,entity_id,payload)
+      VALUES(%s,%s,11,'kommo_hidden_pipeline_purged_in_crm','purge_batch','test',%s::jsonb)''',
+      (A,str(uuid4()),json.dumps(audit)))
+    deal=str(uuid4())
+    db.execute('''INSERT INTO saas_tenant_pipelines(tenant_id,pipeline_id) VALUES(%s,'test-purge')''',(A,))
+    db.execute('''INSERT INTO saas_tenant_pipeline_stages(tenant_id,pipeline_id,stage_id,name)
+      VALUES(%s,'test-purge','open','Open')''',(A,))
+    db.execute('''INSERT INTO saas_crm_native_deals(tenant_id,id,title,pipeline_id,stage_id)
+      VALUES(%s,%s,'Preserve native deal','test-purge','open')''',(A,deal))
+    db.execute('UPDATE saas_crm_native_tasks SET deal_id=%s WHERE tenant_id=%s AND id=%s',(deal,A,NATIVE_DONE))
+    db.execute('''INSERT INTO saas_crm_task_deal_bindings
+        (tenant_id,task_source,task_ref,task_account,task_generation,revision,
+         deal_source,deal_ref,deal_account,deal_generation,changed_by)
+      VALUES(%s,'native',%s,'','',%s,'native',%s,'','',11)''',(A,NATIVE_DONE,str(uuid4()),deal))
+    db.commit()
+    messages=db.execute("SELECT id::text,body FROM saas_crm_messages ORDER BY id")
+    db.commit()
+    opening=purge.preview(owner())
+    assert opening["fingerprint"] and opening["native"]==1 and opening["kommo"]==2
+    db.execute("INSERT INTO saas_crm_deals(tenant_id,kommo_lead_id,pipeline_id) VALUES(%s,900,999)",(A,))
+    db.commit()
+    assert purge.preview(owner())["blockers"]=={"pipeline_purge_not_verified":1}
+    db.execute("DELETE FROM saas_crm_deals WHERE tenant_id=%s AND kommo_lead_id=900",(A,))
+    db.execute("UPDATE saas_crm_task_deal_bindings SET deal_account='foreign' WHERE tenant_id=%s AND task_source='native'",(A,))
+    db.commit()
+    assert purge.preview(owner())["blockers"]=={"native_deal_bindings":1}
+    with pytest.raises(TaskFlowError,match="task_purge_scope_changed"):
+        purge.execute(owner(),opening["fingerprint"])
+    assert db.execute("SELECT count(*) AS n FROM saas_crm_native_tasks")[0]["n"]==2
+    db.execute("UPDATE saas_crm_task_deal_bindings SET deal_account='' WHERE tenant_id=%s AND task_source='native'",(A,))
+    db.commit()
+    with monkeypatch.context() as bad:
+        bad.setattr(markers,"skip_ids",lambda *_:set())
+        with pytest.raises(TaskFlowError,match="task_purge_postflight_failed"):
+            purge.execute(owner(),opening["fingerprint"])
+    assert purge.preview(owner())["fingerprint"]==opening["fingerprint"]
+    assert purge.execute(owner(),opening["fingerprint"])["purged"]==3
+    assert db.execute("SELECT id::text FROM saas_crm_native_deals WHERE tenant_id=%s",(A,))==[{"id":deal}]
+    assert db.execute("SELECT id::text FROM saas_crm_native_tasks WHERE tenant_id=%s",(A,))==[{"id":NATIVE_OPEN}]
+    assert db.execute("SELECT id::text,body FROM saas_crm_messages ORDER BY id")==messages
+    assert db.execute("SELECT count(*) AS n FROM saas_crm_task_deal_bindings")[0]["n"]==0
