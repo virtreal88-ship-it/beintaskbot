@@ -324,9 +324,14 @@ def _rows(cur, profile, source, *, task_id=None, request_id=None, limit=None, se
             if type_ids:
                 text_match = f"({text_match} OR raw->>'task_type_id'=ANY(%s))"
                 terms.append(type_ids)
+            from tenant_retained_client_search import tasks as linked_customer_tasks
+            linked_ids = linked_customer_tasks(cur, profile, search)
+            linked = " OR saas_crm_tasks.kommo_task_id=ANY(%s::bigint[])" if linked_ids else ""
             where += f""" AND ({text_match} OR EXISTS (SELECT 1 FROM saas_crm_deals
-                WHERE kommo_lead_id=saas_crm_tasks.kommo_lead_id AND {deals}))"""
+                WHERE kommo_lead_id=saas_crm_tasks.kommo_lead_id AND {deals}){linked})"""
             args.extend([*terms,*deal_args])
+            if linked_ids:
+                args.append(linked_ids)
         sql = f'''SELECT kommo_task_id,kommo_lead_id,text,due_at,responsible_id,
           {completed} AS completed,synced_at,raw{local_columns}
           FROM saas_crm_tasks {local_join} WHERE '''+where
