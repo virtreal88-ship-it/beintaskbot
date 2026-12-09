@@ -80,6 +80,17 @@ def handler(member,origin,logger,resource='browser'):
                         result=await asyncio.to_thread(store.save_recording,cfg,request.query.get('call_id'),raw)
                     else:
                         result=await asyncio.to_thread(store.sync,cfg,json.loads(raw))
+            elif resource=='preferences':
+                async with _browser_slot(BROWSER_COMMAND_SLOTS,live=True):
+                    profile=await asyncio.to_thread(profile_for,request)
+                    enabled=None
+                    if request.method=='POST':
+                        _origin(request,origin)
+                        data=json.loads(await asyncio.wait_for(body(request,1024),4))
+                        if not isinstance(data,dict) or set(data)!={'enabled'} or type(data['enabled']) is not bool:
+                            raise TenantLinearError('call_preferences_invalid',400)
+                        enabled=data['enabled']
+                    result=await asyncio.to_thread(store.company_preference,profile,enabled)
             else:
                 if request.method=='GET':
                     request_id=request.query.get('request_id')

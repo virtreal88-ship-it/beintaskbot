@@ -2,7 +2,7 @@
  * No provider keys, remote iframe, message sends, or local HTTP requests. */
 (() => {
   'use strict';
-  let identity='',revision=0,polling=false,timer=null,enabled=true,online=false,testNumber='',sources=[],calls=[],session=null,modal=null;
+  let identity='',revision=0,polling=false,timer=null,enabled=true,admissionPaused=false,online=false,testNumber='',sources=[],calls=[],session=null,modal=null;
   const pendingRecordings=new Map();
   const sourceOf=route=>sources.find(item=>String(item.channel_id)===String(route?.channel_id))||{online:false};
   let ringContext=null,ringTimer=null,ringing=false;const ringNodes=new Set();
@@ -357,7 +357,7 @@
   async function begin(){
     // Recording follows the configured owner policy. Starting/accepting remains
     // an explicit user click, never an automatic incoming claim.
-    const m=modal;if(!m||!sourceOf(m.route).online||busy())return;
+    const m=modal;if(!m||admissionPaused||!sourceOf(m.route).online||busy())return;
     void unlockRing();
     const s={route:m.route,call:m.call,transport:sourceOf(m.route).media||'webrtc',request:crypto.randomUUID(),owner:{...profile()},identity:key(),preparing:true,stopping:false,error:''};session=s;draw();
     try{
@@ -371,9 +371,9 @@
     if(polling||!identity)return;polling=true;const generation=revision;
     try{
       const result=await api();if(generation!==revision||key()!==identity)return;
-      enabled=result.enabled===true;online=result.online===true;testNumber=/^[0-9]{5,22}$/.test(result.test_number||'')?result.test_number:'';calls=result.calls||[];
+      enabled=result.enabled===true;admissionPaused=result.admission_paused===true;online=result.online===true;testNumber=/^[0-9]{5,22}$/.test(result.test_number||'')?result.test_number:'';calls=result.calls||[];
       sources=Array.isArray(result.sources)?result.sources:[];
-      const s=session;if(s){s.controlBusySince=null;s.controlWarning='';}
+      const s=session;if(admissionPaused&&!s&&modal)closeModal();if(s){s.controlBusySince=null;s.controlWarning='';}
       if(s&&!s.call?.id){const recovered=calls.find(c=>c.request_matches&&sameRoute(c,s.route));if(recovered)s.call=recovered;}
       if(s?.call?.id){
         const call=calls.find(c=>c.id===s.call.id);
@@ -409,18 +409,18 @@
     const s=session;
     const connecting=s?.sent&&s.call&&!s.stopping&&!terminal(s.call)&&!s.controlBusySince&&
       (!s.answered||!s.pcmSent||s.call.direction==='inbound'&&s.call.state!=='connected');
-    timer=setTimeout(()=>void poll(),!enabled?30000:connecting?500:2000);
+    timer=setTimeout(()=>void poll(),!enabled||(admissionPaused&&!s&&!pendingRecordings.size)?30000:connecting?500:2000);
   }
   function mount(){
     const host=document.getElementById('operatorBrowserCallHost'),route=window.tenantOperator?.currentDialog;if(!host)return;
     const routeKey=route?identity+':'+[route.channel_id,route.conversation_id,route.lead_id].join(':'):'';
-    if(host.dataset.routeKey===routeKey&&host.firstElementChild&&route?.browser_call_available)return;
-    host.replaceChildren();host.dataset.routeKey=routeKey;if(!route?.browser_call_available)return;
+    if(host.dataset.routeKey===routeKey&&host.firstElementChild&&route?.browser_call_available&&!admissionPaused)return;
+    host.replaceChildren();host.dataset.routeKey=routeKey;if(!route?.browser_call_available||admissionPaused)return;
     const button=make('button',undefined,'browser-call-button');button.type='button';button.title='Звонок WhatsApp';button.setAttribute('aria-label','Звонок WhatsApp');
     button.innerHTML='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M7 3H4a1 1 0 0 0-1 1c0 9.4 7.6 17 17 17a1 1 0 0 0 1-1v-3l-5-2-2 2a14 14 0 0 1-7-7l2-2-2-5Z"/></svg>';
     button.onclick=()=>{if(session&&terminal(session.call)){release(session);session=null;}show(route);};host.append(button);
   }
-  function changed(){const fresh=key();if(fresh!==identity){revision++;if(session){diagnostic(session,'auth_changed');void stop(session);release(session);session=null;}closeModal();pendingRecordings.clear();identity=fresh;enabled=true;calls=[];sources=[];online=false;}mount();void poll();}
+  function changed(){const fresh=key();if(fresh!==identity){revision++;if(session){diagnostic(session,'auth_changed');void stop(session);release(session);session=null;}closeModal();pendingRecordings.clear();identity=fresh;enabled=true;admissionPaused=false;calls=[];sources=[];online=false;}mount();void poll();}
   document.addEventListener('tenant-profile',changed);document.addEventListener('tenant-chat-attachments-ready',mount);
   // Returning to a cached workspace can confirm the same login without
   // emitting tenant-profile. Resume promptly after that successful check.

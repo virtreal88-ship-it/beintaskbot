@@ -384,3 +384,48 @@ def test_recording_offer_cooldown_does_not_slow_command_replay(gateway):
     db.execute("""UPDATE saas_browser_call_gateways SET recordings_offered_at=now()-interval '6 seconds'
        WHERE tenant_id=%s::uuid AND gateway_id=%s::uuid""",(A,GATEWAY));db.commit()
     assert calls.sync(cfg,snapshot(7))['recordings']==expected
+
+
+def test_company_pause_blocks_new_calls_but_keeps_owned_call_controls(gateway):
+    db, _, cfg = gateway
+    assert calls.company_preference(PROFILE) == {'enabled': True}
+    request = command()
+    outgoing = calls.action(PROFILE, request)
+    start = calls.sync(cfg, snapshot(2))['commands'][0]
+    active = provider('connected', CONVERSATION, 'outbound', 'outgoing-test')
+    calls.sync(cfg, snapshot(3, active=[active], results=[
+        {'id': start['id'], 'ok': True, 'provider_id': active['provider_id'], 'sdp_answer': SDP}]))
+    assert calls.company_preference(PROFILE, False) == {'enabled': False}
+    assert calls.company_preference({'tenant_id': B, 'telegram_id': 22}) == {'enabled': True}
+    status = calls.status(PROFILE, request['request_id'])
+    assert status['admission_paused'] and status['sources'][0]['online']
+    assert status['calls'][0]['id'] == outgoing['id'] and status['calls'][0]['request_matches']
+    with pytest.raises(TenantLinearError, match='отключены владельцем'):
+        calls.action(PROFILE, command())
+    calls.action(PROFILE, {**request, 'op': 'end', 'call_id': outgoing['id']})
+    assert calls.sync(cfg, snapshot(4))['commands'][0]['op'] == 'end'
+    calls.sync(cfg, snapshot(5, ended=[{**active, 'state': 'ended'}]))
+    assert calls.status(PROFILE)['calls'][0]['state'] == 'ended'
+    calls.sync(cfg, snapshot(6, active=[provider()]))
+    assert [row['state'] for row in calls.status(PROFILE)['calls']] == ['ended']
+    assert db.execute("SELECT count(*) AS n FROM saas_browser_calls WHERE direction='inbound'")[0]['n'] == 0
+    db.commit()
+    assert calls.company_preference(PROFILE, True) == {'enabled': True}
+    assert calls.action(PROFILE, command())['id'] != outgoing['id']
+
+
+def test_company_pause_blocks_preexisting_incoming_and_cannot_be_changed_by_employee(gateway):
+    db, _, cfg = gateway
+    calls.sync(cfg, snapshot(2, active=[provider()]))
+    incoming = calls.status(PROFILE)['calls'][0]
+    db.execute("INSERT INTO saas_tenant_members(tenant_id,telegram_id,role,display_name) VALUES(%s::uuid,31,'admin','User')", (A,))
+    db.commit()
+    with pytest.raises(TenantLinearError) as denied:
+        calls.company_preference({'tenant_id': A, 'telegram_id': 31, 'role': 'owner'}, False)
+    assert denied.value.status == 403
+    assert calls.company_preference(PROFILE, False) == {'enabled': False}
+    assert calls.status(PROFILE)['calls'] == []
+    with pytest.raises(TenantLinearError, match='отключены владельцем'):
+        calls.action(PROFILE, command('accept', call_id=incoming['id']))
+    assert not db.execute("SELECT id FROM saas_browser_call_commands WHERE op='accept'")
+    db.commit()

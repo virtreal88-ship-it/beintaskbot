@@ -11,12 +11,12 @@ ${scripts.map(s=>`<script src="/assets/${s}"></script>`).join('')}`;
 async function main(){
  const server=http.createServer((req,res)=>{const file=(req.url||'').split('?')[0].replace('/assets/','');if([...scripts,'browser-call-audio.js'].includes(file)){res.setHeader('content-type','application/javascript');return res.end(fs.readFileSync(path.join(docs,file)));}res.setHeader('content-type','text/html;charset=utf-8');res.end(html);});
  await new Promise(r=>server.listen(0,'127.0.0.1',r));const origin=`http://127.0.0.1:${server.address().port}`;
- const browser=await chromium.launch({headless:true});const context=await browser.newContext();await context.addInitScript(()=>{window.ringStarts=0;window.ringStops=0;window.ringbackStarts=0;window.ringbackLive=0;const make=AudioContext.prototype.createOscillator;AudioContext.prototype.createOscillator=function(){const node=make.call(this),start=node.start.bind(node),stop=node.stop.bind(node),disconnect=node.disconnect.bind(node);let ringback=false;node.disconnect=(...args)=>{if(ringback){ringback=false;window.ringbackLive--;}return disconnect(...args);};node.start=(...args)=>{if(node.frequency.value===660)window.ringStarts++;if(node.frequency.value===440&&node.type==="sine"){ringback=true;window.ringbackStarts++;window.ringbackLive++;}return start(...args);};node.stop=(...args)=>{if(node.frequency.value===660)window.ringStops++;return stop(...args);};return node;};});
- let busyReads=0,busyReplies=0,calls=[],posts=[],dropStart=false,deny=false,failAccept=false,failEnd=false,frames=0,holdConnection=false,holdAnswer=true,delayEnd=false,resumeEndReply;
+ const browser=await chromium.launch({headless:true,...(process.env.CHROMIUM_EXECUTABLE_PATH?{executablePath:process.env.CHROMIUM_EXECUTABLE_PATH}:{})});const context=await browser.newContext();await context.addInitScript(()=>{window.ringStarts=0;window.ringStops=0;window.ringbackStarts=0;window.ringbackLive=0;const make=AudioContext.prototype.createOscillator;AudioContext.prototype.createOscillator=function(){const node=make.call(this),start=node.start.bind(node),stop=node.stop.bind(node),disconnect=node.disconnect.bind(node);let ringback=false;node.disconnect=(...args)=>{if(ringback){ringback=false;window.ringbackLive--;}return disconnect(...args);};node.start=(...args)=>{if(node.frequency.value===660)window.ringStarts++;if(node.frequency.value===440&&node.type==="sine"){ringback=true;window.ringbackStarts++;window.ringbackLive++;}return start(...args);};node.stop=(...args)=>{if(node.frequency.value===660)window.ringStops++;return stop(...args);};return node;};});
+ let paused=false,busyReads=0,busyReplies=0,calls=[],posts=[],dropStart=false,deny=false,failAccept=false,failEnd=false,frames=0,holdConnection=false,holdAnswer=true,delayEnd=false,resumeEndReply;
  if(managed)await context.routeWebSocket('**/api/platform/browser-calls/*/audio?*',ws=>ws.onMessage(data=>{assert(Buffer.isBuffer(data)&&data.length<=6400&&data.length%2===0);frames++;ws.send(data);}));
  await context.route('**/api/platform/browser-calls?*',async r=>{const req=r.request(),url=new URL(req.url());if(deny)return r.fulfill({status:403,json:{error:'access revoked'}});
    if(req.method()==='GET'&&busyReads>0){busyReads--;busyReplies++;return r.fulfill({status:managed?503:429,json:{error:'temporary capacity',code:'call_service_busy'}});}
-   if(req.method()==='GET')return r.fulfill({json:{result:{enabled:true,online:true,test_number:'994123456789',sources:[{channel_id:'source',number:'994123456789',online:true,media:managed?'websocket':'webrtc',permanent:managed,max_seconds:managed?900:120,retention_hours:managed?720:24}],calls:calls.map(c=>({...c,audio_ready:managed&&c.claimed&&!holdConnection,request_matches:url.searchParams.get('request_id')===c.nonce}))}}});
+   if(req.method()==='GET')return r.fulfill({json:{result:{enabled:true,online:true,admission_paused:paused,test_number:'994123456789',sources:[{channel_id:'source',number:'994123456789',online:true,media:managed?'websocket':'webrtc',permanent:managed,max_seconds:managed?900:120,retention_hours:managed?720:24}],calls:calls.map(c=>({...c,audio_ready:managed&&c.claimed&&!holdConnection,request_matches:url.searchParams.get('request_id')===c.nonce}))}}});
    const d=req.postDataJSON();posts.push(d);
    if(d.op==='accept'&&failAccept)return r.fulfill({status:409,json:{error:'Приём новых диалогов приостановлен.'}});
    if(d.op==='end'&&failEnd)return r.fulfill({status:503,json:{error:'Temporary end failure'}});
@@ -143,6 +143,11 @@ async function main(){
   await colleagueOffer.waitFor({state:'detached',timeout:6000});
   assert.equal(await colleaguePage.evaluate(()=>streams.length),0);
   await colleague.close();
+  paused=true;await p.evaluate(()=>document.dispatchEvent(new Event('tenant-calls-updated')));
+  await phone.waitFor({state:'detached'});
+  assert(await p.getByRole('button',{name:'Завершить',exact:true}).isEnabled(),'company pause preserves active controls');
+  assert(await p.evaluate(()=>streams.some(s=>s.getTracks().some(t=>t.readyState==='live'))),'company pause leaves established media alone');
+  paused=false;await p.evaluate(()=>document.dispatchEvent(new Event('tenant-calls-updated')));await phone.waitFor();
   assert((await p.locator('dialog').boundingBox()).height<240,'accepted card stays compact');assert.equal(await p.getByLabel('Черновик другого клиента').inputValue(),'Продолжаю переписку');
   const finished=calls[0];finished.state='ended';await p.evaluate(()=>document.dispatchEvent(new Event('visibilitychange')));await p.locator('dialog').waitFor({state:'detached'});assert(await p.evaluate(()=>streams.every(s=>s.getTracks().every(t=>t.readyState==='ended'))),'remote end closes panel and releases microphone');
   await other.evaluate(()=>document.dispatchEvent(new Event('visibilitychange')));await other.locator('dialog').waitFor({state:'detached'});assert.equal(await other.evaluate(()=>streams.length),0,'second tab must neither claim microphone nor keep a claimed incoming modal');await other.close();holdConnection=true;await phone.click();await p.getByRole('button',{name:'Позвонить',exact:true}).click();await p.getByText('Подключение…',{exact:true}).waitFor();
@@ -161,6 +166,35 @@ async function main(){
   await p.getByRole('button',{name:'Завершить',exact:true}).click();
   await p.locator('.browser-call-panel').waitFor({state:'detached'});
   assert.equal(await p.evaluate(()=>window.ringbackLive),0,'canceling a ringing call stops all scheduled tones');
+  const prefs=await context.newPage(), channel='00000000-0000-0000-0000-000000000001';
+  const fixture=origin+'/call-preferences-fixture';
+  await prefs.route(fixture,route=>route.fulfill({contentType:'text/html',body:'<!doctype html><button data-connect-calls="'+channel+'">Calls settings</button><script>window.tenantProfileSnapshot={member:{tenant_id:"tenant",telegram_id:11,role:"owner"}};window.tenantI18n={language:"en"}</script>'}));
+  let companyEnabled=true,settingsWrites=0;
+  await prefs.route('**/api/platform/browser-calls/preferences?*',r=>{
+    const q=new URL(r.request().url()).searchParams;
+    assert.equal(q.get('expected_tenant_id'),'tenant');assert.equal(q.get('expected_user_id'),'11');
+    if(r.request().method()==='POST'){
+      const value=r.request().postDataJSON();
+      assert.deepEqual(value,{enabled:!companyEnabled});companyEnabled=value.enabled;settingsWrites++;
+    }
+    return r.fulfill({json:{result:{enabled:companyEnabled}}});
+  });
+  await prefs.route('**/api/platform/call-sources/'+channel+'?*',r=>{
+    assert.equal(r.request().method(),'GET','the company switch never provisions/disconnects the source');
+    return r.fulfill({json:{result:{state:'ready',phone:'994123456789',unified:true}}});
+  });
+  await prefs.goto(fixture);
+  await prefs.addScriptTag({content:fs.readFileSync(path.join(docs,'tenant-call-sources.js'),'utf8')});
+  await prefs.getByRole('button',{name:'Calls settings'}).click();
+  await prefs.getByText('Calls are on',{exact:true}).waitFor();
+  const pauseSwitch=prefs.getByRole('checkbox',{name:'Company-wide WhatsApp calls'});
+  await pauseSwitch.uncheck();await prefs.getByText('Calls are off',{exact:true}).waitFor();
+  await prefs.getByRole('button',{name:'Закрыть настройки звонков'}).click();
+  await prefs.getByRole('button',{name:'Calls settings'}).click();
+  await prefs.getByText('Calls are off',{exact:true}).waitFor();
+  assert.equal(await pauseSwitch.isChecked(),false);
+  await pauseSwitch.check();await prefs.getByText('Calls are on',{exact:true}).waitFor();
+  assert.equal(settingsWrites,2);await prefs.close();
   console.log('PASS '+(managed?'WebSocket PCM':'WebRTC')+' browser call controls: customer phone placement, compact panel, one start, X, delayed microphone, unknown start, incoming reject/accept, confirmed auto-close, delayed recording and next-call isolation, admission errors, revocation, mobile');
  }finally{await browser.close();await new Promise(r=>server.close(r));}
 }
