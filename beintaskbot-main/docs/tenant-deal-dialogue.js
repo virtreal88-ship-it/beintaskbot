@@ -443,6 +443,7 @@
             const earlier=cursor?button(linkedCopy.earlier,()=>load(cursor)):button(linkedCopy.full,()=>show(route,true));
             earlier.classList.add('deal-history-earlier');tools.append(earlier);
           }
+          window.tenantOperator?.updateVisibleHistoryDay?.(transcript,tools);
         }catch(error){
           if(!currentHistory())return;
           if([401,403,404,409].includes(error.status)){
@@ -500,6 +501,7 @@
             signature.textContent=cleanName(m.author_name)||(m.direction==='incoming'?cleanName(route.customer_name)||copy.customer:copy.employee);
             footer.append(signature);
             if(Number.isFinite(+when)){
+              row.dataset.messageAt=when.toISOString();
               row.dataset.day=[when.getFullYear(),when.getMonth()+1,when.getDate()].join('-');
               row.dataset.dayLabel=when.toLocaleDateString(lang,{day:'numeric',month:'long',year:'numeric'});
               const time=document.createElement('time');
@@ -533,6 +535,7 @@
           }
           if(!seen.size)transcript.textContent=c.empty;
           else if(transcript.firstChild?.nodeType===3)transcript.removeChild(transcript.firstChild);
+          window.tenantOperator?.updateVisibleHistoryDay?.(transcript,tools);
         }catch(error){
           if(!still())return;
           if([401,403,404,409].includes(error.status)){ transcript.replaceChildren();message(c.empty); }

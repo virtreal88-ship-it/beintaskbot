@@ -4070,6 +4070,46 @@
     return {today:messageDay(now),priorDay:messageDay(yesterday),todayLabel,yesterdayLabel};
   }
   const messageDayLabel=(day,context)=>!day?'':day===context.today?context.todayLabel:day===context.priorDay?context.yesterdayLabel:day;
+  const visibleHistoryDays=new WeakMap();
+  function updateVisibleHistoryDay(history,tools,scroller=history){
+    if(!history||!tools||!scroller||!history.isConnected)return;
+    let state=visibleHistoryDays.get(history);
+    if(!state){
+      const label=document.createElement('span');
+      label.className='operator-history-date';label.hidden=true;
+      const refresh=()=>{
+        state.frame=0;
+        if(!history.isConnected||!state.label.isConnected)return;
+        const rows=state.rows;
+        if(!rows.length){state.label.hidden=true;state.label.textContent='';return;}
+        const atEnd=state.scroller.scrollHeight-state.scroller.clientHeight-state.scroller.scrollTop<=3;
+        let row=rows[rows.length-1];
+        if(!state.starting&&!atEnd&&state.scroller.clientHeight){
+          const top=state.scroller.getBoundingClientRect().top+state.scroller.clientTop;
+          let lo=0,hi=rows.length-1;
+          while(lo<hi){
+            const mid=(lo+hi)>>1;
+            if(rows[mid].getBoundingClientRect().bottom<=top+1)lo=mid+1;else hi=mid;
+          }
+          row=rows[lo];
+        }
+        const day=messageDay(row.dataset.messageAt||row.querySelector('.operator-message-meta time[datetime],:scope > time[datetime]')?.dateTime);
+        const next=messageDayLabel(day,messageDayContext());
+        if(state.label.textContent!==next)state.label.textContent=next;
+        if(state.label.title!==day)state.label.title=day;
+        state.label.hidden=!day;
+        if(state.scroller.clientHeight)state.starting=false;
+      };
+      state={label,rows:[],frame:0,starting:true,scroller,queue:()=>{if(!state.frame)state.frame=(window.requestAnimationFrame||window.setTimeout)(refresh);}};
+      visibleHistoryDays.set(history,state);
+      scroller.addEventListener('scroll',state.queue,{passive:true});
+    }
+    if(state.label.parentElement!==tools)tools.append(state.label);
+    state.rows=Array.from(history.children).filter(row=>row.dataset.messageAt||
+      row.querySelector('.operator-message-meta time[datetime],:scope > time[datetime]'));
+    if(!state.rows.length)state.starting=true;
+    state.queue();
+  }
   function syncMessageDays(chat){
     let previous='';
     const context=messageDayContext();
@@ -4089,6 +4129,8 @@
     }
     // No orphan divider after a removed last message.
     while(chat.lastElementChild?.hasAttribute('data-message-day'))chat.lastElementChild.remove();
+    const tools=chat.previousElementSibling;
+    if(tools?.matches('.operator-history-tools'))updateVisibleHistoryDay(chat,tools);
   }
   const compactMessageAuthor=m=>m.sending_number&&!['ai','linked_phone'].includes(m.author_type)?m.author_name||t('operator'):messageAuthor(m);
   const isGroupMessageRoute=route=>route?.customer_kind==='group'||route?.conversation_kind==='group'||/@g[.]us$/i.test(route?.conversation_id||'');
@@ -4598,6 +4640,43 @@
   let clientCardDispose=()=>{},refreshClientSupportCase=()=>{};
   const pendingClientNames=new Set();
   const clientCardStyle=document.createElement('style');clientCardStyle.textContent=`
+    #operatorWorkspace .operator-list-pane #operatorSearch{
+      border-radius:999px;background:color-mix(in srgb,var(--muted) 9%,var(--card));border-color:transparent
+    }
+    #operatorWorkspace .operator-list-pane #operatorSearch:focus-visible{border-color:var(--brand)}
+    #operatorWorkspace .operator-list-pane #operatorFiltersToggle{border-radius:50%;box-shadow:none}
+    #operatorWorkspace .operator-filters:has(> #operatorNewChat:not([hidden])){grid-template-columns:minmax(0,1fr) 44px 44px}
+    #operatorWorkspace .operator-filters:has(> #operatorNewChat:not([hidden])) > #operatorNewChat{
+      grid-area:1/2;border:1px solid var(--line);border-radius:50%;background:var(--card)
+    }
+    #operatorWorkspace .operator-filters:has(> #operatorNewChat:not([hidden])) > #operatorFiltersToggle{grid-column:3}
+    #operatorWorkspace .operator-filters:has(> #operatorNewChat:not([hidden])) #operatorSearch{padding-inline-end:42px}
+    #operatorWorkspace .operator-filters .operator-search:has(+ #operatorNewChat:not([hidden])) #operatorSearchClear:not([hidden]){inset-inline-end:2px}
+    #operatorWorkspace #operatorNewChat::before{border-radius:50%}
+    @media(min-width:901px){
+    #operatorWorkspace #operatorInboxModes{display:flex;flex-wrap:wrap;gap:7px;margin-block:2px 8px}
+    #operatorWorkspace #operatorInboxModes button[data-inbox-tab]{
+      flex:0 0 auto;min-height:34px;padding:4px 12px;border:1px solid var(--line);
+      border-radius:999px;background:var(--card);color:var(--muted);font-weight:600;box-shadow:none
+    }
+    #operatorWorkspace #operatorInboxModes button[data-inbox-tab][aria-pressed=true]{
+      border-color:transparent;background:color-mix(in srgb,var(--brand) 16%,var(--card));color:var(--brand-deep,var(--brand))
+    }
+    }
+    #operatorWorkspace #operatorInboxModes button[data-inbox-tab]:focus-visible,
+    #operatorWorkspace #operatorFiltersToggle:focus-visible{outline:2px solid var(--brand);outline-offset:1px}
+    :is(.operator-history-tools,.deal-linked-dialog-tools,.task-chat-tools):has(>.operator-history-date:not([hidden])){
+      position:relative;min-height:32px
+    }
+    .operator-history-date:not([hidden]){
+      position:absolute;inset-inline-start:50%;top:50%;transform:translate(-50%,-50%);
+      white-space:nowrap;pointer-events:none;border:1px solid var(--line);border-radius:999px;
+      padding:2px 8px;background:var(--card);color:var(--ink);font-size:12px;line-height:1.3;font-weight:400
+    }
+    .operator-history-date[hidden]{display:none}
+    @media(max-width:550px){
+      :is(.operator-history-tools,.deal-linked-dialog-tools) :is(#operatorEarlier,#operatorColleagueEarlier,.deal-history-earlier){font-size:12px}
+    }
     #operatorConversationLayout{position:relative;display:flex;flex:1;min-width:0;min-height:0;overflow:hidden}
     #operatorConversationLayout>.operator-conversation-content{min-width:0}
     #operatorConversationHeader:has(#operatorMoreActions[open]){position:relative;z-index:11}
@@ -6651,7 +6730,7 @@ if(changed){colleagueChoicesFlight=null;if($('operatorColleague')){$('operatorCo
     const link=document.createElement('a');link.href=profile;link.target='_blank';link.rel='noopener noreferrer';link.textContent=label+network+' · @'+handle;
     line.append(link);host.append(line);return link;
   }
-  window.tenantOperator={bindPublicCommentMenu,registerDialogLayer,rememberDialogHistory,appendNativeProfile,canCreateSupport,lifecycleText,composerContents,companyPanelFrame,companyPanelButton,headerActionMenu,dialogRowContent,cardLifecycleBadge,formatDialogListTime,messageMarkup,attachmentLabel,decorateLifecycleAction,placeOperatorEvents,bindHistoryMessages,syncMessageDays,renderHistoryHeader,openDialog,openManualCaseCreate,showReplyContext,openCaseLink,openLearningReviewLink,openLocationCaseLink,closeDialog,changeState,refresh,refreshSentAttachment:refreshSentMessage,hasRight,updateCustomerVoiceDelivery,mountConversation,parkConversation,inDialogsView,setTikTokUnread,setZernioListCount,soundTikTokIncoming,setInstagramUnread,soundInstagramIncoming,get resolvingCaseLink(){return caseLinkPending},get dialogRevision(){return openRevision},get member(){return member},get currentDialog(){return currentDialog?{...currentDialog}:null}};
+  window.tenantOperator={bindPublicCommentMenu,registerDialogLayer,rememberDialogHistory,appendNativeProfile,canCreateSupport,lifecycleText,composerContents,companyPanelFrame,companyPanelButton,headerActionMenu,dialogRowContent,cardLifecycleBadge,formatDialogListTime,messageMarkup,attachmentLabel,decorateLifecycleAction,placeOperatorEvents,bindHistoryMessages,syncMessageDays,updateVisibleHistoryDay,renderHistoryHeader,openDialog,openManualCaseCreate,showReplyContext,openCaseLink,openLearningReviewLink,openLocationCaseLink,closeDialog,changeState,refresh,refreshSentAttachment:refreshSentMessage,hasRight,updateCustomerVoiceDelivery,mountConversation,parkConversation,inDialogsView,setTikTokUnread,setZernioListCount,soundTikTokIncoming,setInstagramUnread,soundInstagramIncoming,get resolvingCaseLink(){return caseLinkPending},get dialogRevision(){return openRevision},get member(){return member},get currentDialog(){return currentDialog?{...currentDialog}:null}};
   if(window.tenantProfileSnapshot){profileChanged(window.tenantProfileSnapshot);scheduleMessageUpdates();}else fetch(window.TENANT_AI_AGENTS_CONFIG?.profileUrl||'/api/platform/me',{credentials:'same-origin',cache:'no-store'}).then(r=>r.ok?r.json():null).then(data=>{if(!member&&data?.member){profileChanged(data);scheduleMessageUpdates();}}).catch(()=>{});
 document.addEventListener('click',event=>{if(event.target?.closest?.('#operatorNotificationToggle'))void requestBrowserNoticePermission();if(event.target?.closest?.('#operatorSoundToggle'))void (async()=>{if(!soundEnabled){soundEnabled=true;await unlockMessageSound();}else if(!soundUnlocked){await unlockMessageSound();}else soundEnabled=false;try{localStorage.setItem(soundPrefKey(),soundEnabled?'on':'off');}catch{}updateSoundButton();})();});document.addEventListener('tenant-view',()=>{if(document.getElementById('view-profile')?.classList.contains('active')){loadSoundPreference();updateBrowserNoticeButton();}});})();
 
