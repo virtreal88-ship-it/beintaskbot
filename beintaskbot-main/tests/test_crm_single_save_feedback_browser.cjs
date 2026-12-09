@@ -73,6 +73,42 @@ const css=app.match(/#crmSaveSuccess\{[^}]+\}/)[0];
    await actual.route('**/*',route=>route.request().isNavigationRequest()?
     route.fulfill({contentType:'text/html',body:appHtml()}):route.abort());
    await actual.goto('https://fixture.test/app?view=tasks&lang=az');
+
+   await actual.evaluate(()=>{
+    const demo=document.createElement('section');demo.hidden=true;demo.id='actionToneFixture';
+    demo.innerHTML='<button id="toneSave"><span>İcazələri saxla</span></button><button id="toneClose">Bağla</button>'+
+     '<button id="toneSend">Göndər</button><button class="danger" id="toneDanger">Закрыть</button>'+
+     '<button id="toneIcon" aria-label="Close">×</button><button id="toneDialog" data-operator-lifecycle="close">Close</button>'+
+     '<div data-task-sales-deals><button id="toneLink">Bağla</button></div>'+
+     '<div data-scope="card" data-part="root"><h3 data-part="title">Aktiv sessiyalar</h3><button id="toneSession">Bağla</button></div>';
+    document.body.append(demo);
+   });
+   await actual.waitForFunction(()=>document.querySelector('#toneSave').dataset.crmActionTone==='save');
+   assert.equal(await actual.locator('#toneClose').getAttribute('data-crm-action-tone'),'close');
+   for(const id of ['toneSend','toneDanger','toneIcon','toneDialog','toneLink','toneSession'])
+    assert.equal(await actual.locator('#'+id).getAttribute('data-crm-action-tone'),null,id);
+   await actual.evaluate(()=>{
+    document.querySelector('#toneSave span').firstChild.nodeValue='Saving…';
+    document.querySelector('#toneClose').firstChild.nodeValue='Создать';
+   });
+   await actual.waitForFunction(()=>!document.querySelector('#toneClose').hasAttribute('data-crm-action-tone'));
+   assert.equal(await actual.locator('#toneSave').getAttribute('data-crm-action-tone'),'save');
+   const actionColors=await actual.evaluate(()=>{
+    const oldTheme=document.documentElement.dataset.appTheme;
+    const pair=()=>['toneSave','toneClose'].map(id=>{const css=getComputedStyle(document.getElementById(id));return [css.backgroundColor,css.borderTopColor,css.color];});
+    document.querySelector('#toneClose').textContent='Close';
+    return new Promise(resolve=>requestAnimationFrame(()=>{
+     document.documentElement.dataset.appTheme='light';const light=pair();
+     document.documentElement.dataset.appTheme='dark';const dark=pair();
+     if(oldTheme===undefined)delete document.documentElement.dataset.appTheme;else document.documentElement.dataset.appTheme=oldTheme;
+     resolve({light,dark});
+    }));
+   });
+   for(const colors of [actionColors.light,actionColors.dark]){
+    assert.equal(colors[0][0],colors[0][1],'Save has a solid matching fill and border');
+    assert.equal(colors[0][0],colors[1][2],'Close text shares the Save accent');
+    assert.equal(colors[0][2],colors[1][0],'Close fill shares the Save foreground');
+   }
    await actual.locator('#nativeTaskCreate').click();
    await actual.locator('#nativeTaskText').fill('Synthetic save confirmation');
    await actual.locator('#nativeTaskResponsible').selectOption('22');

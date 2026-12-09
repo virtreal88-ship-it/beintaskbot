@@ -3328,4 +3328,77 @@ body:has(.modal.show) :is(#nativeTasksNotice,#nativeDealsNotice,#nativeCompanies
   document.addEventListener('tenant-language',schedule);schedule();
 })();
 </script>
+<style id="crm-action-colors-style">
+
+/* Standard CRM Save/Close colors; unrelated action, danger and icon controls are untouched. */
+button:is([data-crm-header-save],[data-crm-action-tone="save"]):not(.danger){
+  background:var(--brand-deep)!important;border-color:var(--brand-deep)!important;color:var(--card)!important
+}
+button:is([data-crm-header-close],[data-crm-action-tone="close"]):not(.danger){
+  background:var(--card)!important;border-color:var(--brand)!important;color:var(--brand-deep)!important
+}
+button:is([data-crm-header-save],[data-crm-action-tone="save"]):not(.danger):enabled:hover{
+  background:color-mix(in srgb,var(--brand-deep) 88%,var(--ink))!important
+}
+button:is([data-crm-header-close],[data-crm-action-tone="close"]):not(.danger):enabled:hover{
+  background:color-mix(in srgb,var(--brand) 9%,var(--card))!important
+}
+
+</style>
+<script id="crm-action-colors-script">
+
+(() => {
+  // Shared header controls are annotated already. Match only named actions in
+  // other CRM forms, including views added or translated after initial load.
+  const save = new Set([
+    'save','save changes','save profile','save notifications','save permissions','save channel permission','save sync rules',
+    'save trigger','save links','save limit','save limits','save sources','save text','save phone','save scenario','save template',
+    'save correction','save comment','save assignments','save targets','save settings','save name','save and close','save and exit',
+    'сохранить','сохранить изменения','сохранить профиль','сохранить уведомления','сохранить разрешения','сохранить разрешение для канала',
+    'сохранить правила синхронизации','сохранить триггер','сохранить связи','сохранить лимит','сохранить ограничения','сохранить источники',
+    'сохранить текст','сохранить номер','сохранить сценарий','сохранить шаблон','сохранить исправление','сохранить комментарий',
+    'сохранить назначения','сохранить сроки','сохранить настройки','сохранить имя','сохранить и закрыть','сохранить и выйти',
+    'saxla','yadda saxla','dəyişiklikləri saxla','dəyişikliyi saxla','profili saxla','bildirişləri saxla','icazələri saxla',
+    'kanal üçün icazəni saxla','sinxronizasiya qaydalarını saxla','sinxronizasiya ayarlarını saxla','triggeri saxla','əlaqələri saxla',
+    'limiti saxla','limitləri saxla','mənbələri yadda saxla','mətni saxla','nömrəni saxla','ssenarini saxla','şablonu saxla','düzəlişi yadda saxla',
+    'şərhi saxla','təyinatları saxla','müddətləri saxla','ayarları saxla','adı yadda saxla','yadda saxla və bağla','yadda saxla və çıx'
+  ]);
+  const close = new Set(['close','закрыть','bağla']);
+  const busy = new Set(['saving','сохраняем','сохраняется','saxlanılır','yadda saxlanılır']);
+  const sessions = new Set(['active sessions','активные сессии','aktiv sessiyalar']);
+  const normalize = text => text.trim().replace(/\s+/g,' ').replace(/[.…]+$/u,'').toLowerCase().replace(/\u0307/g,'');
+  const omit = '.danger,[data-operator-lifecycle],[data-group-close],[data-task-sales-deals] button,#supportResolve,#supportDelete,#supportTake,#operatorActiveLifecycleActions button';
+  function classify(button) {
+    if (!button.isConnected) return;
+    const name = normalize(button.textContent);
+    const sessionCard=button.closest('[data-scope="card"][data-part="root"],.chakra-card__root');
+    const sessionTitle=sessionCard?.querySelector('[data-part="title"],.chakra-card__title');
+    const blocked=button.matches(omit)||(name==='bağla'&&sessionTitle&&sessions.has(normalize(sessionTitle.textContent)));
+    const type=blocked?'':save.has(name)?'save':close.has(name)?'close':
+      busy.has(name)&&button.dataset.crmActionTone==='save'?'save':'';
+    if (type) button.dataset.crmActionTone=type;
+    else button.removeAttribute('data-crm-action-tone');
+  }
+  const selector='button';
+  function visit(node) {
+    const element=node.nodeType===1?node:node.parentElement;
+    if (!element) return;
+    const button=element.closest(selector);
+    if (button) classify(button);
+    else if (node.nodeType===1) element.querySelectorAll(selector).forEach(classify);
+  }
+  document.body.querySelectorAll(selector).forEach(classify);
+  new MutationObserver(records=>{
+    for (const record of records) {
+      if (record.type==='characterData') visit(record.target);
+      else {
+        const button=record.target.closest?.(selector);
+        if (button) classify(button);
+        else record.addedNodes.forEach(visit);
+      }
+    }
+  }).observe(document.body,{childList:true,characterData:true,subtree:true});
+})();
+
+</script>
 </body></html>
