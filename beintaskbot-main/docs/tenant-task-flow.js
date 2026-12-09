@@ -518,7 +518,7 @@
     const command={task_id:String(row.id),expected_revision:row.offline_edit_revision,text:draft.text.trim(),due_at:due?due.toISOString():null,priority:draft.priority||null};
     value.saving=true;value.message='';renderCard();let saved=false;
     try{
-      const result=await api('/api/platform/crm/tasks/offline-edit',{method:'POST',scope,body:{...command,...identity()}});
+      const result=await api('/api/platform/crm/tasks/offline-edit',{method:'POST',scope,body:command});
       if(!current(scope)||card!==value)return;
       const updated=result.task;
       if(result.local_only!==true||!rowValid('kommo',updated)||updated.id!==command.task_id||updated.text!==command.text||
