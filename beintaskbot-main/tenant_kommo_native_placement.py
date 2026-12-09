@@ -3,8 +3,12 @@
 Does not change provider or native deal lifecycle; no stage-entry rules fire.
 Imported tasks, explicit task links/detaches, notes, and exports stay untouched.
 """
+import asyncio
+import logging
 import re
 import uuid
+
+from psycopg.errors import DeadlockDetected, LockNotAvailable, SerializationFailure
 
 from tenant_crm_native_access import CRMAccessError, current_access
 from tenant_crm_relation_contract import ProviderBinding
@@ -227,6 +231,35 @@ def move(tenant, actor, data):
             'native_placement':{'pipeline_id':pipeline,'stage_id':stage,**target}}
 
 
+class _StageMoveAborted(Exception):
+    pass
+
+
+def _single_stage_move(tenant, actor, data):
+    try:
+        return move(tenant, actor, data)
+    except (LockNotAvailable, DeadlockDetected, SerializationFailure) as exc:
+        raise _StageMoveAborted(exc.sqlstate) from exc
+
+
+async def _run_stage_move(pool, operation, tenant, actor, data):
+    """Retry only a transaction PostgreSQL has definitively aborted."""
+    if operation is not move:
+        return await pool.run(operation, tenant, actor, data)
+    for attempt in range(2):
+        try:
+            return await pool.run(_single_stage_move, tenant, actor, data)
+        except _StageMoveAborted as exc:
+            # The connection context already rolled back. Repeat all authorization
+            # and provenance checks with the original compare-and-set revision.
+            logging.getLogger(__name__).info(
+                'retained_stage_move_transaction_aborted sqlstate=%s retry=%s',
+                exc.args[0], attempt == 0)
+            if attempt:
+                raise
+            await asyncio.sleep(.20)
+
+
 def handler(member, origin, *, operation=move):
     from aiohttp import web
     from worker_crm_capacity import legacy_deal_io, session_io, with_capacity_response
@@ -247,8 +280,11 @@ def handler(member, origin, *, operation=move):
             if request.content_length is not None and request.content_length>4096:
                 raise ValueError('invalid_body')
             data=await request.json()
-            result=await legacy_deal_io.run(operation,str(profile['tenant_id']),int(profile['telegram_id']),data)
+            result=await _run_stage_move(legacy_deal_io,operation,str(profile['tenant_id']),int(profile['telegram_id']),data)
             return web.json_response({'success':True,**result},headers=headers)
+        except _StageMoveAborted:
+            from worker_crm_capacity import unavailable_response
+            return unavailable_response()
         except (CRMAccessError,CRMContextError) as exc:
             return web.json_response({'success':False,'error':exc.code},status=exc.status,headers=headers)
         except (ValueError,TypeError,KeyError):
