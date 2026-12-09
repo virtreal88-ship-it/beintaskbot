@@ -133,3 +133,27 @@ def test_archived_deal_changed_snapshot_and_other_generation_do_not_allow_edits(
     db.commit()
     assert not detail(db).get("offline_edit_revision")
     assert detail(db)["text"] != "CRM only"
+
+def test_board_can_move_verified_old_task_without_changing_other_fields(retained):
+    db, raw, obs = retained
+    with db.cursor() as cur:
+        write(cur, obs.binding, "tasks", 41, {"text": "Previously edited", "offline_task_fields": {"priority": "urgent"}, "preserve": "metadata"})
+        owner, _ = flow._profiles(cur, A, 11)
+        tasks = {row["id"]: row for row in flow._rows(cur, owner, "kommo", limit=25)}
+    db.commit()
+    task = tasks["41"]
+    assert task["offline_edit_revision"] and not task["source_revision"]
+    assert not tasks["42"].get("offline_edit_revision")
+    command = {"task_id": "41", "expected_revision": task["offline_edit_revision"],
+               "due_at": "2031-01-02T10:15:00+04:00"}
+    saved = update(profile(), command)["task"]
+    assert saved["due_at"] == "2031-01-02T06:15:00+00:00"
+    assert saved["text"] == task["text"] == "Previously edited"
+    assert saved["priority"] == task["priority"] == "urgent"
+    assert saved["offline_edit_revision"] != command["expected_revision"]
+    with pytest.raises(flow.TaskFlowError, match="board_conflict"):
+        update(profile(), command)
+    db.rollback()
+    assert db.execute("SELECT raw FROM saas_crm_tasks WHERE kommo_task_id=41")[0]["raw"] == raw
+    for table in ("saas_crm_sync_outbox", "saas_crm_relation_outbox", "saas_crm_scalar_outbox"):
+        assert db.execute(f"SELECT count(*)::int AS n FROM {table}")[0]["n"] == 0
