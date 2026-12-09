@@ -2046,12 +2046,12 @@
       #operatorInboxModes{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));flex:none;gap:4px;margin:0 0 8px}
       #operatorInboxModes button[data-inbox-tab]{min-width:0;min-height:44px;padding:4px 6px;line-height:1.15;font-size:13px;overflow-wrap:anywhere;border:0;border-bottom:2px solid transparent;border-radius:0;background:transparent;color:var(--muted);box-shadow:none}
       #operatorInboxModes button[data-inbox-tab][aria-pressed=true]{background:transparent;color:var(--brand);border-bottom-color:currentColor;font-weight:700}
-      #operatorWorkspace[data-inbox-mode=comments] .operator-list-pane>:not(#operatorInboxModes):not(#operatorCommentPublications),
-      #operatorWorkspace #operatorInboxModes{flex-wrap:nowrap;overflow-x:auto;overflow-y:hidden;scrollbar-width:none;overscroll-behavior-x:contain}
+      #operatorWorkspace #operatorInboxModes{display:flex;flex-wrap:nowrap;overflow-x:auto;overflow-y:hidden;scrollbar-width:none;overscroll-behavior-x:contain}
       #operatorWorkspace #operatorInboxModes::-webkit-scrollbar{display:none}
       #operatorWorkspace #operatorInboxModes>button{flex:0 0 auto;white-space:nowrap}
       #operatorWorkspace #operatorInboxModes>button[hidden]{display:none!important}
       .operator-comment-unread{display:inline-grid;place-items:center;min-width:18px;min-height:18px;padding-inline:3px;margin-inline-start:5px;border-radius:999px;background:#b42318;color:white;font-size:11px;font-weight:650;font-variant-numeric:tabular-nums}
+      #operatorWorkspace[data-inbox-mode=comments] .operator-list-pane>:not(#operatorInboxModes):not(#operatorCommentPublications),
       #operatorWorkspace[data-inbox-mode=comments] #operatorConversationPane>:not(#operatorPublicationConversation){display:none!important}
       #operatorCommentPublications{overflow:auto;min-height:0;min-width:0;width:100%;box-sizing:border-box;flex:1}
       #operatorCommentPublications button.operator-row{display:block;width:100%;box-sizing:border-box;text-align:start;margin:0;white-space:normal;overflow-wrap:anywhere}
