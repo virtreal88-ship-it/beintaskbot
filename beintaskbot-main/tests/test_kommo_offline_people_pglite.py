@@ -240,3 +240,92 @@ def test_manager_contact_only_on_unplaced_proved_deal(offline,monkeypatch):
       VALUES(%s,'leads',13,'other.kommo.com','kommo:historical','fixture','fixture')""",(A,))
     db.commit()
     assert not card(71).get('offline_people')
+
+
+@pytest.mark.parametrize(('failure','status','attempts'),[
+    ('lock_once',200,2), ('deadlock_once',200,2), ('serialization_once',200,2),
+    ('lock_twice',503,2), ('unknown_outcome',503,1), ('concurrent_update',409,1),
+    ('stale',409,0), ('forbidden_target',404,0),
+])
+def test_offline_assignment_retries_only_rolled_back_work(offline,monkeypatch,failure,status,attempts):
+    import asyncio
+    import logging
+    from aiohttp import web
+    from aiohttp.test_utils import TestClient, TestServer
+    from psycopg import OperationalError
+    from psycopg.errors import DeadlockDetected, LockNotAvailable, SerializationFailure
+    from tenant_scoped_access_store import read_access_profile
+    import tenant_kommo_deal_customer as people_module
+
+    db,obs,raw,repo=offline
+    monkeypatch.setattr(tenant_platform_core,'_connect',lambda:db)
+    monkeypatch.setattr(tenant_platform,'_connect',lambda:db)
+    row=repo.get_deal(tenant_id=A,kommo_lead_id=12)
+    placement.move(A,11,{'lead_id':'12','pipeline_id':'local','stage_id':'one',
+                         'revision':row['native_placement_revision']})
+    row=repo.get_deal(tenant_id=A,kommo_lead_id=12)
+    with db.cursor() as cur:
+        profile=read_access_profile(cur,A,11)
+    db.commit()
+    current=deal_projection(profile,row,include_events=True)['offline_people']
+    tried=[]
+    actual_audit=people_module.audit
+    def audit(*args):
+        tried.append(True)
+        event=actual_audit(*args)
+        if failure=='lock_twice' or failure in ('lock_once','concurrent_update') and len(tried)==1:
+            raise LockNotAvailable('synthetic lock timeout after audit write')
+        if failure=='deadlock_once' and len(tried)==1:
+            raise DeadlockDetected('synthetic deadlock after audit write')
+        if failure=='serialization_once' and len(tried)==1:
+            raise SerializationFailure('synthetic serialization failure after audit write')
+        if failure=='unknown_outcome':
+            raise OperationalError('synthetic lost connection')
+        return event
+    monkeypatch.setattr(people_module,'audit',audit)
+    if failure=='concurrent_update':
+        original_attempt=people_module._assign_offline_once
+        def attempt(profile,data):
+            try:
+                return original_attempt(profile,data)
+            except people_module._OfflineAssignmentAborted:
+                # The failed work has rolled back. Another editor now commits a
+                # newer revision before the retry re-enters the transaction.
+                from tenant_kommo_local_state import write
+                with db.cursor() as cur:
+                    overlay=read(cur,obs.binding,'leads',12)
+                    updated={**overlay['deal_fields'],'people_revision':'newer'}
+                    write(cur,obs.binding,'leads',12,{**overlay,'deal_fields':updated})
+                db.commit()
+                raise
+        monkeypatch.setattr(people_module,'_assign_offline_once',attempt)
+
+    async def scenario():
+        origin='https://synthetic.example'
+        path='/api/platform/crm/deals/customer'
+        app=web.Application()
+        app.router.add_put(path,people_module.handler(member=lambda req:profile,
+                            origin=origin,logger=logging.getLogger(__name__)))
+        async with TestClient(TestServer(app)) as client:
+            async with client.put(path,headers={'Origin':origin},
+                 params={'expected_tenant_id':A,'expected_user_id':'11'},
+                 json={'lead_id':'12','expected_people_revision':'0'*64 if failure=='stale' else current['revision'],
+                       'offline_person':{'field':'responsible_id','id':'999' if failure=='forbidden_target' else '11'}}) as response:
+                assert response.status==status
+                data=await response.json()
+                assert data['success']==(status==200)
+                if status==200:
+                    assert data['offline_people']['responsible_id']=='11'
+                    assert data['offline_people']['revision']!=current['revision']
+                elif status==409:
+                    assert data['error']=='deal_customer_changed'
+
+    asyncio.run(scenario())
+    assert len(tried)==attempts
+    assert db.execute("""SELECT count(*)::int AS n FROM saas_tenant_audit_events
+      WHERE action='kommo_deal_customer_local'""")==[{'n':int(status==200)}]
+    with db.cursor() as cur:
+        overlay=read(cur,obs.binding,'leads',12)
+    assert overlay['deal_fields'].get('responsible_id')==('11' if status==200 else None)
+    assert overlay['native_placement']['stage_id']=='one'
+    assert repo.get_deal(tenant_id=A,kommo_lead_id=12)['raw']==raw
