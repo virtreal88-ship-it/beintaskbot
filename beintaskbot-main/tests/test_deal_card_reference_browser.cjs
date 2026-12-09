@@ -123,8 +123,13 @@ function installDealResponses({native, linking, limited, operatorCompany, longDe
       }
     }
     if(p==='/api/platform/crm/deal-view-preferences')return json({source:native?'native':'kommo'});
-    if(p==='/api/platform/crm/native/deals'&&method==='POST')
-      return limited?json({},403):json({deal:Object.assign(local,JSON.parse(options.body),{id:f.deal})});
+    if(p==='/api/platform/crm/native/deals'&&method==='POST'){
+      if(limited)return json({},403);
+      dealProof.createdNative=Object.assign(local,JSON.parse(options.body),{id:f.deal});
+      return json({deal:dealProof.createdNative});
+    }
+    if(p==='/api/platform/ai/dialogs/crm-relations'&&method==='GET'&&dialogCompany)
+      return json({deals:dealProof.createdNative?.contact_id===contact?[{...dealProof.createdNative,source:'Beintaskbot',relation:'contact'}]:[]});
     if(p==='/api/platform/crm/native/deals'&&url.searchParams.has('contact_search'))
       return limited?json({},403):json({contacts:[{id:contact,display_name:'Контакт вне первой страницы'}]});
     if(p==='/api/platform/crm/native/deals')
@@ -403,11 +408,19 @@ async function checkCreateDealFromDialog(browser,{width,limited=false}){
     await companySearch.focus();
     await companySearch.pressSequentially('deal');
     await modal.getByRole('button',{name:'@deal-company',exact:true}).click();
+    assert.equal(await modal.locator('#nativeDealOpenSaved').isVisible(),false,'no receipt action before save');
+    const earlierReads=await page.evaluate(()=>dealProof.requests.filter(r=>r.p.endsWith('/dialogs/crm-relations')).length);
+    assert(earlierReads>0,'the panel was already loaded before saving');
     await modal.locator(':is([data-crm-header-save], button[type=submit]):visible').click();
     await page.locator('#crmSaveSuccess:visible').waitFor();
     assert(await modal.isVisible(),'saving does not implicitly close the deal');
-    await modal.locator(':is([data-crm-header-close],.close):visible').click();
+    await page.waitForFunction(n=>dealProof.requests.filter(r=>r.p.endsWith('/dialogs/crm-relations')).length>n,earlierReads);
+    const saved=modal.getByRole('button',{name:'Открыть сделку',exact:true});
+    await saved.click();
     await modal.waitFor({state:'hidden'});
+    await page.locator('#nativeEntityCard[data-type=deal]').waitFor();
+    assert.equal(await page.locator('#nativeEntityCard').getAttribute('data-id'),await page.evaluate(()=>dealProof.createdNative.id));
+    assert(await page.evaluate(()=>dealProof.requests.some(r=>r.method==='GET'&&r.p==='/api/platform/crm/native/deals/'+dealProof.createdNative.id&&r.query.includes('feed=1'))));
     const saves=await page.evaluate(()=>dealProof.requests.filter(r=>
       r.p==='/api/platform/crm/native/deals'&&r.method==='POST'));
     assert.equal(saves.length,1);

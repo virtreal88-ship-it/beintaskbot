@@ -155,7 +155,8 @@
     syncActions(s);
   }
   async function load(s,retry=false){
-    if(!current(s)||s.loading)return;
+    if(!current(s))return;
+    if(s.loading){if(retry)s.reloadPending=true;return;}
     if(s.loaded&&!retry){render(s);return;}
     s.loading=true;s.results.replaceChildren(node('p',text('loading')));
     const query=new URLSearchParams({...routeFields(s.route),expected_tenant_id:String(s.member.tenant_id),expected_user_id:String(s.member.telegram_id)});
@@ -171,7 +172,7 @@
       s.data={...records,tasks:[...tasks.values()]};s.loaded=true;render(s);
     }
     catch{if(!current(s))return;const line=node('p',text('error'));line.setAttribute('role','status');s.results.replaceChildren(line,button(text('retry'),()=>{s.loaded=false;void load(s,true);}));}
-    finally{if(current(s))s.loading=false;}
+    finally{if(current(s)){s.loading=false;if(s.reloadPending){s.reloadPending=false;void load(s,true);}}}
   }
   function mount({host,route,member,api,isCurrent,onOpenConversation,actions=[],actionCurrent=isCurrent}){
     clear();if(!host?.isConnected||!route||!member||!isCurrent())return;
