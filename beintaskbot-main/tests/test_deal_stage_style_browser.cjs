@@ -10,7 +10,7 @@ await page.addScriptTag({content:fs.readFileSync('docs/tenant-chakra-ui.js','utf
 await page.addStyleTag({content:fs.readFileSync('ui/src/app-theme.css','utf8')});
 await page.evaluate(()=>{document.body.dataset.appUi='kwid';});
 await page.evaluate(()=>tenantChakraCRM.renderDeals('dealsList',[{kommo_lead_id:1,pipeline_id:1,status_id:1,name:'One'},{kommo_lead_id:2,pipeline_id:1,status_id:2,name:'Two'},{kommo_lead_id:3,pipeline_id:1,status_id:3,name:'Three'}],false,()=>{}));
-await page.locator('[data-kommo-stage-key="1:3"] [data-deal-stage-badge]').waitFor();
+await page.locator('[data-kommo-stage-key="1:3"] [data-deal-stage-header]').waitFor();
 await page.evaluate(()=>{tenantChakraCRM.renderTasks([{id:'task',text:'Task',status:'pending',due_at:'2020-01-01T00:00:00Z'}],{source:'native'});});
 await page.locator('[data-task-stage-header]').first().waitFor();
 assert.equal(await page.locator('.task-source-panel').evaluate(n=>getComputedStyle(n).backgroundColor),await page.locator('#dealsList').evaluate(n=>getComputedStyle(n).backgroundColor),'task outer background matches deals');
@@ -41,10 +41,9 @@ assert.equal(geometry.count,'1');
 const colors=await page.locator('[data-deal-stage-header]').evaluateAll(nodes=>nodes.map(n=>getComputedStyle(n).borderBottomColor));
 assert.equal(colors[0],'rgb(34, 197, 94)');assert.equal(new Set(colors).size,3);
 for(const column of await page.locator('[data-kommo-stage-key]').all()){
-const badge=column.locator('[data-deal-stage-badge]'),header=column.locator('[data-deal-stage-header]');
-assert.equal(await badge.textContent(),await header.locator('h2').count()?await header.locator('h2').textContent():await header.locator('h3').textContent());
-assert.equal(await badge.evaluate(n=>getComputedStyle(n).borderRadius),'9999px');
-assert(await badge.evaluate(n=>n.scrollWidth<=n.clientWidth+1));
+const header=column.locator('[data-deal-stage-header]');
+assert((await header.locator('h2,h3').textContent()).trim(),'stage still labels its column');
+assert.equal(await column.locator('[data-deal-stage-badge]').count(),0,'no duplicate on a read-only card');
 }
 assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));
 await page.evaluate(()=>{
@@ -65,8 +64,11 @@ assert.equal(await page.locator('#editableDeal').getByRole('button',{name:'Move 
 assert(await editable.evaluate(n=>n.getBoundingClientRect().right<=innerWidth));
 assert((await editable.boundingBox()).y>(await page.locator('#editableDeal').getByText('Editable client',{exact:true}).first().boundingBox()).y);
 await page.evaluate(()=>tenantChakraCRM.renderNativeDeals([{id:'n',title:'Native',pipeline_id:'p',stage_id:'a'}],{tenantId:'a',userId:1,workflows:[{pipeline_id:'p',stage_id:'a',stage_name:'Open'},{pipeline_id:'p',stage_id:'b',stage_name:'Closed'}]}));
-await page.locator('[data-native-deal-card] [data-deal-stage-badge]').waitFor();
+await page.locator('#nativeDealsList [data-deal-stage-header]').first().waitFor();
+assert.equal(await page.locator('[data-native-deal-card] [data-deal-stage-badge]').count(),0);
+await page.locator('#nativeDealsList').getByRole('button',{name:'Table',exact:true}).click();
 assert.equal(await page.locator('[data-native-deal-card] [data-deal-stage-badge]').textContent(),'Open');
+await page.locator('#nativeDealsList').getByRole('button',{name:'Kanban',exact:true}).click();
 assert.equal(new Set(await page.locator('#nativeDealsList [data-deal-stage-header]').evaluateAll(nodes=>nodes.map(n=>getComputedStyle(n).borderBottomColor))).size,2);
 await page.evaluate(()=>tenantChakraCRM.renderNativeDeals([{id:'n',title:'Native',pipeline_id:'p',stage_id:'a',updated_at:'2026-11-14',actions:{update:true}}],{tenantId:'a',userId:1,canUpdate:true,workflows:[{pipeline_id:'p',stage_id:'a',stage_name:'Open'},{pipeline_id:'p',stage_id:'b',stage_name:'Closed'}]}));
 await page.locator('[data-native-deal-card] [data-deal-stage-control]').waitFor();
@@ -76,4 +78,4 @@ assert.equal(await control.evaluate(n=>getComputedStyle(n).borderRadius),'9999px
 assert((await control.boundingBox()).height>=44);
 assert(await control.evaluate(n=>n.getBoundingClientRect().right<=innerWidth));
 fs.mkdirSync('tests/artifacts/deal-stage-style',{recursive:true});await page.screenshot({path:`tests/artifacts/deal-stage-style/${width}-${theme}.png`,fullPage:true});await page.close();
-}console.log('PASS stage underline, matching rounded badge, long labels, native/Kommo, 320/390/1440');}finally{await browser.close()}})().catch(e=>{console.error(e);process.exitCode=1});
+}console.log('PASS stage underline, no redundant card badges, long labels, native/Kommo, 320/390/1440');}finally{await browser.close()}})().catch(e=>{console.error(e);process.exitCode=1});

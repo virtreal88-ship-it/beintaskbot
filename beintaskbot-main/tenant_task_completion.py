@@ -3,6 +3,7 @@ import asyncio
 import hashlib
 import json
 import logging
+import re
 import uuid
 from datetime import datetime, timezone
 
@@ -21,7 +22,13 @@ def normalize_completion_input(data: dict) -> dict:
     result = str(data.get('result_text') or '').strip()
     if not 0 < task_id < 2**63 or not result or len(result) > 3500:
         raise TenantPlatformError('Tapşırıq və nəticə mətni tələb olunur (maksimum 3500 simvol).')
-    return {'operation': 'complete', 'request_id': request_id, 'task_id': task_id, 'result_text': result}
+    payload = {'operation': 'complete', 'request_id': request_id, 'task_id': task_id, 'result_text': result}
+    if 'retained_revision' in data:
+        revision = data['retained_revision']
+        if not isinstance(revision, str) or not re.fullmatch('[a-f0-9]{64}', revision):
+            raise TenantPlatformError('Tapşırığın cari versiyası düzgün deyil.')
+        payload['retained_revision'] = revision
+    return payload
 
 
 async def authorize_task(profile: dict, task: dict, request: KommoRequest, *, live: bool) -> None:
@@ -46,7 +53,8 @@ async def authorize_task(profile: dict, task: dict, request: KommoRequest, *, li
 
 async def complete_task(profile: dict, data: dict, request: KommoRequest, *, reviewer: dict | None = None) -> dict:
     policy = TenantPolicy(profile)
-    if not policy.allows('tasks'):
+    retained = 'retained_revision' in data
+    if not retained and not policy.allows('tasks'):
         raise TenantPlatformError('Tapşırıqlar üçün icazəniz yoxdur.')
     if reviewer is not None:
         authority = TenantPolicy(reviewer)
@@ -56,6 +64,16 @@ async def complete_task(profile: dict, data: dict, request: KommoRequest, *, rev
     payload = normalize_completion_input(data)
     tenant, actor_id = str(profile['tenant_id']), int(profile['telegram_id'])
     from tenant_kommo_local_state import enabled
+    if retained:
+        from tenant_task_flow import TaskFlowError
+        from tenant_kommo_task_offline import _task_scope
+        # The browser profile must be current, but this is only an early
+        # deny: the transaction repeats authority on the exact cached task.
+        if not policy.kommo_task_access() or any(not _task_scope(policy, action, tenant) for action in ('view', 'update')):
+            raise TaskFlowError('task_forbidden', 403)
+        if not enabled(tenant):
+            raise TaskFlowError('board_source_sync_required', 409)
+        return await asyncio.to_thread(complete_locally, profile, payload, reviewer)
     if enabled(tenant):
         return await asyncio.to_thread(complete_locally, profile, payload, reviewer)
     cached = await asyncio.to_thread(get_crm_task, tenant_id=tenant, kommo_task_id=payload['task_id'])
@@ -148,9 +166,10 @@ async def complete_task(profile: dict, data: dict, request: KommoRequest, *, rev
 def complete_locally(profile: dict, payload: dict, reviewer: dict | None = None) -> dict:
     """Complete an observed Kommo task in CRM only, without a provider request."""
     from tenant_crm_queries import task_filters
-    from tenant_crm_relation_identity import current_binding
+    from tenant_crm_relation_identity import current_binding, kommo_connected
     from tenant_kommo_board_provenance import require, revisions
-    from tenant_kommo_local_state import audit, read, write
+    from tenant_kommo_retained_task_completion import authority as retained_authority, completion_revision
+    from tenant_kommo_local_state import audit, enabled, read, write
     from tenant_task_flow import TaskFlowError, _profiles
 
     tenant, actor = str(profile['tenant_id']), int(profile['telegram_id'])
@@ -180,48 +199,63 @@ def complete_locally(profile: dict, payload: dict, reviewer: dict | None = None)
             store.conn.commit()
         with store.conn.cursor() as cur:
             binding = current_binding(cur, tenant)
-            if not binding:
-                raise TaskFlowError('board_source_sync_required', 409)
-            identity = [binding.account_id, binding.connection_generation]
-            if saved_input.get('local_kommo_binding', identity) != identity:
+            retained = 'retained_revision' in payload
+            if retained:
+                if binding or kommo_connected(cur, tenant) or not enabled(tenant):
+                    raise TaskFlowError('board_source_sync_required', 409)
+            elif not binding:
                 raise TaskFlowError('board_source_sync_required', 409)
             current, people = _profiles(cur, tenant, actor, everyone=reviewer is not None)
             policy = TenantPolicy(current)
-            if not policy.allows('tasks'):
+            if not retained and not policy.allows('tasks'):
                 raise TaskFlowError('task_forbidden', 403)
             if reviewer is not None:
                 fresh_reviewer = people.get(int(reviewer['telegram_id']))
                 authority = TenantPolicy(fresh_reviewer or {})
                 if not fresh_reviewer or fresh_reviewer.get('active') is not True or not authority.privileged or not authority.allows('tasks'):
                     raise TaskFlowError('task_forbidden', 403)
-            require(cur, binding, 'tasks', task_id, None, allow_latest=True)
-            where, values = task_filters(tenant_id=tenant)
-            cur.execute('SELECT kommo_task_id,kommo_lead_id,text,completed FROM saas_crm_tasks WHERE '
-                        + where + ' AND kommo_task_id=%s', [*values, task_id])
-            cached = cur.fetchone()
-            if not cached:
-                raise TaskFlowError('task_not_found', 404)
-            scope = policy.task_scope()
-            allowed = scope['kind'] == 'all' or (scope['kind'] == 'marker' and scope['marker'] in str(cached['text'] or ''))
-            lead_id = positive_id(cached['kommo_lead_id'])
-            if scope['kind'] == 'pipelines' and lead_id:
-                cur.execute('''SELECT pipeline_id,status_id,raw FROM saas_crm_deals
-                    WHERE tenant_id=%s::uuid AND kommo_lead_id=%s AND deleted_at IS NULL FOR SHARE''', (tenant, lead_id))
-                lead = cur.fetchone()
-                allowed = bool(lead and in_scope(policy, lead)
-                    and str(lead_id) in revisions(cur, tenant, 'leads', [lead_id], binding, {str(lead_id): lead['raw']}, lock_proof=True))
-            if not allowed:
-                raise TaskFlowError('task_forbidden', 403)
+            proof = cache_digest = None
+            if retained:
+                cached, (binding, proof, existing, _), cache_digest = retained_authority(cur, current, task_id)
+            else:
+                require(cur, binding, 'tasks', task_id, None, allow_latest=True)
+                where, values = task_filters(tenant_id=tenant)
+                cur.execute('SELECT kommo_task_id,kommo_lead_id,text,completed FROM saas_crm_tasks WHERE '
+                            + where + ' AND kommo_task_id=%s', [*values, task_id])
+                cached = cur.fetchone()
+                if not cached:
+                    raise TaskFlowError('task_not_found', 404)
+                scope = policy.task_scope()
+                allowed = scope['kind'] == 'all' or (scope['kind'] == 'marker' and scope['marker'] in str(cached['text'] or ''))
+                lead_id = positive_id(cached['kommo_lead_id'])
+                if scope['kind'] == 'pipelines' and lead_id:
+                    cur.execute('''SELECT pipeline_id,status_id,raw FROM saas_crm_deals
+                        WHERE tenant_id=%s::uuid AND kommo_lead_id=%s AND deleted_at IS NULL FOR SHARE''', (tenant, lead_id))
+                    lead = cur.fetchone()
+                    allowed = bool(lead and in_scope(policy, lead)
+                        and str(lead_id) in revisions(cur, tenant, 'leads', [lead_id], binding, {str(lead_id): lead['raw']}, lock_proof=True))
+                if not allowed:
+                    raise TaskFlowError('task_forbidden', 403)
+                existing = read(cur, binding, 'tasks', task_id) or {}
+            identity = [binding.account_id, binding.connection_generation]
+            if (saved_input.get('local_kommo_binding', identity) != identity or
+                    retained and saved_input.get('retained_source_proof', proof) != proof):
+                raise TaskFlowError('board_source_sync_required', 409)
+            if retained:
+                lead_id = positive_id(cached['kommo_lead_id'])
+                if step != 'done' and completion_revision(current, cached, binding, proof, existing) != payload['retained_revision']:
+                    raise TaskFlowError('board_conflict', 409)
             if step == 'done':
                 return store.state['result']
 
             result = {'task_id': str(task_id) if task_id > 2**53 - 1 else task_id,
                       'completed': True, 'local_only': True}
-            existing = read(cur, binding, 'tasks', task_id) or {}
             if existing.get('completed') is True or cached['completed']:
                 result['already_completed'] = True
             pending = {**payload, 'text': str(cached['text'] or ''), 'executor_id': actor,
                        'lead_id': lead_id, 'local_kommo_binding': identity}
+            if retained:
+                pending['retained_source_proof'] = proof
             if not result.get('already_completed'):
                 store.check_task_completion(task_id)
                 review_required = not policy.privileged and policy.requires_task_approval(
@@ -231,8 +265,10 @@ def complete_locally(profile: dict, payload: dict, reviewer: dict | None = None)
                         store.save({'step': 'waiting_approval', 'completion_input': pending,
                                     'approval': {'status': 'pending', 'kind': 'completion'}})
                     return {'approval_pending': True, 'request_id': payload['request_id'], 'local_only': True}
-                write(cur, binding, 'tasks', task_id,
-                      {'completed': True, 'result_text': payload['result_text']})
+                completion = {'completed': True, 'result_text': payload['result_text']}
+                if retained:
+                    completion.update(completion_cache_sha256=cache_digest, completion_source_revision=proof)
+                write(cur, binding, 'tasks', task_id, {**existing, **completion} if retained else completion)
                 audit(cur, binding, actor, 'task_completed_locally', 'kommo_task', task_id,
                       {**result, 'request_id': payload['request_id'],
                        'reviewer_id': int(reviewer['telegram_id']) if reviewer else None})

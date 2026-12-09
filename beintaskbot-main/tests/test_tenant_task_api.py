@@ -2,7 +2,7 @@ import json
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, Mock
+from unittest.mock import AsyncMock, Mock, patch
 
 from tenant_task_api import TaskApiContext, handlers
 
@@ -141,6 +141,33 @@ class TenantTaskApiTests(unittest.IsolatedAsyncioTestCase):
         response = await self.api["complete"](complete_request)
         self.assertTrue(body(response)["completed"])
         self.complete.assert_awaited_once_with(self.profile, {"task_id": 9}, self.crm_request)
+
+    async def test_retained_completion_requires_exact_browser_intent_and_offline_transport(self):
+        from tenant_task_flow import TaskFlowError
+
+        self.profile.update(tenant_id='00000000-0000-0000-0000-000000000101',
+                            role='operator', permissions=[])
+        command={'task_id':9,'retained_revision':'a'*64}
+        query={'flow':'1','source':'kommo','expected_tenant_id':self.profile['tenant_id'],
+               'expected_user_id':'1'}
+
+        async def record(profile, received, transport):
+            self.assertEqual((profile,received),(self.profile,command))
+            with self.assertRaises(TaskFlowError):
+                await transport('tenant','PATCH','task')
+            return {'completed':True,'local_only':True}
+        self.complete.side_effect=record
+
+        with patch('tenant_task_api.current_profile',return_value=self.profile):
+            response=await self.api['complete'](Request(command,method='POST',query=query))
+            self.assertEqual(response.status,200)
+            self.assertTrue(body(response)['local_only'])
+            for request in (Request(command,method='POST',query=query,origin=None),
+                            Request(command,method='POST',query={**query,'expected_user_id':'2'}),
+                            Request(command,method='POST')):
+                self.assertIn((await self.api['complete'](request)).status,(400,403,409))
+        self.complete.assert_awaited_once()
+        self.crm_request.assert_not_awaited()
 
     async def test_writes_reject_foreign_origin_and_non_object_body(self):
         for endpoint in ("create", "complete"):
