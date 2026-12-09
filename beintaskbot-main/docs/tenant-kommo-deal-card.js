@@ -826,7 +826,7 @@
       }
     }
 
-    function note(item,mutate,{local=false}={}){
+    function note(item,mutate,{local=false,allowRemove=true}={}){
       if(!item?.id||noteRows.has(String(item.id)))return;
       const words=({ru:{note:'Примечание',save:'Подтвердить',remove:'Удалить',cancel:'Отмена',confirm:'Удалить это примечание из CRM?',failed:'Примечание не изменено. Обновите ленту и проверьте результат.'},
         en:{note:'Note',save:'Confirm',remove:'Delete',cancel:'Cancel',confirm:'Remove this note from CRM?',failed:'Could not confirm the change. Refresh the feed and check.'},
@@ -851,9 +851,9 @@
         const status=document.createElement('span');status.setAttribute('role','status');
         const mk=(label,type)=>{const b=document.createElement('button');b.type=type;b.textContent=label;b.className=type==='submit'?'primary':'outline';return b;};
         const save=mk(copy.save,'submit'),remove=mk(copy.remove,'button'),cancel=mk(copy.cancel,'button');
-        cancel.onclick=()=>reset(true);remove.dataset.feedNoteRemove="";remove.onclick=()=>{if(confirm(copy.confirm))void change(true);};
+        cancel.onclick=()=>reset(true);remove.dataset.feedNoteRemove="";remove.onclick=()=>{if(allowRemove&&confirm(copy.confirm))void change(true);};
         form.onsubmit=event=>{event.preventDefault();if(field.value.trim())void change(false);};
-        bar.append(status,cancel,remove,save);form.append(field,bar);const menu=row.querySelector(":scope>.deal-feed-menu");row.replaceChildren(meta,form);if(menu)row.append(menu);field.focus();
+        bar.append(status,cancel);if(allowRemove)bar.append(remove);bar.append(save);form.append(field,bar);const menu=row.querySelector(":scope>.deal-feed-menu");row.replaceChildren(meta,form);if(menu)row.append(menu);field.focus();
         let busy=false;
         if(removeImmediately===true){if(confirm(copy.confirm))void change(true);else reset(true);}
         async function change(deleting){
@@ -873,7 +873,7 @@
       }
       reset();
       feedMenu(row,'note:'+noteId,{edit:value.editable===true&&value.revision&&mutate?edit:undefined,
-        remove:value.editable===true&&value.revision&&mutate?()=>edit(true):undefined});
+        remove:allowRemove&&value.editable===true&&value.revision&&mutate?()=>edit(true):undefined});
       noteRows.set(noteId,row);if(local)localNoteTimes.set(noteId,item.created_at);entry(row,item.created_at);
     }
     const calls=new Map();
@@ -1842,20 +1842,38 @@
           en:'Showing notes saved in CRM. Notes stored only in Kommo are unavailable.',
           az:'CRM-də saxlanılan qeydlər göstərilir. Yalnız Kommo-da olan qeydlər əlçatan deyil.'})[window.tenantI18n?.language]||'Only saved CRM notes are available.';
         notes.removeAttribute('aria-busy');
-        for(const item of deal.feed_saved_notes)view.note(item,null,{local:true});
-        view.reconcileLegacyNoteHeadings();
+        if(!offline){
+          for(const item of deal.feed_saved_notes)view.note(item,null,{local:true});
+          view.reconcileLegacyNoteHeadings();
+        }
       }
       const leadId=String(deal.kommo_lead_id),path='/api/platform/crm/deal/notes?local=1&lead_id='+encodeURIComponent(leadId);
       if(offline){
         const local=path+'&offline=1';
-        if(!scope||!flow?.api||!window.tenantKommoDealNoteCreate?.mount){notes.removeAttribute('aria-busy');return;}
+        const saved=Array.isArray(deal.feed_saved_notes)?deal.feed_saved_notes:null;
+        const renderSaved=(skip=new Set())=>{
+          for(const item of saved||[])if(!skip.has(String(item.id)))view.note(item,null,{local:true});
+          view.reconcileLegacyNoteHeadings();
+        };
+        if(!scope||!flow?.api){renderSaved();notes.removeAttribute('aria-busy');return;}
         void flow.api(local,{scope}).then(result=>{
-          if(!current()||!result||!Array.isArray(result.notes))return;
-          if(!Array.isArray(deal.feed_saved_notes))notes.replaceChildren();
-          const add=item=>view.note(item,null,{local:true});
-          result.notes.forEach(add);
-          if(result.can_create!==true||!(/^[a-f0-9]{64}$/).test(result.offline_revision||''))return;
+          if(!current())return;
+          if(!result||!Array.isArray(result.notes)){renderSaved();return;}
+          if(!saved)notes.replaceChildren();
           const offline_revision=result.offline_revision;
+          const canEdit=result.can_create===true&&/^[a-f0-9]{64}$/.test(offline_revision||'');
+          const change=async body=>{
+            if(!current()||body.action!=='edit_note')throw Error('deal_changed');
+            const receipt=await flow.api(local,{scope,method:'POST',body:{...body,offline_revision}});
+            if(current()&&receipt.note?.id===body.id&&receipt.note.text===body.text&&receipt.note.revision){
+              document.dispatchEvent(new CustomEvent('tenant-kommo-deal-note-edited',{detail:{identity:scope}}));
+            }
+            return receipt;
+          };
+          const add=item=>view.note(item,canEdit?change:null,{local:true,allowRemove:false});
+          renderSaved(new Set(result.notes.map(item=>String(item.id))));
+          result.notes.forEach(add);
+          if(!canEdit)return;
           window.tenantKommoDealNoteCreate?.mount({container:notesPanel,leadId,scope,current,canCreate:true,
             namespace:'kommo-offline',onSaved:add,inline:view.feedComposer,flow:{api:async(url,options)=>{
               if(!current())throw Error('deal_changed');
@@ -1865,7 +1883,7 @@
                 {note:(await flow.api(local,{scope})).notes?.find(item=>item.id===id)};
               return receipt.note?{state:'confirmed',request_id:id,lead_id:leadId,note:receipt.note}:{state:'unknown'};
             }}});
-        }).catch(()=>{if(current()&&!Array.isArray(deal.feed_saved_notes))notes.textContent=c.error;})
+        }).catch(()=>{if(current()){renderSaved();if(!saved)notes.textContent=c.error;}})
           .finally(()=>notes.removeAttribute('aria-busy'));
         return;
       }
