@@ -35,7 +35,7 @@
       const viewing=!!colleagueId();
       for(const id of ['operatorAgent','operatorState'])$(id).disabled=viewing;
       closeDialog(false,true);selectedDialog=null;selectedDialogOwner='';viewReturnDialog=null;viewReturnDialogOwner='';
-      rows=[];nextOffset=null;lastListAt=0;listFlight=null;listRevision++;updateFilterIndicator();renderRows();void refresh();
+      forgetDialogList();rows=[];nextOffset=null;lastListAt=0;listFlight=null;listRevision++;updateFilterIndicator();renderRows();void refresh();
   }
   function loadColleagueOptions(){
     const template=$('operatorColleagueTemplate');
@@ -184,7 +184,7 @@
   const dialogPageCache=new Map(),dialogPreviewCache=new Map(),DIALOG_PAGE_CACHE_LIMIT=6,DIALOG_PREVIEW_CACHE_LIMIT=24,DIALOG_PREVIEW_MESSAGES_LIMIT=10,DIALOG_PREVIEW_CACHE_TTL=30*60_000,DIALOG_PREVIEW_ENTRY_LIMIT=128*1024,DIALOG_PREVIEW_CACHE_BYTES_LIMIT=2*1024*1024,deliveryStatusFlights=new Map(),deliveryStatusCompleted=new Set(),deliveryStatusAttempts=new Map();
   let dialogPreviewCacheBytes=0;
   // Keep mounted metadata separate: history reads can mutate displayedPage.dialog before rendering.
-  let copilotDeferredPage=null,displayedPage=null,displayedLanguage=null,displayedRouteScope=null,dialogReadSerial=0,dialogRenderSerial=0,historyUpdateSerial=0;
+  let copilotDeferredPage=null,displayedPage=null,displayedLanguage=null,displayedRouteScope=null,displayedRouteState=null,dialogReadSerial=0,dialogRenderSerial=0,historyUpdateSerial=0;
   const pendingCopilotRequests=new Map();
   const COPILOT_PENDING_PER_DIALOG=20,COPILOT_PENDING_TOTAL=256;
   const latestMessageIds=new Map(),AUTO_REFRESH_MS=30000;
@@ -1420,10 +1420,25 @@
     // valid history read can take over six seconds. Waiting until the last
     // 3.5 seconds makes an otherwise healthy open chat expire and reopen.
     // Neither a pending request nor its failure extends the current grant.
-    renewReadTimer=setTimeout(()=>{
-      if(activeReadWindow!==receipt||document.hidden||!inDialogsView()||pendingDialogRoute||navigator.onLine===false)return;
-      void openDialog(currentDialog,true,'',{renewReadWindow:true,suppressRead:true,keepGroupSource:true});
-    },Math.max(0,left-7500));
+    const renew=()=>{
+      if(activeReadWindow!==receipt||!sameDialog(route,currentDialog)||document.hidden||!inDialogsView()||navigator.onLine===false)return;
+      const remaining=cache.remaining(receipt);
+      if(remaining<=0)return; // The original expiry timer remains authoritative.
+      if(pendingDialogRoute){
+        // A group/message refresh may occupy this slot. It can fail or be
+        // superseded, so do not discard the only renewal attempt permanently.
+        renewReadTimer=setTimeout(renew,Math.min(250,remaining));
+        return;
+      }
+      void openDialog(currentDialog,true,'',{renewReadWindow:true,suppressRead:true,keepGroupSource:true}).catch(()=>{}).finally(()=>{
+        // Only a new authorized receipt rearms the deadline. A failed or
+        // superseded read may retry within the current window, one at a time.
+        if(activeReadWindow!==receipt)return;
+        const remaining=cache.remaining(receipt);
+        if(remaining>0)renewReadTimer=setTimeout(renew,Math.min(1000,remaining));
+      });
+    };
+    renewReadTimer=setTimeout(renew,Math.max(0,left-7500));
   }
   document.addEventListener('tenant-dialog-read-window-ended',event=>{
     hideReadWindow(event.detail?.reason);
@@ -1435,8 +1450,13 @@
     }
     if((serverWindows||['offline','revoked','sources'].includes(reason))&&['revoked','sources','offline','hidden','profile'].includes(reason)){
       if(reason!=='sources'){listRevision++;listFlight=null;}
-      lastListAt=0;rows=[];nextOffset=null;
-      $('operatorRows')?.replaceChildren();badge(0);
+      lastListAt=0;
+      if(reason==='hidden'||reason==='offline')concealDialogList();
+      else{
+        forgetDialogList();rows=[];nextOffset=null;
+        $('operatorRows')?.replaceChildren();
+      }
+      badge(0);
     }
   });
   function resumeSuspended(){
@@ -2328,6 +2348,27 @@
   }
   let lastUnreadCount=null,readRefreshAfterListFlight=false,tikTokUnread=0,instagramUnread=0;
   let nativeListCount=0,zernioListCount=0,zernioListHasMore=false;
+  let displayedListScope='',completeListScope='',listConcealed=false,listRetryTimer=null;
+  const listSelection=()=>JSON.stringify([identity(member),filterSnapshot(),searchValue($('operatorSearch')).trim(),ownerWorkFilter(),colleagueId(),ownerOverviewMode()]);
+  const listReadScope=key=>key.replace(/([?&]offset=)[^&]*/,(_,prefix)=>prefix+'0');
+  const listReadNotice=retrying=>({
+    ru:retrying?'Связь прервалась. Повторяем загрузку диалогов…':'Не удалось обновить диалоги. Повторите попытку.',
+    az:retrying?'Bağlantı kəsildi. Dialoqlar yenidən yüklənir…':'Dialoqları yeniləmək alınmadı. Yenidən cəhd edin.',
+    en:retrying?'Connection interrupted. Retrying conversations…':'Conversations could not be refreshed. Please try again.'
+  }[i18n.language]||'Conversations could not be refreshed. Please try again.');
+  function syncListVisibility(){
+    const host=$('operatorRows'),count=$('operatorResultsCount');
+    if(host){host.hidden=listConcealed;host.inert=listConcealed;}
+    if(count)count.hidden=listConcealed||!displayedListScope;
+    if(listConcealed&&$('operatorMore'))$('operatorMore').hidden=true;
+  }
+  function concealDialogList(){
+    clearTimeout(listRetryTimer);listRetryTimer=null;listConcealed=true;syncListVisibility();
+  }
+  function forgetDialogList(){
+    clearTimeout(listRetryTimer);listRetryTimer=null;
+    displayedListScope='';completeListScope='';listConcealed=false;nativeListCount=0;syncListVisibility();
+  }
   function paintDialogueListCount(){
     const label=$('operatorResultsCount');if(!label)return;
     const zernio=capabilities.tiktok_zernio_read;
@@ -2335,6 +2376,7 @@
     const count=(directOnly?0:nativeListCount)+zernioListCount;
     const text=t('dialogResultCount').replace('{count}',String(count)+(zernioListHasMore?'+':''));
     if(label.textContent!==text)label.textContent=text;
+    label.hidden=listConcealed||!displayedListScope;
   }
   function setZernioListCount(count,hasMore){
     zernioListCount=count;zernioListHasMore=hasMore;paintDialogueListCount();
@@ -2370,12 +2412,18 @@
     const key=observed?'dialogs?'+new URLSearchParams({search,channel:$('operatorChannel').value,lifecycle:queueMode(),
       offset:append?nextOffset||0:0,observed_operator_id:observed,expected_tenant_id:member.tenant_id,expected_user_id:member.telegram_id}):
       'dialogs?'+new URLSearchParams({search,channel:$('operatorChannel').value,agent:$('operatorAgent').value,state:$('operatorState').value,lifecycle:queueMode(),offset:append?nextOffset||0:0,...workOptions,defer_busy_groups:'1',...(!work&&queueMode()==='all'?{mixed_history_card:'1'}:{}),...(ownerOverviewMode()?{owner_overview:'1'}:{}),...(search?{search_overview:'1'}:{}),...(overview?{expected_tenant_id:member.tenant_id,expected_user_id:member.telegram_id}:{})});
+    // A later page cannot reauthorize the concealed head (or another filter).
+    if(append&&(listConcealed||displayedListScope!==listReadScope(key)))return refresh(false,false,{...options,keepPages:true});
     if(listFlight?.key===key)return listFlight.promise;
-    if(reuse&&!append&&key===lastListKey&&Date.now()-lastListAt<5000){renderRows(false,true);return Promise.resolve();}
+    if(reuse&&!append&&!listConcealed&&key===lastListKey&&Date.now()-lastListAt<5000){renderRows(false,true);return Promise.resolve();}
+    clearTimeout(listRetryTimer);listRetryTimer=null;
+    const scope=listReadScope(key),selection=listSelection();
+    if(displayedListScope&&displayedListScope!==scope)concealDialogList();
     setSearchLoading(Boolean(search));
     const revision=++listRevision,version=epoch;
-    const loadedCount=options.keepPages&&!append?Math.max(rows.length,nextOffset||0):0;
-    let retryBusyGroups=false;
+    const loadedCount=options.keepPages&&!append&&displayedListScope===scope?Math.max(rows.length,nextOffset||0):0;
+    let retryBusyGroups=false,retryTransport=false;
+    if(!displayedListScope||listConcealed)notice(t('loading'));
     $('operatorRows').setAttribute('aria-busy','true');
     const promise=(async()=>{try{
       const needsRevision=!observed&&!append&&!messageRevision;
@@ -2387,7 +2435,10 @@
       }
       const groupsPending=result.groups_pending===true;
       retryBusyGroups=groupsPending&&!options.busyGroupsRetried;
-      if(groupsPending&&(append||loadedCount>50)){notice(t('dialogGroupsPending'));return result;}
+      // A busy ownership check is an incomplete snapshot, not evidence that
+      // the previously authorized groups disappeared from this same query.
+      // Concealed rows remain withheld until a fresh complete list succeeds.
+      if(groupsPending&&(append||completeListScope===scope||loadedCount>50)){notice(t('dialogGroupsPending'));return result;}
       while(result.next_offset!=null&&result.next_offset<loadedCount){
         const offset=result.next_offset;
         const page=await api(key.replace(/([?&]offset=)0(?=&|$)/,(_,prefix)=>prefix+offset));
@@ -2405,16 +2456,19 @@
       if(observed){
         rows=(append?rows:[]).concat((result.dialogs||[]).map(row=>({...row,observed_operator_id:observed})));
         nextOffset=result.next_offset;lastListKey=key;lastListAt=Date.now();
+        displayedListScope=scope;completeListScope=groupsPending?'':scope;listConcealed=false;
         nativeListCount=Number(result.total_count)||0;paintDialogueListCount();
         setOptions('operatorChannel',result.channels,'allChannels');renderRows();notice('');
         if(currentDialog?.colleague_read_only&&!pendingDialogRoute)
           await openColleagueDialog(currentDialog,true);
         return result;
       }
+      const retainListNodes=displayedListScope===scope;
       const selectedChanged=observeLatestMessages(result.dialogs);rows=append?[...new Map(rows.concat(result.dialogs).map(row=>[dialogListKey(row),row])).values()]:result.dialogs;nextOffset=result.next_offset;
+      displayedListScope=scope;completeListScope=groupsPending?'':scope;listConcealed=false;
       reconcileLifecycleRows();lastListKey=key;lastListAt=Date.now();
       if(result.reset_channel===true){$('operatorChannel').value='';updateFilterIndicator();}
-      nativeListCount=Number(result.total_count)||0;paintDialogueListCount();badge(result.unread_count);setOptions('operatorChannel',result.channels,'allChannels');setOptions('operatorAgent',result.agents,'allAgents');renderRows(groupsPending,options.messageChangeOnly===true);notice(groupsPending&&rows.length?t('dialogGroupsPending'):'');
+      nativeListCount=Number(result.total_count)||0;paintDialogueListCount();badge(result.unread_count);setOptions('operatorChannel',result.channels,'allChannels');setOptions('operatorAgent',result.agents,'allAgents');renderRows(groupsPending,retainListNodes||options.messageChangeOnly===true);notice(groupsPending&&rows.length?t('dialogGroupsPending'):'');
       if(options.listOnly)return result;
       const liveHistory=options.liveHistory;
       const historyUpdated=liveHistory&&sameDialog(liveHistory.route,currentDialog)&&await liveHistory.promise;
@@ -2437,14 +2491,21 @@
         await appendNewMessages(currentDialog,options.suppressRead===true);
       else if(currentDialog&&!options.suppressRead)void markDialogReadIfVisible(currentPage);
       return result;
-    }catch(error){if(version===epoch&&revision===listRevision)notice(error.message);}
+    }catch(error){if(version===epoch&&revision===listRevision){
+      const transient=error instanceof TypeError||error.status>=500||error.status===408||error.status===429;
+      retryTransport=transient&&(options.transportRetries||0)<2;
+      notice(transient?listReadNotice(retryTransport):error.message);
+    }}
     finally{
       if(version===epoch&&revision===listRevision){
         listFlight=null;$('operatorRows').setAttribute('aria-busy','false');setSearchLoading(false);
-        if(retryBusyGroups)setTimeout(()=>{
-          if(version===epoch&&revision===listRevision&&inDialogsView()&&!document.hidden)
-            void refresh(append,false,{...options,suppressRead:true,messageChangeOnly:true,busyGroupsRetried:true});
-        },1500);
+        if(retryBusyGroups||retryTransport)listRetryTimer=setTimeout(()=>{
+          listRetryTimer=null;
+          if(version===epoch&&revision===listRevision&&selection===listSelection()&&inDialogsView()&&!document.hidden&&navigator.onLine!==false)
+            void refresh(append,false,{...options,suppressRead:true,messageChangeOnly:true,
+              busyGroupsRetried:retryBusyGroups||options.busyGroupsRetried,
+              transportRetries:(options.transportRetries||0)+(retryTransport?1:0)});
+        },retryTransport?1000*(1+(options.transportRetries||0)):1500);
       }
     }})();
     listFlight={key,promise};return promise;
@@ -3051,6 +3112,7 @@
   }
 
   function renderRows(groupsPending=false,incremental=false){
+    syncListVisibility();
     const dayContext=messageDayContext();
     const host=$('operatorRows'),markup=rows.map((row,index)=>{
       const companyName=row.provider==='operator_widget'?widgetCompany(row):
@@ -3106,7 +3168,7 @@
       hydrateRowContacts();
       window.tenantSharedReminders?.markRows(rows.map(row=>row.group_sources?.length?activeGroupSources(row):[row]));
     }
-    renderComposerSourcePicker();$('operatorMore').hidden=nextOffset===null;$('operatorMore').textContent=t('more');operatorListScroller().scrollTop=listScrollTop;
+    renderComposerSourcePicker();$('operatorMore').hidden=listConcealed||nextOffset===null;$('operatorMore').textContent=t('more');operatorListScroller().scrollTop=listScrollTop;
     $('operatorRows').querySelectorAll('[data-open-operator]').forEach(button=>button.onclick=()=>{
       const row=rows[Number(button.dataset.openOperator)];if(!row)return;
       const selectedSplit=row.verified_split_routes?.find(source=>sameDialog(source,currentDialog));
@@ -4428,7 +4490,10 @@
       &&!options.keepGroupSource&&!options.keepExactMergeRoute&&!embeddedConversation
       &&!route.case_attachment&&!route.source_message_id&&!historyMergeReadRoutes(route).length;
     if(route.search_overview_read_only===true&&!route.search_overview_query)route.search_overview_query=String(searchValue($('operatorSearch'))).trim();
-    const separateMode=!options.legacyAccess&&!embeddedConversation&&!caseLocationKey&&!ownerOverviewMode()
+    // An owner can work in an ordinary authorized route from the All queue.
+    // The effective read-only flags and the server's exact history scope,
+    // rather than that queue's overview query flag, determine eligibility.
+    const separateMode=!options.legacyAccess&&!embeddedConversation&&!caseLocationKey
       &&!route.case_attachment&&!route.source_message_id&&!route.search_overview_read_only&&!route.owner_overview_read_only
       &&!route.archive_read_only&&!historyMergeId(route)&&!route.history_pair_id
       &&(!isDialogGroup(route)||window.tenantProfileSnapshot?.capabilities?.dialog_read_access_groups===true)
@@ -4521,7 +4586,19 @@
       announceDialogOpen(route);
       document.dispatchEvent(new CustomEvent('tenant-chat-attachments-ready'));
     }
-    try{let page=verifiedPage||await (splitHistory||earlyRead||readDialogHistory(route,options.renewReadWindow?null:knownTimeline||(embeddedConversation?cached:null),options.groupWorkRefresh));if(version!==epoch||revision!==openRevision||readSerial!==dialogReadSerial)return false;if(page.combined_dialog){
+    try{let page=verifiedPage||await (splitHistory||earlyRead||readDialogHistory(route,options.renewReadWindow?null:knownTimeline||(embeddedConversation?cached:null),options.groupWorkRefresh));
+    if(version!==epoch||revision!==openRevision)return false;
+    if(readSerial!==dialogReadSerial){
+      // A group refresh can supersede a renewal and then fail. Its newer UI
+      // request must not discard an already confirmed, identical read window.
+      // Do not publish stale data or use this for a different projection.
+      const renewed=options.renewReadWindow&&grantedPages.get(page),active=activeReadWindow;
+      if(renewed&&active&&active===renewal&&sameDialog(route,currentDialog)&&sameDialog(page.dialog,route)&&
+          renewed.key===active.key&&renewed.version===active.version&&window.tenantDialogOnlineCache?.remaining(renewed)>0)
+        armReadWindow(route,renewed);
+      return false;
+    }
+    if(page.combined_dialog){
       const combined=page.combined_dialog;
       if(options.keepExactMergeRoute||historyMergeReadRoutes(route).length||options.followedCombinedDialog||route.case_attachment||route.source_message_id||combined.provider!=='connect'||combined.channel_id!==route.channel_id||sameDialog(combined,route))throw new Error(t('error'));
       return openDialog(combined,false,'',{...options,followedCombinedDialog:true});
@@ -5613,10 +5690,13 @@
   }
   // Keep the mounted editor/media subtree for a refreshed snapshot of the
   // same route and permissions. Mutate the page object captured by handlers.
-  const dialogRenderScope=route=>JSON.stringify([route?.shared_reminder?.can_schedule===true,Object.entries(route||{}).filter(([key])=>!(key==='customer_name'&&isDirectConnectDialog(route))&&!['unread_count','last_message_id','last_message_direction','last_message_type','last_message_text','last_message_preview','last_message_at','company_binding','dialog_company_name','shared_reminder'].includes(key)).map(([key,value])=>{
+  const dialogRenderScope=route=>JSON.stringify([route?.shared_reminder?.can_schedule===true,Object.entries(route||{}).filter(([key])=>!(key==='customer_name'&&isDirectConnectDialog(route))&&!(key==='can_resume_dialog_ai'&&route.provider==='connect'&&route.lifecycle_enabled)&&!['unread_count','last_message_id','last_message_direction','last_message_type','last_message_text','last_message_preview','last_message_at','company_binding','dialog_company_name','shared_reminder','group_work_revision'].includes(key)).map(([key,value])=>{
     if(key!=='lifecycle'||!value)return [key,value];
-    const {accepted_by_name,company_completion,transfer_targets,...lifecycle}=value;
-    return [key,Object.entries(lifecycle).sort(([a],[b])=>a.localeCompare(b))];
+    // A new incoming message advances both counters without changing the
+    // mounted controls. Keep episode, operator and every action permission in
+    // the scope; only the presence of an inbound affects the Accept control.
+    const {accepted_by_name,company_completion,transfer_targets,revision,last_inbound_id,...lifecycle}=value;
+    return [key,!!last_inbound_id,Object.entries(lifecycle).sort(([a],[b])=>a.localeCompare(b))];
   }).sort(([a],[b])=>a.localeCompare(b))]);
   function updateDialogueAcceptor(route,card=$('operatorClientCard')){
     if(card?.dataset.scope!==contextKey('client-card',route))return;
@@ -5724,6 +5804,14 @@
   function patchDialogPage(latest,{suppressRead=false}={}){
     const old=displayedPage,chat=$('chatRows');
     if(!old||!chat||displayedLanguage!==i18n.language||displayedRouteScope!==dialogRenderScope(latest.dialog)||latest.anchor_message_id&&latest.anchor_message_id!==old.anchor_message_id)return false;
+    // Mounted handlers capture this exact route object. Refresh its values as
+    // well as the visible page so Close/Dismiss submit the latest CAS revision
+    // and inbound ID after an otherwise invisible history update.
+    if(displayedRouteState&&sameDialog(displayedRouteState,latest.dialog)&&displayedRouteState!==latest.dialog){
+      for(const key of Object.keys(displayedRouteState))if(!Object.prototype.hasOwnProperty.call(latest.dialog,key))delete displayedRouteState[key];
+      Object.assign(displayedRouteState,latest.dialog);
+      latest.dialog=displayedRouteState;
+    }
     historyRefreshError();
     currentPage=old;old.messages ||= [];
     const follow=atBottom(chat),anchor=follow?null:timelineViewportAnchor(chat);
@@ -5759,6 +5847,7 @@
     updateLatestIncomingShortcut(chat,old);
     currentDialog=old.dialog;displayedPage=old;renderHistoryMergeReadPicker();if(historyMergeId(old)||$('operatorComposerSource')?.dataset.mergeActionScope)renderComposerSourcePicker();updateDialogueAcceptor(currentDialog);mountDialogCompany(currentDialog);rememberDialogPage(old.dialog,old);restoreCaseDraft(old.dialog,$('chatText'));
     renderDealProposal(currentDialog);
+    $('operatorMenuExtra')?._syncDialogResume?.();
     const anchorNode=anchor?.node.isConnected?anchor.node:
       anchor&&[...chat.querySelectorAll('[data-message-id]')].find(node=>node.dataset.messageId===anchor.node.dataset.messageId);
     setTimelineScroll(chat,follow?chat.scrollHeight:
@@ -5936,7 +6025,23 @@
     }
     if(actions.has('pause')&&primaryAction!=='pause')appendMenu(actionButton('switchToManual','pause'));
     if(actions.has('handoff')&&primaryAction!=='handoff')appendMenu(actionButton('takeover','handoff'));
-    if(resumeUiAllowed&&primaryAction!=='resume')appendMenu(actionButton(resumeLabel,'resume'));
+    if(route.provider==='connect'&&route.lifecycle_enabled){
+      // The history projection can change this one action during typing.
+      // patchDialogPage refreshes the mounted route used by these handlers.
+      moreHost._syncDialogResume=()=>{
+        const previous=moreHost.querySelector('[data-operator-action="resume"]');
+        if(resumeActionScope(route)){
+          if(!previous)appendMenu(actionButton(resumeLabel,'resume'));
+          else previous.disabled=!route.controls_allowed;
+        }else previous?.remove();
+        const explanation=$('operatorActionReason');
+        if(explanation){
+          explanation.textContent=compactExplanation(route,dialogReason(route));
+          if(!explanation.textContent)explanation.hidden=true;
+        }
+      };
+      moreHost._syncDialogResume();
+    }else if(resumeUiAllowed&&primaryAction!=='resume')appendMenu(actionButton(resumeLabel,'resume'));
     const websiteChat=route.provider==='operator_widget';
     const whatsappTabs=route.provider==='connect'&&(route.can_add_internal_comment===true||
       capabilities.operator_widget===true&&(route.wecall||/@(s\.whatsapp\.net|g\.us|lid)$/i.test(route.conversation_id||'')));
@@ -6474,7 +6579,7 @@
     host.querySelectorAll('[data-copilot-mode]').forEach(button=>button.setAttribute('aria-pressed',String(button.dataset.copilotMode===copilotMode)));renderCopilotTemplates();
     host.querySelectorAll('[data-chat-attachment]').forEach(node=>{const old=retainedMedia.get([node.dataset.chatAttachment,node.dataset.attachmentLeadId,node.dataset.channelId,node.dataset.conversationId,node.dataset.mediaVersion,node.dataset.mediaKind].join('|'));if(old){for(const selector of ['.operator-media-analysis','[data-media-open]']){const previous=old.querySelector(selector),fresh=node.querySelector(selector);if(previous&&fresh){if(previous.matches('[data-photo-preview]')){previous.innerHTML=fresh.innerHTML;previous.setAttribute('aria-label',fresh.getAttribute('aria-label'));}else previous.textContent=fresh.textContent;}}const previousMenu=old.querySelector('[data-audio-transcription-menu]'),freshMenu=node.querySelector('[data-audio-transcription-menu]');if(previousMenu&&freshMenu){previousMenu.dataset.loaded='false';}node.replaceWith(old);}});
 
-    displayedPage=page;queueMobileWorkSave();displayedLanguage=i18n.language;displayedRouteScope=dialogRenderScope(page.dialog);document.dispatchEvent(new CustomEvent('tenant-chat-attachments-ready'));syncCopilotViewport();if(interactionState?.copilotOpen){const body=$('dialogHelperContent');if(body)body.scrollTop=interactionState.copilotScroll||0;}if(interactionState?.focus==='composer'){if(!promoteCache){composer.focus({preventScroll:true});if(interactionState.selection)try{composer.setSelectionRange(interactionState.selection.start,interactionState.selection.end,interactionState.selection.direction);}catch{}}}else if(interactionState?.focus==='copilotPrompt'){const field=$('operatorCopilotPrompt');field?.focus({preventScroll:true});if(field&&interactionState.selection)try{field.setSelectionRange(interactionState.selection.start,interactionState.selection.end,interactionState.selection.direction);}catch{}}else if(interactionState?.focus&&copilotPanel.contains($(interactionState.focus))){const field=$(interactionState.focus);field.focus({preventScroll:true});if(interactionState.selection&&field.setSelectionRange)try{field.setSelectionRange(interactionState.selection.start,interactionState.selection.end,interactionState.selection.direction);}catch{}}else if(sendAllowed&&!window.matchMedia?.('(max-width: 900px)').matches)$('chatText').focus({preventScroll:true});
+    displayedPage=page;displayedRouteState=route;queueMobileWorkSave();displayedLanguage=i18n.language;displayedRouteScope=dialogRenderScope(page.dialog);document.dispatchEvent(new CustomEvent('tenant-chat-attachments-ready'));syncCopilotViewport();if(interactionState?.copilotOpen){const body=$('dialogHelperContent');if(body)body.scrollTop=interactionState.copilotScroll||0;}if(interactionState?.focus==='composer'){if(!promoteCache){composer.focus({preventScroll:true});if(interactionState.selection)try{composer.setSelectionRange(interactionState.selection.start,interactionState.selection.end,interactionState.selection.direction);}catch{}}}else if(interactionState?.focus==='copilotPrompt'){const field=$('operatorCopilotPrompt');field?.focus({preventScroll:true});if(field&&interactionState.selection)try{field.setSelectionRange(interactionState.selection.start,interactionState.selection.end,interactionState.selection.direction);}catch{}}else if(interactionState?.focus&&copilotPanel.contains($(interactionState.focus))){const field=$(interactionState.focus);field.focus({preventScroll:true});if(interactionState.selection&&field.setSelectionRange)try{field.setSelectionRange(interactionState.selection.start,interactionState.selection.end,interactionState.selection.direction);}catch{}}else if(sendAllowed&&!window.matchMedia?.('(max-width: 900px)').matches)$('chatText').focus({preventScroll:true});
     if(!promoteCache&&interactionState?.focus==='composer'&&composer.value.trim())composer.dispatchEvent(new Event('input',{bubbles:true}));
     if(promoteCache&&interactionState?.scrollAnchor&&!interactionState.scrollAnchor.atBottom){
       const {messageId,offset}=interactionState.scrollAnchor;
@@ -6513,7 +6618,7 @@
     await refresh();document.dispatchEvent(new CustomEvent('tenant-dialog-state',{detail:{route,result}}));if(action==='handoff')document.dispatchEvent(new CustomEvent('tenant-support-changed'));return result;
   }
   function assignmentReason(reason){return ['no_eligible_agent','agent_already_assigned'].includes(reason)?t(reason):i18n.reason(reason);}
-function closeDialog(forget=true,fromHistory=false,preserveRows=false,preserveConversation=false,keepSeparate=false){if(forget===true&&!fromHistory)suspendedRoute=null;window.tenantInstagramDialogs?.close();window.tenantZernioTrial?.close();if(!keepSeparate){separateRead?.close();separateRead=null;}if(forget===true&&!fromHistory&&window.matchMedia?.('(max-width: 900px)').matches&&(($('operatorCopilot')&&!$('operatorCopilot').hidden)||helperHistoryClosing)){if(!helperHistoryClosing)closeCopilotPanel();return;}stopReadWindow();if(currentDialog&&!currentDialog.colleague_read_only&&$('operatorConversationContent'))captureDialogInteractionState(currentDialog,$('operatorConversationContent'),!preserveRows);if(forget===true&&!fromHistory&&history.state?.operatorDialog&&$('view-dialogs')?.classList.contains('active')){if(history.state.operatorDialogHistoryEntry!==false)history.back();else{const state={...history.state};for(const key of ['operatorDialog','operatorDialogOwner','operatorDialogHistoryEntry','operatorHelper','operatorNativeLayer'])delete state[key];history.replaceState(state,'');}}else if(history.state?.operatorHelper){const state={...history.state};delete state.operatorHelper;history.replaceState(state,'');}cancelCaseLink();pendingDialogRoute=null;copilotDeferredPage=null;displayedPage=null;if(forget===true&&!embeddedConversation){if(!fromHistory&&inDialogsView()&&window.matchMedia?.('(max-width:900px)').matches&&member?.active===true){clearTimeout(mobileWorkTimer);mobileWorkTimer=0;void window.tenantDialogOnlineCache?.saveWork(member.tenant_id,member.telegram_id,{view:'dialogs',dialog:null});}sessionStorage.removeItem(contextKey('route'));if(!fromHistory){viewReturnDialog=null;viewReturnDialogOwner='';}}closeDialogDiagnostics(false);closeGroupSettings();cancelDeferredChatCleanup();announcedChatRouteKey='';if(!preserveConversation)document.dispatchEvent(new CustomEvent('tenant-chat-close'));openRevision++;currentDialog=null;currentPage=null;const workspace=$('operatorWorkspace');if(workspace&&!preserveConversation)workspace.dataset.selected='false';const host=$('operatorDialogs');if(host&&!preserveConversation)host.dataset.conversationOpen='false';const header=$('operatorConversationHeader'),content=$('operatorConversationContent');$('chatText')?._dialogCacheDraftController?.abort();if(!preserveConversation){if(header)header.innerHTML=`<div class="operator-conversation-empty">${t('chooseDialog')}</div>`;if(content)content.innerHTML=`<div class="operator-conversation-placeholder">${t('chooseDialog')}</div>`;}if($('operatorRows')&&!preserveRows)renderRows();}
+function closeDialog(forget=true,fromHistory=false,preserveRows=false,preserveConversation=false,keepSeparate=false){if(forget===true&&!fromHistory)suspendedRoute=null;window.tenantInstagramDialogs?.close();window.tenantZernioTrial?.close();if(!keepSeparate){separateRead?.close();separateRead=null;}if(forget===true&&!fromHistory&&window.matchMedia?.('(max-width: 900px)').matches&&(($('operatorCopilot')&&!$('operatorCopilot').hidden)||helperHistoryClosing)){if(!helperHistoryClosing)closeCopilotPanel();return;}stopReadWindow();if(currentDialog&&!currentDialog.colleague_read_only&&$('operatorConversationContent'))captureDialogInteractionState(currentDialog,$('operatorConversationContent'),!preserveRows);if(forget===true&&!fromHistory&&history.state?.operatorDialog&&$('view-dialogs')?.classList.contains('active')){if(history.state.operatorDialogHistoryEntry!==false)history.back();else{const state={...history.state};for(const key of ['operatorDialog','operatorDialogOwner','operatorDialogHistoryEntry','operatorHelper','operatorNativeLayer'])delete state[key];history.replaceState(state,'');}}else if(history.state?.operatorHelper){const state={...history.state};delete state.operatorHelper;history.replaceState(state,'');}cancelCaseLink();pendingDialogRoute=null;copilotDeferredPage=null;displayedPage=null;displayedRouteState=null;if(forget===true&&!embeddedConversation){if(!fromHistory&&inDialogsView()&&window.matchMedia?.('(max-width:900px)').matches&&member?.active===true){clearTimeout(mobileWorkTimer);mobileWorkTimer=0;void window.tenantDialogOnlineCache?.saveWork(member.tenant_id,member.telegram_id,{view:'dialogs',dialog:null});}sessionStorage.removeItem(contextKey('route'));if(!fromHistory){viewReturnDialog=null;viewReturnDialogOwner='';}}closeDialogDiagnostics(false);closeGroupSettings();cancelDeferredChatCleanup();announcedChatRouteKey='';if(!preserveConversation)document.dispatchEvent(new CustomEvent('tenant-chat-close'));openRevision++;currentDialog=null;currentPage=null;const workspace=$('operatorWorkspace');if(workspace&&!preserveConversation)workspace.dataset.selected='false';const host=$('operatorDialogs');if(host&&!preserveConversation)host.dataset.conversationOpen='false';const header=$('operatorConversationHeader'),content=$('operatorConversationContent');$('chatText')?._dialogCacheDraftController?.abort();if(!preserveConversation){if(header)header.innerHTML=`<div class="operator-conversation-empty">${t('chooseDialog')}</div>`;if(content)content.innerHTML=`<div class="operator-conversation-placeholder">${t('chooseDialog')}</div>`;}if($('operatorRows')&&!preserveRows)renderRows();}
   let notificationRouteHandled=false;
   function notificationDialogRoute(){
     try{
@@ -6531,7 +6636,7 @@ function closeDialog(forget=true,fromHistory=false,preserveRows=false,preserveCo
   function profileChanged(data){
     if($('operatorDialogs'))$('operatorDialogs').style.visibility='';
     const next=data.member||null,changed=identity(next)!==identity(member)||JSON.stringify(next?.permissions)!==JSON.stringify(member?.permissions)||next?.role!==member?.role||next?.active!==member?.active||next?.department_id!==member?.department_id||JSON.stringify(data.capabilities)!==JSON.stringify(capabilities)||JSON.stringify(data.role_permissions)!==permissionScope;
-    if(changed){navigationSerial++;if(commentsSession)closeComments();nativeListCount=0;window.tenantZernioTrial?.reset();setTikTokUnread(0);}
+    if(changed){forgetDialogList();navigationSerial++;if(commentsSession)closeComments();nativeListCount=0;window.tenantZernioTrial?.reset();setTikTokUnread(0);}
     permissionScope=JSON.stringify(data.role_permissions);
     member=next;capabilities=data.capabilities||{};loadSoundPreference();
     if(changed){stopMessageUpdates();messageRevision='';companyRevision='';mergeRequests.clear();closeDuplicateSearch(true);avatarRetryAfter.clear();}syncDuplicateButton();
