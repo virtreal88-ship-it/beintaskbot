@@ -100,7 +100,7 @@ def test_comment_tabs_keep_publications_and_composers_separate(width,staff):
             async def route(r):
                 url=urlsplit(r.request.url)
                 if url.path=="/app":
-                    html=re.sub(r"<script\b[^>]*>[\s\S]*?</script>","",(docs/"tenant-app.html").read_text())
+                    html=re.sub(r"<script\b[^>]*>[\s\S]*?</script>","",(docs/"tenant-app.html").read_text(encoding="utf8"))
                     cfg=BOOT+"document.querySelectorAll('aside details[open]').forEach(node=>node.open=false);"
                     cfg=cfg.replace("window.tenantProfileSnapshot=profile",
                         "Object.assign(profile,"+json.dumps(profile)+");window.tenantProfileSnapshot=profile")
@@ -131,8 +131,8 @@ def test_comment_tabs_keep_publications_and_composers_separate(width,staff):
                            "tenant-instagram-comments.js","tenant-zernio-trial.js","tenant-operator-dialogs.js"):
                 await page.add_script_tag(path=docs/script)
             modes=page.locator("#operatorInboxModes")
-            assert await modes.get_by_role("button").all_text_contents()==["Чаты","Комментарии"]
-            await modes.get_by_role("button",name="Комментарии",exact=True).click()
+            assert await modes.get_by_role("button").all_text_contents()==["Чаты","Комментарии TikTok","Комментарии Instagram"]
+            await modes.get_by_role("button",name="Комментарии TikTok",exact=True).click()
             posts=page.locator("#operatorCommentPublications")
             video=posts.get_by_role("button",name="TikTok winter TikTok")
             await video.wait_for()
@@ -140,9 +140,10 @@ def test_comment_tabs_keep_publications_and_composers_separate(width,staff):
             await posts.get_by_role("button",name="Без названия TikTok").wait_for()
             assert not await posts.get_by_text("1234",exact=True).count()
             post=posts.get_by_role("button",name="Instagram spring Instagram")
-            await post.wait_for()
+            assert not await post.count()
+            assert not await page.locator("#operatorFiltersToggle").is_visible()
+            assert not await page.locator("#operatorListScroll").is_visible()
             assert await video.locator(".operator-publication-platform").inner_text()=="TikTok"
-            assert await post.locator(".operator-publication-platform").inner_text()=="Instagram"
             await video.click()
             detail=page.locator("#operatorPublicationConversation")
             bubble=detail.get_by_text("TikTok reader",exact=True)
@@ -160,8 +161,11 @@ def test_comment_tabs_keep_publications_and_composers_separate(width,staff):
             await detail.locator(".operator-publication-footer").get_by_role("textbox").fill("Not sent")
             if width<900:
                 await detail.get_by_role("button",name="К публикациям").click()
+            await modes.get_by_role("button",name="Комментарии Instagram",exact=True).click()
+            await post.wait_for()
+            assert await post.locator(".operator-publication-platform").inner_text()=="Instagram"
+            assert not await posts.get_by_text("TikTok winter",exact=True).count()
             await post.click()
-            assert await posts.get_by_text("TikTok winter",exact=True).count()==1
             assert await detail.locator(".operator-publication-provider:visible").get_by_text("TikTok reader",exact=True).count()==0
             await detail.get_by_text("@spring_ig",exact=True).wait_for()
             await detail.get_by_text("Instagram reader <img src=x>",exact=True).wait_for()
@@ -177,7 +181,8 @@ def test_comment_tabs_keep_publications_and_composers_separate(width,staff):
                 await detail.get_by_role("button",name="К публикациям").click()
             await modes.get_by_role("button",name="Чаты",exact=True).click()
             assert not await detail.is_visible()
-            assert "instagram" in observed
+            assert await page.locator("#operatorFiltersToggle").is_visible()
+            assert "instagram" in observed and "tiktok" in observed
             await browser.close()
     asyncio.run(run())
 

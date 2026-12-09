@@ -136,6 +136,53 @@ def test_edit_own_offline_note_keeps_history_and_checks_author_and_revision(staf
     assert {row['payload']['note_id'] for row in events}=={older['id'],latest['id']}
 
 
+def test_delete_own_offline_note_requires_current_deal_author_and_note_revisions(staff_feed):
+    from tenant_deal_last_note import _latest_kommo
+
+    db, observation = staff_feed
+    staff = actor(77)
+    proof = notes.local_notes(staff,'12',None,no_provider,offline=True)['offline_revision']
+    db.commit()
+    def add(text):
+        return notes.local_notes(staff,'12',{'action':'add_note','request_id':str(uuid4()),
+            'offline_revision':proof,'text':text},no_provider,offline=True)['note']
+    first = add('Keep this note')
+    latest = add('Remove this note')
+    delete = {'action':'delete_note','id':latest['id'],'revision':latest['revision'],'offline_revision':proof}
+    for person, override, reason in (
+        (actor(80), {}, 'note_unavailable'),
+        (actor(78), {}, 'task_forbidden'),
+        (staff, {'id':'old'}, 'note_unavailable'),
+        (staff, {'id':'private'}, 'note_unavailable'),
+        (staff, {'id':'9001'}, 'note_unavailable'),
+        (staff, {'revision':'stale'}, 'note_changed'),
+        (staff, {'offline_revision':'0'*64}, 'board_connection_changed'),
+    ):
+        with pytest.raises(TaskFlowError, match=reason):
+            notes.local_notes(person,'12',{**delete,**override},no_provider,offline=True)
+        db.rollback()
+    for person, lead in ((staff,'13'), (actor(22,B),'12'), (actor(79),'12')):
+        with pytest.raises(CRMAccessError,match='deal_unavailable'):
+            notes.local_notes(person,lead,delete,no_provider,offline=True)
+        db.rollback()
+    assert notes.local_notes(staff,'12',delete,no_provider,offline=True)=={'deleted':latest['id']}
+    assert notes.local_notes(staff,'12',None,no_provider,offline=True)['notes']==[first]
+    db.commit()
+    with pytest.raises(TaskFlowError,match='note_unavailable'):
+        notes.local_notes(staff,'12',delete,no_provider,offline=True)
+    db.rollback()
+    with db.cursor() as cur:
+        state=read(cur,observation.binding,'leads',12)
+    deleted=state['crm_notes'][latest['id']]
+    assert deleted['deleted'] is True and 'text' not in deleted and deleted['actor']=='77'
+    assert state['crm_notes']['old']['text']=='Hidden older note'
+    assert state['crm_note_overrides']['private']['text']=='Hidden owner feed'
+    assert _latest_kommo(state,offline=True)=={'text':'Keep this note'}
+    events=db.execute("SELECT actor_telegram_id,payload FROM saas_tenant_audit_events WHERE action='crm_deal_delete_note'")
+    assert len(events)==1 and events[0]['actor_telegram_id']==77
+    assert events[0]['payload']['note_id']==latest['id']
+
+
 def test_offline_case_requires_own_support_create_grant_not_note_update(staff_feed):
     db,_=staff_feed
     ref={'source':'kommo','id':'12'}
