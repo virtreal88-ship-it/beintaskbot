@@ -1855,7 +1855,7 @@
           for(const item of saved||[])if(!skip.has(String(item.id)))view.note(item,null,{local:true});
           view.reconcileLegacyNoteHeadings();
         };
-        if(!scope||!flow?.api){renderSaved();notes.removeAttribute('aria-busy');return;}
+        if(!scope||!flow?.api||!window.tenantKommoDealNoteCreate?.mount){renderSaved();notes.removeAttribute('aria-busy');return;}
         void flow.api(local,{scope}).then(result=>{
           if(!current())return;
           if(!result||!Array.isArray(result.notes)){renderSaved();return;}
