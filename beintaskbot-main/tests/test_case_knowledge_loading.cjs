@@ -47,7 +47,7 @@ async function metrics(){
   // Release each dependency wave so baseline and current execute their real graph.
   for(let i=0;i<12;i++){const pending=f.holds.splice(0);for(const h of pending)h.resolve(f.reply(h.u,h.opt));await tick();}
   const repeat=f.calls.length;console.log(JSON.stringify({view,firstGET:first,repeatGET:repeat,warmRowsBeforeResponse:immediate.includes(view==='support_cases'?'Case A':'Source A')}));
-  if(!baseline){assert.equal(first,view==='support_cases'?6:1);assert.equal(repeat,view==='support_cases'?2:0);assert.match(immediate,view==='support_cases'?/Case A/:/Source A/);}
+  if(!baseline){assert.equal(first,view==='support_cases'?5:1);assert.equal(repeat,view==='support_cases'?2:0);assert.match(immediate,view==='support_cases'?/Case A/:/Source A/);}
   f.close();
  }
 }
@@ -113,11 +113,11 @@ async function mutationAndBatchTests(){
  console.log('PASS case writes: edit/publish/boundaries/archive/delete invalidate; campaign/proposal preserve rows; batch polling survives');
 }
 async function firstListAndDetailTests(){
- const f=fixture('support_cases');f.hold=u=>['/api/platform/ai/dialogs','/api/platform/ai/agents','/api/platform/ai/channels'].includes(u.pathname);f.start();await settle();assert.match(f.d.querySelector('#casesList').textContent,/Case A/,'list no longer waits for metadata');for(const h of f.holds)h.resolve(f.reply(h.u,h.opt));f.holds=[];f.hold=null;await settle();
+ const f=fixture('support_cases');f.hold=u=>['/api/platform/ai/agents','/api/platform/ai/channels'].includes(u.pathname);f.start();await settle();assert.match(f.d.querySelector('#casesList').textContent,/Case A/,'list no longer waits for metadata');for(const h of f.holds)h.resolve(f.reply(h.u,h.opt));f.holds=[];f.hold=null;await settle();
  const reply=f.reply;f.reply=(u,opt)=>u.pathname===base+'/case-a'?f.response({candidate:f.rows[0],evidence:[],route:{provider:'connect',channel_id:'channel-a',lead_id:1,conversation_id:'conversation-a'}}):u.pathname==='/api/platform/ai/dialogs/history'?f.response({messages:[],next_before:null}):reply(u,opt);
  f.calls=[];await f.w.tenantKnowledgeCases.openCard('case-a');await settle();assert.equal(f.calls.length,2,'fresh detail plus its real route history');f.d.querySelector('[data-case-close]').click();f.calls=[];await f.w.tenantKnowledgeCases.openCard('case-a');await settle();assert.equal(f.calls.length,2,'repeat detail remains fresh, no persisted detail cache');f.d.querySelector('[data-case-close]').click();
  f.calls=[];f.hold=u=>u.pathname===base+'/case-a';const one=f.w.tenantKnowledgeCases.openCard('case-a'),two=f.w.tenantKnowledgeCases.openCard('case-a');await tick();assert.equal(f.holds.length,1,'overlapping detail opens coalesce');f.holds.shift().resolve(f.reply(new URL(base+'/case-a',f.w.location.href),{}));await Promise.all([one,two]);await settle();assert.equal(f.calls.length,2);f.hold=null;
- f.calls=[];const now=f.w.Date.now();f.w.Date.now=()=>now+31000;f.emit('tenant-view',{view:'support_cases'});await settle();assert.equal(f.calls.length,6,'expired metadata is revalidated');f.close();
+ f.calls=[];const now=f.w.Date.now();f.w.Date.now=()=>now+31000;f.emit('tenant-view',{view:'support_cases'});await settle();assert.equal(f.calls.length,5,'expired metadata is revalidated without a dialog catalog');f.close();
  console.log('PASS first-list dependency: rows precede metadata; fresh detail/history 2+2 GET, overlapping reads shared, metadata TTL');
 }
 async function authorizationFailureTests(){
@@ -135,33 +135,40 @@ async function retryAfterContractTest(){
  f.close();console.log('PASS campaign API propagates Retry-After');
 }
 async function lazyCaseStartupTests(){
- const metadata=['/api/platform/ai/dialogs','/api/platform/ai/agents','/api/platform/ai/channels'];
+ const metadata=['/api/platform/ai/agents','/api/platform/ai/channels'];
  const heavy=f=>f.calls.filter(call=>metadata.includes(call.url.pathname)||call.url.pathname.startsWith(base+'/campaigns')||call.url.pathname==='/api/platform/chat/ai/settings');
- const f=fixture('dialogs',{caseController:true});f.start();await settle();
+ const f=fixture('dialogs',{caseController:true});
+ f.rows[0].source_route={channel_id:'channel-a',conversation_id:'known-conversation'};
+ const caseReply=f.reply;f.reply=(u,opt)=>u.pathname==='/api/platform/ai/channels'?f.response({channels:[{provider:'connect',channel_id:'channel-a',name:'Fixture'}]}):caseReply(u,opt);
+ f.start();await settle();
  assert.equal(heavy(f).length,0,'hidden cases must not request a second dialog list, agent/channel metadata or campaigns');
  assert.equal(f.calls.filter(call=>call.url.pathname===base).length,1,'the small review list still supplies its navigation badge');
  assert.equal(f.d.querySelector('#supportCasesPending').textContent,'1');assert.equal(f.d.querySelector('#supportCasesPending').hidden,false);
  f.emit('tenant-profile',profile());f.emit('tenant-language');await settle();assert.equal(heavy(f).length,0,'profile and language events cannot prepare an inactive case screen');
  f.hold=u=>metadata.includes(u.pathname);f.d.querySelector('#view-support_cases').classList.add('active');
  f.w.history.replaceState({},'','/app?view=support_cases');f.emit('tenant-view',{view:'support_cases'});f.emit('tenant-view',{view:'support_cases'});await tick();
- assert.equal(f.holds.length,3,'the actual case screen starts one shared metadata preparation');
+ assert.equal(f.holds.length,2,'the actual case screen starts one shared metadata preparation');
  for(const h of f.holds.splice(0))h.resolve(f.reply(h.u,h.opt));await settle();
  for(const endpoint of metadata)assert.equal(f.calls.filter(call=>call.url.pathname===endpoint).length,1);
+ assert.equal(f.calls.filter(call=>call.url.pathname==='/api/platform/ai/dialogs').length,0,'even visible cases must never load the dialog catalog');
+ const channel=f.d.querySelector('#casesChannel');channel.value='channel-a';channel.onchange();
+ assert.deepEqual(Array.from(f.d.querySelector('#casesConversation').options,node=>node.value),['','known-conversation']);
  assert.equal(f.calls.filter(call=>call.url.pathname===base+'/campaigns').length,1,'duplicate entry events share the campaign mount');f.close();
 
  const d=fixture('dialogs',{caseController:true});const directReply=d.reply;
  d.reply=(u,opt)=>u.pathname==='/api/platform/ai/agents'?d.response([{id:'agent-a',name:'Current case agent'}]):directReply(u,opt);
  d.start();await settle();d.hold=u=>metadata.includes(u.pathname);
  const first=d.w.tenantKnowledgeCases.openCard('case-a'),second=d.w.tenantKnowledgeCases.openCard('case-a');await tick();
- assert.equal(d.holds.length,3,'direct card requests share one cold metadata preparation');
+ assert.equal(d.holds.length,2,'direct card requests share one cold metadata preparation');
  for(const h of d.holds.splice(0))h.resolve(d.reply(h.u,h.opt));d.hold=null;await Promise.all([first,second]);await settle();
  assert.equal(d.calls.filter(call=>call.url.pathname===base+'/case-a').length,1);
+ assert.equal(d.calls.filter(call=>call.url.pathname==='/api/platform/ai/dialogs').length,0,'direct case opens must never load the dialog catalog');
  assert.equal(d.d.querySelector('#caseTitle').value,'Case A');assert.match(d.d.querySelector('#caseAgents').textContent,/Current case agent/,'direct opens have real agent choices');
  d.d.querySelector('#supportCaseModal').style.display='none';const now=d.w.Date.now();d.w.Date.now=()=>now+31000;d.calls=[];
  d.emit('tenant-profile',profile());d.emit('tenant-language');await settle();assert.equal(heavy(d).length,0,'a case hidden while reading its source dialogue is not an active screen');d.close();
 
  const a=fixture('dialogs',{caseController:true});a.start();await settle();a.hold=u=>metadata.includes(u.pathname);
- const stale=a.w.tenantKnowledgeCases.openCard('case-a');await tick();const old=a.holds.splice(0);assert.equal(old.length,3);
+ const stale=a.w.tenantKnowledgeCases.openCard('case-a');await tick();const old=a.holds.splice(0);assert.equal(old.length,2);
  a.rows=[candidate('case-b','New tenant case')];a.emit('tenant-profile',profile('tenant-b',12));await settle();
  for(const h of old)h.resolve(a.response(h.u.pathname.endsWith('/agents')?[{id:'old',name:'OLD TENANT'}]:h.u.pathname.endsWith('/channels')?{channels:[{channel_id:'old',provider:'connect',name:'OLD TENANT'}]}:{dialogs:[{channel_id:'old',conversation_id:'old',customer_name:'OLD TENANT'}]}));
  await stale;await settle();assert.equal(a.d.querySelector('#supportCaseModal'),null,'a new profile cancels an awaiting direct open');
