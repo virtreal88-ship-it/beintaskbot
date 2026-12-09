@@ -349,7 +349,7 @@
 .operator-customer-media{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:6px;overflow-wrap:anywhere}
 .operator-customer-media>textarea,.operator-customer-media>p{grid-column:1/-1}
 .operator-customer-media>p:empty{display:none}
-.operator-composer-actions #operatorMediaAdd{min-width:44px;min-height:44px;font-size:24px}
+.operator-composer-actions #operatorMediaAdd{display:grid;place-items:center;flex:none;width:44px;height:44px;min-width:44px;min-height:44px;padding:0;line-height:1;font-size:24px}
 dialog.operator-media-preview{
   position:fixed;inset:0;margin:auto;padding:0;box-sizing:border-box;
   width:min(900px,calc(100% - 24px));max-height:calc(100dvh - 24px);overflow:auto;

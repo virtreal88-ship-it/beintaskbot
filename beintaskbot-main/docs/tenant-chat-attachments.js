@@ -53,7 +53,7 @@
   const previewRoom=()=>previews.size<3||!!evictionCandidate();
   function photoVisible(host){
     const scope=host.closest?.('#chatRows,[data-support-dialog-history]');
-    if(document.hidden||!freshProfile||!member||!host.isConnected||!scope||
+    if(document.hidden||!freshProfile||!member||!host.isConnected||!scope||host.closest('[data-cache-provisional="true"]')||
       !host.closest('#view-dialogs.active,.deal-linked-dialog:not([hidden]),#supportDetail:not([hidden]),.task-linked-dialog-content:not([hidden])'))return false;
     if(document.getElementById('operatorCopilotBackdrop')?.hidden===false)return false;
     const rect=host.getBoundingClientRect(),chat=scope.getBoundingClientRect();
@@ -270,8 +270,9 @@
     // Same-dialog renders retain stable media hosts. Retire only removed assets.
     for(const [url,preview] of previews){if(!preview.host.isConnected){stop(preview.media);URL.revokeObjectURL(url);urls.delete(url);previews.delete(url);}}
 
-    document.querySelectorAll('[data-media-download]').forEach(button=>{button.onclick=()=>downloadAttachment(button,button.dataset.mediaDownload,button.closest('.operator-media-card')?.querySelector('[data-media-load-status]')||button.closest('.operator-media-card')?.querySelector('[role="status"]'));});
+    document.querySelectorAll('[data-media-download]').forEach(button=>{if(button.closest('[data-cache-provisional="true"]'))return;button.onclick=()=>downloadAttachment(button,button.dataset.mediaDownload,button.closest('.operator-media-card')?.querySelector('[data-media-load-status]')||button.closest('.operator-media-card')?.querySelector('[role="status"]'));});
     document.querySelectorAll('#chatRows [data-chat-attachment], [data-learning-chat] [data-chat-attachment], [data-support-dialog-history] [data-chat-attachment], .task-chat-transcript [data-linked-task-id][data-chat-attachment]').forEach(host=>{
+      if(host.closest('[data-cache-provisional="true"]'))return;
       const button=host.querySelectorAll('button[data-media-open]')[0]||host.querySelector('button'),status=host.querySelector('[data-media-load-status]')||host.querySelector('[role="status"]');
       if(!button)return;
       const menuLoad=host.querySelector('[data-media-menu-load]');if(menuLoad&&!menuLoad.dataset.bound){menuLoad.dataset.bound='true';menuLoad.onclick=()=>{menuLoad.closest('details')?.removeAttribute('open');button.click();};}
