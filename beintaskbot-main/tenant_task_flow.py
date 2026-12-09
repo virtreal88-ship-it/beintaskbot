@@ -202,7 +202,7 @@ def _native_where(profile):
     return read_where(profile)
 
 
-def _rows(cur, profile, source, *, task_id=None, request_id=None, limit=None, search=None, status=None, type_ids=(), offset=0, recent=False, deal_filter=None, native_deal_filter=None, historical_binding=None, retained_deal_feed=False):
+def _rows(cur, profile, source, *, task_id=None, request_id=None, limit=None, search=None, status=None, type_ids=(), offset=0, recent=False, deal_filter=None, native_deal_filter=None, historical_binding=None, retained_deal_feed=False, follow_current_deal=False):
     if retained_deal_feed and (
         source != 'kommo' or not historical_binding or not deal_filter
         or native_deal_filter or task_id or request_id or search
@@ -210,6 +210,7 @@ def _rows(cur, profile, source, *, task_id=None, request_id=None, limit=None, se
     ):
         raise ValueError('retained deal feed requires an exact verified deal and bounded historical binding')
     binding=None
+    additional_read_ids=set()
     if source == 'native':
         where, args = _native_where(profile)
         if task_id:
@@ -259,12 +260,21 @@ def _rows(cur, profile, source, *, task_id=None, request_id=None, limit=None, se
     else:
         from tenant_crm_relation_identity import current_binding
         from tenant_kommo_local_state import enabled, join
-        # The retained deal card authorizes reading the exact linked task
-        # summaries, not opening them through the ordinary task routes.
+        # Deal feed summaries and ordinary task reads have separate authority.
         scope = None if retained_deal_feed else TenantPolicy(profile).kommo_task_scope()
         where, args = task_filters(tenant_id=profile['tenant_id'], scope=scope)
         completed, local_join, local_columns = 'saas_crm_tasks.completed', '', ''
         binding = historical_binding or current_binding(cur, profile['tenant_id'], lock=False)
+        if follow_current_deal and not binding and scope and scope['kind']=='kommo':
+            from tenant_crm_queries import kommo_task_actor_filter
+            from tenant_retained_task_pipeline_read import visible_ids
+            legacy_where, legacy_args = kommo_task_actor_filter(scope)
+            extra_ids = visible_ids(cur, TenantPolicy(profile), legacy_where, legacy_args,
+                                    task_id=_positive(task_id) if task_id else None,
+                                    deal_id=_positive(deal_filter) if deal_filter else None)
+            if extra_ids:
+                additional_read_ids = set(extra_ids)
+                where, args = task_filters(tenant_id=profile['tenant_id'],scope=scope,verified_task_ids=extra_ids)
         if historical_binding:
             where += ''' AND EXISTS (SELECT 1 FROM saas_crm_board_provenance proof
               WHERE proof.tenant_id=saas_crm_tasks.tenant_id AND proof.resource='tasks'
@@ -341,7 +351,11 @@ def _rows(cur, profile, source, *, task_id=None, request_id=None, limit=None, se
     offline = {}
     if source == 'kommo' and (not binding or historical_binding):
         from tenant_kommo_task_offline import lookup
-        offline = lookup(cur, profile, selected_rows, detail=bool(task_id or limit and not retained_deal_feed))
+        ordinary = [row for row in selected_rows if row['kommo_task_id'] not in additional_read_ids]
+        extra_read = [row for row in selected_rows if row['kommo_task_id'] in additional_read_ids]
+        offline = lookup(cur, profile, ordinary, detail=bool(task_id or limit and not retained_deal_feed))
+        if extra_read:
+            offline.update(lookup(cur, profile, extra_read, detail=False))
     result = []
     companies=_task_company_names(cur,profile,source,selected_rows,proof,binding=binding)
     creator_names = _kommo_task_creator_names(cur, profile, selected_rows, proof) if source == 'kommo' else {}
@@ -377,7 +391,8 @@ def _rows(cur, profile, source, *, task_id=None, request_id=None, limit=None, se
             if info := offline.get(row['kommo_task_id']):
                 from tenant_kommo_task_offline import project
                 project(row, info)
-                if task_id and not binding and not historical_binding and not retained_deal_feed:
+                if (task_id and not binding and not historical_binding and not retained_deal_feed
+                        and int(row['kommo_task_id']) not in additional_read_ids):
                     from tenant_kommo_retained_task_completion import project_completion
                     project_completion(cur, profile, row, info)
                     from tenant_kommo_task_offline_archive import archive_revision
@@ -595,7 +610,7 @@ def read(profile, *, source=None, task_id=None, request_id=None, search=None, st
         if request_id:
             result['command'] = _command(cur, current, selected, request_id)
         elif task_id:
-            rows = _rows(cur, current, selected, task_id=task_id)
+            rows = _rows(cur, current, selected, task_id=task_id, follow_current_deal=True)
             if not rows:
                 raise TaskFlowError('task_not_found', 404)
             result['task'] = rows[0]
@@ -603,7 +618,7 @@ def read(profile, *, source=None, task_id=None, request_id=None, search=None, st
             limit = result['limit']
             rows = _rows(cur, current, selected, limit=limit + 1, search=search,
                          status=None if status == 'all' else status, type_ids=type_ids, offset=offset,
-                         recent=recent, deal_filter=deal_filter)
+                         recent=recent, deal_filter=deal_filter, follow_current_deal=True)
             has_more = len(rows) > limit
             result.update(tasks=rows[:limit], shown=min(len(rows), limit), has_more=has_more,
                           next_offset=offset + limit if has_more else None, state='ready' if rows else 'empty')
