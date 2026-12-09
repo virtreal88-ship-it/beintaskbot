@@ -74,14 +74,32 @@ class CRMRepository:
     def list_deals(self, *, tenant_id: str, search: str = '', pipeline_ids: list[int] | None = None,
                    status_ids: list[int] | None = None, limit: int = 100, offset: int = 0,
                    scope: list[dict] | None = None, creator_id: int | None = None,
-                   native_placement_pipeline: str | None = None) -> tuple[list[dict], int]:
+                   native_placement_pipeline: str | None = None, search_actor_id=None) -> tuple[list[dict], int]:
         safe_limit = max(1, min(int(limit or 100), 200))
         safe_offset = max(0, int(offset or 0))
-        where, values = deal_filters(tenant_id=tenant_id, search=search, pipeline_ids=pipeline_ids,
-                                    status_ids=status_ids, scope=scope, creator_id=creator_id)
         with self.connect() as conn:
             self.ensure_schema(conn)
+            if search_actor_id is not None and str(search or '').strip():
+                conn.execute('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ')
             with conn.cursor() as cur:
+                linked_ids = []
+                if search_actor_id is not None and str(search or '').strip():
+                    from tenant_task_flow import _profiles, TaskFlowError
+                    from tenant_retained_client_search import deals
+                    from tenant_policy import TenantPolicy
+                    try:
+                        live, _ = _profiles(cur, tenant_id, int(search_actor_id))
+                    except TaskFlowError as exc:
+                        if exc.status != 403:
+                            raise
+                        return [], 0
+                    policy = TenantPolicy(live)
+                    if not policy.kommo_access():
+                        return [], 0
+                    scope, creator_id = policy.kommo_pipeline_scope(), policy.kommo_user_id()
+                    linked_ids = deals(cur, live, search)
+                where, values = deal_filters(tenant_id=tenant_id, search=search, pipeline_ids=pipeline_ids,
+                    status_ids=status_ids, scope=scope, creator_id=creator_id, linked_ids=linked_ids)
                 from tenant_kommo_local_state import enabled, join
                 from tenant_crm_relation_identity import current_binding
                 if native_placement_pipeline is not None:

@@ -69,7 +69,11 @@ function stageFixture(){
       await stage.selectOption('two');
       assert.equal((await writes()).length,0,'choosing an option alone never writes the deal');
       await save.click();
-      await page.waitForFunction(()=>window.stageFixture.writes.length===1&&document.querySelector('[data-task-linked-deal-stage] select')?.value==='two');
+      // The draft has value 'two' before Save resolves; the refreshed current-stage option proves the receipt was rendered.
+      await page.waitForFunction(()=>{
+        const select=document.querySelector('[data-task-linked-deal-stage] select');
+        return window.stageFixture.writes.length===1&&select?.options[0]?.value==='two'&&select.value==='two'&&!select.disabled;
+      });
       assert.equal((await writes())[0].priority,'urgent');
       assert.deepEqual((await writes())[0].linked_deal_stage,{
         deal_id:await page.evaluate(()=>window.taskFlowFixture.deal),
