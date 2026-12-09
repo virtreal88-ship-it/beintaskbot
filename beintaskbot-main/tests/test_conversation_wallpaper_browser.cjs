@@ -12,11 +12,11 @@ const chrome=process.env.CHROMIUM_EXECUTABLE_PATH||process.env.CHROMIUM_PATH||
   await page.evaluate(()=>{
    document.body.innerHTML=`
     <main id="view-dialogs">
-     <div id="list">List</div><div id="header">Header</div>
-     <div id="operator" class="operator-chat-scrollarea">
+     <div id="operatorWorkspace"><aside id="list" class="operator-list-pane"><form id="search"><input placeholder="Search"><button id="filter">Filter</button></form><button class="operator-row" aria-selected="true">Selected</button></aside></div><div id="header">Header</div>
+     <section id="operator" class="operator-chat-main"><div id="scrollarea" class="operator-chat-scrollarea">
       <div class="operator-history-tools"><button type="button" id="operatorEarlier" class="outline">Previous messages</button><button id="other" class="outline">Other</button></div>
       <div class="operator-chat-history">Recent message</div>
-     </div><form id="composer">Composer</form>
+     </div><div id="start" class="operator-accept-action">Start</div><form id="composer" class="operator-composer"><textarea id="chatText" placeholder="Message">Unsent draft</textarea></form></section>
     </main>
     <div class="deal-card-layout"><div id="deal" class="deal-linked-dialog-main">
      <div class="deal-linked-dialog-tools"><button type="button" class="outline deal-history-earlier">Previous messages</button></div>
@@ -29,6 +29,7 @@ const chrome=process.env.CHROMIUM_EXECUTABLE_PATH||process.env.CHROMIUM_PATH||
    document.querySelector('#view-dialogs').classList.add('active');
    // Simulate the previous component rules, including the archive's original wallpaper.
    const previous=document.createElement('style');previous.textContent=`
+     .operator-list-pane{background:white}.operator-composer{background:var(--card);border:1px solid var(--line);border-radius:16px}.operator-composer textarea{background:transparent;color:var(--ink);border:0;padding:5px 7px}.operator-composer textarea:focus{outline:1px solid var(--brand)}.operator-row[aria-selected=true]{background:rgb(217,253,211)}
      .operator-history-tools,.task-chat-tools,.deal-linked-dialog-tools{background:white;border-bottom:1px solid #ddd;box-shadow:0 1px 0 white}
      .deal-card-layout .deal-linked-dialog-body .operator-chat-history,.deal-linked-dialog-body .deal-archive-transcript,
      .task-dialog-layout .task-chat-transcript{background:#eee}
@@ -49,7 +50,32 @@ const chrome=process.env.CHROMIUM_EXECUTABLE_PATH||process.env.CHROMIUM_PATH||
     assert.equal(await button.evaluate(n=>getComputedStyle(n).textDecorationLine),'underline');
     assert.equal(await button.evaluate(n=>getComputedStyle(n).color),theme==='dark'?'rgb(139, 201, 255)':'rgb(20, 95, 148)');
    }
-   for(const id of ['list','header','composer','other'])assert.equal(await page.locator('#'+id).evaluate(e=>getComputedStyle(e).backgroundImage),'none');
+   const list=await page.locator('#list').evaluate(n=>{
+    const ref=document.createElement('div');ref.style.background='color-mix(in srgb,#5c82a8 5%,var(--card))';n.append(ref);
+    const expected=getComputedStyle(ref).backgroundColor;ref.remove();
+    return [getComputedStyle(n).backgroundColor,getComputedStyle(n).backgroundImage,expected];
+   });
+   assert.equal(list[0],list[2]);assert.equal(list[1],'none');assert.notEqual(list[0],surface[0]);
+   assert.equal(await page.locator('.operator-row').evaluate(n=>getComputedStyle(n).backgroundColor),'rgb(217, 253, 211)');
+   assert.equal(await page.locator('#scrollarea').evaluate(n=>getComputedStyle(n).backgroundColor),'rgba(0, 0, 0, 0)');
+   const input=page.locator('#chatText');
+   await page.locator('#list button').first().focus();
+   const composerSnapshot=()=>input.evaluate(n=>{
+    const read=(node,pseudo)=>{const s=getComputedStyle(node,pseudo);return ['backgroundColor','backgroundImage','color','border','outline','boxShadow','padding','borderRadius'].map(k=>s[k]);};
+    const snapshot=()=>[read(n),read(n,'::placeholder'),read(n.parentElement)];
+    const style=document.getElementById('conversation-wallpaper');
+    const after=snapshot();
+    style.sheet.disabled=true;
+    try{return [after,snapshot()];}finally{style.sheet.disabled=false;}
+   });
+   let [actual,baseline]=await composerSnapshot();
+   assert.deepEqual(actual,baseline,'unfocused field and composer remain unchanged');
+   await input.focus();
+   [actual,baseline]=await composerSnapshot();
+   assert.deepEqual(actual,baseline,'focused field and composer remain unchanged');
+   assert.equal(await input.inputValue(),'Unsent draft');
+   assert.equal(await page.locator('#start').evaluate(n=>getComputedStyle(n).backgroundColor),'rgba(0, 0, 0, 0)');
+   for(const id of ['search','filter','header','composer','other'])assert.equal(await page.locator('#'+id).evaluate(e=>getComputedStyle(e).backgroundImage),'none');
   }
   await page.locator('#operatorEarlier').press('Enter');
   await page.getByText('Older message loaded',{exact:true}).waitFor();

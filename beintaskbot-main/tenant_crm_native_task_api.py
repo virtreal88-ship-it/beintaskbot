@@ -1,5 +1,6 @@
 """Permission-checked API for native CRM tasks; no provider calls."""
 import asyncio
+import re
 import json
 from datetime import date,datetime
 from uuid import UUID
@@ -152,14 +153,19 @@ def handler(member_from_request,origin,logger):
                 return web.json_response({'success':False,'error':'forbidden'},status=403,headers={'Cache-Control':'no-store'})
             if not task_id and 'from_deal' in data:
                 source=data['from_deal']
-                if (not expected_context or set(data)!={'from_deal','text','due_at','request_id'}
+                retained = 'offline_revision' in data
+                keys = {'from_deal','text','due_at','request_id'} | ({'offline_revision'} if retained else set())
+                if (not expected_context or set(data)!=keys
                         or not isinstance(source,dict) or set(source)!={'source','id'}
                         or source['source'] not in ('native','kommo') or not isinstance(source['id'],str)
-                        or not isinstance(data['request_id'],str) or not data['due_at']):
+                        or not isinstance(data['request_id'],str) or not data['due_at']
+                        or retained and (source['source']!='kommo' or not isinstance(data['offline_revision'],str)
+                                         or not re.fullmatch('[a-f0-9]{64}',data['offline_revision']))):
                     raise ValueError('invalid task fields')
                 deal_id=source['id'] if source['source']=='native' else None
+                feed_deal={**source,'offline_revision':data['offline_revision']} if retained else source
                 row=await asyncio.to_thread(create_task,tenant,deal_id,data['text'],0,due_at=data['due_at'],
-                    created_by=actor,actor_id=actor,idempotency_key=data['request_id'],feed_deal=source)
+                    created_by=actor,actor_id=actor,idempotency_key=data['request_id'],feed_deal=feed_deal)
                 return web.json_response({'success':True,'task':_jsonable(row),'linked_deal':source},
                                          headers={'Cache-Control':'no-store'})
             if not task_id:

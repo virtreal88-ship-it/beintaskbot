@@ -341,6 +341,10 @@ def create_task(tenant_id,deal_id,text,responsible_id,*,due_at=None,created_by=N
                 from tenant_external_dialog_documents import _route as save_external_route
                 current=widget_origin(cur,tenant_id,actor_id,origin,write=True)
                 route_id=save_external_route(cur,tenant_id,current)
+            if feed_deal and feed_deal['source']=='kommo':
+                # Fence disconnect/reconnect before taking task/member locks.
+                from tenant_crm_relation_identity import current_binding
+                current_binding(cur, tenant_id)
             company=_tenant(cur,tenant_id,lock=True)
             deal=_deal(cur,tenant_id,deal_id)
             feed_context=None
@@ -356,7 +360,8 @@ def create_task(tenant_id,deal_id,text,responsible_id,*,due_at=None,created_by=N
                         raise NativeTaskAccessError('deal_assignee_unavailable',409)
                 else:
                     from tenant_deal_feed_tasks import resolve_kommo
-                    origin,responsible_id,feed_context=resolve_kommo(cur,tenant_id,company,actor_id,feed_deal['id'])
+                    origin,responsible_id,feed_context=resolve_kommo(
+                        cur,tenant_id,company,actor_id,feed_deal['id'],offline_revision=feed_deal.get('offline_revision'))
                     fingerprint=hashlib.sha256((fingerprint+json.dumps(origin,sort_keys=True)).encode()).hexdigest()
             if origin.get('kind') == 'dialog':
                 scope=json.dumps([str(tenant_id),origin],sort_keys=True)

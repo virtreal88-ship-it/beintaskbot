@@ -1,5 +1,5 @@
 const fs=require('node:fs'),assert=require('node:assert/strict');
-const {chromium}=require('../.support-test-deps/node_modules/playwright');
+const {chromium}=require(process.env.PLAYWRIGHT_PATH||'../.support-test-deps/node_modules/playwright');
 const tenantApp=fs.readFileSync('docs/tenant-app.html','utf8');
 const nativeMarkup=tenantApp.match(/ensureNativeEntityCard\(\)\{.*?modal.innerHTML='([^']+)'/s)[1];
 const shell=tenantApp.replace(/<script\b[^>]*>[\s\S]*?<\/script>/g,'');
@@ -7,7 +7,7 @@ const source=fs.readFileSync('docs/tenant-kommo-deal-card.js','utf8');
 (async()=>{
  const browser=await chromium.launch({executablePath:process.env.CHROMIUM_EXECUTABLE_PATH||'/usr/bin/chromium',args:['--no-sandbox']});
  try{
-  for(const width of [390,1440]){
+  for(const width of [320,390,1440]){
    const page=await browser.newPage({viewport:{width,height:910},reducedMotion:'reduce'});
    page.setDefaultTimeout(6000);
    const errors=[];page.on('pageerror',error=>errors.push(error.message));
@@ -68,6 +68,7 @@ const source=fs.readFileSync('docs/tenant-kommo-deal-card.js','utf8');
      isCurrent:()=>true,api:fakeAPI,retained:true,retainedStages:async()=>stages,
      offlinePlacement:editable?{read:async()=>stages,move:async(row,target)=>{
       recentWrites.push({placement:target.stage_id});
+      await new Promise(resolve=>{window.releaseStageMove=resolve;});
       return {native_placement:target,native_placement_revision:'d'.repeat(64)};
      }}:null
     });
@@ -83,19 +84,46 @@ const source=fs.readFileSync('docs/tenant-kommo-deal-card.js','utf8');
    }
    assert.deepEqual([...retainedGeometry].map(p=>p.y),[...retainedGeometry].map(p=>p.y).sort((a,b)=>a-b),'responsible/date/description/budget/company order');
    const stageAction=page.locator('#dealModal [data-deal-stage-action]');
-   assert.equal(await stageAction.count(),1);assert.equal(await retained.locator('[data-retained-stage] [data-deal-stage-action]').count(),0);await stageAction.waitFor(); if(width<900)assert.equal(await page.locator('#dealModal .modal-head [data-deal-stage-action]').count(),1);
+   assert.equal(await stageAction.count(),1);
+   assert.equal(await retained.locator('[data-retained-stage] [data-deal-stage-action]').count(),1);
+   assert.equal(await page.locator('#dealModal .modal-head [data-deal-stage-action], #dealInfoPanel > .deal-stage-bar').count(),0);
+   await stageAction.waitFor();
+   const target=await stageAction.boundingBox();
+   assert(target&&target.height>=44);
+   assert.equal(await retained.locator('.deal-stage-position>span').evaluate(el=>getComputedStyle(el).backgroundColor),'rgb(170, 119, 51)');
+   if(width<900){
+    await page.locator('#dealModal [data-deal-pane=feed]').click();
+    assert.equal(await stageAction.isVisible(),false);
+    await page.locator('#dealModal [data-deal-pane=data]').click();
+   }
+   assert.equal(await retained.getByText('В работе',{exact:true}).count(),1);
    assert.equal(await retained.locator('.deal-stage-position>span').evaluate(el=>el.style.width),'50%');
    assert.equal(await retained.locator('.deal-info-description-row textarea').getAttribute('readonly'),'');
    assert.equal(await retained.locator('.deal-budget-block input').count(),0);
-   if(width<900)await page.locator('#dealModal [data-deal-pane=feed]').click();
-   await stageAction.click();
+   await stageAction.focus();
+   await stageAction.press('ArrowDown');
    const stageOptions=page.locator('#retainedDealStageOptions');
    await stageOptions.waitFor();
    const menuBounds=await stageOptions.boundingBox();
    assert(menuBounds&&menuBounds.x>=0&&menuBounds.x+menuBounds.width<=width+1);
-   await stageOptions.getByRole('option',{name:/Готово/}).click();
-   if(width<900)await page.locator('#dealModal [data-deal-pane=data]').click();
+   const panelBounds=await retained.boundingBox();
+   assert(menuBounds.x>=panelBounds.x&&menuBounds.x+menuBounds.width<=panelBounds.x+panelBounds.width+1);
+   assert(menuBounds.y>=0&&menuBounds.y+menuBounds.height<=910);
+   assert.equal(await stageOptions.locator('[aria-selected=true]').evaluate(el=>el===document.activeElement),true);
+   await page.keyboard.press('Escape');
+   assert.equal(await stageOptions.isVisible(),false);
+   assert.equal(await stageAction.evaluate(el=>el===document.activeElement),true);
+   await stageAction.click();
+   await page.keyboard.press('ArrowDown');
+   await page.keyboard.press('Enter');
+   await retained.locator('[data-deal-stage-spinner]').waitFor();
+   assert.equal(await stageAction.getAttribute('aria-busy'),'true');
+   assert.equal(await stageAction.isDisabled(),true);
+   await page.evaluate(()=>releaseStageMove());
+   await page.waitForFunction(()=>document.querySelector('#dealModal [data-deal-stage-action]').getAttribute('aria-busy')===null);
+   assert.equal(await stageAction.evaluate(el=>el===document.activeElement),true);
    assert.equal(await retained.locator('.deal-stage-position>span').evaluate(el=>el.style.width),'100%');
+   assert.equal(await retained.locator('.deal-stage-position>span').evaluate(el=>getComputedStyle(el).backgroundColor),'rgb(51, 85, 153)');
    await retained.getByRole('button',{name:'Открепить'}).click();
    await retained.getByRole('searchbox',{name:'Имя или номер клиента'}).waitFor();
    assert.deepEqual(await page.evaluate(()=>recentWrites.map(x=>x.placement||x.offline_person)),['next',{field:'contact_id',id:null}]);
