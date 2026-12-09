@@ -88,7 +88,7 @@ class TenantDealApiTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(response.status, 200)
         self.list_deals.assert_called_once_with(
             tenant_id="company-a", search="Ali", pipeline_ids=[10], status_ids=[100],
-            limit=25, offset=5, scope=[{"pipeline_id": 10, "status_ids": [100]}], creator_id=0,
+            limit=25, offset=5, scope=[{"pipeline_id": 10, "status_ids": [100]}], creator_id=0, search_actor_id=20,
         )
         self.assertEqual(response_body(response)["total"], 1)
 

@@ -103,6 +103,7 @@ def handlers(context: DealApiContext) -> dict[str, Callable]:
             scope=context.policy(profile).kommo_pipeline_scope(),
             creator_id=context.policy(profile).kommo_user_id(),
             **({'native_placement_pipeline':internal_pipeline} if internal_pipeline is not None else {}),
+            **({'search_actor_id': profile.get('telegram_id')} if str(values.get('search') or '').strip() else {}),
         )
         if context.linked_contacts and rows:
             rows=await record_read_io.run(context.linked_contacts,profile,rows)
