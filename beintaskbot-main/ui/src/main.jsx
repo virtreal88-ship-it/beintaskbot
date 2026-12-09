@@ -710,7 +710,7 @@ const dealSourceName = row => dealCardSource(row)==='native' ? 'Beintaskbot' : '
 const nativeDealDisplay = (row, previous=null) => ({...previous, _nativeDeal:row, name:row.title,
   pipeline_id:nativeDealPipeline(row.pipeline_id), status_id:row.stage_id, stage_name:row.stage_name ?? previous?.stage_name,
   pipeline_name:row.pipeline_name, contact_name:row.contact_name, phone:row.phone||row.contact_phone,
-  last_message:row.last_message, last_note:row.last_note, source_updated_at:row.updated_at, synced_at:row.created_at});
+  last_message:row.last_message, last_message_kind:row.last_message_kind, last_note:row.last_note, source_updated_at:row.updated_at, synced_at:row.created_at});
 function nativeDealCatalog(workflows){
   const grouped=new Map();
   for(const row of workflows||[]){
@@ -794,10 +794,18 @@ function DealTable({ rows = [], customer = false, onOpen, catalog = [], feed = f
 }
 
 const externalActivityText = value => typeof value==='string' ? value.trim() : '';
+const mediaPreviewLabels = {
+  az: {audio:"Səsli mesaj", image:"Şəkil", video:"Video", file:"Fayl"},
+  ru: {audio:"Голосовое сообщение", image:"Фото", video:"Видео", file:"Файл"},
+  en: {audio:"Voice message", image:"Photo", video:"Video", file:"File"},
+};
+const dealLatestActivityMessage = deal =>
+  externalActivityText(deal.last_message) ||
+  ((mediaPreviewLabels[document.documentElement.lang] || mediaPreviewLabels.az)[deal.last_message_kind] || '');
 const hasDealActivity = deal =>
-  (externalActivityText(deal.last_message) || externalActivityText(deal.last_note?.text));
+  (dealLatestActivityMessage(deal) || externalActivityText(deal.last_note?.text));
 function DealCardActivity({deal}) {
-  const message=externalActivityText(deal.last_message);
+  const message=dealLatestActivityMessage(deal);
   const note=externalActivityText(deal.last_note?.text);
   const labels=({ru:['Последнее сообщение','Последняя заметка'],az:['Son mesaj','Son qeyd'],en:['Latest message','Latest note']})[document.documentElement.lang] || ['Son mesaj','Son qeyd'];
   return <Stack gap="2" mt="2" minW="0">
