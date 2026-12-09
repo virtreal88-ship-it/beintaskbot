@@ -73,11 +73,12 @@ function stageFixture(){
       const completionLayout=await complete.evaluate(button=>{
         const b=button.getBoundingClientRect(),group=button.parentElement,g=group.getBoundingClientRect();
         return {centered:Math.abs(b.left+b.width/2-g.left-g.width/2)<2, background:getComputedStyle(button).backgroundColor,
-          width:b.width,groupWidth:g.width,visible:b.top>=0&&b.bottom<=innerHeight&&button.contains(document.elementFromPoint(b.left+b.width/2,b.top+b.height/2))};
+          width:b.width,groupWidth:g.width,topGap:getComputedStyle(group).marginTop,visible:b.top>=0&&b.bottom<=innerHeight&&button.contains(document.elementFromPoint(b.left+b.width/2,b.top+b.height/2))};
       });
       assert(completionLayout.centered&&completionLayout.visible,JSON.stringify(completionLayout));
       assert.equal(completionLayout.background,'rgb(241, 245, 249)');
       assert(Math.abs(completionLayout.width-completionLayout.groupWidth)<=1);
+      assert.equal(completionLayout.topGap,'16px');
       await complete.click();
       await page.locator('[data-native-complete-confirm]').click();
       await page.waitForFunction(()=>window.stageFixture.writes.length===2&&
