@@ -19,6 +19,53 @@
       document.documentElement.dataset.dealResumeScreen='';
   }catch{}})();
   </script>
+  <style id="conversation-wallpaper">
+    /* Paint the history and its controls as one surface; leave the list, header and composer alone. */
+    :root{
+      --chat-wallpaper-color:color-mix(in srgb,#6a98bf 13%,var(--card,#fff));
+      --chat-wallpaper-dots:radial-gradient(circle at 2px 2px,color-mix(in srgb,#6a98bf 24%,transparent) 1px,transparent 1.2px);
+      --chat-history-link:#145f94;
+    }
+    [data-app-theme=dark],[data-theme=dark]{--chat-history-link:#8bc9ff}
+    :is(#view-dialogs,.deal-linked-dialog-body,.task-linked-dialog-content) .operator-chat-scrollarea,
+    .deal-linked-dialog-main:has(> .deal-linked-dialog-body > .deal-linked-transcript),
+    .task-linked-dialog-content:has(> .task-chat-transcript){
+      background-color:var(--chat-wallpaper-color);
+      background-image:var(--chat-wallpaper-dots);
+      background-size:20px 20px;
+    }
+    :is(#view-dialogs,.deal-linked-dialog-body,.task-linked-dialog-content) .operator-chat-scrollarea > :is(.operator-chat-history,.operator-history-tools),
+    .deal-linked-dialog-main:has(> .deal-linked-dialog-body > .deal-linked-transcript) > .deal-linked-dialog-tools,
+    .deal-card-layout .deal-linked-dialog-main > .deal-linked-dialog-body > .deal-linked-transcript,
+    .deal-linked-dialog-main > .deal-linked-dialog-body > .deal-archive-transcript,
+    .task-dialog-layout .task-linked-dialog-content > :is(.task-chat-tools,.task-chat-transcript){
+      background:transparent;
+    }
+    :is(#view-dialogs,.deal-linked-dialog-body,.task-linked-dialog-content) .operator-chat-scrollarea > .operator-history-tools,
+    .deal-linked-dialog-main > .deal-linked-dialog-tools,
+    .task-linked-dialog-content > .task-chat-tools{
+      border-bottom:0;
+      box-shadow:none;
+    }
+    :is(#view-dialogs,.deal-linked-dialog-body,.task-linked-dialog-content) .operator-chat-scrollarea .operator-history-tools :is(#operatorEarlier,#operatorColleagueEarlier),
+    .deal-linked-dialog-main .deal-linked-dialog-tools button.deal-history-earlier,
+    .task-linked-dialog-content .task-chat-tools button.task-history-earlier{
+      background:transparent;
+      border:0;
+      box-shadow:none;
+      color:var(--chat-history-link);
+      font-size:.875rem;
+      font-weight:600;
+      text-decoration:underline;
+      text-underline-offset:.16em;
+      cursor:pointer;
+    }
+    :is(#operatorEarlier,#operatorColleagueEarlier,.deal-history-earlier,.task-history-earlier):focus-visible{
+      outline:2px solid var(--chat-history-link);
+      outline-offset:-2px;
+    }
+    :is(#operatorEarlier,#operatorColleagueEarlier,.deal-history-earlier,.task-history-earlier):disabled{cursor:default}
+  </style>
   <style>
     html[data-deal-resume-screen] body::before,html[data-deal-resume-screen] body::after{
       content:'';position:fixed;inset:0;z-index:17000;pointer-events:auto
