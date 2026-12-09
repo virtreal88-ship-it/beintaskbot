@@ -4645,15 +4645,15 @@
     }
     #operatorWorkspace .operator-list-pane #operatorSearch:focus-visible{border-color:var(--brand)}
     #operatorWorkspace .operator-list-pane #operatorFiltersToggle{border-radius:50%;box-shadow:none}
-    #operatorWorkspace .operator-filters:has(> #operatorNewChat:not([hidden])){grid-template-columns:minmax(0,1fr) 44px 44px}
-    #operatorWorkspace .operator-filters:has(> #operatorNewChat:not([hidden])) > #operatorNewChat{
+    @media(min-width:901px){
+    #operatorDialogs #operatorWorkspace .operator-filters:has(> #operatorNewChat:not([hidden])){grid-template-columns:minmax(0,1fr) 44px 44px}
+    #operatorDialogs #operatorWorkspace .operator-filters:has(> #operatorNewChat:not([hidden])) > #operatorNewChat{
       grid-area:1/2;border:1px solid var(--line);border-radius:50%;background:var(--card)
     }
-    #operatorWorkspace .operator-filters:has(> #operatorNewChat:not([hidden])) > #operatorFiltersToggle{grid-column:3}
-    #operatorWorkspace .operator-filters:has(> #operatorNewChat:not([hidden])) #operatorSearch{padding-inline-end:42px}
-    #operatorWorkspace .operator-filters .operator-search:has(+ #operatorNewChat:not([hidden])) #operatorSearchClear:not([hidden]){inset-inline-end:2px}
-    #operatorWorkspace #operatorNewChat::before{border-radius:50%}
-    @media(min-width:901px){
+    #operatorDialogs #operatorWorkspace .operator-filters:has(> #operatorNewChat:not([hidden])) > #operatorFiltersToggle{grid-column:3}
+    #operatorDialogs #operatorWorkspace .operator-filters:has(> #operatorNewChat:not([hidden])) #operatorSearch{padding-inline-end:42px}
+    #operatorDialogs #operatorWorkspace .operator-filters .operator-search:has(+ #operatorNewChat:not([hidden])) #operatorSearchClear:not([hidden]){inset-inline-end:2px}
+    #operatorDialogs #operatorWorkspace #operatorNewChat::before{border-radius:50%}
     #operatorWorkspace #operatorInboxModes{display:flex;flex-wrap:wrap;gap:7px;margin-block:2px 8px}
     #operatorWorkspace #operatorInboxModes button[data-inbox-tab]{
       flex:0 0 auto;min-height:34px;padding:4px 12px;border:1px solid var(--line);
