@@ -20,20 +20,25 @@
   }catch{}})();
   </script>
   <style id="conversation-wallpaper">
-    /* Paint the history and its controls as one surface; leave the list, header and composer alone. */
+    /* The dialogue list matches the plain sidebar of a deal; the chat keeps its dots. */
     :root{
       --chat-wallpaper-color:color-mix(in srgb,#6a98bf 13%,var(--card,#fff));
       --chat-wallpaper-dots:radial-gradient(circle at 2px 2px,color-mix(in srgb,#6a98bf 24%,transparent) 1px,transparent 1.2px);
       --chat-history-link:#145f94;
     }
     [data-app-theme=dark],[data-theme=dark]{--chat-history-link:#8bc9ff}
-    :is(#view-dialogs,.deal-linked-dialog-body,.task-linked-dialog-content) .operator-chat-scrollarea,
+    #view-dialogs #operatorWorkspace > .operator-list-pane{
+      background:color-mix(in srgb,#5c82a8 5%,var(--card,#fff));
+    }
+    #view-dialogs .operator-chat-main:has(> .operator-chat-scrollarea),
+    :is(#view-dialogs,.deal-linked-dialog-body,.task-linked-dialog-content) .operator-chat-scrollarea:not(#view-dialogs .operator-chat-main > .operator-chat-scrollarea),
     .deal-linked-dialog-main:has(> .deal-linked-dialog-body > .deal-linked-transcript),
     .task-linked-dialog-content:has(> .task-chat-transcript){
       background-color:var(--chat-wallpaper-color);
       background-image:var(--chat-wallpaper-dots);
       background-size:20px 20px;
     }
+    #view-dialogs .operator-chat-main > .operator-chat-scrollarea,
     :is(#view-dialogs,.deal-linked-dialog-body,.task-linked-dialog-content) .operator-chat-scrollarea > :is(.operator-chat-history,.operator-history-tools),
     .deal-linked-dialog-main:has(> .deal-linked-dialog-body > .deal-linked-transcript) > .deal-linked-dialog-tools,
     .deal-card-layout .deal-linked-dialog-main > .deal-linked-dialog-body > .deal-linked-transcript,
@@ -361,10 +366,17 @@ main { --crm-table-gutter-savings: clamp(6px, 2vw, 26px); }
 <style>[data-column-drop-target]{outline:2px dashed var(--brand,#3182ce);outline-offset:-2px}</style>
   <style>
     @media(max-width:900px){
+      #view-dialogs #operatorDialogs #operatorWorkspace .operator-filters{--operator-list-action:#156d94;column-gap:8px;margin-bottom:6px}
+      [data-theme="dark"] #view-dialogs #operatorDialogs #operatorWorkspace .operator-filters{--operator-list-action:#38bdf8}
+      #view-dialogs #operatorWorkspace .operator-list-pane #operatorSearch{border:1px solid var(--line);border-radius:8px;background:transparent;padding-inline-start:11px}
+      #view-dialogs #operatorWorkspace .operator-list-pane #operatorSearch:focus-visible{border-color:var(--operator-list-action)}
+      #view-dialogs #operatorWorkspace .operator-list-pane #operatorFiltersToggle{border:1px solid var(--operator-list-action);border-radius:8px;color:var(--operator-list-action);background:transparent}
+      #view-dialogs #operatorWorkspace .operator-list-pane #operatorFiltersToggle[data-active=true],#view-dialogs #operatorWorkspace .operator-list-pane #operatorFiltersToggle[aria-expanded=true]{background:color-mix(in srgb,var(--operator-list-action) 12%,transparent)}
+      #view-dialogs #operatorWorkspace .operator-list-pane #operatorNewChat{color:var(--operator-list-action)}
+      #view-dialogs #operatorWorkspace .operator-list-pane #operatorResultsCount{margin:3px 2px 8px}
       #view-dialogs #operatorInboxModes{display:flex;align-items:center;flex:none;flex-wrap:wrap;gap:6px;margin:0 0 8px;padding:0 2px}
-      #view-dialogs #operatorInboxModes button[data-inbox-tab]{width:auto;flex:0 0 auto;min-width:0;min-height:36px;margin:0;padding:6px 13px;line-height:1.25;font-size:13px;font-weight:600;white-space:nowrap;border:1px solid var(--border,var(--line));border-radius:999px;background:var(--panel,var(--card));color:var(--muted);box-shadow:none}
+      #view-dialogs #operatorInboxModes button[data-inbox-tab]{width:auto;flex:0 0 auto;min-width:0;min-height:36px;margin:0;padding:6px 13px;line-height:1.25;font-size:13px;font-weight:600;white-space:nowrap;border:1px solid var(--line);border-radius:999px;background:transparent;color:var(--muted);box-shadow:none}
       #view-dialogs #operatorInboxModes button[data-inbox-tab][aria-pressed=true]{background:#d9fdd3;color:#176644;border-color:#d9fdd3;font-weight:700}
-      [data-theme="dark"] #view-dialogs #operatorInboxModes button[data-inbox-tab][aria-pressed=true]{background:#103529;color:#a5efc8;border-color:#103529}
       #view-dialogs #operatorInboxModes button[data-inbox-tab]:focus-visible{outline:2px solid var(--brand);outline-offset:2px}
     }
   </style>
