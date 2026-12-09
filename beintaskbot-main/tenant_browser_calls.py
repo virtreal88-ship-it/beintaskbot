@@ -35,6 +35,9 @@ def _advertised_live_call_limit(config, snapshot):
 
 
 def migrate(cur):
+    cur.execute('''CREATE TABLE IF NOT EXISTS saas_browser_call_preferences (
+      tenant_id UUID PRIMARY KEY REFERENCES saas_tenants(id) ON DELETE CASCADE,
+      enabled BOOLEAN NOT NULL)''')
     cur.execute('''CREATE TABLE IF NOT EXISTS saas_browser_call_gateways (
       tenant_id UUID NOT NULL REFERENCES saas_tenants(id) ON DELETE CASCADE, gateway_id UUID NOT NULL, boot_id UUID NOT NULL,
       last_seen TIMESTAMPTZ NOT NULL DEFAULT now(), seq BIGINT NOT NULL DEFAULT 0,
@@ -71,6 +74,31 @@ def migrate(cur):
     migrate_sources(cur)
     from tenant_call_diagnostics import migrate as migrate_diagnostics
     migrate_diagnostics(cur)
+
+
+def _lock_preferences(cur, tenant, *, write=False):
+    lock = 'pg_advisory_xact_lock' if write else 'pg_advisory_xact_lock_shared'
+    cur.execute(f'SELECT {lock}(hashtextextended(%s,0))', ('browser-call-preferences:'+tenant,))
+
+
+def _calls_enabled(cur, tenant):
+    cur.execute('SELECT enabled FROM saas_browser_call_preferences WHERE tenant_id=%s::uuid', (tenant,))
+    row = cur.fetchone()
+    return row is None or row['enabled'] is True
+
+
+def company_preference(profile, enabled=None):
+    with _connect() as conn, conn.cursor() as cur:
+        tenant, _, policy = access(cur, profile, 'dialogs', action='update' if enabled is not None else 'view')
+        if policy.profile.get('role') != 'owner':
+            raise TenantLinearError('Настройки звонков доступны только владельцу компании.', 403)
+        if enabled is not None:
+            if type(enabled) is not bool:
+                raise TenantLinearError('Недопустимая настройка звонков.', 400)
+            _lock_preferences(cur, tenant, write=True)
+            cur.execute('''INSERT INTO saas_browser_call_preferences (tenant_id,enabled)
+              VALUES(%s::uuid,%s) ON CONFLICT(tenant_id) DO UPDATE SET enabled=EXCLUDED.enabled''', (tenant,enabled))
+        return {'enabled': _calls_enabled(cur, tenant)}
 
 
 def config():
@@ -205,7 +233,7 @@ def _public(row,actor):
 def status(profile,request_id=None,heartbeat=True):
     configured=configurations(profile)
     if not configured:return {'enabled':False}
-    sources=[];calls=[]
+    sources=[];calls=[];paused=False
     from tenant_dialog_access import require_source
     for c in configured:
         # Sync/action take this gateway fence before touching call rows or
@@ -217,9 +245,13 @@ def status(profile,request_id=None,heartbeat=True):
             tenant,actor,policy=access(cur,profile,'dialogs')
             try:require_source(cur,tenant,policy,'connect',c['channel_id'],'view')
             except TenantLinearError:continue
+            paused=not _calls_enabled(cur,tenant)
             source,items=_source_status(cur,profile,c,tenant,actor,request_id,heartbeat)
+            if paused:
+                source['admission_paused']=True
+                items=[item for item in items if item['owned']]
             sources.append(source);calls.extend(items)
-    return {'enabled':bool(sources),'online':any(s['online'] for s in sources),'sources':sources,
+    return {'enabled':bool(sources),'online':any(s['online'] for s in sources),'sources':sources,'admission_paused':paused,
             'test_number':sources[0]['number'] if len(sources)==1 else '',
             'calls':calls,'max_seconds':max((s['max_seconds'] for s in sources),default=MAX_SECONDS),'retention_hours':sources[0]['retention_hours'] if len(sources)==1 else 720}
 
@@ -290,15 +322,18 @@ def _accept_incoming_dialog(profile,data,c,request):
 
 def action(profile,data):
     c=source_config(profile,data.get('channel_id'))
-    if c.get('managed') and data.get('op') in {'start','accept'}:
-        # Hold source mode from before dialogue acceptance through durable call
-        # command admission. Maintenance cannot claim the source in between and
-        # leave an accepted dialogue without its requested call.
+    if data.get('op') in {'start','accept'}:
+        # Keep the admission decision stable through dialog acceptance and
+        # durable call command creation, without fencing active-call controls.
         with _connect() as conn,conn.cursor() as cur:
-            cur.execute('SELECT pg_advisory_xact_lock_shared(hashtextextended(%s,0))',
-                ('whatsapp-source-mode:'+c['tenant_id']+':'+c['channel_id'],))
-            from tenant_whatsapp_native_transition import admission
-            admission(cur,c['tenant_id'],c['channel_id'])
+            _lock_preferences(cur,c['tenant_id'])
+            if not _calls_enabled(cur,c['tenant_id']):
+                raise TenantLinearError('Звонки WhatsApp отключены владельцем компании.',409)
+            if c.get('managed'):
+                cur.execute('SELECT pg_advisory_xact_lock_shared(hashtextextended(%s,0))',
+                    ('whatsapp-source-mode:'+c['tenant_id']+':'+c['channel_id'],))
+                from tenant_whatsapp_native_transition import admission
+                admission(cur,c['tenant_id'],c['channel_id'])
             return _action(profile,data,c)
     return _action(profile,data,c)
 
@@ -438,6 +473,10 @@ def sync(c,data):
             if result.get('sdp_answer') and (not isinstance(result['sdp_answer'],str) or not result['sdp_answer'].startswith('v=0') or len(result['sdp_answer'])>24000):raise ValueError()
     except (ValueError,KeyError,TypeError):raise TenantLinearError('gateway_snapshot_invalid',400) from None
     with _connect() as conn,conn.cursor() as cur:
+        admitting=True
+        if any(item['direction']=='inbound' and item['state']!='ended' for item in active):
+            _lock_preferences(cur,c['tenant_id'])
+            admitting=_calls_enabled(cur,c['tenant_id'])
         _lock(cur,c)
         cur.execute('SELECT 1 FROM saas_browser_call_retired_boots WHERE tenant_id=%s::uuid AND gateway_id=%s::uuid AND boot_id=%s::uuid',(c['tenant_id'],c['gateway_id'],boot))
         if cur.fetchone():raise TenantLinearError('gateway_retired_process',409)
@@ -543,7 +582,7 @@ def sync(c,data):
                         # A remote answer stops ringback while audio is still connecting.
                         state='starting' if row['direction']=='outbound' and item.get('remote_answered') else item['state']
                         cur.execute('UPDATE saas_browser_calls SET state=%s,updated_at=now() WHERE id=%s::uuid',(state,str(row['id'])))
-                elif item['direction']=='inbound':
+                elif item['direction']=='inbound' and admitting:
                     cur.execute("SELECT 1 FROM saas_browser_calls WHERE tenant_id=%s::uuid AND gateway_id=%s::uuid AND state NOT IN ('ended','failed')",(c['tenant_id'],c['gateway_id']))
                     if cur.fetchone():continue
                     if c.get('managed'):

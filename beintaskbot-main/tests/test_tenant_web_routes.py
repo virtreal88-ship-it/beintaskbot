@@ -222,7 +222,7 @@ EXPECTED_API += tuple((method,path) for method in ('GET','POST') for path in (
     '/api/platform/ai/dialogs/new','/api/platform/crm/chat/edit-message','/api/platform/crm/chat/delete-message'))
 EXPECTED_ASSETS += ['/assets/tenant-browser-calls.js','/assets/browser-call-audio.js','/assets/tenant-call-sources.js','/assets/tenant-connect-pairing.js']
 EXPECTED_API += (('GET','/api/platform/call-sources/{channel_id}'),('POST','/api/platform/call-sources/{channel_id}'),('GET','/api/platform/browser-calls/{call_id}/audio'))
-EXPECTED_API += (('GET','/api/platform/browser-calls'),('POST','/api/platform/browser-calls'),('POST','/api/platform/call-gateway/sync'),('POST','/api/platform/call-gateway/recording'))
+EXPECTED_API += (('GET','/api/platform/browser-calls/preferences'),('POST','/api/platform/browser-calls/preferences'),('GET','/api/platform/browser-calls'),('POST','/api/platform/browser-calls'),('POST','/api/platform/call-gateway/sync'),('POST','/api/platform/call-gateway/recording'))
 EXPECTED_API += (('POST','/api/platform/call-gateway/messages'),)
 
 
