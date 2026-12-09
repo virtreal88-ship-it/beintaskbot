@@ -2,6 +2,7 @@
 import asyncio
 from dataclasses import asdict
 import json
+import os
 import re
 from uuid import uuid4
 
@@ -121,7 +122,7 @@ def _candidates(cur,tenant,*,locking=False):
     return native,cur.fetchall()
 
 
-def _dependencies(cur,tenant,account,native,kommo,*,writing=False):
+def _dependencies(cur,tenant,account,native,kommo,*,writing=False,post_pipeline=False):
     nt=[row["id"] for row in native]
     kt=[str(row["task_id"]) for row in kommo]
     expected_generation={str(row["task_id"]):row["connection_generation"] for row in kommo}
@@ -180,7 +181,49 @@ def _dependencies(cur,tenant,account,native,kommo,*,writing=False):
     links=cur.fetchall()
     checks["unapproved_deal_bindings"]=sum(r["task_account"]!=account or
       r["task_generation"]!=expected_generation[r["task_ref"]] for r in links)
+    if post_pipeline and checks["native_deal_bindings"]:
+        # Native relation writers first lock the native task. The purge
+        # already holds those rows and locks the exact relationship next.
+        cur.execute("""SELECT b.task_ref,b.revision::text AS revision,b.deal_ref,
+              (b.task_account='' AND b.task_generation='' AND b.deal_account=''
+               AND b.deal_generation='' AND b.deal_source='native'
+               AND d.id IS NOT NULL AND t.deal_id=d.id) AS verified
+          FROM saas_crm_task_deal_bindings b
+          JOIN saas_crm_native_tasks t ON t.tenant_id=b.tenant_id AND t.id::text=b.task_ref
+          LEFT JOIN saas_crm_native_deals d ON d.tenant_id=b.tenant_id AND d.id::text=b.deal_ref
+          WHERE b.tenant_id=%s::uuid AND b.task_source='native' AND b.task_ref=ANY(%s::text[])
+          ORDER BY b.task_ref,b.revision"""+(" FOR UPDATE OF b NOWAIT" if writing else ""), (tenant,nt))
+        exact=cur.fetchall()
+        if (len(exact)==checks["native_deal_bindings"]<=len(native)
+                and len({row["task_ref"] for row in exact})==len(exact)
+                and all(row["verified"] for row in exact)):
+            checks["native_deal_bindings"]=0
+            links.extend({**row,"task_source":"native"} for row in exact)
     return {key:value for key,value in checks.items() if value},links,documents
+
+
+def _post_pipeline_audit(cur,tenant):
+    # The original interlock requires the pipeline to still exist. The
+    # remainder mode requires the opposite, including its exact CRM audit.
+    from tenant_hidden_kommo_pipeline_purge import (
+        EXPECTED_PIPELINE, EXPECTED_EXACT_MESSAGES, EXPECTED_EXACT_READ_CURSORS)
+    pipeline=os.getenv("CRM_HIDDEN_PIPELINE_PURGE_PIPELINE_ID","").strip()
+    if not re.fullmatch(r"[1-9][0-9]{0,17}",pipeline):
+        return None,0
+    deals,tasks,opened=EXPECTED_PIPELINE
+    cur.execute("""SELECT id::text FROM saas_tenant_audit_events
+        WHERE tenant_id=%s::uuid AND action='kommo_hidden_pipeline_purged_in_crm'
+          AND entity_type='purge_batch'
+          AND payload->>'deal_count'=%s AND payload->>'task_count'=%s
+          AND payload->>'open_task_count'=%s AND payload->>'deleted_messages'=%s
+          AND payload->>'operator_read_cursors'=%s
+          AND NOT EXISTS(SELECT 1 FROM saas_crm_deals
+                         WHERE tenant_id=%s::uuid AND pipeline_id=%s)
+        ORDER BY id LIMIT 2""",
+        (tenant,str(deals),str(tasks),str(opened),str(EXPECTED_EXACT_MESSAGES),
+         str(EXPECTED_EXACT_READ_CURSORS),tenant,int(pipeline)))
+    rows=cur.fetchall()
+    return (rows[0]["id"],tasks-opened) if len(rows)==1 else (None,0)
 
 
 def _plan(cur,tenant,actor,binding,*,writing=False):
@@ -189,7 +232,16 @@ def _plan(cur,tenant,actor,binding,*,writing=False):
     invalid=sum(not account or not _verified(tenant,account,row) for row in kommo)
     settings={"native":len(native),"kommo":len(kommo),"hidden":sum(r["hidden"] for r in kommo),
               "unverified":invalid,"fingerprint":None}
-    if (len(native),len(kommo),settings["hidden"])!=(EXPECTED_NATIVE,EXPECTED_KOMMO,EXPECTED_HIDDEN) or invalid:
+    post_pipeline=os.getenv("CRM_COMPLETED_TASK_PURGE_POST_PIPELINE","")=="1"
+    if post_pipeline:
+        audit_id,removed_completed=_post_pipeline_audit(cur,tenant)
+        if not audit_id:
+            settings["blockers"]={"pipeline_purge_not_verified":1}
+            return settings,native,kommo,[],[],account
+    else:
+        audit_id=None
+        removed_completed=0
+    if (len(native),len(kommo),settings["hidden"])!=(EXPECTED_NATIVE,EXPECTED_KOMMO-removed_completed,EXPECTED_HIDDEN) or invalid:
         if not account and kommo:
             settings["blockers"]={"unverified_account_lineage":1}
         return settings,native,kommo,[],[],account
@@ -204,14 +256,14 @@ def _plan(cur,tenant,actor,binding,*,writing=False):
 
     from psycopg.errors import LockNotAvailable
     try:
-        blockers,links,documents=_dependencies(cur,tenant,account,native,kommo,writing=writing)
+        blockers,links,documents=_dependencies(cur,tenant,account,native,kommo,writing=writing,post_pipeline=post_pipeline)
     except LockNotAvailable:
         raise TaskFlowError("task_purge_busy",409) from None
     if blockers:
         settings["blockers"]=blockers
         return settings,native,kommo,links,documents,account
 
-    settings["fingerprint"]=digest(["completed_physical_purge_v2",tenant,actor,context,
+    settings["fingerprint"]=digest(["completed_physical_purge_v2",tenant,actor,context,audit_id,
       [[r["id"],str(r["updated_at"])] for r in native],
       [[r["task_id"],r["source_revision"],r["connection_generation"],r["hidden"]] for r in kommo],links,documents])
     return settings,native,kommo,links,documents,account
@@ -230,10 +282,11 @@ def execute(profile,fingerprint):
         if plan["fingerprint"]!=fingerprint:
             raise TaskFlowError("task_purge_scope_changed",409)
         from tenant_hidden_kommo_pipeline_purge import require_before_completed_purge
-        try:
-            require_before_completed_purge(cur,tenant,actor,account,kommo)
-        except (OSError,ValueError):
-            raise TaskFlowError("task_purge_pipeline_receipt_required",409) from None
+        if os.getenv("CRM_COMPLETED_TASK_PURGE_POST_PIPELINE","")!="1":
+            try:
+                require_before_completed_purge(cur,tenant,actor,account,kommo)
+            except (OSError,ValueError):
+                raise TaskFlowError("task_purge_pipeline_receipt_required",409) from None
         ids=[int(r["task_id"]) for r in kommo]
         revisions=[r["source_revision"] for r in kommo]
         hashes=[marker(tenant,account,ident) for ident in ids]
@@ -241,6 +294,8 @@ def execute(profile,fingerprint):
           SELECT %s::uuid,digest,account_digest FROM unnest(%s::text[],%s::text[]) AS m(digest,account_digest)
           ON CONFLICT DO NOTHING""",(tenant,[h[0] for h in hashes],[h[1] for h in hashes]))
 
+        native_links=[r for r in links if r.get("task_source")=="native"]
+        links=[r for r in links if r.get("task_source")!="native"]
         cur.execute("""DELETE FROM saas_crm_task_deal_bindings d USING unnest(%s::text[],%s::text[]) AS v(id,revision)
           WHERE d.tenant_id=%s::uuid AND d.task_source='kommo' AND d.task_account=%s AND d.task_ref=v.id
             AND d.revision::text=v.revision RETURNING d.task_ref""",
@@ -257,6 +312,17 @@ def execute(profile,fingerprint):
           AND kommo_task_id=ANY(%s::bigint[]) RETURNING kommo_task_id""",(tenant,ids))
         if len(cur.fetchall())!=len(ids):
             raise TaskFlowError("task_purge_scope_changed",409)
+        if native_links:
+            cur.execute("""DELETE FROM saas_crm_task_deal_bindings b
+              USING unnest(%s::text[],%s::text[],%s::text[]) AS v(task,revision,deal)
+              WHERE b.tenant_id=%s::uuid AND b.task_source='native' AND b.task_ref=v.task
+                AND b.task_account='' AND b.task_generation='' AND b.revision::text=v.revision
+                AND b.deal_source='native' AND b.deal_ref=v.deal AND b.deal_account='' AND b.deal_generation=''
+              RETURNING b.task_ref""",
+              ([r["task_ref"] for r in native_links],[r["revision"] for r in native_links],
+               [r["deal_ref"] for r in native_links],tenant))
+            if {r["task_ref"] for r in cur.fetchall()}!={r["task_ref"] for r in native_links}:
+                raise TaskFlowError("task_purge_scope_changed",409)
         # Only the association rows go away. Other document kinds, the
         # root route/phone records and every message are intentionally intact.
         cur.execute("""DELETE FROM saas_external_dialog_documents d
@@ -273,6 +339,11 @@ def execute(profile,fingerprint):
         cur.execute("""DELETE FROM saas_tenant_audit_events
            WHERE tenant_id=%s::uuid AND entity_type='native_task' AND entity_id=ANY(%s::text[])""",
            (tenant,[r["id"] for r in native]))
+        if os.getenv("CRM_COMPLETED_TASK_PURGE_POST_PIPELINE","")=="1":
+            rem_native,rem_kommo=_candidates(cur,tenant)
+            from tenant_task_purge_marker import skip_ids
+            if rem_native or rem_kommo or skip_ids(cur,tenant,ids)!=set(ids):
+                raise TaskFlowError("task_purge_postflight_failed",409)
         batch=str(uuid4())
         counts={"native":len(native),"kommo":len(kommo),"hidden":plan["hidden"]}
         cur.execute("""INSERT INTO saas_tenant_audit_events
