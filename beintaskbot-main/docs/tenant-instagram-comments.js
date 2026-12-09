@@ -208,6 +208,7 @@
         if(!append){panel?.footer?.replaceChildren();body.replaceChildren();version++;}
         generation=page.generation;next=page.next;
         head=page.summary?.head;mark.hidden=!page.summary?.unread;
+        if(page.summary)window.tenantOperator?.setInstagramCommentUnread?.(page.summary);
         activePage=page;
         if(publications)publications.update(page.items,{append});
         else for(const row of page.items)body.append(card(row,page));
@@ -221,8 +222,11 @@
       if(!current()||!head)return;
       mark.disabled=true;
       try{
-        const result=await request({},{action:'mark_read',generation,through:head});
-        if(current()&&result.state==='read'){head=result.summary.head;mark.hidden=!result.summary.unread;}
+        const through=head,result=await request({},{action:'mark_read',generation,through});
+        if(current()&&result.state==='read'){
+          head=result.summary.head;mark.hidden=!result.summary.unread;
+          window.tenantOperator?.setInstagramCommentUnread?.(result.summary,through);
+        }
       }catch{if(current())status.textContent=t[19];}finally{mark.disabled=false;}
     });mark.hidden=true;
     if(panel){panel.list.append(reload,mark,status,more);panel.detail.append(body);}

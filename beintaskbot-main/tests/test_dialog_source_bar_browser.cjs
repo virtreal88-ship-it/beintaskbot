@@ -29,7 +29,7 @@ const html=fs.readFileSync(path.join(root,'docs/tenant-app.html'),'utf8').replac
     if(url.pathname.endsWith('/tiktok/zernio/dialogs'))return route.fulfill({json:{dialogs:[],next_before:null}});
     if(url.pathname.endsWith('/tiktok/zernio/comments')){
       if(url.searchParams.has('post'))return route.fulfill({json:{comments:[{comment:'1',text:'TikTok fixture comment'}],next_after:null}});
-      return route.fulfill({json:{posts:[{video:'Video Three',source_revision:'a'.repeat(64)}],next_before:null}});
+      return route.fulfill({json:{posts:[{video:'fixture-video',title:'Video Three',source_revision:'a'.repeat(64)}],next_before:null}});
     }
     if(url.pathname.endsWith('/dialogs'))return ok({dialogs:[],agents:[],channels:[
       {id:'connect:a',name:'Texniki'},{id:'connect:b',name:'Other'},
@@ -46,7 +46,7 @@ const html=fs.readFileSync(path.join(root,'docs/tenant-app.html'),'utf8').replac
    await scripts();
    const modes=page.locator('#operatorInboxModes button');
    await modes.nth(1).waitFor();
-   assert.deepEqual(await modes.allTextContents(),['Çatlar','Şərhlər']);
+   assert.deepEqual(await modes.allTextContents(),['Çatlar','TikTok şərhləri','Instagram şərhləri']);
    const filterToggle=page.locator('#operatorFiltersToggle');
    const filterChannel=page.locator('#operatorAdvanced #operatorChannel');
    assert.equal(await page.locator('#operatorChannel').count(),1);
@@ -65,10 +65,10 @@ const html=fs.readFileSync(path.join(root,'docs/tenant-app.html'),'utf8').replac
    assert.equal(await page.locator(':focus').getAttribute('id'),'operatorFiltersToggle');
    const publications=page.locator('#operatorCommentPublications');
    const thread=page.locator('#operatorPublicationConversation');
-   const chats=modes.nth(0),comments=modes.nth(1);
-   await comments.click();
-   const first=publications.getByRole('button',{name:'Post One',exact:true});
-   const second=publications.getByRole('button',{name:'Post Two',exact:true});
+   const chats=modes.nth(0),tiktok=modes.nth(1),instagram=modes.nth(2);
+   await instagram.click();
+   const first=publications.getByRole('button',{name:/Post One/});
+   const second=publications.getByRole('button',{name:/Post Two/});
    await first.click();
    await thread.getByText('First comment',{exact:true}).waitFor();
    await thread.getByText('Another first comment',{exact:true}).waitFor();
@@ -78,7 +78,8 @@ const html=fs.readFileSync(path.join(root,'docs/tenant-app.html'),'utf8').replac
    await thread.getByText('Second comment',{exact:true}).waitFor();
    assert(!await thread.getByText('First comment',{exact:true}).isVisible());
    if(width<900)await thread.locator('[data-publications-back]').click();
-   await publications.getByRole('button',{name:'Video Three',exact:true}).click();
+   await tiktok.click();
+   await publications.getByRole('button',{name:/Video Three/}).click();
    await thread.getByText('TikTok fixture comment',{exact:true}).waitFor();
    assert(!await thread.getByText('Second comment',{exact:true}).isVisible());
    if(width<900)await thread.locator('[data-publications-back]').click();

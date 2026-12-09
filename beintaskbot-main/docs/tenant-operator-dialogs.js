@@ -2030,6 +2030,11 @@
       #operatorInboxModes button[data-inbox-tab]{min-width:0;min-height:44px;padding:4px 6px;line-height:1.15;font-size:13px;overflow-wrap:anywhere;border:0;border-bottom:2px solid transparent;border-radius:0;background:transparent;color:var(--muted);box-shadow:none}
       #operatorInboxModes button[data-inbox-tab][aria-pressed=true]{background:transparent;color:var(--brand);border-bottom-color:currentColor;font-weight:700}
       #operatorWorkspace[data-inbox-mode=comments] .operator-list-pane>:not(#operatorInboxModes):not(#operatorCommentPublications),
+      #operatorWorkspace #operatorInboxModes{flex-wrap:nowrap;overflow-x:auto;overflow-y:hidden;scrollbar-width:none;overscroll-behavior-x:contain}
+      #operatorWorkspace #operatorInboxModes::-webkit-scrollbar{display:none}
+      #operatorWorkspace #operatorInboxModes>button{flex:0 0 auto;white-space:nowrap}
+      #operatorWorkspace #operatorInboxModes>button[hidden]{display:none!important}
+      .operator-comment-unread{display:inline-grid;place-items:center;min-width:18px;min-height:18px;padding-inline:3px;margin-inline-start:5px;border-radius:999px;background:#b42318;color:white;font-size:11px;font-weight:650;font-variant-numeric:tabular-nums}
       #operatorWorkspace[data-inbox-mode=comments] #operatorConversationPane>:not(#operatorPublicationConversation){display:none!important}
       #operatorCommentPublications{overflow:auto;min-height:0;min-width:0;width:100%;box-sizing:border-box;flex:1}
       #operatorCommentPublications button.operator-row{display:block;width:100%;box-sizing:border-box;text-align:start;margin:0;white-space:normal;overflow-wrap:anywhere}
@@ -2097,6 +2102,15 @@
     `;document.head.append(compactCompanyCloseStyle);
     const missedCallPreviewStyle=document.createElement('style');missedCallPreviewStyle.textContent='.operator-row-preview-missed-pending{color:var(--danger,#b42318)!important;font-weight:600}';document.head.append(missedCallPreviewStyle);
     bindFilterPopover();
+    $('operatorInboxModes').addEventListener('keydown',event=>{
+      if(!['ArrowLeft','ArrowRight','Home','End'].includes(event.key))return;
+      const tabs=[...event.currentTarget.querySelectorAll('button:not([hidden]):not(:disabled)')];
+      const index=tabs.indexOf(event.target);if(index<0)return;
+      const step=event.key==='ArrowLeft'?-1:1;
+      const next=event.key==='Home'?0:event.key==='End'?tabs.length-1:(index+step+tabs.length)%tabs.length;
+      event.preventDefault();
+      tabs[next].focus();
+    });
     try{listScrollTop=Number(sessionStorage.getItem(`tenant.operator.list-scroll.${member?.tenant_id||''}.${member?.telegram_id||''}`))||0;}catch{listScrollTop=0;}
     [$('operatorRows'),$('operatorListScroll')].forEach(node=>node.addEventListener('scroll',()=>{listScrollTop=operatorListScroller().scrollTop;try{sessionStorage.setItem(`tenant.operator.list-scroll.${member?.tenant_id||''}.${member?.telegram_id||''}`,String(listScrollTop));}catch{}}));
     $('operatorConversationPane').dataset.selected='false';
@@ -2178,7 +2192,25 @@
     return 6;
   }
   let inboxMode='chats',commentsSession=null;
-  const inboxModes=['chats','comments'];
+  const inboxModes=['chats','tiktok','instagram'];
+  const commentSourceAvailable=name=>hasRight('dialogs')&&Boolean(name==='tiktok'
+    ?capabilities.tiktok_zernio_read?.comments&&window.tenantZernioTrial
+    :capabilities.instagram_inbox&&window.tenantInstagramComments);
+  let instagramCommentUnread=0,instagramCommentReadThrough=0;
+  function setInstagramCommentUnread(summary,readThrough=0){
+    if(!commentSourceAvailable('instagram'))return;
+    if(Number.isSafeInteger(readThrough)&&readThrough>0)
+      instagramCommentReadThrough=Math.max(instagramCommentReadThrough,readThrough);
+    const valid=Number.isSafeInteger(summary?.unread)&&summary.unread>0&&
+      Number.isSafeInteger(summary.head)&&summary.head>instagramCommentReadThrough;
+    instagramCommentUnread=valid?summary.unread:0;
+    renderSourceBar();
+  }
+  const commentModeLabel=name=>({
+    ru:{tiktok:'Комментарии TikTok',instagram:'Комментарии Instagram'},
+    az:{tiktok:'TikTok şərhləri',instagram:'Instagram şərhləri'},
+    en:{tiktok:'TikTok comments',instagram:'Instagram comments'},
+  }[i18n.language]||{})[name]||name;
   const inboxText=()=>({
     ru:['Чаты','Комментарии','Комментарии недоступны','К публикациям'],
     az:['Çatlar','Şərhlər','Şərhlər əlçatan deyil','Paylaşımlara qayıt'],
@@ -2193,7 +2225,11 @@
     renderSourceBar();
   }
   function openComments(provider,trigger){
-    if(commentsSession||!member||embeddedConversation||colleagueId())return;
+    if(!member||embeddedConversation||colleagueId()||!commentSourceAvailable(provider))return;
+    if(commentsSession?.provider===provider){
+      if($('operatorWorkspace')?.dataset.publicationOpen==='true')commentsSession.hideThread();
+      return;
+    }
     const list=$('operatorCommentPublications'),pane=$('operatorPublicationConversation'),workspace=$('operatorWorkspace');
     if(!list||!pane||!workspace)return;
     if(nativeDialog()||currentDialog||pendingDialogRoute)closeDialog(false,true,true);
@@ -2212,7 +2248,10 @@
     };
     const activate=(item,open=false)=>{
       session.provider=item.provider;
-      for(const part of session.panels.values())part.content.hidden=part!==item;
+      for(const part of session.panels.values()){
+        part.content.hidden=part!==item;
+        part.publications.hidden=part!==item;
+      }
       for(const row of list.querySelectorAll('button[data-comment-platform]')){
         row.dataset.commentSelected=String(row.dataset.commentPlatform===item.provider&&row.getAttribute('aria-pressed')==='true');
       }
@@ -2231,13 +2270,13 @@
         (panel=>window.tenantInstagramComments.open(member,session.abort.signal,panel))],
     ];
     for(const [name,label,mount] of adapters){
-      if(!mount)continue;
+      if(name!==provider||!mount)continue;
       const publications=document.createElement('section');publications.dataset.commentProvider=name;
       publications.setAttribute('aria-label',label);list.append(publications);
       const content=document.createElement('section');content.className='operator-publication-provider';content.hidden=true;pane.append(content);
       const detail=document.createElement('section');detail.className='operator-publication-pane';content.append(detail);
       const footer=document.createElement('div');footer.className='operator-publication-footer';
-      const item={provider:name,content,key:'',restoreKey:'',show:null};session.panels.set(name,item);
+      const item={provider:name,content,publications,key:'',restoreKey:'',show:null};session.panels.set(name,item);
       mount({
         list:publications,detail,footer,
         openChat:closeComments,
@@ -2296,12 +2335,23 @@
     const labels=inboxText();
     if(!bar.children.length)for(const mode of inboxModes){
       const button=document.createElement('button');button.type='button';button.dataset.inboxTab=mode;
-      button.onclick=()=>mode==='chats'?closeComments():openComments(null,button);bar.append(button);
+      button.onclick=()=>mode==='chats'?closeComments():openComments(mode,button);bar.append(button);
     }
     for(const [i,mode] of inboxModes.entries()){
-      const button=bar.children[i];button.textContent=labels[i];
-      button.setAttribute('aria-pressed',String(inboxMode===mode));
+      const button=bar.children[i],title=mode==='chats'?labels[0]:commentModeLabel(mode);
+      const count=mode==='instagram'&&commentSourceAvailable(mode)?instagramCommentUnread:0;
+      const accessible=count?title+' · '+count:title;
+      if(button.dataset.renderedLabel!==accessible){
+        button.dataset.renderedLabel=accessible;button.textContent=title;
+        button.setAttribute('aria-label',accessible);
+        if(count){
+          const unread=document.createElement('span');unread.className='operator-comment-unread';
+          unread.textContent=String(count);unread.setAttribute('aria-hidden','true');button.append(unread);
+        }
+      }
+      button.setAttribute('aria-pressed',String(mode==='chats'?inboxMode==='chats':commentsSession?.provider===mode));
       button.disabled=mode!=='chats'&&!!(embeddedConversation||colleagueId());
+      button.hidden=mode!=='chats'&&!commentSourceAvailable(mode);
     }
     workspace.dataset.inboxMode=inboxMode;
     for(const id of ['operatorCommentPublications','operatorPublicationConversation'])$(id).hidden=inboxMode==='chats';
@@ -6531,7 +6581,7 @@ function closeDialog(forget=true,fromHistory=false,preserveRows=false,preserveCo
   function profileChanged(data){
     if($('operatorDialogs'))$('operatorDialogs').style.visibility='';
     const next=data.member||null,changed=identity(next)!==identity(member)||JSON.stringify(next?.permissions)!==JSON.stringify(member?.permissions)||next?.role!==member?.role||next?.active!==member?.active||next?.department_id!==member?.department_id||JSON.stringify(data.capabilities)!==JSON.stringify(capabilities)||JSON.stringify(data.role_permissions)!==permissionScope;
-    if(changed){navigationSerial++;if(commentsSession)closeComments();nativeListCount=0;window.tenantZernioTrial?.reset();setTikTokUnread(0);}
+    if(changed){navigationSerial++;if(commentsSession)closeComments();instagramCommentUnread=0;instagramCommentReadThrough=0;nativeListCount=0;window.tenantZernioTrial?.reset();setTikTokUnread(0);}
     permissionScope=JSON.stringify(data.role_permissions);
     member=next;capabilities=data.capabilities||{};loadSoundPreference();
     if(changed){stopMessageUpdates();messageRevision='';companyRevision='';mergeRequests.clear();closeDuplicateSearch(true);avatarRetryAfter.clear();}syncDuplicateButton();
@@ -6589,11 +6639,11 @@ if(changed){colleagueChoicesFlight=null;if($('operatorColleague')){$('operatorCo
     const publicationList=state?.operatorPublicationListOwner===owner?state.operatorPublicationList:null;
     if(publicationList&&state?.view==='dialogs'&&hasRight('dialogs')&&['instagram','tiktok'].includes(publicationList)&&!state.operatorDialog&&!commentsSession){
       if(nativeDialog()||currentDialog||pendingDialogRoute)closeDialog(true,true);
-      openComments(publicationList,$('operatorInboxModes')?.querySelector('[data-inbox-tab="comments"]'));
+      openComments(publicationList,$('operatorInboxModes')?.querySelector('[data-inbox-tab="'+publicationList+'"]'));
     }
     if(commentsSession&&workspace?.dataset.publicationOpen&&(!publication||publication.provider!==commentsSession.provider))commentsSession.hideThread();
     if(publication&&hasRight('dialogs')&&['instagram','tiktok'].includes(publication.provider)){
-      if(!commentsSession)openComments(publication.provider,$('operatorInboxModes')?.querySelector('[data-inbox-tab="comments"]'));
+      if(commentsSession?.provider!==publication.provider)openComments(publication.provider,$('operatorInboxModes')?.querySelector('[data-inbox-tab="'+publication.provider+'"]'));
       commentsSession?.restoreThread(publication.provider,publication.key);
       return;
     }
@@ -6712,7 +6762,7 @@ if(changed){colleagueChoicesFlight=null;if($('operatorColleague')){$('operatorCo
     const link=document.createElement('a');link.href=profile;link.target='_blank';link.rel='noopener noreferrer';link.textContent=label+network+' · @'+handle;
     line.append(link);host.append(line);return link;
   }
-  window.tenantOperator={bindPublicCommentMenu,registerDialogLayer,rememberDialogHistory,appendNativeProfile,canCreateSupport,lifecycleText,composerContents,companyPanelFrame,companyPanelButton,headerActionMenu,dialogRowContent,cardLifecycleBadge,formatDialogListTime,messageMarkup,attachmentLabel,decorateLifecycleAction,placeOperatorEvents,bindHistoryMessages,syncMessageDays,updateVisibleHistoryDay,renderHistoryHeader,openDialog,openManualCaseCreate,showReplyContext,openCaseLink,openLearningReviewLink,openLocationCaseLink,closeDialog,changeState,refresh,refreshSentAttachment:refreshSentMessage,hasRight,updateCustomerVoiceDelivery,mountConversation,parkConversation,inDialogsView,setTikTokUnread,setZernioListCount,soundTikTokIncoming,setInstagramUnread,soundInstagramIncoming,get resolvingCaseLink(){return caseLinkPending},get dialogRevision(){return openRevision},get member(){return member},get currentDialog(){return currentDialog?{...currentDialog}:null}};
+  window.tenantOperator={bindPublicCommentMenu,registerDialogLayer,rememberDialogHistory,appendNativeProfile,canCreateSupport,lifecycleText,composerContents,companyPanelFrame,companyPanelButton,headerActionMenu,dialogRowContent,cardLifecycleBadge,formatDialogListTime,messageMarkup,attachmentLabel,decorateLifecycleAction,placeOperatorEvents,bindHistoryMessages,syncMessageDays,updateVisibleHistoryDay,renderHistoryHeader,openDialog,openManualCaseCreate,showReplyContext,openCaseLink,openLearningReviewLink,openLocationCaseLink,closeDialog,changeState,refresh,refreshSentAttachment:refreshSentMessage,hasRight,updateCustomerVoiceDelivery,mountConversation,parkConversation,inDialogsView,setTikTokUnread,setZernioListCount,soundTikTokIncoming,setInstagramUnread,setInstagramCommentUnread,soundInstagramIncoming,get resolvingCaseLink(){return caseLinkPending},get dialogRevision(){return openRevision},get member(){return member},get currentDialog(){return currentDialog?{...currentDialog}:null}};
   if(window.tenantProfileSnapshot){profileChanged(window.tenantProfileSnapshot);scheduleMessageUpdates();}else fetch(window.TENANT_AI_AGENTS_CONFIG?.profileUrl||'/api/platform/me',{credentials:'same-origin',cache:'no-store'}).then(r=>r.ok?r.json():null).then(data=>{if(!member&&data?.member){profileChanged(data);scheduleMessageUpdates();}}).catch(()=>{});
 document.addEventListener('click',event=>{if(event.target?.closest?.('#operatorNotificationToggle'))void requestBrowserNoticePermission();if(event.target?.closest?.('#operatorSoundToggle'))void (async()=>{if(!soundEnabled){soundEnabled=true;await unlockMessageSound();}else if(!soundUnlocked){await unlockMessageSound();}else soundEnabled=false;try{localStorage.setItem(soundPrefKey(),soundEnabled?'on':'off');}catch{}updateSoundButton();})();});document.addEventListener('tenant-view',()=>{if(document.getElementById('view-profile')?.classList.contains('active')){loadSoundPreference();updateBrowserNoticeButton();}});})();
 

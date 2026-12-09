@@ -80,6 +80,7 @@
     if(context){context.abort.abort();clearTimeout(context.timer);clearTimeout(context.watchRetry);context.resumeWatch?.();}
     context=null;
     host.replaceChildren();host.remove();
+    window.tenantOperator?.setInstagramCommentUnread?.(null);
     window.tenantOperator?.setInstagramUnread?.(0);
     if(wasOpen)window.tenantOperator?.closeDialog(false,true,true);
   }
@@ -566,7 +567,7 @@
   }
   function invalidateScope(ctx){
     ctx.queueEpoch++;
-    ctx.rows=[];ctx.comments=null;draw(ctx);window.tenantOperator.setInstagramUnread(0);
+    ctx.rows=[];ctx.comments=null;draw(ctx);window.tenantOperator?.setInstagramCommentUnread?.(null);window.tenantOperator.setInstagramUnread(0);
     if(selected)window.tenantOperator.closeDialog(false,true,true);
   }
   function applyQueueSnapshot(ctx,rows){
@@ -653,6 +654,7 @@
       window.tenantOperator.soundInstagramIncoming(ctx.source,'instagram-public-comments',String(comments.head));
     }
     ctx.comments=comments;
+    if(comments)window.tenantOperator?.setInstagramCommentUnread?.(comments);
     applyQueueSnapshot(ctx,[...byThread.values()]);
   }
   function poll(ctx,force=false){
