@@ -383,10 +383,10 @@ main { --crm-table-gutter-savings: clamp(6px, 2vw, 26px); }
   <style>
     #view-dialogs #operatorDialogs #operatorWorkspace .operator-filters{--operator-list-action:#156d94;column-gap:8px;margin-bottom:6px}
     [data-theme="dark"] #view-dialogs #operatorDialogs #operatorWorkspace .operator-filters{--operator-list-action:#38bdf8}
-    #view-dialogs #operatorWorkspace .operator-list-pane #operatorSearch{border:1px solid var(--line);border-radius:8px;background:transparent;padding-inline-start:11px}
+    #view-dialogs #operatorWorkspace .operator-list-pane #operatorSearch{border:1px solid var(--line);border-radius:8px;background:var(--card);padding-inline-start:11px}
     #view-dialogs #operatorWorkspace .operator-list-pane #operatorSearch:focus-visible{border-color:var(--operator-list-action)}
-    #view-dialogs #operatorWorkspace .operator-list-pane #operatorFiltersToggle{border:1px solid var(--operator-list-action);border-radius:8px;color:var(--operator-list-action);background:transparent}
-    #view-dialogs #operatorWorkspace .operator-list-pane #operatorFiltersToggle[data-active=true],#view-dialogs #operatorWorkspace .operator-list-pane #operatorFiltersToggle[aria-expanded=true]{background:color-mix(in srgb,var(--operator-list-action) 12%,transparent)}
+    #view-dialogs #operatorWorkspace .operator-list-pane #operatorFiltersToggle{border:1px solid var(--operator-list-action);border-radius:8px;color:var(--operator-list-action);background:var(--card)}
+    #view-dialogs #operatorWorkspace .operator-list-pane #operatorFiltersToggle[data-active=true],#view-dialogs #operatorWorkspace .operator-list-pane #operatorFiltersToggle[aria-expanded=true]{background:color-mix(in srgb,var(--operator-list-action) 12%,var(--card))}
     #view-dialogs #operatorWorkspace .operator-list-pane #operatorNewChat{color:var(--operator-list-action)}
     #view-dialogs #operatorWorkspace .operator-list-pane #operatorResultsCount{margin:3px 2px 8px}
     #view-dialogs #operatorInboxModes{display:flex;align-items:center;flex:none;flex-wrap:wrap;gap:6px;margin:0 0 8px;padding:0 2px}
