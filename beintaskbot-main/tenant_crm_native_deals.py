@@ -297,6 +297,8 @@ def list_deals(tenant_id, search='', limit=50, *, actor_id=None, offset=0, pipel
     with _connect() as conn:
         _ensure_schema(conn)
         with conn.cursor() as cur:
+            from tenant_native_deal_last_message import dialog_policy, previews as message_previews
+            message_policy = dialog_policy(cur, tenant_id, actor_id)
             profile = current_access(cur, tenant_id, actor_id, 'deals', 'view')
             where, params = scoped_sql(profile, 'deals', 'view', 'd')
             contact_scope, contact_params = related_scope_sql(profile, 'customers', 'c')
@@ -318,7 +320,7 @@ def list_deals(tenant_id, search='', limit=50, *, actor_id=None, offset=0, pipel
             if not profile:
                 return rows
             from tenant_deal_last_note import native_previews
-            return native_previews(cur,tenant_id,rows)
+            return message_previews(cur,message_policy,native_previews(cur,tenant_id,rows))
 
 
 def deal_options(tenant_id, *, actor_id=None, action='view'):
