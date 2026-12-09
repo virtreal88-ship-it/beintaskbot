@@ -37,7 +37,7 @@ function stageFixture(){
   const browser=await chromium.launch({headless:true,executablePath:process.env.CHROMIUM_EXECUTABLE_PATH||'/usr/bin/chromium',args:['--no-sandbox']});
   try{
     for(const width of [390,1440]){
-      const page=await browser.newPage({viewport:{width,height:900}});
+      const page=await browser.newPage({viewport:{width,height:width===390?740:900}});
       const errors=[];page.on('pageerror',e=>errors.push(e.message));
       await page.addInitScript({content:'('+installFixture.toString()+')({});('+stageFixture.toString()+')();'});
       await page.route('https://fixture.test/app**',r=>r.fulfill({contentType:'text/html',body:appHtml()}));
@@ -49,15 +49,43 @@ function stageFixture(){
       const stage=page.locator('[data-task-linked-deal-stage] select');
       await stage.waitFor(); assert.equal(await stage.inputValue(),'one'); assert.equal((await writes()).length,0);
       const save=page.locator('#taskFlowCard [data-crm-header-save]');
+      const priority=page.locator('#taskFlowCardPriority select');
+      assert.equal(await priority.isVisible(),true,'priority stays visible after tabs render');
+      assert.equal(await page.locator('#taskFlowCardBody [data-native-card-priority]').count(),0);
+      const geometry=await priority.evaluate(control=>{
+        const rect=control.getBoundingClientRect(), title=document.querySelector('#taskFlowCardTitle').getBoundingClientRect();
+        const style=getComputedStyle(control);
+        return {aligned:Math.abs(rect.y+rect.height/2-title.y-title.height/2)<=7,border:style.borderTopWidth,fill:style.backgroundColor};
+      });
+      assert.deepEqual(geometry,{aligned:true,border:'0px',fill:'rgba(0, 0, 0, 0)'});
+      const headerAlignment=await page.locator('#taskFlowCard .modal-head').evaluate(header=>{
+        const center=e=>{const b=e.getBoundingClientRect();return b.top+b.height/2;};
+        const heading=header.querySelector('.task-card-heading'),actions=header.querySelector('.crm-header-actions');
+        return {aligned:Math.abs(center(heading)-center(actions))<=1,actionInset:getComputedStyle(actions).marginTop};
+      });
+      assert.deepEqual(headerAlignment,{aligned:true,actionInset:'10px'});
+      await priority.selectOption('urgent');
+      assert.equal(await priority.locator('..').getAttribute('data-priority'),'urgent');
       await stage.selectOption('two');
       assert.equal((await writes()).length,0,'choosing an option alone never writes the deal');
       await save.click();
       await page.waitForFunction(()=>window.stageFixture.writes.length===1&&document.querySelector('[data-task-linked-deal-stage] select')?.value==='two');
+      assert.equal((await writes())[0].priority,'urgent');
       assert.deepEqual((await writes())[0].linked_deal_stage,{
         deal_id:await page.evaluate(()=>window.taskFlowFixture.deal),
         pipeline_id:'local',stage_id:'two',expected_updated_at:'2026-12-01T00:00:00+00:00'});
       await stage.selectOption('three');
-      await page.locator('#taskFlowCard [data-task-card-state]').click();
+      const complete=page.locator('#taskFlowCard .task-detail-completion-native [data-task-card-state]');
+      const completionLayout=await complete.evaluate(button=>{
+        const b=button.getBoundingClientRect(),group=button.parentElement,g=group.getBoundingClientRect();
+        return {centered:Math.abs(b.left+b.width/2-g.left-g.width/2)<2, background:getComputedStyle(button).backgroundColor,
+          width:b.width,groupWidth:g.width,topGap:getComputedStyle(group).marginTop,visible:b.top>=0&&b.bottom<=innerHeight&&button.contains(document.elementFromPoint(b.left+b.width/2,b.top+b.height/2))};
+      });
+      assert(completionLayout.centered&&completionLayout.visible,JSON.stringify(completionLayout));
+      assert.equal(completionLayout.background,'rgb(241, 245, 249)');
+      assert(Math.abs(completionLayout.width-completionLayout.groupWidth)<=1);
+      assert.equal(completionLayout.topGap,'12px');
+      await complete.click();
       await page.locator('[data-native-complete-confirm]').click();
       await page.waitForFunction(()=>window.stageFixture.writes.length===2&&
         document.querySelector('#taskFlowCard [data-task-status]')?.dataset.taskStatus==='completed');
