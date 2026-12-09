@@ -20,14 +20,16 @@
   }catch{}})();
   </script>
   <style id="conversation-wallpaper">
-    /* Share the wallpaper between the conversation and its list; leave headers and composer alone. */
+    /* The dialogue list matches the plain sidebar of a deal; the chat keeps its dots. */
     :root{
       --chat-wallpaper-color:color-mix(in srgb,#6a98bf 13%,var(--card,#fff));
       --chat-wallpaper-dots:radial-gradient(circle at 2px 2px,color-mix(in srgb,#6a98bf 24%,transparent) 1px,transparent 1.2px);
       --chat-history-link:#145f94;
     }
     [data-app-theme=dark],[data-theme=dark]{--chat-history-link:#8bc9ff}
-    #view-dialogs #operatorWorkspace > .operator-list-pane,
+    #view-dialogs #operatorWorkspace > .operator-list-pane{
+      background:color-mix(in srgb,#5c82a8 5%,var(--card,#fff));
+    }
     :is(#view-dialogs,.deal-linked-dialog-body,.task-linked-dialog-content) .operator-chat-scrollarea,
     .deal-linked-dialog-main:has(> .deal-linked-dialog-body > .deal-linked-transcript),
     .task-linked-dialog-content:has(> .task-chat-transcript){

@@ -50,7 +50,12 @@ const chrome=process.env.CHROMIUM_EXECUTABLE_PATH||process.env.CHROMIUM_PATH||
     assert.equal(await button.evaluate(n=>getComputedStyle(n).textDecorationLine),'underline');
     assert.equal(await button.evaluate(n=>getComputedStyle(n).color),theme==='dark'?'rgb(139, 201, 255)':'rgb(20, 95, 148)');
    }
-   assert.deepEqual(await page.locator('#list').evaluate(n=>[getComputedStyle(n).backgroundColor,getComputedStyle(n).backgroundImage]),surface);
+   const list=await page.locator('#list').evaluate(n=>{
+    const ref=document.createElement('div');ref.style.background='color-mix(in srgb,#5c82a8 5%,var(--card))';n.append(ref);
+    const expected=getComputedStyle(ref).backgroundColor;ref.remove();
+    return [getComputedStyle(n).backgroundColor,getComputedStyle(n).backgroundImage,expected];
+   });
+   assert.equal(list[0],list[2]);assert.equal(list[1],'none');assert.notEqual(list[0],surface[0]);
    assert.equal(await page.locator('.operator-row').evaluate(n=>getComputedStyle(n).backgroundColor),'rgb(217, 253, 211)');
    for(const id of ['search','filter','header','composer','other'])assert.equal(await page.locator('#'+id).evaluate(e=>getComputedStyle(e).backgroundImage),'none');
   }
