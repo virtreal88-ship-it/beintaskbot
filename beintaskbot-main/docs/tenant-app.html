@@ -19,7 +19,11 @@
       document.documentElement.dataset.dealResumeScreen='';
   }catch{}})();
   </script>
-  <style id="conversation-wallpaper">
+  <style id="dialog-history-scrollbar">
+#view-dialogs .operator-chat-main .operator-chat-history{scrollbar-width:none;scrollbar-gutter:auto}
+#view-dialogs .operator-chat-main .operator-chat-history::-webkit-scrollbar{display:none}
+</style>
+<style id="conversation-wallpaper">
     /* The dialogue list matches the plain sidebar of a deal; the chat keeps its dots. */
     :root{
       --chat-wallpaper-color:color-mix(in srgb,#6a98bf 13%,var(--card,#fff));
