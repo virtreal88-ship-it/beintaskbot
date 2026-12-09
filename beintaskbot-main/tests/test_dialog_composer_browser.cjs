@@ -92,16 +92,29 @@ const profile={success:true,member:{tenant_id:tenant,telegram_id:33,role:'worker
         // Exercise the exact history returned by the incremental polling path,
         // first revoking Resume, then restoring it on the same dialog.
         await input.fill('Preserved WhatsApp draft');
+        await input.evaluate(el=>el.setSelectionRange(4,10));
+        await page.evaluate(()=>{
+          window.resumeRetainedNodes={input:document.querySelector('#chatText'),
+            shell:document.querySelector('[data-operator-dialog]'),history:document.querySelector('#chatRows'),
+            message:document.querySelector('[data-message-id="after-voice"]')};
+        });
+        const retainedResume=async()=>assert.deepEqual(await page.evaluate(()=>{
+          const {input,shell,history,message}=window.resumeRetainedNodes;
+          return [input===document.querySelector('#chatText'),shell.isConnected,history.isConnected,message.isConnected,
+            document.activeElement===input,input.selectionStart,input.selectionEnd];
+        }),[true,true,true,true,true,4,10],'Resume availability must update its own control without remounting the chat');
         Object.assign(activeDialog,{can_resume_dialog_ai:false});
         newIncoming=1;
         await bg();
         await page.locator('[data-message-id="incoming-1"]').waitFor();
         await resume.waitFor({state:'detached'});
         assert.equal(await input.inputValue(),'Preserved WhatsApp draft');
+        await retainedResume();
         Object.assign(activeDialog,{can_resume_dialog_ai:true});
         newIncoming=2;
         await bg();
         await page.locator('[data-message-id="incoming-2"]').waitFor();
+        await retainedResume();
         if(!await resume.isVisible())await page.locator('#operatorMoreActions summary').click();
         await resume.waitFor();
         assert.equal(await input.inputValue(),'Preserved WhatsApp draft');
