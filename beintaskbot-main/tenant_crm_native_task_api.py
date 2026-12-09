@@ -80,6 +80,12 @@ def handler(member_from_request,origin,logger):
                     from tenant_native_task_links import task_dialogs
                     dialogs=await record_read_io.run(task_dialogs,profile,task_id)
                     return web.json_response({'success':True,'result':{'dialogs':dialogs}},headers={'Cache-Control':'no-store'})
+                if task_id and request.query.get('linked_deal_stage')=='1' and not linked_read:
+                    if not {'expected_tenant_id','expected_user_id'} <= request.query.keys():
+                        raise NativeTaskAccessError('task_context_changed',409)
+                    from tenant_task_deal_stage import choices
+                    result=await record_read_io.run(choices,profile,task_id)
+                    return web.json_response({'success':True,'deal_stage':_jsonable(result)},headers={'Cache-Control':'no-store'})
                 if task_id and request.query.get('sales_deals')=='1' and not linked_read:
                     if not {'expected_tenant_id','expected_user_id'} <= request.query.keys():
                         raise NativeTaskAccessError('task_context_changed',409)
@@ -221,17 +227,29 @@ def handler(member_from_request,origin,logger):
                 current=await record_read_io.run(get_task,tenant,task_id,actor_id=actor,operation='complete' if data.get('action')=='complete' else permission_action)
                 if not current:return web.json_response({'success':False,'error':'not_found'},status=404)
                 action=data.get('action')
+                stage_selected='linked_deal_stage' in data
+                selected_stage=data.pop('linked_deal_stage',None)
+                if stage_selected and (not expected_context or not version or action not in {'update','complete'}):
+                    raise NativeTaskAccessError('task_context_changed',409)
+
+                async def write_task(fn,*args,**kwargs):
+                    if stage_selected:
+                        from functools import partial
+                        from tenant_task_deal_stage import apply
+                        return await asyncio.to_thread(apply,profile,task_id,selected_stage,partial(fn,*args,**kwargs))
+                    return await asyncio.to_thread(fn,*args,**kwargs)
+
                 if action=='archive' and data=={'action':'archive'}:
                     result=await asyncio.to_thread(archive_task,tenant,task_id,actor_id=actor,**version)
                     return web.json_response({'success':True,'archived':result})
                 if action in {'complete','reopen'} and not set(data)-({'action','resolution','sales_outcome'} if action=='complete' else {'action'}):
                     result_fields={'sales_outcome':data['sales_outcome']} if 'sales_outcome' in data else {}
-                    row=await asyncio.to_thread(set_task_state,tenant,task_id,'completed' if action=='complete' else 'open',
+                    row=await write_task(set_task_state,tenant,task_id,'completed' if action=='complete' else 'open',
                         resolution=data.get('resolution'),actor_id=actor,**version,**result_fields)
                 elif action=='update' and not (set(data)-{'action','text','responsible_id','due_at','priority'}):
                     responsible=int(data.get('responsible_id') or current['responsible_id'])
                     if not task_can_assign_others(policy) and not can_transfer_to_manager(policy) and (not scoped_access_enabled() or responsible!=int(current['responsible_id'])) and responsible!=actor:return web.json_response({'success':False,'error':'forbidden_assignment'},status=403)
-                    row=await asyncio.to_thread(update_task,tenant,task_id,data.get('text',current['text']),responsible,due_at=data.get('due_at',current['due_at']),priority=data.get('priority'),actor_id=actor,**version)
+                    row=await write_task(update_task,tenant,task_id,data.get('text',current['text']),responsible,due_at=data.get('due_at',current['due_at']),priority=data.get('priority'),actor_id=actor,**version)
                 else:return web.json_response({'success':False,'error':'invalid_action'},status=400)
             return web.json_response({'success':True,'task':_jsonable(row)},headers={'Cache-Control':'no-store'})
         except NativeTaskAccessError as exc:

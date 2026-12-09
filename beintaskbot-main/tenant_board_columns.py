@@ -54,14 +54,108 @@ def is_staff_layout_command(command):
             or (command.get('action') == 'move_stage' and command.keys() == (base | {'anchor_id', 'position'})))
 
 
+def staff_pipeline_editor_enabled(tenant_id):
+    enabled = {x.strip() for x in os.getenv('CRM_STAFF_PIPELINE_EDITOR_TENANTS', '').split(',') if x.strip()}
+    return str(tenant_id) in enabled
+
+
+def staff_pipeline_create_allowed(profile):
+    return bool(profile and profile.get('active') is True and profile.get('tenant_status') == 'active'
+                and staff_pipeline_editor_enabled(profile.get('tenant_id'))
+                and TenantPolicy(profile).allows_action('deals', 'view'))
+
+
+def can_see_staff_created_pipeline(profile, pipeline_id, creator):
+    if creator is None or profile is None or profile.get('role') == 'owner':
+        return True
+    assigned = TenantPolicy(profile).member_settings.get('pipeline_ids')
+    return (str(profile.get('telegram_id')) == creator
+            or (isinstance(assigned, list) and str(pipeline_id) in {str(item) for item in assigned}))
+
+
+def staff_pipeline_edit_allowed(profile, pipeline_id, creator=None):
+    if not staff_pipeline_create_allowed(profile) or not can_see_staff_created_pipeline(profile, pipeline_id, creator):
+        return False
+    if creator is not None:
+        return True
+    policy = TenantPolicy(profile)
+    assigned = policy.member_settings.get('pipeline_ids')
+    if assigned is not None and not isinstance(assigned, list):
+        return False
+    if assigned:
+        return str(pipeline_id) in {str(item) for item in assigned}
+    return policy.action_scope('deals', 'view') in (None, 'all')
+
+
+def is_staff_editor_command(command):
+    if is_staff_layout_command(command):
+        return True
+    if not isinstance(command, dict) or command.get('source') != 'native' or 'pipeline_id' not in command:
+        return False
+    action = command.get('action')
+    fields = set(command) - {'source', 'action', 'pipeline_id'}
+    return ((action == 'create_pipeline' and fields == {'name', 'initial_stage'})
+            or (action == 'rename_pipeline' and fields == {'name'})
+            or (action == 'create_stage' and fields == {'stage_id', 'name'})
+            or (action == 'edit_stage' and fields in ({'stage_id', 'color'}, {'stage_id', 'color', 'name'})))
+
+
+def _staff_pipeline_save(cur, tenant, actor, command, profile):
+    action, pid = command['action'], command['pipeline_id']
+    created = True
+    if action == 'create_pipeline':
+        result = _save_native(cur, tenant, command, actor=actor, staff_create=True)
+        created = result.pop('_staff_created')
+    else:
+        if not staff_pipeline_edit_allowed(profile, pid, _native_pipeline_creator(cur, tenant, pid)):
+            raise ColumnError('column_owner_required', 403)
+        pipeline = _native_pipeline(cur, tenant, pid, include_stage_visibility=True)
+        visible = {str(row['stage_id']) for row in pipeline['stages']
+                   if row['visible'] and row['name'].strip().casefold() not in ('неразобранное', 'unsorted')}
+        stage = command.get('stage_id')
+        existing = {row['stage_id'] for row in pipeline['stages']}
+        if ((action in ('edit_stage', 'move_stage') and stage not in visible)
+                or (action == 'move_stage' and command['anchor_id'] not in visible)
+                or (action == 'create_stage' and stage in existing and stage not in visible)):
+            raise ColumnError('stage_outside_pipeline', 409)
+        if action == 'edit_stage' and command.get('name', '').casefold() in ('неразобранное', 'unsorted'):
+            raise ColumnError('invalid_column_name')
+        result = _save_native(cur, tenant, command, actor=actor)
+    rows = _native_pipeline(cur, tenant, pid, include_stage_visibility=True)['stages']
+    result['stages'] = [{**_public_native_stage(row), 'can_edit_stage_layout': True}
+                        for row in rows if row['visible']
+                        and row['name'].strip().casefold() not in ('неразобранное', 'unsorted')]
+    result.update(can_manage_columns=False, can_edit_native_pipeline=True)
+    if created:
+        cur.execute("""INSERT INTO saas_tenant_audit_events
+            (id,tenant_id,actor_telegram_id,action,entity_type,entity_id,payload)
+            VALUES(%s::uuid,%s::uuid,%s,%s,%s,%s,%s::jsonb)""",
+            (str(uuid.uuid4()), tenant, actor, 'native_pipeline_' + action,
+             'pipeline_stage' if command.get('stage_id') else 'pipeline',
+             command.get('stage_id', pid), _json({'pipeline_id': pid})))
+    return result
+
+
+def _native_pipeline_creator(cur, tenant, pid):
+    cur.execute("""SELECT settings->>'staff_editor_telegram_id' AS creator FROM saas_tenant_pipelines
+        WHERE tenant_id=%s::uuid AND pipeline_id=%s AND active FOR UPDATE""", (tenant, pid))
+    row = cur.fetchone()
+    return row['creator'] if row else None
+
+
 def _staff_layout_save(cur, tenant, actor, command):
     from tenant_scoped_access_store import read_access_profile
     action, pid = command['action'], command['pipeline_id']
     rename = action == 'edit_stage'
-    if not is_staff_layout_command(command):
+    if not is_staff_editor_command(command):
         raise ColumnError('column_owner_required', 403)
     profile = read_access_profile(cur, tenant, actor, lock=True)
-    if not staff_stage_layout_allowed(profile, pid):
+    if staff_pipeline_create_allowed(profile):
+        return _staff_pipeline_save(cur, tenant, actor, command, profile)
+    if not is_staff_layout_command(command):
+        raise ColumnError('column_owner_required', 403)
+    if (not staff_stage_layout_allowed(profile, pid)
+            or not can_see_staff_created_pipeline(profile, pid, _native_pipeline_creator(cur, tenant, pid))):
         raise ColumnError('column_owner_required', 403)
     pipeline = _native_pipeline(cur, tenant, pid)
     cur.execute("""SELECT stage_id FROM saas_tenant_pipeline_stages
@@ -416,14 +510,18 @@ def _delete_native_stage(cur, tenant, actor, pipeline, command):
         (str(uuid.uuid4()), tenant, actor, sid, _json(payload)))
 
 
-def _save_native(cur, tenant, command, *, actor=None):
+def _save_native(cur, tenant, command, *, actor=None, staff_create=False):
     pid, action = command['pipeline_id'], command['action']
     if action == 'create_pipeline':
         cur.execute("""INSERT INTO saas_tenant_pipelines(tenant_id,pipeline_id,name,settings)
-            VALUES(%s::uuid,%s,%s,'{"provider":"beintaskbot"}'::jsonb)
+            VALUES(%s::uuid,%s,%s,%s::jsonb)
             ON CONFLICT(tenant_id,pipeline_id) DO NOTHING RETURNING pipeline_id""",
-            (tenant, pid, command['name']))
-        if cur.fetchone():
+            (tenant, pid, command['name'], _json({'provider': 'beintaskbot', **(
+                {'staff_editor_telegram_id': str(actor)} if staff_create else {})})))
+        created = cur.fetchone()
+        if not created and staff_create and _native_pipeline_creator(cur, tenant, pid) != str(actor):
+            raise ColumnError('pipeline_already_exists', 409)
+        if created:
             cur.execute("""INSERT INTO saas_tenant_pipeline_stages(tenant_id,pipeline_id,stage_id,name,stage_type,settings)
                 VALUES(%s::uuid,%s,'first',%s,'open','{"visible":true}'::jsonb)""",
                 (tenant, pid, command['initial_stage']))
@@ -431,6 +529,8 @@ def _save_native(cur, tenant, command, *, actor=None):
         if pipeline['name'] != command['name'] or not any(
                 stage['stage_id'] == 'first' and stage['name'] == command['initial_stage'] for stage in pipeline['stages']):
             raise ColumnError('pipeline_already_exists', 409)
+        if staff_create:
+            pipeline['_staff_created'] = bool(created)
         return pipeline
     pipeline = _native_pipeline(cur, tenant, pid,
                                 include_stage_visibility=action in ('preview_delete_stage', 'delete_stage'))

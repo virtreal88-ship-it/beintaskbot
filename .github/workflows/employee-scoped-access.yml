@@ -176,6 +176,7 @@ jobs:
           tests/test_kommo_board_provenance.py
           tests/test_kommo_board_provenance_postgres.py
           tests/test_kommo_native_placement_postgres.py
+          tests/test_kommo_offline_people_pglite.py
           tests/test_kommo_local_deal_postgres.py
           tests/test_kommo_board_provenance_native_postgres.py
           tests/test_crm_import_provenance_postgres.py

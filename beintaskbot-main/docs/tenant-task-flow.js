@@ -197,6 +197,10 @@
     }
   }
 
+  const retainedMoveAllowed=row=>row?.status==='open'&&/^[a-f0-9]{64}$/.test(row.offline_edit_revision||'');
+  const taskCanMove=(source,row)=>!pendingMove(source,row.id)&&(source==='kommo'
+    ?retainedMoveAllowed(row)||sourceActions(source).reschedule===true&&typeof row.source_revision==='string'&&!!row.source_revision
+    :taskActions(source,row,sourceActions(source)).update===true);
   function renderCombined(){
     const host=$('allTasksList'),counter=$('allTaskCount'),notice=$('allTasksNotice');
     if(!host||!counter||!notice)return;
@@ -217,7 +221,7 @@
     counter.title=counter.textContent?c.count.replace('{visible}',String(visibleRows.length)).replace('{shown}',String(loaded))+(more?' · '+c.more:''):'';
     if(counter.title)counter.setAttribute('aria-label',counter.title);else counter.removeAttribute('aria-label');
     const settings={target:'allTasksList',source:'all',labels:c,empty,completionId,
-      canMove:row=>(row.source==='kommo'?sourceActions(row.source).reschedule===true&&!!row.source_revision:taskActions(row.source,row,sourceActions(row.source)).update===true)&&!pendingMove(row.source,row.id),
+      canMove:row=>taskCanMove(row.source,row),
       pendingMove:row=>!!pendingMove(row.source,row.id),onCheckMove:(id,row)=>checkMove(row.source,id),
       onMove:(id,due,row)=>moveDue(row.source,id,due),onOpen:(id,row)=>open(row.source,id),
       canComplete:row=>sourceActions(row.source).complete===true};
@@ -236,7 +240,7 @@
     const emptyResult = search ? c.noMatches : status==='open' ? c.emptyOpen : status==='completed' ? c.emptyCompleted : c.empty;
     const empty=phase==='loading'||phase==='idle'?c.loading:phase==='auth'?(profile?c.auth:c.loading):phase==='forbidden'?c.denied:phase==='error'?c.error:emptyResult;
     const rendered=['ready','stale'].includes(phase)?selected:[];
-    const settings={target,source,labels:c,completionId,empty,canMove:row=>(source==='kommo'?sourceActions(source).reschedule===true&&typeof row.source_revision==='string'&&!!row.source_revision:taskActions(source,row,sourceActions(source)).update===true)&&!pendingMove(source,row.id),moveNeedsSync:row=>source==='kommo'&&sourceActions(source).reschedule===true&&!row.source_revision,pendingMove:row=>!!pendingMove(source,row.id),onCheckMove:id=>checkMove(source,id),onMove:(id,due)=>moveDue(source,id,due),complete:sourceActions(source).complete===true,completionId,onOpen:id=>open(source,id),onEdit:id=>edit(id),onState:(id,action)=>changeState(id,action)};
+    const settings={target,source,labels:c,completionId,empty,canMove:row=>taskCanMove(source,row),moveNeedsSync:row=>source==='kommo'&&sourceActions(source).reschedule===true&&!row.source_revision&&!retainedMoveAllowed(row),pendingMove:row=>!!pendingMove(source,row.id),onCheckMove:id=>checkMove(source,id),onMove:(id,due)=>moveDue(source,id,due),complete:sourceActions(source).complete===true,completionId,onOpen:id=>open(source,id),onEdit:id=>edit(id),onState:(id,action)=>changeState(id,action)};
     if(window.tenantChakraCRM?.renderTasks)window.tenantChakraCRM.renderTasks(rendered,settings);
     else $(target).innerHTML=rendered.length?rendered.map(row=>`<div class="task-flow-row" data-task-open-surface="${esc(row.id)}"><div><button class="task-flow-open" data-task-flow-open="${esc(row.id)}">${esc(taskFeedTitle(row).label)}</button>${taskContactMarkup(row)}${taskFeedTitle(row).description?'<p data-task-description>'+esc(taskFeedTitle(row).description)+'</p>':''}${row.company_name?'<p class="task-feed-company" data-task-company-name>'+esc(row.company_name)+'</p>':''}<p class="sub">${esc(row.deal_title||'')} ${esc(row.responsible_name||'')}</p>${taskFeedDeadline(row)}</div><div><span class="badge">${esc(c[row.status])}</span>${source==='kommo'&&row.status==='open'&&sourceActions(source).complete===true?(completionId(row.id)!==null?`<button class="outline" data-task-complete="${esc(row.id)}">${esc(c.complete)}</button>`:`<p class="sub">${esc(c.unsafeComplete)}</p>`):''}</div></div>`).join(''):`<div class="empty">${esc(empty)}</div>`;
     if(!window.tenantChakraCRM?.renderTasks)bindFallbackTaskCards($(target),source);
@@ -278,7 +282,7 @@
   async function moveDue(source,id,due){
     const scope=capture(),state=rows[source],lock=scope.key+':'+source+':'+id;
     const task=state?.rows.find(row=>row.id===id);
-    if(!['native','kommo'].includes(source)||!sourceVisible(source)||!current(scope)||!visible()||!task||task.status!=='open'||(source==='kommo'?sourceActions(source).reschedule!==true:taskActions(source,task,sourceActions(source)).update!==true)||movingTasks.has(lock))throw new Error('task_forbidden');
+    if(!['native','kommo'].includes(source)||!sourceVisible(source)||!current(scope)||!visible()||!task||task.status!=='open'||(source==='kommo'? !retainedMoveAllowed(task)&&sourceActions(source).reschedule!==true : taskActions(source,task,sourceActions(source)).update!==true)||movingTasks.has(lock))throw new Error('task_forbidden');
     if(due!==null&&(typeof due!=='string'||Number.isNaN(new Date(due).getTime())))throw new Error('invalid_due');
     if(pendingMove(source,id))throw new Error('board_outcome_unknown');
     movingTasks.add(lock);
@@ -286,6 +290,14 @@
     // newer edit; never resubmit an ambiguous write automatically.
     ++state.serial;state.promise=null;
     try{
+      if(source==='kommo'&&retainedMoveAllowed(task)){
+        if(!due||new Date(due).getTime()<=Date.now())throw new Error('invalid_due');
+        const receipt=await api('/api/platform/crm/tasks/offline-edit',{method:'POST',scope,body:{task_id:id,expected_revision:task.offline_edit_revision,due_at:due}});
+        if(!current(scope))throw staleError();
+        const saved=receipt.task;
+        if(receipt.local_only!==true||!rowValid(source,saved)||saved.id!==id||!retainedMoveAllowed(saved)||new Date(saved.due_at).getTime()!==new Date(due).getTime())throw Object.assign(new Error('invalid_receipt'),{unknown:true});
+        state.rows=state.rows.map(row=>row.id===id?{...row,...saved,source}:row);state.phase='ready';renderSource(source);if(activeSource==='all')renderCombined();saveFeedback();return;
+      }
       if(source==='kommo'){await moveKommoDue(task,due,scope);if(current(scope))saveFeedback();return;}
       const result=await api('/api/platform/crm/native/tasks/'+encodeURIComponent(id),{method:'POST',scope,body:{action:'update',due_at:due,expected_updated_at:task.updated_at,...identity()}});
       const saved=result.task;
@@ -389,7 +401,7 @@
     const state={...history.state,view:'tasks',taskTenant:profile.member.tenant_id,taskScroll:window.scrollY||0};history[push?'pushState':'replaceState'](state,'',url);
   }
   function clearTarget(){if(new URL(location.href).searchParams.get('view')!=='tasks')return;const url=new URL(location.href);for(const name of targetParams)url.searchParams.delete(name);const next={...history.state};delete next.taskTenant;history.replaceState(next,'',url);}
-  function ensureCard(){let modal=$('taskFlowCard');if(modal)return modal;modal=document.createElement('div');modal.id='taskFlowCard';modal.className='modal crm-modal task-flow-modal';modal.innerHTML='<section class="modal-card crm-modal-card" role="dialog" aria-modal="true" aria-labelledby="taskFlowCardTitle"><div class="modal-head"><h2 id="taskFlowCardTitle"></h2><button type="button" class="close" data-task-card-close>×</button></div><div id="taskDetailTabs" class="task-detail-tabs" role="tablist" hidden></div><div id="taskAlternatePanel" role="tabpanel" hidden></div><div id="taskFlowCardNotice" class="notice" role="status"></div><div id="taskFlowCardBody"></div><div id="taskFlowCardActions" class="crm-modal-actions"></div></section>';document.body.append(modal);modal.querySelector('[data-task-card-close]').onclick=closeCard;return modal;}
+  function ensureCard(){let modal=$('taskFlowCard');if(modal)return modal;modal=document.createElement('div');modal.id='taskFlowCard';modal.className='modal crm-modal task-flow-modal';modal.innerHTML='<section class="modal-card crm-modal-card" role="dialog" aria-modal="true" aria-labelledby="taskFlowCardTitle"><div class="modal-head"><div class="task-card-heading"><h2 id="taskFlowCardTitle"></h2><span id="taskFlowCardPriority" hidden></span></div><button type="button" class="close" data-task-card-close>×</button></div><div id="taskDetailTabs" class="task-detail-tabs" role="tablist" hidden></div><div id="taskAlternatePanel" role="tabpanel" hidden></div><div id="taskFlowCardNotice" class="notice" role="status"></div><div id="taskFlowCardBody"></div><div id="taskFlowCardActions" class="crm-modal-actions"></div></section>';document.body.append(modal);modal.querySelector('[data-task-card-close]').onclick=closeCard;return modal;}
   function activeRecordOrigin(){
     const button=document.activeElement,modal=button?.closest?.('#nativeEntityCard.show,#dealModal.show');
     if(!modal)return null;
@@ -416,7 +428,7 @@
     if(Number.isSafeInteger(Number(id)))return Number(id);
     return retained||sourceActions('kommo').local_completion===true?id:null;
   }
-  function suspendForCompletion(id){if(card?.source!=='kommo'||card.id!==id||!$('taskFlowCard')?.classList.contains('show'))return null;cardRevision++;resetCardTabs();$('taskFlowCard').classList.remove('show');return {...capture(),source:'kommo',id,routeRevision,cardRevision,origin:dealOrigin};}
+  function suspendForCompletion(id){if(card?.source!=='kommo'||card.id!==id||!$('taskFlowCard')?.classList.contains('show'))return null;const dealStage=card.task.offline_completion_revision?taskDealStageSelection(card):null;cardRevision++;resetCardTabs();$('taskFlowCard').classList.remove('show');return {...capture(),source:'kommo',id,routeRevision,cardRevision,origin:dealOrigin,dealStage};}
   function restoreAfterCompletion(token){if(token?.origin&&current(token)&&token.cardRevision===cardRevision&&token.origin.current())return openFromDeal(token.source,token.id,token.origin);const target=routeTarget();if(!token||!current(token)||!visible()||token.routeRevision!==routeRevision||token.cardRevision!==cardRevision||target?.source!==token.source||target?.id!==token.id)return false;return open(token.source,token.id,{push:false,revision:routeRevision});}
   function saveFeedback(fallback=''){
     if(!window.tenantCrmSaveFeedback?.saved)return fallback;
@@ -427,8 +439,8 @@
   function closeCard({force=false}={}){
     const value=card;
     if(value?.nativeSaving||value?.contactSaving||value?.saving||value?.stateSaving)return;
-    const nativeDirty=nativeCardDirty(value),kommoDirty=value?.source==='kommo'&&value.textDraft!==undefined&&value.textDraft!==cleanText(value.task?.text)&&!textUpdatePending(value.id);
-    const offlineDirty=offlineTaskDirty(value);
+    const nativeDirty=nativeCardDirty(value)||value?.source==='native'&&!!taskDealStageSelection(value),kommoDirty=value?.source==='kommo'&&value.textDraft!==undefined&&value.textDraft!==cleanText(value.task?.text)&&!textUpdatePending(value.id);
+    const offlineDirty=offlineTaskDirty(value)||value?.source==='kommo'&&!!taskDealStageSelection(value);
     if(!force&&(nativeDirty||kommoDirty||offlineDirty)){
       const currentCard=()=>card===value&&allowed()&&$('taskFlowCard')?.classList.contains('show');
       const ask=window.tenantUnsavedClose?.ask;
@@ -511,21 +523,23 @@
   }
   async function saveOfflineTask({closeAfter=false}={}){
     const value=card,scope=capture();
-    if(!offlineTaskWritable(value)||value.saving||value.needsRefresh||!offlineTaskDirty(value))return;
+    const selection=taskDealStageSelection(value);
+    if(!offlineTaskWritable(value)||value.saving||value.needsRefresh||(!offlineTaskDirty(value)&&!selection))return;
     const row=value.task,draft=value.offlineDraft;
     const due=draft.due?new Date(draft.due===localDue(row.due_at)?row.due_at:draft.due):null;
     if(!draft.text.trim()||due&&!Number.isFinite(due.getTime()))return;
-    const command={task_id:String(row.id),expected_revision:row.offline_edit_revision,text:draft.text.trim(),due_at:due?due.toISOString():null,priority:draft.priority||null};
+    const command={task_id:String(row.id),expected_revision:row.offline_edit_revision,text:draft.text.trim(),due_at:due?due.toISOString():null,priority:draft.priority||null,...(selection?{linked_deal_stage:selection}:{})};
     value.saving=true;value.message='';renderCard();let saved=false;
     try{
       const result=await api('/api/platform/crm/tasks/offline-edit',{method:'POST',scope,body:command});
       if(!current(scope)||card!==value)return;
       const updated=result.task;
-      if(result.local_only!==true||!rowValid('kommo',updated)||updated.id!==command.task_id||updated.text!==command.text||
+      if(result.local_only!==true||!taskDealStageReceipt(updated,selection)||!rowValid('kommo',updated)||updated.id!==command.task_id||updated.text!==command.text||
           (updated.priority||null)!==command.priority||
           (updated.due_at?new Date(updated.due_at).getTime():null)!==(due?due.getTime():null))throw Error('invalid_offline_task_receipt');
       value.task={...row,...updated,offline_edit_revision:updated.offline_edit_revision||''};
       value.offlineDraft=null;value.needsRefresh=false;
+      if(selection){value.linkedDealStage=undefined;value.linkedDealStageDraft=null;}
       rows.kommo.rows=rows.kommo.rows.map(item=>String(item.id)===command.task_id?{...item,...value.task}:item);
       renderSource('kommo');if(activeSource==='all')renderCombined();
       value.message=saveFeedback(text().saved+text()[row.status]);saved=true;
@@ -792,6 +806,7 @@
   }
   function resetCardTabs({keepCompletion=false}={}){
     if(!keepCompletion)closeNativeCompletion();
+    const priority=$('taskFlowCardPriority');if(!keepCompletion&&priority){priority.replaceChildren();priority.hidden=true;}
     taskTabOwner=null;activeTaskTab='details';releaseTaskTab();
     $('taskFlowCard')?.removeAttribute('data-task-dialog-active');
     for(const id of ['taskDetailTabs','taskAlternatePanel']){const node=$(id);if(node){node.hidden=true;node.replaceChildren();}}
@@ -1038,6 +1053,85 @@
     const base=nativeCardDraft(value.task);
     return Object.keys(base).some(key=>base[key]!==value.nativeDraft[key]);
   }
+
+  const linkedDealStageCopy=()=>({
+    ru:{label:'Этап сделки',loading:'Загружаю текущий этап…',unavailable:'Не удалось загрузить этап'},
+    en:{label:'Deal stage',loading:'Loading current stage…',unavailable:'Could not load the stage'},
+    az:{label:'Sövdələşmə mərhələsi',loading:'Cari mərhələ yüklənir…',unavailable:'Mərhələni yükləmək mümkün olmadı'}
+  }[window.tenantI18n?.language]||{label:'Sövdələşmə mərhələsi',loading:'Cari mərhələ yüklənir…',unavailable:'Mərhələni yükləmək mümkün olmadı'});
+  function stageDealReference(value){
+    const row=value?.task;
+    const link=row?.task_deal_binding;
+    if(link?.linked)return link.link||null;
+    const native=String(row?.deal_id||row?.related_deal_id||'');
+    if(value?.source==='native'&&uuid(native))return {source:'native',id:native};
+    const retained=String(row?.related_kommo_deal_id||row?.kommo_lead_id||'');
+    return /^[1-9][0-9]{0,18}$/.test(retained)?{source:'kommo',id:retained}:null;
+  }
+  function taskDealStageSelection(value){
+    const base=value?.linkedDealStage, stage=value?.linkedDealStageDraft,ref=stageDealReference(value);
+    if(!base?.can_move||base.deal_id!==ref?.id||(base.deal_source||'native')!==ref?.source||!stage||
+       stage===base.stage_id||!base.stages.some(row=>row.stage_id===stage))return null;
+    return {deal_id:base.deal_id,pipeline_id:base.pipeline_id,stage_id:stage,expected_updated_at:base.updated_at,
+            ...(ref.source==='kommo'?{deal_source:'kommo'}:{})};
+  }
+  function taskDealStageReceipt(result,selection){
+    if(!selection)return true;
+    const got=result?.deal_stage_change;
+    return got?.deal_id===selection.deal_id&&got.pipeline_id===selection.pipeline_id&&got.stage_id===selection.stage_id;
+  }
+  function renderTaskDealStage(body,value){
+    const ref=stageDealReference(value);
+    if(!ref||value.linked||value.source==='kommo'&&kommoArchiveOnline())return;
+    const dealId=ref.id;
+    const scope=capture(),slot=document.createElement('label'),caption=document.createElement('b');
+    const words=linkedDealStageCopy();
+    slot.className='task-detail-field';slot.dataset.taskLinkedDealStage='';
+    caption.textContent=words.label;
+    const relation=body.querySelector('[data-task-deal-binding]');
+    const position=body.querySelector('[data-task-stage-position]');
+    if(position)position.replaceWith(slot);else if(relation)relation.after(slot);else body.append(slot);
+    const valid=()=>{const latest=stageDealReference(value);return card===value&&current(scope)&&latest?.id===dealId&&latest?.source===ref.source;};
+    const paint=()=>{
+      if(!slot.isConnected||!valid())return;
+      const data=value.linkedDealStage;
+      if(data===null){slot.hidden=true;return;}
+      slot.hidden=false;slot.replaceChildren(caption);
+      if(!data||!data.can_move||!data.stages.length){
+        const status=document.createElement('span');status.setAttribute('role','status');
+        status.textContent=data?.stage_name|| (value.linkedDealStageError?words.unavailable:words.loading);
+        slot.append(status);return;
+      }
+      const select=document.createElement('select');select.setAttribute('aria-label',words.label);
+      select.add(new Option(data.stage_name,data.stage_id));
+      for(const row of data.stages)if(row.stage_id!==data.stage_id)select.add(new Option(row.name,row.stage_id));
+      select.value=value.linkedDealStageDraft||data.stage_id;
+      select.disabled=!!(value.nativeSaving||value.stateSaving||value.contactSaving||value.nativeConflict||value.saving||value.needsRefresh);
+      select.onchange=()=>{if(!valid()||select.disabled)return;
+        value.linkedDealStageDraft=select.value===data.stage_id?null:select.value;
+        value.syncLinkedDealStageSave?.();
+      };
+      slot.append(select);
+    };
+    paint();
+    if(value.linkedDealStage!==undefined)return;
+    if(!value.linkedDealStageRequest){
+      const native=value.source==='native',path=native?'/api/platform/crm/native/tasks/'+encodeURIComponent(value.id):'/api/platform/crm/tasks/deal-binding';
+      const params={...identity(),linked_deal_stage:'1',...(native?{}:{source:'kommo',flow:'1',task_id:value.id})};
+      value.linkedDealStageRequest=api(path+'?'+new URLSearchParams(params),{scope}).then(response=>{
+        if(!valid())return;
+        const data=response.deal_stage;
+        if(data===null){value.linkedDealStage=null;return;}
+        if(!data||data.deal_id!==dealId||(data.deal_source||'native')!==ref.source||typeof data.pipeline_id!=='string'||typeof data.stage_id!=='string'||
+           typeof data.stage_name!=='string'||typeof data.updated_at!=='string'||typeof data.can_move!=='boolean'||
+           !Array.isArray(data.stages)||!data.stages.every(row=>typeof row?.stage_id==='string'&&typeof row?.name==='string')){
+          value.linkedDealStageError=true;return;
+        }
+        value.linkedDealStage=data;
+      }).catch(()=>{if(valid())value.linkedDealStageError=true;}).finally(()=>{value.linkedDealStageRequest=null;});
+    }
+    value.linkedDealStageRequest.then(paint);
+  }
   function renderNativeCardEditor(body,value,description,footer){
     const row=value.task,scope=capture(),serial=cardRevision,c=text(),labels=formLabels();
     const valid=()=>typeof document!=='undefined'&&body.isConnected&&card===value&&serial===cardRevision&&current(scope)&&nativeCardWritable(value);
@@ -1059,7 +1153,7 @@
       if(members&&!assignee.dataset.loaded){assignee.dataset.loaded='1';assignee.replaceChildren(new Option(c.none,''),...members.map(m=>{const option=new Option(m.display_name,String(m.telegram_id));option.disabled=m.assignable===false;return option;}));assignee.value=draft.assignee;}
       else if(!assignee.options.length)assignee.add(new Option(row.responsible_name||c.none,draft.assignee));
       field.readOnly=blocked;due.readOnly=blocked;priority.disabled=blocked;assignee.disabled=blocked||!members;
-      save.disabled=blocked||!members?.some(m=>m.assignable!==false&&String(m.telegram_id)===draft.assignee)||!nativeCardDirty(value)||!draft.text.trim();
+      save.disabled=blocked||!members?.some(m=>m.assignable!==false&&String(m.telegram_id)===draft.assignee)||(!nativeCardDirty(value)&&!taskDealStageSelection(value))||!draft.text.trim();
       readAgain.hidden=!value.nativeConflict&&!value.nativeOptionsError;
     }
     field.oninput=()=>{draft.text=field.value;sync()};
@@ -1096,12 +1190,14 @@
     const saveEdits=async(closeAfter=false)=>{
       if(!valid()||save.disabled||!field.reportValidity()||!due.reportValidity())return;
       let saved=false;
-      const sent={text:draft.text,responsible_id:draft.assignee,due_at:draft.due===localDue(row.due_at)?row.due_at??null:draft.due?new Date(draft.due).toISOString():null,priority:draft.priority};
+      const selection=taskDealStageSelection(value);
+      const sent={text:draft.text,responsible_id:draft.assignee,due_at:draft.due===localDue(row.due_at)?row.due_at??null:draft.due?new Date(draft.due).toISOString():null,priority:draft.priority,...(selection?{linked_deal_stage:selection}:{})};
       value.nativeSaving=true;value.message='';taskSaveLabel(save,labels.saving,true);sync();
       try{
         const task=await saveNative(row.id,sent,row.updated_at);
         if(!valid())return;
         value.task={...value.task,...task,source:'native'};value.nativeDraft=null;
+        if(selection){value.linkedDealStage=undefined;value.linkedDealStageDraft=null;}
         value.actions=taskActions('native',task,value.actions);value.message=saveFeedback(c.saved+c[task.status]);
         if(closeAfter)void refreshSource('native',{force:true});else confirmed('native',task);saved=true;
       }catch(error){
@@ -1111,6 +1207,7 @@
         if([403,404].includes(error.status)||error.status===409&&error.code!=='task_conflict')void proveAccess();
       }finally{value.nativeSaving=false;if(valid()&&saved&&closeAfter)closeCard({force:true});else if(card===value&&current(scope))renderCard();}
     };
+    value.syncLinkedDealStageSave=sync;
     save.onclick=()=>void saveEdits();value.saveAndExit=()=>saveEdits(true);value.canSaveAndExit=()=>valid()&&!save.disabled;
   }
   let nativeCompletion=null;
@@ -1254,6 +1351,14 @@
         state.task.related_deal_id=next.link?.source==='native'?next.link.id:null;
         state.task.related_kommo_deal_id=next.link?.source==='kommo'?next.link.id:null;
         if(state.source==='kommo')state.task.kommo_lead_id=next.link?.source==='kommo'?next.link.id:null;
+        else{
+          state.task.deal_id=state.task.related_deal_id;
+          state.linkedDealStage=undefined;state.linkedDealStageDraft=null;
+          state.linkedDealStageError=false;state.linkedDealStageRequest=null;
+          $('taskFlowCardBody').querySelector('[data-task-linked-deal-stage]')?.remove();
+          renderTaskDealStage($('taskFlowCardBody'),state);
+          state.syncLinkedDealStageSave?.();
+        }
         mountTaskDealBinding(state,box);box.querySelector('[role=status]').textContent=deal?words[2]:words[3];
       }catch(_error){if(isCurrent())status.textContent=words[5];}
       finally{saving=false;if(isCurrent()){field.removeAttribute('aria-busy');controls.forEach(el=>el.disabled=false);}}
@@ -1341,7 +1446,7 @@
     if(dealOrigin?.button?.isConnected&&dealOrigin.current()){
       dealOrigin.button.dispatchEvent(new CustomEvent('tenant-confirmed-deal-task',{detail:{...row,source}}));
     }
-    const field=(label,value,isDue=false)=>`<div class="task-detail-field"><b>${esc(label)}</b><div ${isDue?'data-task-due-value':''}>${esc(value||c.none)}</div></div>`;
+    const field=(label,value,isDue=false,isPriority=false)=>`<div class="task-detail-field" ${isPriority?'data-task-priority-field':''}><b>${esc(label)}</b><div ${isDue?'data-task-due-value':''}>${esc(value||c.none)}</div></div>`;
     const inlineNative=nativeCardWritable(card), relatedLabels=contextLabels();
     const offline=offlineTaskWritable(card),draft=offline?(card.offlineDraft??=offlineTaskFields(row)):null;
     const archiveRevision=source==='kommo'&&!kommoArchiveOnline()&&/^[a-f0-9]{64}$/.test(row.offline_archive_revision||'')
@@ -1349,7 +1454,7 @@
     const kommoDeal=source==='native'&&taskId('kommo',row.related_kommo_deal_id);
     const dealId=kommoDeal|| (source==='native'&&uuid(row.related_deal_id)?String(row.related_deal_id):source==='kommo'?linkedDeal(source,row):null);
     const dealField=row.task_deal_binding?'<section class="task-detail-field" data-task-deal-binding></section>':dealId?'<div class="task-detail-field"><b>'+esc(c.deal)+'</b><div><a data-task-open-deal href="#nativeEntityCard" style="color:#007fbd;overflow-wrap:anywhere" title="'+esc(row.deal_title||row.related_kommo_deal_title||'')+'">#'+esc(row.deal_number||dealId)+'</a></div></div>':row.deal_id||row.kommo_lead_id?field(c.deal,row.deal_title):'<section class="task-detail-field" data-task-deal-binding></section>';
-    body.innerHTML=source==='kommo'?`<div class="task-detail-fields${offline?' task-detail-fields-offline':''}">${field(c.assignee,row.responsible_name)}${offline?`<label class="task-detail-field"><b>${esc(c.due)}</b><input id="offlineTaskDue" type="datetime-local" value="${esc(draft.due)}" ${card.saving?'disabled':''}></label>`:actions.reschedule===true&&row.status==='open'&&row.source_revision?`<div class="task-detail-field"><b id="kommoTaskDueLabel">${esc(c.due)}</b><input aria-labelledby="kommoTaskDueLabel" id="kommoTaskDue" type="datetime-local" required value="${esc(localDue(row.due_at))}" ${card.saving||pendingMove('kommo',row.id)||textUpdatePending(row.id)?'disabled':''}></div>`:field(c.due,date(row.due_at),true)}${offline?`<label class="task-detail-field"><b>${esc(relatedLabels.priority)}</b><select id="offlineTaskPriority" ${card.saving?'disabled':''}><option value="">${esc(c.none)}</option>${nativePriorities.map(p=>'<option value="'+p+'"'+(p===draft.priority?' selected':'')+'>'+esc(relatedLabels[p])+'</option>').join('')}</select></label>`:field(relatedLabels.priority,nativePriorities.includes(row.priority)?relatedLabels[row.priority]:'')}${dealField}</div><label class="task-detail-description"><b>${esc(f.body)}</b><textarea id="kommoTaskText" data-task-description rows="4" maxlength="3500" ${(offline||actions.edit_text===true&&row.status==='open'&&row.source_revision&&!textUpdatePending(row.id))&&!card.saving?'':'readonly'}>${esc(offline?draft.text:card.textDraft??textUpdatePending(row.id)?.text??cleanText(row.text))}</textarea></label>`:`<div class="meta task-detail-fields">${inlineNative?'<label class="task-detail-field"><b>'+esc(c.assignee)+'</b><select data-native-card-assignee required></select></label>':field(c.assignee,row.responsible_name)}${inlineNative?'<label class="task-detail-field"><b>'+esc(c.due)+'</b><input type="datetime-local" data-native-card-due></label>':field(c.due,date(row.due_at),true)}${dealField}${inlineNative?'<label class="task-detail-field"><b>'+esc(relatedLabels.priority)+'</b><select data-native-card-priority>'+nativePriorities.map(p=>'<option value="'+p+'">'+esc(relatedLabels[p])+'</option>').join('')+'</select></label>':field(relatedLabels.priority,relatedLabels[row.priority||'normal'])}</div>`;
+    body.innerHTML=source==='kommo'?`<div class="task-detail-fields${offline?' task-detail-fields-offline':''}">${field(c.assignee,row.responsible_name)}${offline?`<label class="task-detail-field"><b>${esc(c.due)}</b><input id="offlineTaskDue" type="datetime-local" value="${esc(draft.due)}" ${card.saving?'disabled':''}></label>`:actions.reschedule===true&&row.status==='open'&&row.source_revision?`<div class="task-detail-field"><b id="kommoTaskDueLabel">${esc(c.due)}</b><input aria-labelledby="kommoTaskDueLabel" id="kommoTaskDue" type="datetime-local" required value="${esc(localDue(row.due_at))}" ${card.saving||pendingMove('kommo',row.id)||textUpdatePending(row.id)?'disabled':''}></div>`:field(c.due,date(row.due_at),true)}${offline?`<label class="task-detail-field" data-task-priority-field><b>${esc(relatedLabels.priority)}</b><select id="offlineTaskPriority" ${card.saving?'disabled':''}><option value="">${esc(c.none)}</option>${nativePriorities.map(p=>'<option value="'+p+'"'+(p===draft.priority?' selected':'')+'>'+esc(relatedLabels[p])+'</option>').join('')}</select></label>`:field(relatedLabels.priority,nativePriorities.includes(row.priority)?relatedLabels[row.priority]:'',false,true)}${dealField}</div><label class="task-detail-description"><b>${esc(f.body)}</b><textarea id="kommoTaskText" data-task-description rows="4" maxlength="3500" ${(offline||actions.edit_text===true&&row.status==='open'&&row.source_revision&&!textUpdatePending(row.id))&&!card.saving?'':'readonly'}>${esc(offline?draft.text:card.textDraft??textUpdatePending(row.id)?.text??cleanText(row.text))}</textarea></label>`:`<div class="meta task-detail-fields">${inlineNative?'<label class="task-detail-field"><b>'+esc(c.assignee)+'</b><select data-native-card-assignee required></select></label>':field(c.assignee,row.responsible_name)}${inlineNative?'<label class="task-detail-field"><b>'+esc(c.due)+'</b><input type="datetime-local" data-native-card-due></label>':field(c.due,date(row.due_at),true)}${dealField}${inlineNative?'<label class="task-detail-field" data-task-priority-field><b>'+esc(relatedLabels.priority)+'</b><select data-native-card-priority>'+nativePriorities.map(p=>'<option value="'+p+'">'+esc(relatedLabels[p])+'</option>').join('')+'</select></label>':field(relatedLabels.priority,relatedLabels[row.priority||'normal'],false,true)}</div>`;
     const dueValue=body.querySelector('[data-task-due-value],#offlineTaskDue,#kommoTaskDue,[data-native-card-due]');
     if(dueValue){
       const paintDue=deadline=>dueValue.toggleAttribute('data-task-overdue',
@@ -1396,7 +1501,7 @@
       add(card.saving?f.saving:offlineTaskCopy().save,saveOfflineTask,'data-offline-task-save');
       const button=footer.lastChild;button.title=offlineTaskCopy().hint;
       taskSaveLabel(button,card.saving?f.saving:offlineTaskCopy().save,Boolean(card.saving));
-      const sync=syncOfflineButtons=()=>{button.disabled=Boolean(card.saving||card.needsRefresh||!offlineTaskDirty(card)||!draft.text.trim());const finish=lower.querySelector('[data-task-complete]'),remove=footer.querySelector('[data-task-offline-archive]');if(finish)finish.disabled=Boolean(card.saving||card.needsRefresh||offlineTaskDirty(card));if(remove)remove.disabled=Boolean(card.saving||card.needsRefresh||offlineTaskDirty(card));};
+      const sync=syncOfflineButtons=()=>{button.disabled=Boolean(card.saving||card.needsRefresh||(!offlineTaskDirty(card)&&!taskDealStageSelection(card))||!draft.text.trim());const finish=lower.querySelector('[data-task-complete]'),remove=footer.querySelector('[data-task-offline-archive]');if(finish)finish.disabled=Boolean(card.saving||card.needsRefresh||offlineTaskDirty(card));if(remove)remove.disabled=Boolean(card.saving||card.needsRefresh||offlineTaskDirty(card));};
       for(const [id,k] of [['offlineTaskDue','due'],['offlineTaskPriority','priority'],['kommoTaskText','text']])$(id).oninput=e=>{draft[k]=e.target.value;sync();};
       sync();
     }
@@ -1483,7 +1588,21 @@
     if(description){description.querySelector('textarea').dataset.taskStatus=row.status;lower.prepend(description);}
     body.append(lower);
     syncOfflineButtons?.();
+    card.syncLinkedDealStageSave=syncOfflineButtons||null;
     if(inlineNative)renderNativeCardEditor(body,card,description,footer);
+    const priorityField=body.querySelector('[data-task-priority-field]'),headerPriority=$('taskFlowCardPriority');
+    if(priorityField&&headerPriority){
+      const priority=priorityField.querySelector('select'),display=priority||priorityField.querySelector('div');
+      const position=document.createElement('span');position.hidden=true;position.dataset.taskStagePosition='';
+      priorityField.replaceWith(position);
+      if(display){
+        if(priority)priority.setAttribute('aria-label',relatedLabels.priority);
+        const paintPriority=()=>{headerPriority.dataset.priority=priority?.value??(row.priority||'normal');};
+        priority?.addEventListener('input',paintPriority);
+        headerPriority.replaceChildren(display);headerPriority.hidden=false;paintPriority();
+      }
+    }
+    renderTaskDealStage(body,card);
     renderCustomer(body,card);
     renderCardTabs();
     if(activeTaskTab==='dialog'&&displayedTaskDialogCustomer!==taskDialogCustomerKey(row))selectTaskTab('dialog',true);
@@ -1532,13 +1651,14 @@
     }else if(dirty&&!confirm(text().cancel+'?'))return;
     snapshot.nativeDraft=null;
     const salesOutcome=action==='complete'&&salesOptions(snapshot).includes(snapshot.salesOutcomeDraft)?snapshot.salesOutcomeDraft:null;
+    const selection=action==='complete'?taskDealStageSelection(snapshot):null;
     snapshot.stateSaving=true;
     if($('nativeTaskSalesOutcome'))$('nativeTaskSalesOutcome').disabled=true;
     if($('nativeTaskResolution'))$('nativeTaskResolution').readOnly=true;
     if(nativeCompletion?.state===snapshot){nativeCompletion.submit.disabled=true;nativeCompletion.cancel.disabled=true;}
 
     $('taskFlowCardActions').querySelectorAll('button').forEach(button=>button.disabled=true);
-    try{const data=await api('/api/platform/crm/native/tasks/'+encodeURIComponent(id),{method:'POST',scope,body:{action,...identity(),expected_updated_at:snapshot.task.updated_at,...(action==='complete'&&snapshot.resolutionDraft?.trim()?{resolution:snapshot.resolutionDraft.trim()}:{}),...(salesOutcome?{sales_outcome:salesOutcome}:{})}});if(!current(scope)||serial!==cardRevision||card!==snapshot)return;if(action==='archive'){if(data.archived!==true)throw Object.assign(new Error('invalid_receipt'),{unknown:true});snapshot.stateSaving=false;const origin=dealOrigin;closeCard({force:true});if(origin?.current())origin.button.closest('[data-feed-item]')?.remove();await refreshSource('native',{force:true});return;}if(!rowValid('native',{...data.task,source:'native',status:data.task?.status})||data.task.id!==id||data.task.status!==(action==='complete'?'completed':'open')||(salesOutcome&&data.task.sales_outcome!==salesOutcome))throw Object.assign(new Error('invalid_receipt'),{unknown:true});closeNativeCompletion();card={...snapshot,stateSaving:false,completing:false,salesOutcomeDraft:'',resolutionDraft:'',task:{...data.task,source:'native'},actions:taskActions('native',data.task,snapshot.actions)};renderCard();confirmed('native',data.task);
+    try{const data=await api('/api/platform/crm/native/tasks/'+encodeURIComponent(id),{method:'POST',scope,body:{action,...identity(),expected_updated_at:snapshot.task.updated_at,...(action==='complete'&&snapshot.resolutionDraft?.trim()?{resolution:snapshot.resolutionDraft.trim()}:{}),...(salesOutcome?{sales_outcome:salesOutcome}:{}),...(selection?{linked_deal_stage:selection}:{})}});if(!current(scope)||serial!==cardRevision||card!==snapshot)return;if(action==='archive'){if(data.archived!==true)throw Object.assign(new Error('invalid_receipt'),{unknown:true});snapshot.stateSaving=false;const origin=dealOrigin;closeCard({force:true});if(origin?.current())origin.button.closest('[data-feed-item]')?.remove();await refreshSource('native',{force:true});return;}if(!rowValid('native',{...data.task,source:'native',status:data.task?.status})||data.task.id!==id||data.task.status!==(action==='complete'?'completed':'open')||(salesOutcome&&data.task.sales_outcome!==salesOutcome)||!taskDealStageReceipt(data.task,selection))throw Object.assign(new Error('invalid_receipt'),{unknown:true});closeNativeCompletion();card={...snapshot,...(selection?{linkedDealStage:undefined,linkedDealStageDraft:null}:{}),stateSaving:false,completing:false,salesOutcomeDraft:'',resolutionDraft:'',task:{...data.task,source:'native'},actions:taskActions('native',data.task,snapshot.actions)};renderCard();confirmed('native',data.task);
       const confirmedCard=card;
       try{
         const latest=await read('native',{task_id:id},scope);
@@ -1581,11 +1701,11 @@
     try{
       const path='/api/platform/crm/native/tasks'+(id?'/'+encodeURIComponent(id):'');
       const result=await api(path,{method:'POST',scope,body:{...command,...identity(),...(id?{action:'update',expected_updated_at:version}:{})}});
-      if(!matches(result.task))throw Object.assign(new Error('invalid_receipt'),{unknown:true});
+      if(!matches(result.task)||!taskDealStageReceipt(result.task,command.linked_deal_stage))throw Object.assign(new Error('invalid_receipt'),{unknown:true});
       if(!id)clearPending('native',scope);
       return result.task;
     }catch(error){
-      if(id&&error.unknown&&current(scope)&&version){
+      if(id&&!command.linked_deal_stage&&error.unknown&&current(scope)&&version){
         // Reconcile the existing task only; a lost reply is not permission to repeat a write.
         try{
           const data=await read('native',{task_id:id},scope),task=data.task;

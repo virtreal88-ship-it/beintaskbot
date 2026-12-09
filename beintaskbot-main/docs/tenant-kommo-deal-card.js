@@ -1342,7 +1342,7 @@
       }
     });
   }
-  function customerEditor({general,deal,api,current,view,identity}){
+  function customerEditor({general,deal,api,current,view,identity,readyPipeline,allowsPipeline}){
     if(deal.can_edit_customer!==true||!identity?.expected_tenant_id||!identity?.expected_user_id||
        !/^[a-f0-9]{64}$/.test(deal.customer_revision||'')||!deal.form_details)return;
     const host=general.querySelector('[data-deal-customer-read]'),locale=window.tenantI18n?.language;
@@ -1367,6 +1367,7 @@
     };
     bindStageAutosave(editor,{button:save,status,current:stillCurrent,baseline:()=>clean,form,
       commit:async(pipeline_id,stage_id,baseline)=>{
+        if(!allowsPipeline(pipeline_id))throw Error('invalid_pipeline');
         const {budget,...fields}=baseline;
         return write({fields:{...fields,pipeline_id,stage_id}});
       },changed:(stage,receipt)=>{
@@ -1382,9 +1383,10 @@
         try{const updated=await write({relation:{field:key,id}});if(String(updated[key]||'')!==String(id||''))throw Error('invalid_relation_receipt');}
         finally{linkBusy=false;if(stillCurrent())save.disabled=false;}
       },changed:(field,id)=>{clean[field]=id;dirty();host.closest('.modal')?.dispatchEvent(new Event('deal-dialogues-refresh'));document.dispatchEvent(new CustomEvent('tenant-kommo-deal-contact-changed',{detail:{identity}}));}});
-    void Promise.allSettled([api('/api/platform/crm/deal-board-preferences'),api('/api/platform/crm/native/deals?options=1')]).then(([board,native])=>{
+    void Promise.allSettled([api('/api/platform/crm/deal-board-preferences'),api('/api/platform/crm/native/deals?options=1'),readyPipeline?.()]).then(([board,native])=>{
       if(!stillCurrent())return;
-      const choices=(board.value?.move_stage_targets||[]).filter(chosenStages(board.value)),sources=board.value?.move_stage_sources||[];
+      const chosen=chosenStages(board.value);
+      const choices=(board.value?.move_stage_targets||[]).filter(t=>allowsPipeline(t.pipeline_id)&&chosen(t)),sources=board.value?.move_stage_sources||[];
       const permitted=sources.some(x=>String(x.pipeline_id)===String(initial.pipeline_id)&&String(x.stage_id)===String(initial.stage_id));
       const stageHints=({ru:['Не удалось проверить доступные этапы.','Этот этап нельзя менять с текущими правами.','Для этой сделки нет другого доступного этапа.'],
         en:['Could not check available stages.','Your current permissions do not allow changing this stage.','There is no other available stage for this deal.'],
@@ -1501,7 +1503,7 @@
     }
     return reads;
   }
-  function mount({host,deal,api=window.tenantTaskFlow?.api,isCurrent,editCustomer=false,primed=null,offlinePlacement=null,retained=false,retainedStages=null}){
+  function mount({host,deal,api=window.tenantTaskFlow?.api,isCurrent,editCustomer=false,primed=null,offlinePlacement=null,retained=false,retainedStages=null,readyPipeline,allowsPipeline=()=>true}){
     const c=labels(),words=copy(),locale=detailsCopy(),general=document.createElement('section'),tasksPanel=document.createElement('section'),notesPanel=document.createElement('section');
     general.innerHTML=retained?retainedOverview(deal,words):overview(deal,words);
     tasksPanel.className=notesPanel.className='kommo-deal-section';
@@ -1560,7 +1562,7 @@
     const offline=Array.isArray(integrations)&&!integrations.some(row=>['kommo','kommo_manual'].includes(row.provider)&&row.status==='connected');
     if(offline&&(deal.native_placement||offlinePlacement))stageBar.dataset.retainedDealControls='';
     window.tenantSupportInbox?.mountDealComposer?.(view,{source:'kommo',id:String(deal.kommo_lead_id)},isCurrent,{offline});
-    if(!retained)customerEditor({general,deal,api,current,view,autoOpen:editCustomer,identity:flow?.identity?.()});
+    if(!retained)customerEditor({general,deal,api,current,view,autoOpen:editCustomer,identity:flow?.identity?.(),readyPipeline,allowsPipeline});
     const peopleLinks=deal.offline_people&&offlinePeopleEditor({general,deal,api,current,identity:flow?.identity?.(),view,retained});
     if(!peopleLinks&&!general.querySelector('[data-deal-customer-form]'))showReadOnlyCompany({
       host:view.companyHost,contactId:deal.offline_people?.contact?.id||deal.form_details?.contact_id||deal.linked_contact_id,
@@ -1713,13 +1715,14 @@
         };
         stageBar.addEventListener('focusout',event=>{if(event.relatedTarget&&!stageBar.contains(event.relatedTarget))close();});
       }).catch(()=>{if(current())feedback.textContent=l.failed;});
-    } else void Promise.resolve().then(()=>api('/api/platform/crm/deal-board-preferences')).then(policy=>{
+    } else void Promise.all([api('/api/platform/crm/deal-board-preferences'),readyPipeline?.()]).then(([policy])=>{
       if(!current())return;
       const sources=policy.move_stage_sources||[],isChosen=chosenStages(policy),baseTargets=(policy.move_stage_targets||[]).filter(isChosen);
       stageCatalog=policy.catalog||[];
       const catalogFor=id=>policy.catalog?.find(p=>String(p.pipeline_id)===String(id));
       const permitted=()=>sources.some(t=>String(t.pipeline_id)===String(stageRow.pipeline_id)&&String(t.stage_id)===String(stageRow.status_id));
       const targetsFor=id=>{
+        if(!allowsPipeline(id))return [];
         // Completing in another pipeline would bypass the approval workflow.
         // First choose a regular stage there, then use its successful stage.
         const same=String(id)===String(stageRow.pipeline_id);
