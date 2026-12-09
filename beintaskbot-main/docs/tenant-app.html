@@ -3087,15 +3087,24 @@ body[data-app-ui=kwid] .app-avatar-button{position:relative;border-radius:50%}
   flex:none;margin-block:var(--task-completion-gap)
 }
 
-/* On short screens the action stays in view; only the task fields scroll. */
+/* Completion is secondary to Save; on compact cards keep it in reach. */
+#taskFlowCard #taskFlowCardBody .task-detail-completion-native{
+  display:flex;justify-content:center;margin:12px 0 0;padding:0 0 3px;background:var(--card)
+}
+#taskFlowCard #taskFlowCardBody .task-detail-completion-native>button{
+  display:inline-flex;align-items:center;justify-content:center;gap:8px;width:100%;min-height:44px;padding:0 16px;
+  border:1px solid #cbd5e1;border-radius:11px;color:#334155;background:#f1f5f9;font-size:14px;font-weight:650;box-shadow:none
+}
+#taskFlowCard #taskFlowCardBody .task-detail-completion-native>button::before{
+  content:"";width:10px;height:5px;border-left:2px solid currentColor;border-bottom:2px solid currentColor;transform:translateY(-1px) rotate(-45deg)
+}
+#taskFlowCard #taskFlowCardBody .task-detail-completion-native>button:enabled:hover{background:#e2e8f0}
+html[data-app-theme=dark] #taskFlowCard #taskFlowCardBody .task-detail-completion-native>button{background:#272f3b;border-color:#485569;color:#e2e8f0}
+html[data-app-theme=dark] #taskFlowCard #taskFlowCardBody .task-detail-completion-native>button:enabled:hover{background:#343f50}
 @media(max-height:810px){
-  #taskFlowCard #taskFlowCardBody:has(.task-detail-completion-native) .task-detail-lower{display:contents}
-  #taskFlowCard #taskFlowCardBody:has(.task-detail-completion-native) .task-detail-description :is(textarea[data-task-description],#kommoTaskText){
-    height:clamp(88px,17dvh,144px);
-  }
-  #taskFlowCard #taskFlowCardBody .task-detail-completion-native{
-    position:sticky;inset-block-end:0;z-index:2;margin-block:8px 0;padding-block:3px 6px;background:var(--card,#fff)
-  }
+  #taskFlowCard #taskFlowCardBody .task-detail-lower:has(.task-detail-completion-native){display:contents}
+  #taskFlowCard #taskFlowCardBody:has(.task-detail-completion-native) .task-detail-description :is(textarea[data-task-description],#kommoTaskText){height:clamp(88px,17dvh,144px)}
+  #taskFlowCard #taskFlowCardBody .task-detail-completion-native{position:sticky;inset-block-end:0;z-index:2;padding:6px 0}
 }
 /* Keep the edit form visible on short desktop windows without hiding overflow. */
 @media(min-width:701px) and (max-height:720px){
@@ -3176,7 +3185,22 @@ body[data-app-ui=kwid] .app-avatar-button{position:relative;border-radius:50%}
 #nativeTaskModal #nativeTaskForm{min-height:0;overflow-y:auto;padding-block-end:48px}
 #nativeTaskModal[data-crm-header] #nativeTaskForm>.crm-modal-actions:not(:has(button:not(.crm-header-original):not([hidden]))){display:none!important}
 #nativeTaskModal .modal-head>.crm-header-actions{gap:12px;margin-block:4px;margin-inline-end:8px}
-#taskFlowCard .modal-head>.crm-header-actions{margin-block-start:10px}
+#taskFlowCard .modal-head{--task-header-actions-offset:10px}
+#taskFlowCard .modal-head>.crm-header-actions{margin-block-start:var(--task-header-actions-offset)}
+#taskFlowCard .modal-head:has(>.crm-header-actions)>.task-card-heading{align-self:center;margin-block-start:var(--task-header-actions-offset)}
+#taskFlowCard .task-card-heading{display:flex;align-items:baseline;gap:10px;flex-wrap:wrap;min-width:0}
+#taskFlowCard .task-card-heading h2{margin:0}
+#taskFlowCard #taskFlowCardPriority{color:var(--muted);font-size:13px;font-weight:650;white-space:nowrap}
+#taskFlowCard #taskFlowCardPriority[hidden],#taskFlowCard [data-task-linked-deal-stage][hidden]{display:none}
+#taskFlowCard #taskFlowCardPriority[data-priority=high]{color:#914c08}
+#taskFlowCard #taskFlowCardPriority[data-priority=urgent]{color:var(--danger)}
+#taskFlowCard #taskFlowCardPriority[data-priority=low]{color:var(--brand-deep)}
+html[data-app-theme=dark] #taskFlowCard #taskFlowCardPriority[data-priority=high]{color:#ffc772}
+#taskFlowCard #taskFlowCardPriority select{width:auto;max-width:100%;height:auto;min-height:24px;padding:0 2px;margin:0;border:0;background:transparent;color:inherit;box-shadow:none;font:inherit}
+#taskFlowCard #taskFlowCardPriority select:enabled{cursor:pointer}
+#taskFlowCard #taskFlowCardPriority select:focus-visible{outline:2px solid var(--brand);outline-offset:2px}
+#taskFlowCard .crm-header-actions [data-crm-header-save]{background:var(--brand-deep);border-color:var(--brand-deep);color:var(--card)}
+#taskFlowCard .crm-header-actions [data-crm-header-close]{background:var(--card);border-color:var(--brand);color:var(--brand-deep)}
 :is(#dealModal,#nativeDealModal,#nativeEntityCard[data-type=deal]) .modal-head>.crm-header-actions{gap:16px;margin-block:4px;margin-inline-end:8px}
 @media(max-width:600px){:is(#dealModal,#nativeDealModal,#nativeEntityCard[data-type=deal]) .modal-head>.crm-header-actions{gap:8px;margin-block:2px;margin-inline-end:4px}}
 @media(max-width:600px){#nativeTaskModal .modal-head>.crm-header-actions{gap:8px;margin-inline-end:4px}}
