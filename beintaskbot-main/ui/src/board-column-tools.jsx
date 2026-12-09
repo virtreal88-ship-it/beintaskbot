@@ -149,6 +149,7 @@ export function BoardPipelineTools({pipeline, source, tools}) {
   const title=({ru:'Настроить воронку',en:'Pipeline settings',az:'Vərəq ayarları'})[document.documentElement.lang]||'Vərəq ayarları';
   const listTitle=({ru:'Этапы воронки',en:'Pipeline stages',az:'Vərəqin mərhələləri'})[document.documentElement.lang]||'Vərəqin mərhələləri';
   const ownerTools=pipeline.can_manage_columns===true;
+  const editPipeline=ownerTools||source==='native'&&pipeline.can_edit_native_pipeline===true;
   const stages=pipeline.stages||[],editable=ownerTools?stages:stages.filter(stage=>stage.can_edit_stage_layout===true);
   const closeAfter=async action=>{if(await action)setOpen(false);};
   return <>
@@ -160,7 +161,7 @@ export function BoardPipelineTools({pipeline, source, tools}) {
         borderWidth="1px" borderColor="app.line" borderRadius="xl" shadow="lg">
         <Dialog.Header px="5" py="4" borderBottomWidth="1px" borderColor="app.line"><Dialog.Title>{title}</Dialog.Title></Dialog.Header>
         <Dialog.Body px="5" py="4"><Stack gap="4">
-          {ownerTools&&<form onSubmit={event=>{event.preventDefault();if(name.trim()&&name.trim()!==pipeline.name.trim())
+          {editPipeline&&<form onSubmit={event=>{event.preventDefault();if(name.trim()&&name.trim()!==pipeline.name.trim())
             void tools.save(pipeline.pipeline_id,{action:'rename_pipeline',name:name.trim()});}}>
             <Stack gap="2"><Box as="label" display="grid" gap="1.5"><Box as="span" fontWeight="600">{c.pipeline}</Box>
               <SettingName value={name} required disabled={tools.busy} onChange={event=>setName(event.target.value)}/></Box>
@@ -178,14 +179,14 @@ export function BoardPipelineTools({pipeline, source, tools}) {
                 {position>=0?<BoardColumnTools inline inPipelineEditor tools={tools} pipeline={pipeline} stage={stage}
                   appearance={appearance} source={source} previous={editable[position-1]?.stage_id} next={editable[position+1]?.stage_id}>
                   <PipelineStageName pipeline={pipeline} stage={stage} tools={tools}/>
-                  {!ownerTools&&<Box {...style} data-stage-color-dot=""/>}
+                  {!ownerTools&&pipeline.can_edit_native_pipeline!==true&&<Box {...style} data-stage-color-dot=""/>}
                 </BoardColumnTools>:<Box display="flex" alignItems="center" justifyContent="space-between" gap="2">
                   <Box as="span" overflowWrap="anywhere">{stage.name}</Box><Box {...style} data-stage-color-dot=""/>
                 </Box>}
               </Box>;
             })}
           </Stack>}
-          {ownerTools&&source==='native'&&(newStage?<form onSubmit={async event=>{
+          {editPipeline&&source==='native'&&(newStage?<form onSubmit={async event=>{
             event.preventDefault();
             if(newStage.name.trim()&&await tools.save(pipeline.pipeline_id,{action:'create_stage',stage_id:newStage.id,name:newStage.name.trim()}))setNewStage(null);
           }}><Stack gap="2"><Box as="label" display="grid" gap="1.5"><Box as="span" fontWeight="600">{c.stage}</Box>
@@ -212,10 +213,11 @@ export function BoardColumnTools({tools, pipeline, stage, appearance, source, pr
   const [confirming,setConfirming]=useState(false),[preview,setPreview]=useState(null);
   const c = copy(), d=eraseCopy(), m=stageMoveCopy(), trigger = useRef(null);
   const ownerTools=pipeline.can_manage_columns===true;
+  const colorTools=ownerTools||source==='native'&&pipeline.can_edit_native_pipeline===true;
   if(!ownerTools&&(source!=='native'||stage.can_edit_stage_layout!==true))return null;
   const currentAutomatic=source==='kommo'?!stage.has_color_override:!stage.color;
   const nameChanged=!inPipelineEditor&&stageName.trim()!==stage.name.trim();
-  const colorChanged=ownerTools&&(automatic!==currentAutomatic||!automatic&&color!==appearance.color);
+  const colorChanged=colorTools&&(automatic!==currentAutomatic||!automatic&&color!==appearance.color);
   const changeOpen = nextOpen => {
     if(nextOpen){
       setPipelineName(pipeline.name);
@@ -252,7 +254,7 @@ export function BoardColumnTools({tools, pipeline, stage, appearance, source, pr
               {!inPipelineEditor&&<label style={{display:'grid',gap:6}}><span>{c.stage}</span><input value={stageName} required maxLength={180}
                 style={{width:'100%',padding:'8px 10px',border:'1px solid var(--line)',borderRadius:8,background:'var(--card)'}}
                 onChange={event=>setStageName(event.target.value)}/></label>}
-              {ownerTools&&<><label style={{display:'flex',alignItems:'center',gap:10}}><span>{c.color}</span><input type="color" value={color} disabled={automatic}
+              {colorTools&&<><label style={{display:'flex',alignItems:'center',gap:10}}><span>{c.color}</span><input type="color" value={color} disabled={automatic}
                 style={{width:44,height:32,padding:3,border:'1px solid var(--line)',borderRadius:7,background:'var(--card)',cursor:automatic?'default':'pointer'}}
                 onChange={event=>setColor(event.target.value)}/></label>
               <label style={{display:'flex',alignItems:'center',gap:8}}><input type="checkbox" checked={automatic} onChange={event=>setAutomatic(event.target.checked)}/> <span>{c.auto}</span></label></>}
@@ -262,7 +264,7 @@ export function BoardColumnTools({tools, pipeline, stage, appearance, source, pr
             {previous&&<Button variant="outline" disabled={tools.busy} onClick={()=>void closeAfter(tools.moveRelative(pipeline.pipeline_id,stage.stage_id,previous,'before'))}>{inline?({ru:'Выше',en:'Move up',az:'Yuxarı'})[document.documentElement.lang]||'Yuxarı':c.left}</Button>}
             {next&&<Button variant="outline" disabled={tools.busy} onClick={()=>void closeAfter(tools.moveRelative(pipeline.pipeline_id,stage.stage_id,next,'after'))}>{inline?({ru:'Ниже',en:'Move down',az:'Aşağı'})[document.documentElement.lang]||'Aşağı':c.right}</Button>}
           </div>}
-          {!inline&&source==='kommo'&&pipeline.has_column_overrides&&<Button variant="outline" whiteSpace="normal" height="auto" minH="44px"
+          {!inline&&ownerTools&&source==='kommo'&&pipeline.has_column_overrides&&<Button variant="outline" whiteSpace="normal" height="auto" minH="44px"
             disabled={tools.busy} onClick={()=>void closeAfter(tools.save(pipeline.pipeline_id,{action:'reset'}))}>{c.reset}</Button>}
           {tools.error&&<p role="alert">{tools.error}</p>}
         </Stack>;
@@ -279,7 +281,7 @@ export function BoardColumnTools({tools, pipeline, stage, appearance, source, pr
         void tools.moveRelative(pipeline.pipeline_id,stage.stage_id,anchor,before?'before':'after');
       }}>⋮⋮</button>
     {children}
-    {(!inPipelineEditor||ownerTools)&&<button type="button" className="outline" ref={trigger} disabled={tools.busy} title={c.settings} aria-label={c.settings}
+    {(!inPipelineEditor||colorTools)&&<button type="button" className="outline" ref={trigger} disabled={tools.busy} title={c.settings} aria-label={c.settings}
       style={{padding:'4px 7px',...(inline?{border:0,background:'transparent',color:'var(--muted)'}:{})}} aria-expanded={open} onClick={()=>changeOpen(true)}>{inPipelineEditor?
         <Box as="span" display="inline-block" bg={appearance.color} borderRadius="full" w="14px" h="14px" data-stage-color-dot=""/>:'⋯'}</button>}
     <Dialog.Root open={open} onOpenChange={event=>{if(!tools.busy)changeOpen(event.open);}} finalFocusEl={()=>trigger.current} placement="center" size="sm">

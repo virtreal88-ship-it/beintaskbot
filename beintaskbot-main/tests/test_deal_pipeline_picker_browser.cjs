@@ -50,7 +50,7 @@ function extra(){
    assert.equal(await page.locator('#dealFeedSource option[value="all"]').count(),1);
    await picker.selectOption('native|1');
    await page.waitForFunction(()=>document.querySelector('#dealPipelineControls select')?.value==='native|1');
-   assert.equal(await page.locator('#dealsList [data-deal-source="kommo"]').count(),0);
+   await page.waitForFunction(()=>pipelineFixture.preferred==='native|1'&&!document.querySelector('#dealsList [data-deal-source="kommo"]'));
    const columnButton=page.getByRole('button',{name:'Столбцы',exact:true});
    const columns=page.getByRole('dialog',{name:'Столбцы',exact:true});
    const groups=columns.locator('[data-pipeline-settings-id]');
