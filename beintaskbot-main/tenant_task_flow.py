@@ -341,7 +341,7 @@ def _rows(cur, profile, source, *, task_id=None, request_id=None, limit=None, se
     offline = {}
     if source == 'kommo' and (not binding or historical_binding):
         from tenant_kommo_task_offline import lookup
-        offline = lookup(cur, profile, selected_rows, detail=bool(task_id))
+        offline = lookup(cur, profile, selected_rows, detail=bool(task_id or limit and not retained_deal_feed))
     result = []
     companies=_task_company_names(cur,profile,source,selected_rows,proof,binding=binding)
     creator_names = _kommo_task_creator_names(cur, profile, selected_rows, proof) if source == 'kommo' else {}
