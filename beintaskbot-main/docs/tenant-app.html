@@ -3071,6 +3071,16 @@ body[data-app-ui=kwid] .app-avatar-button{position:relative;border-radius:50%}
   flex:none;margin-block:var(--task-completion-gap)
 }
 
+/* On short screens the action stays in view; only the task fields scroll. */
+@media(max-height:810px){
+  #taskFlowCard #taskFlowCardBody:has(.task-detail-completion-native) .task-detail-lower{display:contents}
+  #taskFlowCard #taskFlowCardBody:has(.task-detail-completion-native) .task-detail-description :is(textarea[data-task-description],#kommoTaskText){
+    height:clamp(88px,17dvh,144px);
+  }
+  #taskFlowCard #taskFlowCardBody .task-detail-completion-native{
+    position:sticky;inset-block-end:0;z-index:2;margin-block:8px 0;padding-block:3px 6px;background:var(--card,#fff)
+  }
+}
 /* Keep the edit form visible on short desktop windows without hiding overflow. */
 @media(min-width:701px) and (max-height:720px){
   :is(#nativeTaskModal,#taskFlowCard,#nativeCompanyModal,#nativeEntityCard[data-type="company"]){padding-block:8px}
