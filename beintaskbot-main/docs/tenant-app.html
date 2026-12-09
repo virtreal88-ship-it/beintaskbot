@@ -3085,7 +3085,7 @@ body[data-app-ui=kwid] .app-avatar-button{position:relative;border-radius:50%}
   display:flex;justify-content:center;margin:12px 0 0;padding:0 0 3px;background:var(--card)
 }
 #taskFlowCard #taskFlowCardBody .task-detail-completion-native>button{
-  display:inline-flex;align-items:center;justify-content:center;gap:8px;width:auto;min-height:44px;padding:0 16px;
+  display:inline-flex;align-items:center;justify-content:center;gap:8px;width:100%;min-height:44px;padding:0 16px;
   border:1px solid #cbd5e1;border-radius:11px;color:#334155;background:#f1f5f9;font-size:14px;font-weight:650;box-shadow:none
 }
 #taskFlowCard #taskFlowCardBody .task-detail-completion-native>button::before{
@@ -3097,9 +3097,6 @@ html[data-app-theme=dark] #taskFlowCard #taskFlowCardBody .task-detail-completio
 @media(max-height:810px){
   #taskFlowCard #taskFlowCardBody .task-detail-lower:has(.task-detail-completion-native){display:contents}
   #taskFlowCard #taskFlowCardBody .task-detail-completion-native{position:sticky;inset-block-end:0;z-index:2;padding:6px 0}
-}
-@media(max-width:600px){
-  #taskFlowCard #taskFlowCardBody .task-detail-completion-native>button{width:100%}
 }
 /* Keep the edit form visible on short desktop windows without hiding overflow. */
 @media(min-width:701px) and (max-height:720px){
