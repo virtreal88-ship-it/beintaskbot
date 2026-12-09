@@ -38,6 +38,10 @@
       background-image:var(--chat-wallpaper-dots);
       background-size:20px 20px;
     }
+    /* Keep the history wallpaper visible around the existing accept button and reply tabs. */
+    #view-dialogs .operator-chat-main:is(:has(> .operator-chat-scrollarea)) > :is(.operator-accept-action,.dialog-source-tabs){
+      background:transparent;
+    }
     #view-dialogs .operator-chat-main > .operator-chat-scrollarea,
     :is(#view-dialogs,.deal-linked-dialog-body,.task-linked-dialog-content) .operator-chat-scrollarea > :is(.operator-chat-history,.operator-history-tools),
     .deal-linked-dialog-main:has(> .deal-linked-dialog-body > .deal-linked-transcript) > .deal-linked-dialog-tools,
@@ -1187,12 +1191,14 @@ body[data-app-ui=kwid] .app-avatar-button{position:relative;border-radius:50%}
       const merged=append?[...state.deals,...rows]:rows;state.deals=[...new Map(merged.map(row=>[String(row.kommo_lead_id),row])).values()];dealFeeds.kommo=state.deals;dealQuery=query;dealKommoPipeline=placementPipeline;dealOffset=offset+rows.length;dealTotal=Number.isFinite(d.total)?d.total:dealOffset;if(!rows.length)dealOffset=dealTotal;dealLoaded.kommo=true;dealReadAt.kommo=Date.now();dealReadFailed.kommo=false;dirtyBulkSources.delete('kommo');dealWarnings.kommo=d.warning;renderDealFeeds();if(refresh&&!d.warning)window.tenantCrmSyncWatch?.('leads');
     }catch(e){if(!current())return;dealReadFailed.kommo=true;dealWarnings.kommo=dealLoaded.kommo&&![401,403,409].includes(e.status)?dealFeedCopy().stale:e.message;if([401,403,409].includes(e.status)){state.deals=[];dealFeeds.kommo=[];dealLoaded.kommo=false;dealDenied.kommo=true;}renderDealFeeds();}finally{if(dealsFlights.get(key)===request)dealsFlights.delete(key);if(dealFeedCurrent(own)&&serial===dealsReadSerial){dealsBusy=false;renderDealFeeds(false);setLoading(b,false);}}})();dealsFlights.set(key,request);return request;
   }
-  document.addEventListener('tenant-kommo-deal-contact-changed',event=>{
+  function refreshChangedKommoCard(event){
     const {identity}=event.detail||{};
     if(state.view!=='deals'||identity?.expected_tenant_id!==state.me?.tenant_id||String(identity.expected_user_id)!==String(state.me.telegram_id))return;
     ++dealsReadSerial;dealsFlights.clear();dealsBusy=false;
     if(showsDealSource('kommo'))void loadDeals(false);
-  });
+  }
+  document.addEventListener('tenant-kommo-deal-contact-changed',refreshChangedKommoCard);
+  document.addEventListener('tenant-kommo-deal-note-edited',refreshChangedKommoCard);
   document.addEventListener('tenant-kommo-stage-confirmed',event=>{
     const {context,row}=event.detail;
     if(!dealFeedAllowed('kommo')||context.tenant_id!==state.me?.tenant_id||String(context.user_id)!==String(state.me.telegram_id))return;

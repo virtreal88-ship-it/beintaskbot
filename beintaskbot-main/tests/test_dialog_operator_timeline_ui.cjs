@@ -21,10 +21,12 @@ const tick=async()=>{for(let i=0;i<18;i++)await new Promise(resolve=>setImmediat
  const w=new JSDOM(read('tenant-app.html'),{url:'https://timeline.test/app?view=dialogs',runScripts:'outside-only'}).window;
  w.document.querySelector('#view-dialogs').classList.add('active');
  w.tenantProfileSnapshot={success:true,member:{tenant_id:tenant,telegram_id:33,role:'owner',active:true,permissions:['dialogs']},capabilities:{modules:{dialogs:true}}};
- const queries=[];let release,holdOlder=false,exact=first,cooldown=false,dense=false,serverDefersOlder=false,reminderTest=false,reminderDue=false;
+ const queries=[];let release,holdOlder=false,exact=first,cooldown=false,dense=false,serverDefersOlder=false,reminderTest=false,reminderDue=false,completeLatest=false;
  const clock=w.Date.now();let now=clock;w.Date.now=()=>now;
  const denseNotes=Array.from({length:220},(_,i)=>({id:'dense-'+String(i).padStart(3,'0'),kind:'transfer',at:'2030-01-01T09:20:00Z',employee_name:'Synthetic employee'}));
- const res=result=>({ok:true,json:async()=>({success:true,result})});
+ // A real HTTP response is a snapshot; UI route updates cannot mutate the
+ // server fixture or an earlier response through shared JavaScript objects.
+ const res=result=>({ok:true,json:async()=>structuredClone({success:true,result})});
  w.fetch=async (url,options={})=>{
   const u=new URL(url,w.location.origin),q=u.searchParams;
   assert.ok(!options.method||options.method==='GET','operator events never trigger a write or a provider action');
@@ -55,7 +57,7 @@ const tick=async()=>{for(let i=0;i<18;i++)await new Promise(resolve=>setImmediat
    }
    if(cooldown)return res({dialog:exact,messages:[m2,m3],next_before:'m2',...(q.has('operator_events')?{operator_events_retry_after_ms:12000}:{})});
    const sameRevision=q.get('operator_events_revision')===String(exact.lifecycle.revision);
-   return res({dialog:exact,messages:[m2,m3],next_before:'m2',...(sameRevision?{}:
+   return res({dialog:exact,messages:[m2,m3],next_before:completeLatest?null:'m2',...(sameRevision?{}:
       {operator_events:exact.lifecycle.revision===8?[handoff]:[started,handoff,anonymous],operator_events_revision:exact.lifecycle.revision})});
   }
   throw new Error('Unexpected synthetic request '+u.pathname);
@@ -64,6 +66,10 @@ const tick=async()=>{for(let i=0;i<18;i++)await new Promise(resolve=>setImmediat
  const view=()=>[...w.document.querySelectorAll('#chatRows > [data-message-id],#chatRows > [data-operator-timeline-event]')]
      .map(n=>n.dataset.messageId||n.dataset.operatorTimelineEvent);
  const find=id=>w.document.querySelector('[data-operator-timeline-event="'+id+'"]');
+ const reopenLatest=async()=>{
+  await w.tenantOperator.openDialog(other,false,'',{suppressRead:true});await tick();
+  await w.tenantOperator.openDialog(exact,false,'',{suppressRead:true});await tick();
+ };
  await w.tenantOperator.openDialog(first,false,'',{suppressRead:true});await tick();
  assert.deepEqual(view(),['m2','transferred-a','m3']);
  assert.ok(find('transferred-a').textContent.includes('<a>Employee</a>'),'employee name is literal text');
@@ -89,15 +95,30 @@ const tick=async()=>{for(let i=0;i<18;i++)await new Promise(resolve=>setImmediat
  await w.tenantOperator.openDialog(first,true,'',{suppressRead:true});await tick();
  assert.equal(queries.at(-1).operator_events_revision,'8');
  assert.deepEqual(view(),['accepted-a','m1','m2','transferred-a','m3'],'same-route refresh preserves earlier messages and does not duplicate notes');
+ const olderMessage=w.document.querySelector('[data-message-id="m1"]'),olderNote=find('accepted-a');
  exact={...first,lifecycle:{...first.lifecycle,revision:9}};
  await w.tenantOperator.openDialog(first,true,'',{suppressRead:true});await tick();
- assert.deepEqual(view(),['m2','transferred-a','m3','transferred-b','started-c']);
+ assert.deepEqual(view(),['accepted-a','m1','m2','transferred-a','m3','transferred-b','started-c'],
+   'a newer lifecycle counter and partial latest page retain the authorized older window exactly once');
+ assert.strictEqual(w.document.querySelector('#chatRows'),log);
+ assert.strictEqual(w.document.querySelector('[data-message-id="m1"]'),olderMessage);
+ assert.strictEqual(find('accepted-a'),olderNote);
+ assert.strictEqual(w.document.querySelector('[data-message-id="m2"]'),stableMessage);
+ assert.ok(olderMessage.textContent.includes('synthetic m1'));
  assert.match(find('transferred-b').textContent,/to an employee|передан сотруднику|əməkdaşa ötürüldü/);
  assert.match(find('started-c').textContent,/Dialog started|Диалог начат|Dialoq başladıldı/);
  assert.equal(w.document.getElementById('operatorNewMessages').hidden,true,'an audit note is not a new client message');
+ completeLatest=true;
+ await w.tenantOperator.openDialog(first,true,'',{suppressRead:true});await tick();
+ assert.equal(w.document.querySelector('[data-message-id="m1"]'),null,'a complete authorized snapshot proves the missing message was removed');
+ assert.strictEqual(w.document.querySelector('#chatRows'),log,'a confirmed message removal patches the existing timeline');
+ assert.strictEqual(w.document.querySelector('[data-message-id="m2"]'),stableMessage);
+ completeLatest=false;
  cooldown=true;
  exact={...first,lifecycle:{...first.lifecycle,revision:10}};
- await w.tenantOperator.openDialog(first,true,'',{suppressRead:true});await tick();
+ // Deferred older-page cases start from a genuinely new view. Merely changing
+ // a revision must not discard already loaded pages to make paging possible.
+ await reopenLatest();
  assert.equal(queries.at(-1).operator_events,'1');
  now+=3000;
  // Incoming message/row revision revalidation still loads normal history,
@@ -119,7 +140,7 @@ const tick=async()=>{for(let i=0;i<18;i++)await new Promise(resolve=>setImmediat
  assertOlderOmission();
  now+=10000;cooldown=false;
  exact={...first,lifecycle:{...first.lifecycle,revision:12}};
- await w.tenantOperator.openDialog(first,true,'',{suppressRead:true});await tick();
+ await reopenLatest();
  assert.equal(queries.at(-1).operator_events,'1');
  serverDefersOlder=true;
  w.document.getElementById('operatorEarlier').click();await tick();
@@ -127,7 +148,7 @@ const tick=async()=>{for(let i=0;i<18;i++)await new Promise(resolve=>setImmediat
  assertOlderOmission();
  serverDefersOlder=false;now+=13000;
  exact={...first,lifecycle:{...first.lifecycle,revision:13}};
- await w.tenantOperator.openDialog(first,true,'',{suppressRead:true});await tick();
+ await reopenLatest();
  holdOlder=true;w.document.getElementById('operatorEarlier').click();await tick();
  await w.tenantOperator.openDialog(other,false,'',{suppressRead:true});release();await tick();
  assert.deepEqual(view(),['m4'],'late older response from another route is discarded');
@@ -141,8 +162,10 @@ const tick=async()=>{for(let i=0;i<18;i++)await new Promise(resolve=>setImmediat
  assert.match(omissions[0].textContent,/Some system events are not shown|Часть системных событий не показана|Sistem hadisələrinin bir hissəsi göstərilmir/);
  reminderTest=true;
  exact={...first,lifecycle:{...first.lifecycle,state:'closed',revision:20}};
- await w.tenantOperator.openDialog(other,false,'',{suppressRead:true});await tick();
+ const previousScopeMessage=w.document.querySelector('[data-message-id="m1"]');
  await w.tenantOperator.openDialog(exact,false,'',{suppressRead:true});await tick();
+ assert.equal(previousScopeMessage.isConnected,false,'a changed lifecycle scope must not reuse the previous projection');
+ await reopenLatest();
  assert.deepEqual(view(),['m2','m3'],'future reminder is absent in a closed dialogue');
  reminderDue=true;
  await w.tenantOperator.openDialog(exact,true,'',{suppressRead:true});await tick();
@@ -161,5 +184,5 @@ const tick=async()=>{for(let i=0;i<18;i++)await new Promise(resolve=>setImmediat
  assert.deepEqual(view(),['m2','m3','shared-reminder:due'],'reopening does not consume the note or duplicate it');
  w.document.dispatchEvent(new w.CustomEvent('tenant-auth-invalid'));assert.deepEqual(view(),[]);
  w.close();
- console.log('PASS: durable employee notes, order/paging/dedup, literal names and stale route/session fencing.');
+ console.log('PASS: durable employee notes, stable older-page identities, complete-snapshot removal, order/paging/dedup and stale route/session fencing.');
 })().catch(error=>{console.error(error);process.exitCode=1;});

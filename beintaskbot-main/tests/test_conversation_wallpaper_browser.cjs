@@ -16,7 +16,7 @@ const chrome=process.env.CHROMIUM_EXECUTABLE_PATH||process.env.CHROMIUM_PATH||
      <section id="operator" class="operator-chat-main"><div id="scrollarea" class="operator-chat-scrollarea">
       <div class="operator-history-tools"><button type="button" id="operatorEarlier" class="outline">Previous messages</button><button id="other" class="outline">Other</button></div>
       <div class="operator-chat-history">Recent message</div>
-     </div><div id="start" class="operator-accept-action">Start</div><form id="composer" class="operator-composer"><textarea id="chatText" placeholder="Message">Unsent draft</textarea></form></section>
+     </div><div id="start" class="operator-accept-action"><button class="primary" id="accept">Start</button></div><div id="replyTabs" class="dialog-source-tabs"><button aria-pressed="true">WhatsApp</button><button aria-pressed="false">Comment</button></div><form id="composer" class="operator-composer"><textarea id="chatText" placeholder="Message">Unsent draft</textarea></form></section>
     </main>
     <div class="deal-card-layout"><div id="deal" class="deal-linked-dialog-main">
      <div class="deal-linked-dialog-tools"><button type="button" class="outline deal-history-earlier">Previous messages</button></div>
@@ -29,7 +29,7 @@ const chrome=process.env.CHROMIUM_EXECUTABLE_PATH||process.env.CHROMIUM_PATH||
    document.querySelector('#view-dialogs').classList.add('active');
    // Simulate the previous component rules, including the archive's original wallpaper.
    const previous=document.createElement('style');previous.textContent=`
-     .operator-list-pane{background:white}.operator-composer{background:var(--card);border:1px solid var(--line);border-radius:16px}.operator-composer textarea{background:transparent;color:var(--ink);border:0;padding:5px 7px}.operator-composer textarea:focus{outline:1px solid var(--brand)}.operator-row[aria-selected=true]{background:rgb(217,253,211)}
+     .operator-accept-action,.dialog-source-tabs{background:white}.operator-accept-action button{background:#156d94;color:white}.dialog-source-tabs button[aria-pressed=true]{border-bottom:2px solid #156d94}.operator-list-pane{background:white}.operator-composer{background:var(--card);border:1px solid var(--line);border-radius:16px}.operator-composer textarea{background:transparent;color:var(--ink);border:0;padding:5px 7px}.operator-composer textarea:focus{outline:1px solid var(--brand)}.operator-row[aria-selected=true]{background:rgb(217,253,211)}
      .operator-history-tools,.task-chat-tools,.deal-linked-dialog-tools{background:white;border-bottom:1px solid #ddd;box-shadow:0 1px 0 white}
      .deal-card-layout .deal-linked-dialog-body .operator-chat-history,.deal-linked-dialog-body .deal-archive-transcript,
      .task-dialog-layout .task-chat-transcript{background:#eee}
@@ -74,7 +74,12 @@ const chrome=process.env.CHROMIUM_EXECUTABLE_PATH||process.env.CHROMIUM_PATH||
    [actual,baseline]=await composerSnapshot();
    assert.deepEqual(actual,baseline,'focused field and composer remain unchanged');
    assert.equal(await input.inputValue(),'Unsent draft');
-   assert.equal(await page.locator('#start').evaluate(n=>getComputedStyle(n).backgroundColor),'rgba(0, 0, 0, 0)');
+   for(const id of ['start','replyTabs']){
+    const strip=await page.locator('#'+id).evaluate(n=>[getComputedStyle(n).backgroundColor,getComputedStyle(n).backgroundImage]);
+    assert.deepEqual(strip,['rgba(0, 0, 0, 0)','none'],id+' shows the continuous parent wallpaper');
+   }
+   assert.equal(await page.locator('#accept').evaluate(n=>getComputedStyle(n).backgroundColor),'rgb(21, 109, 148)');
+   assert.equal(await page.locator('#replyTabs button[aria-pressed=true]').evaluate(n=>getComputedStyle(n).borderBottomWidth),'2px');
    for(const id of ['search','filter','header','composer','other'])assert.equal(await page.locator('#'+id).evaluate(e=>getComputedStyle(e).backgroundImage),'none');
   }
   await page.locator('#operatorEarlier').press('Enter');
