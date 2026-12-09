@@ -30,19 +30,24 @@
     #view-dialogs #operatorWorkspace > .operator-list-pane{
       background:color-mix(in srgb,#5c82a8 5%,var(--card,#fff));
     }
-    :is(#view-dialogs,.deal-linked-dialog-body,.task-linked-dialog-content) .operator-chat-scrollarea,
+    :is(#view-dialogs,.deal-linked-dialog-body,.task-linked-dialog-content) .operator-chat-main:has(> .operator-chat-scrollarea),
+    :is(#view-dialogs,.deal-linked-dialog-body,.task-linked-dialog-content) .operator-chat-scrollarea:not(.operator-chat-main > .operator-chat-scrollarea),
     .deal-linked-dialog-main:has(> .deal-linked-dialog-body > .deal-linked-transcript),
     .task-linked-dialog-content:has(> .task-chat-transcript){
       background-color:var(--chat-wallpaper-color);
       background-image:var(--chat-wallpaper-dots);
       background-size:20px 20px;
     }
+    :is(#view-dialogs,.deal-linked-dialog-body,.task-linked-dialog-content) .operator-chat-main > .operator-chat-scrollarea,
     :is(#view-dialogs,.deal-linked-dialog-body,.task-linked-dialog-content) .operator-chat-scrollarea > :is(.operator-chat-history,.operator-history-tools),
     .deal-linked-dialog-main:has(> .deal-linked-dialog-body > .deal-linked-transcript) > .deal-linked-dialog-tools,
     .deal-card-layout .deal-linked-dialog-main > .deal-linked-dialog-body > .deal-linked-transcript,
     .deal-linked-dialog-main > .deal-linked-dialog-body > .deal-archive-transcript,
     .task-dialog-layout .task-linked-dialog-content > :is(.task-chat-tools,.task-chat-transcript){
       background:transparent;
+    }
+    :is(#view-dialogs,.deal-linked-dialog-body,.task-linked-dialog-content) .operator-chat-main:has(> .operator-chat-scrollarea) > .operator-composer{
+      background-color:color-mix(in srgb,var(--chat-wallpaper-color) 55%,var(--card,#fff));
     }
     :is(#view-dialogs,.deal-linked-dialog-body,.task-linked-dialog-content) .operator-chat-scrollarea > .operator-history-tools,
     .deal-linked-dialog-main > .deal-linked-dialog-tools,
