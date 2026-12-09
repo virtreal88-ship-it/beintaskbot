@@ -148,7 +148,8 @@ def local_notes(profile, ident, command, provider, *, offline=False):
                                  if own_offline_note(row)],
                         'can_create':editable, 'offline_revision':offline_revision}
             required={'add_note':{'action','request_id','text','offline_revision'},
-                      'edit_note':{'action','id','revision','text','offline_revision'}}
+                      'edit_note':{'action','id','revision','text','offline_revision'},
+                      'delete_note':{'action','id','revision','offline_revision'}}
             if not isinstance(command.get('action'),str) or set(command)!=required.get(command['action']):
                 raise TaskFlowError('board_invalid_request')
             if command['offline_revision']!=offline_revision:

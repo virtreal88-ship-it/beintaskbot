@@ -1204,6 +1204,7 @@ body[data-app-ui=kwid] .app-avatar-button{position:relative;border-radius:50%}
   }
   document.addEventListener('tenant-kommo-deal-contact-changed',refreshChangedKommoCard);
   document.addEventListener('tenant-kommo-deal-note-edited',refreshChangedKommoCard);
+  document.addEventListener('tenant-kommo-deal-note-deleted',refreshChangedKommoCard);
   document.addEventListener('tenant-kommo-stage-confirmed',event=>{
     const {context,row}=event.detail;
     if(!dealFeedAllowed('kommo')||context.tenant_id!==state.me?.tenant_id||String(context.user_id)!==String(state.me.telegram_id))return;

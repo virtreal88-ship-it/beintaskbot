@@ -6,9 +6,12 @@ function fixture({allowNote,allowCase,grantCase=true,connected}){
  const member={tenant_id:'fixture',telegram_id:77,role:'operator',active:true,permissions:['deals']};
  const profile=window.tenantProfileSnapshot={member,capabilities:{actions:{support:{create:grantCase}},modules:{deals:true}},integrations:[{provider:'kommo_manual',status:connected?'connected':'disconnected'}]};
  const headerScope={expected_tenant_id:'fixture',expected_user_id:77},rev='a'.repeat(64);
- window.requests=[];window.noteRefreshes=0;
+ window.requests=[];window.noteRefreshes=0;window.noteRemovals=0;
  document.addEventListener('tenant-kommo-deal-note-edited',event=>{
   if(event.detail.identity===headerScope)window.noteRefreshes++;
+ });
+ document.addEventListener('tenant-kommo-deal-note-deleted',event=>{
+  if(event.detail.identity===headerScope)window.noteRemovals++;
  });
  window.savedNotes=allowNote&&!connected?[{id:'own-existing',text:'Own CRM note',created_at:'2026-12-08T10:00:00Z',revision:'rev-old',editable:true}]:[];
  window.fetch=async(url,opts={})=>{
@@ -39,6 +42,12 @@ function fixture({allowNote,allowCase,grantCase=true,connected}){
       if(!prev)throw Error('note_changed');
       Object.assign(prev,{text:opts.body.text,revision:'rev-new'});
       return {note:{...prev}};
+     }
+     if(opts.body.action==='delete_note'){
+      const index=savedNotes.findIndex(item=>item.id===opts.body.id&&item.revision===opts.body.revision);
+      if(index<0)throw Error('note_changed');
+      savedNotes.splice(index,1);
+      return {deleted:opts.body.id};
      }
      const note={id:opts.body.request_id,text:opts.body.text,created_at:'2026-12-08T10:00:00Z',revision:'rev-added',editable:true};
      savedNotes.push(note);return {note};
@@ -87,7 +96,10 @@ function fixture({allowNote,allowCase,grantCase=true,connected}){
     const own=page.locator('[data-note-id="own-existing"]'),imported=page.locator('[data-note-id="imported"]');
     await own.getByRole('button',{name:'Own CRM note',exact:true}).click();
     const editor=own.locator('.deal-feed-note-edit');
-    assert.equal(await editor.getByRole('button',{name:'Удалить'}).count(),0);
+    assert.equal(await editor.getByRole('button',{name:'Удалить'}).count(),1);
+    page.once('dialog',dialog=>dialog.dismiss());
+    await editor.getByRole('button',{name:'Удалить'}).click();
+    assert.equal(await page.evaluate(()=>requests.some(r=>r[2]?.action==='delete_note')),false);
     await editor.locator('textarea').fill('Corrected own note');
     await editor.getByRole('button',{name:'Подтвердить'}).click();
     await own.getByRole('button',{name:'Corrected own note',exact:true}).waitFor();
@@ -115,7 +127,16 @@ function fixture({allowNote,allowCase,grantCase=true,connected}){
     if(flags.allowNote){
      await page.evaluate(()=>openFixture());
      await page.getByRole('button',{name:'Corrected own note',exact:true}).waitFor();
-     assert.equal(await page.locator('[data-note-id="own-existing"]').count(),1);
+     const own=page.locator('[data-note-id="own-existing"]');
+     assert.equal(await own.count(),1);
+     await own.getByRole('button',{name:'Corrected own note',exact:true}).click();
+     page.once('dialog',dialog=>dialog.accept());
+     await own.locator('.deal-feed-note-edit').getByRole('button',{name:'Удалить'}).click();
+     await own.waitFor({state:'detached'});
+     assert.equal(await page.evaluate(()=>noteRemovals),1);
+     assert.deepEqual(await page.evaluate(()=>requests.find(r=>r[2]?.action==='delete_note')[2]),
+      {action:'delete_note',id:'own-existing',revision:'rev-new',offline_revision:'a'.repeat(64)});
+     await page.getByText('Imported archived note',{exact:true}).waitFor();
     }else{
      await page.getByText('Own CRM note',{exact:true}).waitFor();
      assert.equal(await page.getByRole('button',{name:'Own CRM note',exact:true}).count(),0);

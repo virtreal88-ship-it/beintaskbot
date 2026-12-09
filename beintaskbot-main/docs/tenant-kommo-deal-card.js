@@ -1863,14 +1863,16 @@
           const offline_revision=result.offline_revision;
           const canEdit=result.can_create===true&&/^[a-f0-9]{64}$/.test(offline_revision||'');
           const change=async body=>{
-            if(!current()||body.action!=='edit_note')throw Error('deal_changed');
+            if(!current()||!['edit_note','delete_note'].includes(body.action))throw Error('deal_changed');
             const receipt=await flow.api(local,{scope,method:'POST',body:{...body,offline_revision}});
-            if(current()&&receipt.note?.id===body.id&&receipt.note.text===body.text&&receipt.note.revision){
+            if(current()&&body.action==='delete_note'&&receipt.deleted===body.id){
+              document.dispatchEvent(new CustomEvent('tenant-kommo-deal-note-deleted',{detail:{identity:scope}}));
+            }else if(current()&&body.action==='edit_note'&&receipt.note?.id===body.id&&receipt.note.text===body.text&&receipt.note.revision){
               document.dispatchEvent(new CustomEvent('tenant-kommo-deal-note-edited',{detail:{identity:scope}}));
             }
             return receipt;
           };
-          const add=item=>view.note(item,canEdit?change:null,{local:true,allowRemove:false});
+          const add=item=>view.note(item,canEdit?change:null,{local:true});
           renderSaved(new Set(result.notes.map(item=>String(item.id))));
           result.notes.forEach(add);
           if(!canEdit)return;
