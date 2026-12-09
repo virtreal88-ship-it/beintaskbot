@@ -1,4 +1,5 @@
 """Exact /app PWA routes: public install metadata only, no CRM data cache route."""
+import struct
 import unittest
 from pathlib import Path
 
@@ -20,11 +21,14 @@ class TenantAppPwaAssets(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(manifest_response.content_type, 'application/manifest+json')
             self.assertIn('no-store', manifest_response.headers['Cache-Control'])
             manifest = await manifest_response.json()
+            self.assertEqual(manifest['id'], '/app')
+            self.assertEqual(manifest['name'], 'BeinOne')
+            self.assertEqual(manifest['short_name'], 'BeinOne')
             self.assertEqual(manifest['start_url'], '/app')
             self.assertEqual(manifest['scope'], '/app')
             self.assertEqual(manifest['display'], 'standalone')
             self.assertEqual({icon['sizes'] for icon in manifest['icons']}, {'192x192', '512x512'})
-            self.assertTrue(all(icon['src'].startswith('/app/pwa-icon-') for icon in manifest['icons']))
+            self.assertTrue(all(icon['src'].startswith('/app/beinone-icon-') for icon in manifest['icons']))
 
             worker_response = await client.get('/app/pwa-sw.js')
             self.assertEqual(worker_response.status, 200)
@@ -37,19 +41,46 @@ class TenantAppPwaAssets(unittest.IsolatedAsyncioTestCase):
             self.assertIn("SAFE_APP_ASSET.test(url.pathname)", worker)
             self.assertNotIn("'/api/wa/media/'", worker)
 
-            for url, size in (('/app/pwa-icon-192.png', 192), ('/app/pwa-icon-512.png', 512), ('/app/apple-touch-icon.png', 180)):
+            for url, size in (('/app/pwa-icon-192.png', 192), ('/app/pwa-icon-512.png', 512),
+                              ('/app/beinone-icon-192.png', 192), ('/app/beinone-icon-512.png', 512),
+                              ('/app/apple-touch-icon.png?v=beinone', 180)):
                 response = await client.get(url)
                 self.assertEqual(response.status, 200)
                 self.assertEqual(response.content_type, 'image/png')
-                self.assertGreater(len(await response.read()), 1000)
+                blob = await response.read()
+                self.assertGreater(len(blob), 1000)
+                self.assertEqual(struct.unpack('>II', blob[16:24]), (size, size))
+                self.assertEqual(blob, (ROOT / 'docs' / ('apple-touch-icon.png' if size==180 else f'icon-{size}.png')).read_bytes())
+            for url in ('/favicon.ico', '/app/favicon.ico?v=beinone'):
+                favicon = await client.get(url)
+                self.assertEqual(favicon.status, 200)
+                self.assertEqual(await favicon.read(), (ROOT / 'docs' / 'beinone-favicon.ico').read_bytes())
+            wordmark = await client.get('/assets/beinone-wordmark.png')
+            self.assertEqual(wordmark.status, 200)
+            self.assertEqual(await wordmark.read(), (ROOT / 'docs' / 'beinone-wordmark.png').read_bytes())
 
     async def test_real_app_declares_own_manifest_and_pwa_registration_without_push_opt_in(self):
         html = (ROOT / 'docs' / 'tenant-app.html').read_text(encoding='utf-8')
         pwa_script = (ROOT / 'docs' / 'tenant-pwa.js').read_text(encoding='utf-8')
         self.assertIn('href="/app/manifest.webmanifest"', html)
+        self.assertIn('href="/app/favicon.ico?v=beinone"', html)
+        self.assertIn('href="/app/apple-touch-icon.png?v=beinone"', html)
+        self.assertIn('src="/assets/beinone-wordmark.png" alt="BeinOne"', html)
         self.assertIn('src="/assets/tenant-pwa.js"', html)
         self.assertIn("register('/app/pwa-sw.js'", pwa_script)
         self.assertIn("scope: '/app'", pwa_script)
         self.assertNotIn('requestPermission', pwa_script)
         self.assertNotIn('pushManager', pwa_script)
 
+
+    def test_public_pages_share_wordmark_and_favicon_without_renaming_login_product(self):
+        for filename in ('landing.html', 'integration-en.html', 'integration-ru.html',
+                         'auth.html', 'connector-landing.html', 'documentation.html',
+                         'nece-baslamaq.html', 'news.html', 'onboarding.html', 'integration-tour.html'):
+            with self.subTest(page=filename):
+                html=(ROOT / 'docs' / filename).read_text(encoding='utf-8')
+                self.assertIn('src="/assets/beinone-wordmark.png" alt="BeinOne"', html)
+                self.assertIn('href="/app/favicon.ico?v=beinone"', html)
+        auth=(ROOT / 'docs' / 'auth.html').read_text(encoding='utf-8')
+        self.assertIn("connectProduct ? 'connect' : 'beintaskbot'", auth)
+        self.assertIn("$('brand-product').textContent", auth)

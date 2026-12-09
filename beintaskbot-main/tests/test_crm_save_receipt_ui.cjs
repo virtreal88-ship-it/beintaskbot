@@ -9,7 +9,7 @@ const submit=(b,id)=>b.d.getElementById(id).dispatchEvent(new b.w.Event('submit'
  const pure=new JSDOM('<html lang="en"><div id="receipt"></div></html>',{runScripts:'outside-only'});
  try{
   pure.window.eval(helper);const api=pure.window.tenantCrmSaveReceipt,node=pure.window.document.getElementById('receipt');
-  for(const [lang,local,review]of [['en','Saved in Beintaskbot','previous value'],['ru','Сохранено в Beintaskbot','Предыдущее значение'],['az','Beintaskbot-da saxlanıldı','Əvvəlki dəyər']]){
+  for(const [lang,local,review]of [['en','Saved in BeinOne','previous value'],['ru','Сохранено в BeinOne','Предыдущее значение'],['az','BeinOne-da saxlanıldı','Əvvəlki dəyər']]){
    for(const state of ['pending','processing','needs_verification','conflict','superseded','unknown','disabled','off','unchanged','synced','<img src=x onerror=alert(1)>']){
     const text=api.text(receipt(state,{review_required:true,error_code:'PRIVATE-CODE'}),lang);
     assert(text.includes(local)&&text.includes(review));assert(!text.includes('PRIVATE-CODE')&&!text.includes('<img'));
@@ -34,7 +34,7 @@ const submit=(b,id)=>b.d.getElementById(id).dispatchEvent(new b.w.Event('submit'
     await until(()=>b.d.getElementById('nativeContactForm').dataset.dirty==='false');
     assert(b.d.getElementById('nativeContactModal').classList.contains('show'),'saving does not close the editor');
     b.d.querySelector('#nativeContactModal [data-crm-close]').click();await settle();
-    const node=b.d.getElementById('contactsSyncReceipt');assert(node.classList.contains('show'));assert.match(node.textContent,/Saved in Beintaskbot/);assert.match(node.textContent,expected);
+    const node=b.d.getElementById('contactsSyncReceipt');assert(node.classList.contains('show'));assert.match(node.textContent,/Saved in BeinOne/);assert.match(node.textContent,expected);
     assert.equal(writes(b).length,count,'receipt display must not issue a retry or recovery write');assert(!node.textContent.includes('hidden-event'));
    }
    const before=writes(b).length;b.w.tenantI18n.setLanguage('ru');await settle();assert.match(b.d.getElementById('contactsSyncReceipt').textContent,/Предыдущее значение.*не было отправлено/);
@@ -59,7 +59,7 @@ const submit=(b,id)=>b.d.getElementById(id).dispatchEvent(new b.w.Event('submit'
     title.dispatchEvent(new b.w.Event('input',{bubbles:true}));
     form.dispatchEvent(new b.w.Event('submit',{cancelable:true,bubbles:true}));
     await until(()=>b.d.getElementById('nativeDealInlineSyncReceipt').classList.contains('show')&&form.querySelector('button[type=submit]').disabled===false);
-    const node=b.d.getElementById('dealFeedSyncReceipt');assert.match(node.textContent,/Сохранено в Beintaskbot/);assert.match(node.textContent,expected);assert(node.classList.contains('show'));
+    const node=b.d.getElementById('dealFeedSyncReceipt');assert.match(node.textContent,/Сохранено в BeinOne/);assert.match(node.textContent,expected);assert(node.classList.contains('show'));
     assert.equal(form,b.d.querySelector('[data-native-deal-inline-form]'),'the saved deal stays mounted');
    }
    assert.equal(writes(b).length,2);assert(writes(b).every(row=>row.path==='/api/platform/crm/native/deals/'+deal));
@@ -85,7 +85,7 @@ const submit=(b,id)=>b.d.getElementById(id).dispatchEvent(new b.w.Event('submit'
    formInput(b,'nativeContactName','Saved before relation failure');b.d.getElementById('nativeContactCompany').value=company;
    b.f.writeFailure={status:403,code:'forbidden',target:'/companies/'};submit(b,'nativeContactForm');
    await until(()=>b.d.getElementById('nativeContactModalError').textContent.includes('company link was not'));
-   assert.match(b.d.getElementById('nativeContactSyncReceipt').textContent,/Saved in Beintaskbot.*not sent.*needs verification/);
+   assert.match(b.d.getElementById('nativeContactSyncReceipt').textContent,/Saved in BeinOne.*not sent.*needs verification/);
    assert.match(b.d.getElementById('contactsSyncReceipt').textContent,/not sent/);assert.equal(writes(b).length,2);
    assert.equal(b.d.getElementById('nativeContactSyncReceipt').querySelectorAll('button,a').length,0);
   }finally{b.close()}

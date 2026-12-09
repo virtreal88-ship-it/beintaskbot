@@ -261,7 +261,7 @@ def request_registration(*, name: object, company_name: object, phone: object, e
             product = _product(destination_product)
             token = _issue_token(cur, user_id, 'confirm', request_ip, product)
         conn.commit()
-    _send_mail(address, 'Beintaskbot: подтверждение email', f'Подтвердите email и создайте пароль: {_email_link(token, destination_product=product)}\n\nСсылка действует 30 минут и используется один раз.')
+    _send_mail(address, 'BeinOne: подтверждение email', f'Подтвердите email и создайте пароль: {_email_link(token, destination_product=product)}\n\nСсылка действует 30 минут и используется один раз.')
     return {'accepted': True, 'existing': False}
 
 
@@ -377,7 +377,7 @@ def request_password_reset(*, email: object, request_ip: str, destination_produc
             token = _issue_token(cur, user['id'], 'reset', request_ip, product) if user else ''
         conn.commit()
     if token:
-        _send_mail(address, 'Beintaskbot: восстановление пароля', f'Создайте новый пароль: {_email_link(token, "reset", product)}\n\nСсылка действует 30 минут и используется один раз.')
+        _send_mail(address, 'BeinOne: восстановление пароля', f'Создайте новый пароль: {_email_link(token, "reset", product)}\n\nСсылка действует 30 минут и используется один раз.')
     return {'accepted': True}
 
 
@@ -449,7 +449,7 @@ def request_email_link(*, tenant_id: str, actor_id: int, display_name: object,
                            updated_at=now() FROM saas_user_profiles p WHERE u.id=%s AND p.actor_id=u.actor_id''',(user_id,))
             token = _issue_token(cur, user_id, 'link_email', request_ip)
         conn.commit()
-    _send_mail(address, 'Beintaskbot: email girişini təsdiqləyin',
+    _send_mail(address, 'BeinOne: email girişini təsdiqləyin',
                f'Email girişini təsdiqləyin və parol yaradın: {_email_link(token, "link_email")}\n\n'
                'Keçid 30 dəqiqə qüvvədədir və yalnız bir dəfə istifadə edilir.')
     return {'accepted': True}

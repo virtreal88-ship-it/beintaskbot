@@ -1734,9 +1734,9 @@ def confirm_employee_link(profile, *, member_telegram_id, account, login,
         actor = int(profile.get("telegram_id"))
         member_id = int(member_telegram_id)
     except (TypeError, ValueError, AttributeError):
-        raise OperatorError("Выберите сотрудника Beintaskbot из списка рабочего пространства.") from None
+        raise OperatorError("Выберите сотрудника BeinOne из списка рабочего пространства.") from None
     if member_id <= 0:
-        raise OperatorError("Выберите сотрудника Beintaskbot из списка рабочего пространства.")
+        raise OperatorError("Выберите сотрудника BeinOne из списка рабочего пространства.")
     selection = selection_revision is not None
     if selection:
         if profile.get("role") != "owner":
@@ -1786,7 +1786,7 @@ def confirm_employee_link(profile, *, member_telegram_id, account, login,
               WHERE tenant_id=%s::uuid AND telegram_id=%s FOR UPDATE""", (tenant, member_id))
             member = cur.fetchone()
             if not member or member.get("active") is not True:
-                raise OperatorError("Сотрудник Beintaskbot неактивен или не найден.", 404)
+                raise OperatorError("Сотрудник BeinOne неактивен или не найден.", 404)
             cur.execute("""SELECT id,operator_account,operator_login,version,verified_at
               FROM saas_beinsystems_operator_employee_links
               WHERE tenant_id=%s::uuid AND connection_generation=%s

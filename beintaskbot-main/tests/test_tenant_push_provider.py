@@ -29,10 +29,10 @@ class PayloadTests(unittest.TestCase):
                 self.assertEqual(value['tag'], tag)
                 self.assertEqual(value['kind'], kind)
                 self.assertEqual(set(value), {'title', 'body', 'url', 'tag', 'kind'})
-                self.assertEqual(value['title'], 'CRM Smart Assistant')
+                self.assertEqual(value['title'], 'BeinOne')
 
     def test_unknown_and_approval_events_keep_default(self):
-        expected = {'title': 'CRM Smart Assistant',
+        expected = {'title': 'BeinOne',
                     'body': 'Yeni tapşırıq təsdiq sorğusu. Kabinetdə yoxlayın.',
                     'url': '/app', 'tag': 'crm-task-approval'}
         for event in [None, '', 'unknown', 'task_completion_requested', 'task_assignment_requested']:
@@ -54,7 +54,7 @@ class PayloadTests(unittest.TestCase):
         self.assertNotEqual(payload_for('linear_status_changed')['body'], 'PRIVATE')
         first = payload_for(None)
         first['title'] = 'PRIVATE'
-        self.assertEqual(payload_for(None)['title'], 'CRM Smart Assistant')
+        self.assertEqual(payload_for(None)['title'], 'BeinOne')
 
     def test_incoming_context_direct_group_missing_identity_and_media(self):
         direct=payload_for('incoming_message','',{'conversation_kind':'contact','display_name':'Aylin','phone':'+994 50 123 4567','text':'  Salam\n  printer işləmir  '})

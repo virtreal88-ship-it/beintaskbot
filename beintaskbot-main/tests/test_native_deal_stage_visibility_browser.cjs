@@ -109,7 +109,7 @@ function stageFixture(){
   assert.equal(submitted.title,'Custom deal title');
   const success=page.locator('#crmSaveSuccess');
   await success.waitFor();
-  assert.equal(await success.innerText(),'Successfully saved in Beintaskbot.');
+  assert.equal(await success.innerText(),'Successfully saved in BeinOne.');
   assert.equal(await warning.isVisible(),false);
   const receipt=create.locator('#nativeDealSyncReceipt');
   await receipt.waitFor();

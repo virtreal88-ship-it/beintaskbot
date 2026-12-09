@@ -63,7 +63,7 @@ const tenant='00000000-0000-0000-0000-000000000101',channel='00000000-0000-0000-
    await panel.locator('.operator-dialog-crm-open').filter({hasText:'Order Alpha'}).waitFor();
    assert.equal(await panel.locator('.operator-dialog-crm-errors').innerText(),'Kommo: The source is temporarily unavailable.');
    const crmBody=panel.locator('#operatorCompanyView-crm [data-company-section-body]');
-   assert.match(await crmBody.innerText(),/Contacts[\s\S]*Test client[\s\S]*Beintaskbot[\s\S]*Deals[\s\S]*Order Alpha[\s\S]*Tasks[\s\S]*Call customer/);
+   assert.match(await crmBody.innerText(),/Contacts[\s\S]*Test client[\s\S]*BeinOne[\s\S]*Deals[\s\S]*Order Alpha[\s\S]*Tasks[\s\S]*Call customer/);
    assert.match(await crmBody.innerText(),/Qualified[\s\S]*Deal owner[\s\S]*Task owner[\s\S]*Chat owner/);
    assert.equal(await panel.locator('[data-crm-contact-form]').count(),0,'a bound client is read-only');
    await page.evaluate(()=>{const original=tenantOperator.openDialog;crmFixtures.realOpenDialog=original;tenantOperator.openDialog=route=>{crmFixtures.opens.push(['dialog',route.conversation_id]);return Promise.resolve(true);};});

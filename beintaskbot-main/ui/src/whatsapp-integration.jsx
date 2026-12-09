@@ -90,7 +90,7 @@ export function WhatsAppIntegration({profile, onStatus}) {
     {error && <Box role="alert" p="3" borderWidth="1px" borderRadius="lg">{error}</Box>}
     {confirm && <Box role="alertdialog" aria-label={confirm.remove?'Подтверждение удаления':'Подтверждение отключения'} p="4" borderWidth="1px" borderRadius="xl">
       <Text fontWeight="700">{confirm.remove?'Удалить номер '+confirm.name+' из списка?':confirm.all?'Отключить все номера Ватсапп?':'Отключить номер '+confirm.name+'?'}</Text>
-      <Text mt="2">{confirm.remove?'История переписки, записи звонков и права сохранятся. Номер можно добавить снова.':'Переписка и звонки в Beintaskbot остановятся. История, записи и права сохранятся. Подключение можно включить снова здесь.'}</Text>
+      <Text mt="2">{confirm.remove?'История переписки, записи звонков и права сохранятся. Номер можно добавить снова.':'Переписка и звонки в BeinOne остановятся. История, записи и права сохранятся. Подключение можно включить снова здесь.'}</Text>
       <Flex gap="2" mt="3"><Button colorPalette={confirm.remove?'red':undefined} disabled={busy} onClick={()=>run(async()=>{
         const data=confirm.remove?{action:'remove',source:confirm.source}:{action:confirm.all?'disconnect_all':'disconnect',sources:confirm.sources};
         try{await request(data);}catch(e){await load().catch(()=>{});throw e;}

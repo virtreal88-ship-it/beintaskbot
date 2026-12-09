@@ -537,7 +537,7 @@ def test_alert_threshold_never_promotes_low_confidence_p2():
 def test_push_payload_is_neutral_and_routes_to_bell_section():
     payload = payload_for('proactive_risk')
     assert payload == {
-        'title': 'CRM Smart Assistant',
+        'title': 'BeinOne',
         'body': 'Tapşırıq üzrə yoxlanmalı siqnal var. Kabinetdə yoxlayın.',
         'url': '/app?view=linear', 'tag': 'crm-proactive-risk', 'kind': 'risk_alert'}
     assert not any(value in str(payload) for value in (TENANT, SOURCE_ID, 'price', 'permission'))

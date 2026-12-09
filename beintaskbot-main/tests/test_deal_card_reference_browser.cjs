@@ -297,7 +297,7 @@ async function checkCreateTaskFromDeal(browser,native,retainedTask=false){
     await deal.locator('[data-deal-timeline] .deal-feed-entry').filter({hasText:'Задача из карточки сделки'}).waitFor();
     const success=page.locator('#crmSaveSuccess');
     await success.waitFor();
-    assert.equal(await success.innerText(),'Успешно сохранено в Beintaskbot.');
+    assert.equal(await success.innerText(),'Успешно сохранено в BeinOne.');
     assert.equal(await composer.getByText('Задача сохранена',{exact:true}).count(),0,
       'the deal composer must not duplicate the shared save confirmation');
     assert.equal(await page.locator('#nativeTaskModal.show,#tenantTaskModal.show,#taskSourceModal.show').count(),0);
