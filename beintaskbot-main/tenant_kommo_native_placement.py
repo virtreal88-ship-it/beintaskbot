@@ -162,11 +162,12 @@ def for_profile(profile, row):
     return row
 
 
-def move(tenant, actor, data):
+def move(tenant, actor, data, *, connection=None, expected_binding=None, same_pipeline=False):
     ident,pipeline,stage,expected=normalize(data)
     if not enabled(tenant):
         raise CRMAccessError()
-    with _connect() as conn, conn.cursor() as cur:
+    from tenant_crm_transaction import transaction_connection
+    with transaction_connection(_connect,connection) as conn, conn.cursor() as cur:
         # Locks tenant and existing integrations, fencing concurrent reconnect.
         current_binding(cur,tenant)
         if kommo_connected(cur,tenant):
@@ -188,6 +189,8 @@ def move(tenant, actor, data):
         if not proof or proof['raw_digest']!=digest(source['raw']):
             raise CRMAccessError('native_placement_source_unverified',409)
         binding=ProviderBinding(str(tenant),'kommo',proof['account_id'],proof['connection_generation'])
+        if expected_binding is not None and (binding.account_id,binding.connection_generation)!=expected_binding:
+            raise CRMAccessError('native_placement_changed',409)
         cur.execute("""SELECT value FROM saas_crm_kommo_local_state WHERE tenant_id=%s::uuid
             AND resource='leads' AND external_id=%s AND account_id=%s AND connection_generation=%s FOR UPDATE""",
             (tenant,ident,binding.account_id,binding.connection_generation))
@@ -197,6 +200,8 @@ def move(tenant, actor, data):
         if not can_edit_offline(profile,source,project(source,overlay,proof['source_revision'])):
             raise CRMAccessError()
         previous=native_placement(overlay)
+        if same_pipeline and (not previous or previous['pipeline_id']!=pipeline):
+            raise CRMAccessError('native_placement_changed',409)
         actual=revision(proof['source_revision'],previous)
         if actual!=expected:
             raise CRMAccessError('native_placement_changed',409)

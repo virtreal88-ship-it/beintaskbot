@@ -28,6 +28,15 @@ def normalize_completion_input(data: dict) -> dict:
         if not isinstance(revision, str) or not re.fullmatch('[a-f0-9]{64}', revision):
             raise TenantPlatformError('Tapşırığın cari versiyası düzgün deyil.')
         payload['retained_revision'] = revision
+    if 'linked_deal_stage' in data:
+        from tenant_task_deal_stage import normalize
+        from tenant_task_flow import TaskFlowError
+        if 'retained_revision' not in payload:
+            raise TaskFlowError('board_source_sync_required',409)
+        try:
+            payload['linked_deal_stage']=normalize(data['linked_deal_stage'])
+        except (ValueError,TypeError):
+            raise TaskFlowError('board_invalid_request') from None
     return payload
 
 
@@ -251,6 +260,8 @@ def complete_locally(profile: dict, payload: dict, reviewer: dict | None = None)
             result = {'task_id': str(task_id) if task_id > 2**53 - 1 else task_id,
                       'completed': True, 'local_only': True}
             if existing.get('completed') is True or cached['completed']:
+                if payload.get('linked_deal_stage'):
+                    raise TaskFlowError('board_task_completed',409)
                 result['already_completed'] = True
             pending = {**payload, 'text': str(cached['text'] or ''), 'executor_id': actor,
                        'lead_id': lead_id, 'local_kommo_binding': identity}
@@ -269,6 +280,10 @@ def complete_locally(profile: dict, payload: dict, reviewer: dict | None = None)
                 if retained:
                     completion.update(completion_cache_sha256=cache_digest, completion_source_revision=proof)
                 write(cur, binding, 'tasks', task_id, {**existing, **completion} if retained else completion)
+                if payload.get('linked_deal_stage'):
+                    from tenant_task_deal_stage import apply_retained
+                    result['deal_stage_change']=apply_retained(
+                        cur,current,str(task_id),binding,cached['raw'],payload['linked_deal_stage'])
                 audit(cur, binding, actor, 'task_completed_locally', 'kommo_task', task_id,
                       {**result, 'request_id': payload['request_id'],
                        'reviewer_id': int(reviewer['telegram_id']) if reviewer else None})
