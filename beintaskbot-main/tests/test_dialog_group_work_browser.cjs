@@ -184,12 +184,16 @@ async function verify(page) {
   await page.evaluate(()=>window.otherOperatorLeft());
   const close=page.locator('[data-operator-lifecycle="close"]');
   await close.waitFor({timeout:8000});
-  const closeLabel=await close.locator('.operator-lifecycle-label').innerText();
+  const closeLabel=await close.locator('.operator-lifecycle-label').textContent();
   assert.equal(closeLabel,'Завершить общий диалог');
-  assert(await close.locator('.operator-lifecycle-label').isVisible());
+  const mobile=page.viewportSize().width<=900;
+  assert.equal(await close.locator('.operator-lifecycle-label').isVisible(),!mobile);
+  assert.equal(await close.locator('.operator-lifecycle-icon').isVisible(),mobile);
+  assert.equal(await close.locator('.operator-lifecycle-icon').getAttribute('aria-hidden'),'true');
   assert.equal(await close.getAttribute('aria-label'),closeLabel);
   assert.equal(await close.getAttribute('title'),closeLabel);
   const closeBounds=await close.boundingBox();
+  if(mobile)assert(closeBounds.width>=44&&closeBounds.height>=44);
   assert(closeBounds.x>=0&&closeBounds.x+closeBounds.width<=page.viewportSize().width+1);
   assert.equal(await leave.count(),0);
   await close.click();
