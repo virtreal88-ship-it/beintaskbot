@@ -85,7 +85,7 @@ function choicesFixture(){
    const wait=card.locator('[data-deal-stage-spinner]'),choose=label=>stages.getByRole('option',{name:label,exact:true});
    await stage.press('ArrowDown');
    await stages.waitFor();
-   assert.deepEqual(await stages.getByRole('group').evaluateAll(nodes=>nodes.map(node=>node.getAttribute('aria-label'))),['Sales CRM','Service CRM']);
+   assert.deepEqual(await stages.getByRole('group').evaluateAll(nodes=>nodes.map(node=>node.getAttribute('aria-label'))),['Sales CRM'], 'a selected funnel limits the stage options while saving and spinners remain unchanged');
    assert.equal(await choose('First').getAttribute('aria-selected'),'true');
    assert.equal(await card.locator('[data-deal-pipeline-picker]').count(),0);
    const rightDot=await choose('Next').evaluate(node=>{
