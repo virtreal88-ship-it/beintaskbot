@@ -298,7 +298,18 @@
  :is(#nativeContactModal,#nativeCompanyModal)[data-deal-link-editor].show{z-index:10012!important}
  #nativeEntityCard:is([data-embedded-contact-editor],.deal-conversation) [data-native-card-edit]{display:none}
  #nativeEntityCard[data-embedded-contact-editor] #nativeContactForm .crm-modal-actions{display:none}
- /* Compact the outer gutters of the CRM directories without widening boards or cards. */
+ /* Fill the available desktop workspace only for Deals and Tasks. */
+@media(min-width:761px){
+  body[data-app-ui="kwid"] main:has(> :is(#view-deals,#view-tasks).active){
+    max-width:none!important;
+    padding-inline:12px!important;
+    --crm-table-gutter-savings:0px;
+  }
+  body[data-app-ui="kwid"] :is(#view-deals,#view-tasks) > :is(#nativeDealSourcePanel,.task-source-panel){
+    padding-inline:0;
+  }
+}
+/* Compact the outer gutters of CRM directories using the regular page width. */
 main { --crm-table-gutter-savings: clamp(6px, 2vw, 26px); }
 #view-deals #dealsList:has(table),
 #view-tasks :is(#nativeTasksList,#tasksList,#allTasksList):has([data-task-view="table"], > .task-flow-row),
