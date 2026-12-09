@@ -4833,9 +4833,9 @@
       ||canCreateDialogDeal(route)||canCreateDialogTask(route)||Boolean(window.tenantTaskFlow));
   const hasDialogCases=route=>route?.provider==='connect'&&!embeddedConversation&&!route.case_attachment
     &&!route.colleague_read_only&&(capabilities.support?.view??capabilities.modules?.support)===true;
-  function openDialogDealCreate(route){
+  function openDialogDealCreate(route,onDialogSaved){
     const phone=isDialogGroup(route)?'':verifiedDialogPhone({phone:visualDialogPhone(route)});
-    return window.tenantDealCreate.open({title:visualDialogTitle(route),dialogPhone:phone});
+    return window.tenantDealCreate.open({title:visualDialogTitle(route),dialogPhone:phone,onDialogSaved});
   }
   function mountDialogCompany(route,useSnapshot=true){
     if(!$('operatorCompanyPanel')?.open){
@@ -4890,7 +4890,7 @@
         const actionCurrent=()=>current()&&$('operatorCompanyPanel')?.open&&!crmHost.closest('[hidden]');
         const actions=[
           {id:'operatorCreateDeal',section:'deals',label:()=>window.tenantDealCreate?.label(),allowed:()=>canCreateDialogDeal(currentDialog),
-            open:()=>openDialogDealCreate(currentDialog)},
+            open:(_isCurrent,reload)=>openDialogDealCreate(currentDialog,reload)},
           {id:'operatorCreateTask',section:'tasks',label:()=>window.tenantTaskBridge?.label?.(),allowed:()=>canCreateDialogTask(currentDialog),
             open:(isCurrent,reload)=>window.tenantTaskFlow.createFromDialog(isCurrent,{
               kind:'dialog',provider:route.provider,lead_id:route.lead_id,channel_id:route.channel_id||'',conversation_id:route.conversation_id||''
