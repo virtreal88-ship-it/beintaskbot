@@ -410,11 +410,11 @@
   async function archiveFromDeal(id,origin){
     if(await open('native',id,{push:false,origin}))await changeState(id,'archive');
   }
-  function completionId(value){
+  function completionId(value,retained=false){
     const id=String(value??'');
     if(!/^[1-9]\d{0,18}$/.test(id)||id.length===19&&id>'9223372036854775807')return null;
     if(Number.isSafeInteger(Number(id)))return Number(id);
-    return sourceActions('kommo').local_completion===true?id:null;
+    return retained||sourceActions('kommo').local_completion===true?id:null;
   }
   function suspendForCompletion(id){if(card?.source!=='kommo'||card.id!==id||!$('taskFlowCard')?.classList.contains('show'))return null;cardRevision++;resetCardTabs();$('taskFlowCard').classList.remove('show');return {...capture(),source:'kommo',id,routeRevision,cardRevision,origin:dealOrigin};}
   function restoreAfterCompletion(token){if(token?.origin&&current(token)&&token.cardRevision===cardRevision&&token.origin.current())return openFromDeal(token.source,token.id,token.origin);const target=routeTarget();if(!token||!current(token)||!visible()||token.routeRevision!==routeRevision||token.cardRevision!==cardRevision||target?.source!==token.source||target?.id!==token.id)return false;return open(token.source,token.id,{push:false,revision:routeRevision});}
@@ -518,7 +518,7 @@
     const command={task_id:String(row.id),expected_revision:row.offline_edit_revision,text:draft.text.trim(),due_at:due?due.toISOString():null,priority:draft.priority||null};
     value.saving=true;value.message='';renderCard();let saved=false;
     try{
-      const result=await api('/api/platform/crm/tasks/offline-edit',{method:'POST',scope,body:{...command,...identity()}});
+      const result=await api('/api/platform/crm/tasks/offline-edit',{method:'POST',scope,body:command});
       if(!current(scope)||card!==value)return;
       const updated=result.task;
       if(result.local_only!==true||!rowValid('kommo',updated)||updated.id!==command.task_id||updated.text!==command.text||
@@ -1462,7 +1462,16 @@
           openNativeCompletion(card);
         },Boolean(card.nativeSaving||card.contactSaving||card.stateSaving));
       }if(row.status==='completed'&&(row.capabilities?actions.reopen===true:actions.complete===true))add(c.reopen,()=>changeState(row.id,'reopen'),'data-task-card-state');if(actions.archive===true)add(c.archive,()=>changeState(row.id,'archive'),'data-task-card-archive');}
-    else if(actions.complete===true&&row.status==='open'){if(completionId(row.id)!==null){addCompletion('data-task-complete',row.id);}else{const reason=document.createElement('p');reason.textContent=c.unsafeComplete;footer.append(reason);}}
+    else if(row.status==='open'){
+      const retained=/^[a-f0-9]{64}$/.test(row.offline_completion_revision||'');
+      const legacy=actions.complete===true&&(actions.local_completion!==true||!Array.isArray(profile?.integrations)||kommoArchiveOnline());
+      if(retained||legacy){
+        if(completionId(row.id,retained)!==null){
+          addCompletion('data-task-complete',row.id);
+          if(retained)lower.querySelector('[data-task-complete]').dataset.retainedCompletionRevision=row.offline_completion_revision;
+        }else{const reason=document.createElement('p');reason.textContent=c.unsafeComplete;footer.append(reason);}
+      }
+    }
     let description=body.querySelector('.task-detail-description');
     if(source==='native'){
       description=document.createElement('label');description.className='task-detail-description';
