@@ -37,6 +37,19 @@
   };
   let session = '';
   let last;
+  function sourceTabBar(source) {
+    const labels=copy[window.tenantI18n?.language]||copy.ru;
+    const kinds=source==='instagram'?['instagram','comment']:['widget',source==='tiktok'?'tiktok':'whatsapp','comment'];
+    const bar=document.createElement('div');bar.className='dialog-source-tabs';
+    bar.setAttribute('role','group');bar.setAttribute('aria-label',labels[3]);
+    const buttons=kinds.map((kind,i)=>{
+      const button=document.createElement('button');button.type='button';
+      button.textContent=kind==='instagram'?'Instagram':kind==='comment'?labels[2]:kind==='tiktok'?'TikTok':labels[i];
+      if(kind!==source&&kind!=='comment'){button.disabled=true;button.title=labels[4];}
+      bar.append(button);return button;
+    });
+    return {bar,kinds,buttons};
+  }
   function reset() { session = ''; last = undefined; }
   for (const event of ['tenant-auth-invalid','tenant-auth-pending']) document.addEventListener(event,reset);
   document.addEventListener('tenant-profile', ({detail}) => {
@@ -49,8 +62,7 @@
     const labels = copy[window.tenantI18n?.language] || copy.ru;
     if (!last || last.key !== key || last.source !== source) last = {key,source,active:source,text:''};
     const state = last;
-    const bar = document.createElement('div'), form = document.createElement('form');
-    bar.className = 'dialog-source-tabs'; bar.setAttribute('role','group'); bar.setAttribute('aria-label',labels[3]);
+    const {bar,kinds,buttons}=sourceTabBar(source), form = document.createElement('form');
     form.className = 'dialog-note-form';
     const editor = document.createElement('div'), field = document.createElement('textarea'), hint = document.createElement('small');
     const submit = document.createElement('button'), status = document.createElement('span');
@@ -64,17 +76,13 @@
     const noteActions=actionsHome?document.createElement('div'):null;
     if(noteActions){noteActions.className='dialog-note-lifecycle-actions';form.append(noteActions);}
     let allowed = canComment;
-    const kinds = source==='instagram' ? ['instagram','comment'] : ['widget',source==='tiktok'?'tiktok':'whatsapp','comment'];
-    const buttons = kinds.map((kind,i) => {
-      const btn = document.createElement('button'); btn.type = 'button'; btn.textContent = kind==='instagram'?'Instagram':kind==='comment'?labels[2]:kind==='tiktok'?'TikTok':labels[i];
-      if (kind !== source && kind !== 'comment') {btn.disabled = true; btn.title = labels[4];}
+    buttons.forEach((btn,i) => {
+      const kind=kinds[i];
       btn.onclick = () => {
         if (btn.disabled) return;
         state.active = kind; paint();
         if (kind === 'comment') {field.focus();onCommentOpen?.(form);}
       };
-      bar.append(btn);
-      return btn;
     });
     function paint() {
       if(!allowed&&state.active==='comment')state.active=source;
@@ -108,5 +116,11 @@
     paint();
     if (state.active === 'comment') onCommentOpen?.(form);
     return {setCommentAllowed(value) {allowed = value; paint();}};
+  };
+  window.tenantDialogSourceTabs.previewMarkup = ({source}) => {
+    const {bar,kinds,buttons}=sourceTabBar(source);
+    bar.dataset.dialogPreviewTabs='';
+    buttons.forEach((button,i)=>{button.disabled=true;button.setAttribute('aria-pressed',String(kinds[i]===source));});
+    return bar.outerHTML;
   };
 })();
