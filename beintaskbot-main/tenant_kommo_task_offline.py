@@ -131,6 +131,14 @@ def project(row, info):
 
 
 def update(profile, body):
+    stage=None
+    if isinstance(body,dict) and 'linked_deal_stage' in body:
+        from tenant_task_deal_stage import normalize as normalize_stage
+        try:
+            stage=normalize_stage(body['linked_deal_stage'])
+        except (ValueError,TypeError):
+            raise TaskFlowError('board_invalid_request') from None
+        body={k:v for k,v in body.items() if k!='linked_deal_stage'}
     ident, expected, proposed = normalize(body)
     # Lock the binding fence even when the legacy scope flag is off.
     def operation(cur, member, _profiles):
@@ -175,6 +183,10 @@ def update(profile, body):
             audit(cur, binding, int(member["telegram_id"]), "kommo_task_offline_edit", "kommo_task", int(ident),
                   {"fields": changed, "connection_generation": binding.connection_generation})
             row = _rows(cur, member, "kommo", task_id=ident)[0]
+        if stage:
+            from tenant_task_deal_stage import apply_retained
+            moved=apply_retained(cur,member,ident,binding,cached['raw'],stage)
+            row={**row,'deal_stage_change':moved}
         return {"local_only": True, "task": row}
 
     return _attempt(profile, operation, lock_binding=True)

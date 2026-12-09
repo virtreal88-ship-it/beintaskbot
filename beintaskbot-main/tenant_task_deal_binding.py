@@ -268,7 +268,13 @@ def handler(member, origin, logger):
                 raise TaskFlowError('task_invalid_query')
             ident=(_uuid if source=='native' else _positive)(request.query.get('task_id'))
             if request.method=='GET':
-                data={'items':await record_read_io.run(search,profile,source,ident,request.query.get('q',''))}
+                if request.query.get('linked_deal_stage')=='1':
+                    from tenant_task_deal_stage import choices, retained_choices
+                    from tenant_crm_native_task_api import _jsonable
+                    reader=choices if source=='native' else retained_choices
+                    data={'deal_stage':_jsonable(await record_read_io.run(reader,profile,ident))}
+                else:
+                    data={'items':await record_read_io.run(search,profile,source,ident,request.query.get('q',''))}
             else:
                 if request.headers.get('Origin','').rstrip('/')!=origin.rstrip('/') or request.content_type!='application/json':
                     raise TaskFlowError('task_forbidden',403)

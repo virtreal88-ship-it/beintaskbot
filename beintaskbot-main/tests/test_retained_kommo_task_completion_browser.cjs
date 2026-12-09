@@ -11,12 +11,22 @@ function detached(){
  const base=fetch;
  window.fetch=async(input,options={})=>{
   const route=new URL(input,location.href);
+  if(route.pathname==='/api/platform/crm/tasks/deal-binding'&&route.searchParams.get('linked_deal_stage')==='1'){
+   const id=route.searchParams.get('task_id');
+   return new Response(JSON.stringify({success:true,deal_stage:id==='301'?{
+    deal_source:'kommo',deal_id:'410071',pipeline_id:'local',stage_id:'one',stage_name:'Incoming',
+    updated_at:'d'.repeat(64),can_move:f.kommo[0].status==='open',
+    stages:[{stage_id:'one',name:'Incoming'},{stage_id:'two',name:'Qualified'}]
+   }:null}));
+  }
   if(route.pathname!=='/api/platform/crm/tasks/complete')return base(input,options);
   const body=JSON.parse(options.body);
   f.completion={query:route.search,body};
   if(body.task_id!==301||body.retained_revision!=='a'.repeat(64))return new Response(JSON.stringify({success:false,error:'task_forbidden'}),{status:403});
   Object.assign(f.kommo[0],{status:'completed',completed:true,offline_edit_revision:undefined,offline_completion_revision:undefined});
-  return new Response(JSON.stringify({success:true,completed:true,task_id:301,local_only:true}));
+  const stage=body.linked_deal_stage;
+  return new Response(JSON.stringify({success:true,completed:true,task_id:301,local_only:true,
+    ...(stage?{deal_stage_change:{deal_id:stage.deal_id,pipeline_id:stage.pipeline_id,stage_id:stage.stage_id}}:{})}));
  };
 }
 (async()=>{
@@ -34,6 +44,9 @@ function detached(){
   });
   assert.equal(await page.locator('#taskFlowCard [data-task-complete]').count(),0);
   await page.evaluate(()=>fromDeal('301'));
+  const stage=page.locator('[data-task-linked-deal-stage] select');
+  await stage.waitFor();assert.equal(await stage.inputValue(),'one');
+  await stage.selectOption('two');
   const finish=page.locator('#taskFlowCard [data-task-complete]');
   await finish.click();
   await page.locator('#completeText').fill('Only local CRM');
@@ -43,6 +56,8 @@ function detached(){
   const captured=await page.evaluate(()=>taskFlowFixture.completion);
   assert.match(captured.query,/expected_user_id=11/);
   assert.equal(captured.body.result_text,'Only local CRM');
+  assert.deepEqual(captured.body.linked_deal_stage,{deal_source:'kommo',deal_id:'410071',
+    pipeline_id:'local',stage_id:'two',expected_updated_at:'d'.repeat(64)});
   await page.close();
  }console.log('PASS detached manager completion uses per-task proof and local-only receipt, with no legacy grant');
  }finally{await browser.close();}
