@@ -1,0 +1,60 @@
+const fs=require('node:fs'),assert=require('node:assert/strict');
+const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'../.support-test-deps/node_modules/playwright');
+const html=fs.readFileSync('docs/tenant-app.html','utf8');
+const chrome=process.env.CHROMIUM_EXECUTABLE_PATH||process.env.CHROMIUM_PATH||
+ (process.platform==='win32'?'C:/Program Files/Google/Chrome/Application/chrome.exe':'/usr/bin/chromium');
+(async()=>{
+ const browser=await chromium.launch({executablePath:chrome,args:['--no-sandbox']});
+ try{for(const width of [390,1440]){
+  const page=await browser.newPage({viewport:{width,height:850}});
+  await page.route('**/*',r=>r.request().isNavigationRequest()?r.fulfill({contentType:'text/html',body:html.replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi,'')}):r.abort());
+  await page.goto('https://fixture.test/app?view=dialogs');
+  await page.evaluate(()=>{
+   document.body.innerHTML=`
+    <main id="view-dialogs">
+     <div id="list">List</div><div id="header">Header</div>
+     <div id="operator" class="operator-chat-scrollarea">
+      <div class="operator-history-tools"><button type="button" id="operatorEarlier" class="outline">Previous messages</button><button id="other" class="outline">Other</button></div>
+      <div class="operator-chat-history">Recent message</div>
+     </div><form id="composer">Composer</form>
+    </main>
+    <div class="deal-card-layout"><div id="deal" class="deal-linked-dialog-main">
+     <div class="deal-linked-dialog-tools"><button type="button" class="outline deal-history-earlier">Previous messages</button></div>
+     <div class="deal-linked-dialog-body"><div class="operator-chat-history deal-linked-transcript deal-archive-transcript">Recent message</div></div>
+    </div></div>
+    <div class="task-dialog-layout"><div id="task" class="task-linked-dialog-content">
+      <div class="task-chat-tools"><button type="button" class="outline task-history-earlier">Previous messages</button></div>
+      <div class="task-chat-transcript">Recent message</div>
+    </div></div>`;
+   document.querySelector('#view-dialogs').classList.add('active');
+   // Simulate the previous component rules, including the archive's original wallpaper.
+   const previous=document.createElement('style');previous.textContent=`
+     .operator-history-tools,.task-chat-tools,.deal-linked-dialog-tools{background:white;border-bottom:1px solid #ddd;box-shadow:0 1px 0 white}
+     .deal-card-layout .deal-linked-dialog-body .operator-chat-history,.deal-linked-dialog-body .deal-archive-transcript,
+     .task-dialog-layout .task-chat-transcript{background:#eee}
+   `;document.head.append(previous);
+   document.querySelector('#operatorEarlier').onclick=()=>document.querySelector('#operator .operator-chat-history').textContent='Older message loaded';
+  });
+  for(const theme of ['light','dark']){
+   await page.evaluate(theme=>document.documentElement.dataset.appTheme=theme,theme);
+   const surface=await page.locator('#operator').evaluate(e=>[getComputedStyle(e).backgroundColor,getComputedStyle(e).backgroundImage]);
+   assert.match(surface[1],/radial-gradient/);
+   for(const id of ['operator','deal','task']){
+    assert.deepEqual(await page.locator('#'+id).evaluate(e=>[getComputedStyle(e).backgroundColor,getComputedStyle(e).backgroundImage]),surface);
+    for(const e of await page.locator('#'+id+' :is(.operator-history-tools,.operator-chat-history,.deal-linked-dialog-tools,.task-chat-tools,.task-chat-transcript)').all()){
+     assert.equal(await e.evaluate(n=>getComputedStyle(n).backgroundColor),'rgba(0, 0, 0, 0)');
+     assert.equal(await e.evaluate(n=>getComputedStyle(n).backgroundImage),'none');
+    }
+    const button=page.locator('#'+id).getByRole('button',{name:'Previous messages'});
+    assert.equal(await button.evaluate(n=>getComputedStyle(n).textDecorationLine),'underline');
+    assert.equal(await button.evaluate(n=>getComputedStyle(n).color),theme==='dark'?'rgb(139, 201, 255)':'rgb(20, 95, 148)');
+   }
+   for(const id of ['list','header','composer','other'])assert.equal(await page.locator('#'+id).evaluate(e=>getComputedStyle(e).backgroundImage),'none');
+  }
+  await page.locator('#operatorEarlier').press('Enter');
+  await page.getByText('Older message loaded',{exact:true}).waitFor();
+  await page.close();
+ }
+ console.log('PASS conversation wallpaper and keyboard history link, desktop/mobile, light/dark');
+ }finally{await browser.close();}
+})().catch(e=>{console.error(e);process.exitCode=1;});

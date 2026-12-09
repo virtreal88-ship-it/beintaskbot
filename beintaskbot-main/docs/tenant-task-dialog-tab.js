@@ -249,7 +249,7 @@
       const toolbar=node('div','operator-history-tools task-chat-tools');
       const log=node('div','support-case-read-history task-chat-transcript');
       log.setAttribute('role','log');
-      const earlier=button(c.earlier,()=>void load(cursor));earlier.hidden=true;
+      const earlier=button(c.earlier,()=>void load(cursor));earlier.classList.add('task-history-earlier');earlier.hidden=true;
       toolbar.append(earlier);
       if(allowOpen&&route&&openFull)toolbar.append(button(c.open,()=>{if(selected())void openFull(route);}));
       const footer=node('div','task-chat-read-only',c.readOnly);footer.hidden=true;
