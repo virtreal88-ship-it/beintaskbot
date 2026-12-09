@@ -91,3 +91,69 @@ def test_http_only_dispatches_narrow_staff_commands(monkeypatch):
     save.assert_not_called()
     assert send(rename) == send(reorder) == 200
     assert [call.args for call in save.call_args_list] == [(A, 77, rename), (A, 77, reorder)]
+
+def test_opted_in_staff_creates_independent_native_access_and_edits_only_authorized_pipeline(stages, monkeypatch):
+    import tenant_crm_native_deals as deals
+
+    setup_staff(stages, monkeypatch)
+    monkeypatch.setenv('CRM_STAFF_PIPELINE_EDITOR_TENANTS', A)
+    monkeypatch.setattr(deals, '_connect', lambda: stages)
+    created_id = 'native-11111111-1111-4111-8111-111111111111'
+    sid = 'stage-22222222-2222-4222-8222-222222222222'
+    request = action('create_pipeline', name='Local funnel', initial_stage='New')
+    request['pipeline_id'] = created_id
+    result = columns.save(A, 77, request)
+    assert columns.save(A, 77, request) == result
+    assert stages.execute("""SELECT count(*) AS n FROM saas_tenant_audit_events
+        WHERE tenant_id=%s::uuid AND entity_id=%s AND action='native_pipeline_create_pipeline'""",
+        (A, created_id))[0]['n'] == 1
+    stages.commit()
+    assert result['can_edit_native_pipeline'] and not result['can_manage_columns']
+    assert result['stages'] == [{'stage_id': 'first', 'name': 'New', 'color': None, 'can_edit_stage_layout': True}]
+    assert deals.deal_options(A, actor_id=77)['can_create_native_pipeline']
+    assert created_id in {r['pipeline_id'] for r in deals.deal_options(A, actor_id=77)['workflows']
+                          if r['can_edit_native_pipeline']}
+    assert created_id not in {r['pipeline_id'] for r in deals.deal_options(A, actor_id=78)['workflows']}
+    assert created_id in {r['pipeline_id'] for r in deals.deal_options(A, actor_id=11)['workflows']
+                          if r['can_manage_columns']}
+    assert stages.execute("""SELECT value FROM saas_tenant_workflow_policies
+        WHERE tenant_id=%s::uuid AND policy_key='members'""", (A,))[0]['value']['77'] == {'pipeline_ids': ['own']}
+    stages.commit()
+
+    def created(cmd, **fields):
+        return {**action(cmd, **fields), 'pipeline_id': created_id}
+
+    denied = (
+        (A, 78, request, 'pipeline_already_exists'),
+        (A, 78, created('rename_pipeline', name='Wrong'), 'column_owner_required'),
+        (A, 78, created('edit_stage', stage_id='first', name='Wrong'), 'column_owner_required'),
+        (A, 79, request, 'column_owner_required'),
+        (B, 77, request, 'column_owner_required'),
+        (A, 77, created('delete_stage', stage_id='first'), 'column_owner_required'),
+        (A, 77, created('preview_delete_stage', stage_id='first'), 'column_owner_required'),
+        (A, 77, {**action('rename_pipeline', name='Wrong'), 'pipeline_id': '20'}, 'column_owner_required'),
+        (A, 77, {**action('edit_stage', stage_id='first', name='Wrong'), 'source': 'kommo'}, 'column_owner_required'),
+    )
+    for tenant, actor, command, error in denied:
+        with pytest.raises(columns.ColumnError, match=error):
+            columns.save(tenant, actor, command)
+
+    assert columns.save(A, 77, created('rename_pipeline', name='Renamed'))['name'] == 'Renamed'
+    columns.save(A, 77, created('create_stage', stage_id=sid, name='Second'))
+    result = columns.save(A, 77, created('edit_stage', stage_id=sid, name='Third', color='#112233'))
+    assert result['stages'][1]['name'] == 'Third'
+    assert result['stages'][1]['color'] == '#112233'
+    result = columns.save(A, 77, created('move_stage', stage_id=sid, anchor_id='first', position='before'))
+    assert [row['stage_id'] for row in result['stages']] == [sid, 'first']
+    assert columns.save(A, 77, action('rename_pipeline', name='Existing shared'))['name'] == 'Existing shared'
+
+    stages.execute("""UPDATE saas_tenant_pipeline_stages SET settings='{"visible":false}'::jsonb
+        WHERE tenant_id=%s::uuid AND pipeline_id=%s AND stage_id=%s""", (A, created_id, sid))
+    stages.commit()
+    with pytest.raises(columns.ColumnError, match='stage_outside_pipeline'):
+        columns.save(A, 77, created('edit_stage', stage_id=sid, color='#221122'))
+    with pytest.raises(columns.ColumnError, match='stage_outside_pipeline'):
+        columns.save(A, 77, created('create_stage', stage_id=sid, name='Third'))
+    monkeypatch.delenv('CRM_STAFF_PIPELINE_EDITOR_TENANTS')
+    with pytest.raises(columns.ColumnError, match='column_owner_required'):
+        columns.save(A, 77, created('rename_pipeline', name='Wrong'))

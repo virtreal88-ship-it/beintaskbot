@@ -716,7 +716,7 @@ function nativeDealCatalog(workflows){
   for(const row of workflows||[]){
     const id=String(row.pipeline_id);
     if(!grouped.has(id))grouped.set(id,{pipeline_id:nativeDealPipeline(id),original_pipeline_id:id,
-      name:row.pipeline_name,can_manage_columns:row.can_manage_columns,stages:[]});
+      name:row.pipeline_name,can_manage_columns:row.can_manage_columns,can_edit_native_pipeline:row.can_edit_native_pipeline===true,stages:[]});
     grouped.get(id).stages.push({stage_id:row.stage_id,name:row.stage_name,color:row.color,can_edit_stage_layout:row.can_edit_stage_layout===true});
   }
   return [...grouped.values()];
@@ -995,6 +995,7 @@ const dealColumnCopy = {
   en: {columns:"Columns", hint:"Choose stages. Settings are saved only for your account.", save:"Save", cancel:"Cancel", retry:"Retry", error:"Could not load settings", table:"Table"}
 };
 const dealPipelineKey=p=>p.original_pipeline_id?'native|'+p.original_pipeline_id:'kommo|'+p.pipeline_id;
+const pipelineLabelKey=p=>String(p.name||'').normalize('NFKC').trim().replace(/\s+/gu,' ').toLowerCase();
 const pipelineCopy={
   ru:{field:'Воронка',all:'Все воронки',create:'Создать воронку',name:'Название воронки',stage:'Первый этап',stageDefault:'Новая',save:'Создать',cancel:'Отмена',failed:'Не удалось подтвердить создание. Можно повторить тот же запрос.',selectFailed:'Воронка создана, но выбор не сохранился. Выберите её из списка.'},
   az:{field:'Satış vərəqi',all:'Bütün vərəqlər',create:'Vərəq yarat',name:'Vərəqin adı',stage:'İlk mərhələ',stageDefault:'Yeni',save:'Yarat',cancel:'Ləğv et',failed:'Yaradılma təsdiqlənmədi. Eyni sorğunu təkrarlaya bilərsiniz.',selectFailed:'Vərəq yaradıldı, amma seçim saxlanmadı. Siyahıdan seçin.'},
@@ -1005,14 +1006,14 @@ function DealPipelinePicker({feed,groups,language,selected}) {
   const [draft,setDraft]=useState(null),[pending,setPending]=useState(false),[message,setMessage]=useState('');
   const flight=useRef(false),trigger=useRef(null);
   const member=window.tenantProfileSnapshot?.member;
-  const identity=member?.active===true&&member.role==='owner'?JSON.stringify([member.tenant_id,member.telegram_id]):'';
+  const identity=member?.active===true&&feed.canCreatePipeline===true?JSON.stringify([member.tenant_id,member.telegram_id]):'';
   const close=()=>{if(!flight.current)setDraft(null);};
   useEffect(()=>{setDraft(null);setMessage('');},[identity]);
   const submit=async event=>{
     event.preventDefault();
     if(flight.current||!draft||!identity||!draft.name.trim()||!draft.stage.trim())return;
     const data={source:'native',action:'create_pipeline',pipeline_id:draft.id,name:draft.name.trim(),initial_stage:draft.stage.trim()};
-    const stillCurrent=()=>{const m=window.tenantProfileSnapshot?.member;return m?.active===true&&m.role==='owner'&&identity===JSON.stringify([m.tenant_id,m.telegram_id]);};
+    const stillCurrent=()=>{const m=window.tenantProfileSnapshot?.member;return m?.active===true&&identity===JSON.stringify([m.tenant_id,m.telegram_id]);};
     const query=new URLSearchParams({expected_tenant_id:member.tenant_id,expected_user_id:String(member.telegram_id)});
     flight.current=true;setPending(true);setMessage('');
     try{
@@ -1029,7 +1030,9 @@ function DealPipelinePicker({feed,groups,language,selected}) {
     <Flex align="flex-end" gap="2">
       <label><span>{c.field}</span><select aria-label={c.field} value={selected} disabled={pending||feed.preferenceBusy} onChange={e=>void feed.onPipeline(e.target.value)}>
         <option value="all">{c.all}</option>
-        {groups.map(group=><option key={dealPipelineKey(group.pipeline)} value={dealPipelineKey(group.pipeline)}>{group.pipeline.name}</option>)}
+        {selected!=='all'&&!groups.some(({pipeline})=>dealPipelineKey(pipeline)===selected)&&
+          <option value={selected} disabled>{({ru:'Воронка недоступна',en:'Pipeline unavailable',az:'Vərəq əlçatan deyil'})[language]}</option>}
+        {groups.map(({pipeline})=><option key={dealPipelineKey(pipeline)} value={dealPipelineKey(pipeline)}>{pipeline.name}{groups.some(({pipeline:peer})=>peer!==pipeline&&pipelineLabelKey(peer)===pipelineLabelKey(pipeline))?' · '+(pipeline.original_pipeline_id?'Beintaskbot':'Kommo'):''}</option>)}
       </select></label>
       {identity&&<Button ref={trigger} variant="outline" aria-label={c.create} title={c.create} disabled={pending||feed.preferenceBusy}
         onClick={()=>{setMessage('');setDraft({id:'native-'+crypto.randomUUID(),name:'',stage:c.stageDefault});}}>+</Button>}
@@ -1119,13 +1122,13 @@ function DealsView({ rows = [], customer = false, onOpen, feed }) {
   const boardRows=fullRows.filter(row=>!unsortedKeys.has(String(row.pipeline_id)+':'+row.status_id)&&!isUnsorted(row.stage_name));
   const fullCatalog=allCatalog.map(p=>({...p,stages:(p.stages||[]).filter(stage=>!isUnsorted(stage.name))}));
 
-  const groups=dealSettingsGroups(fullCatalog);
-  const chosen=groups.find(group=>(group.pipelines||[group.pipeline]).some(p=>dealPipelineKey(p)===feed?.pipeline));
-  const settingsGroups=chosen?[chosen]:groups;
-  const selectedPipeline=chosen?dealPipelineKey(chosen.pipeline):'all';
-  const ids=chosen?new Set((chosen.pipelines||[chosen.pipeline]).map(p=>String(p.pipeline_id))):null;
-  const filteredRows=ids?boardRows.filter(row=>ids.has(String(row.pipeline_id))):boardRows;
-  const filteredCatalog=ids?fullCatalog.filter(p=>ids.has(String(p.pipeline_id))):fullCatalog;
+  const selectedPipeline=feed?.pipeline||'all';
+  const explicit=selectedPipeline!=='all';
+  const chosen=explicit?fullCatalog.find(p=>dealPipelineKey(p)===selectedPipeline):null;
+  const filteredCatalog=explicit?(chosen?[chosen]:[]):fullCatalog;
+  const filteredRows=explicit?boardRows.filter(row=>chosen&&String(row.pipeline_id)===String(chosen.pipeline_id)):boardRows;
+  const groups=fullCatalog.map(pipeline=>({pipeline}));
+  const settingsGroups=dealSettingsGroups(filteredCatalog);
   const pipelineTarget=document.getElementById("dealPipelineControls");
 
   if (customer) return <DealTable rows={rows} customer onOpen={onOpen} />;
@@ -1152,7 +1155,7 @@ function DealsView({ rows = [], customer = false, onOpen, feed }) {
     {controlsTarget ? createPortal(controls, controlsTarget) : controls}
     {pipelineTarget&&feed?.onPipeline&&createPortal(<DealPipelinePicker feed={feed} groups={groups} language={language} selected={selectedPipeline}/>,pipelineTarget)}
     {loadKommo&&error && <Box role="alert"><Text color="red.500">{error}</Text>{!open && <Button onClick={load}>{copy.retry}</Button>}</Box>}
-    {offlineKommo&&!chosen&&rows.length>0&&<Text data-offline-kommo-deals="" fontSize="sm" color="app.muted">{({ru:'Сделки Kommo показаны без синхронизации',az:'Kommo sövdələşmələri sinxronizasiya edilmədən göstərilir',en:'Kommo deals shown without sync'})[language]}</Text>}
+    {offlineKommo&&!explicit&&rows.length>0&&<Text data-offline-kommo-deals="" fontSize="sm" color="app.muted">{({ru:'Сделки Kommo показаны без синхронизации',az:'Kommo sövdələşmələri sinxronizasiya edilmədən göstərilir',en:'Kommo deals shown without sync'})[language]}</Text>}
     {mode === "kanban" ? <DealKanban rows={filteredRows} catalog={filteredCatalog} hidden={[...hidden,...nativeBoardHidden]} onOpen={click} feed={feed} moveTargets={data?.move_stage_targets || []} moveSources={data?.move_stage_sources || []} completionApproval={loadKommo&&data?.move_stage_completion_requires_approval===true} moveContext={loadKommo?data?.move_context:null}/> : <DealTable key={feed?.bulkScope||"table"} rows={visibleRows} onOpen={click} catalog={filteredCatalog} feed={!!feed} bulkFeed={feed}/>}
     <Dialog.Root finalFocusEl={() => columnTrigger.current} open={open} onOpenChange={e => {if (!columnBusy) setOpen(e.open);}} placement="center" size="sm">
       <Portal><Dialog.Backdrop/><Dialog.Positioner><Dialog.Content bg="app.surface" color="app.ink">
@@ -1164,7 +1167,7 @@ function DealsView({ rows = [], customer = false, onOpen, feed }) {
           <Stack maxH="55vh" overflowY="auto">
           {settingsGroups.map(({pipeline:primary,pipelines,entries})=>{
             const editable=(pipelines||[primary]).find(p=>p.can_manage_columns===true||
-              (!!p.original_pipeline_id&&p.stages.some(stage=>stage.can_edit_stage_layout===true)));
+              (!!p.original_pipeline_id&&(p.can_edit_native_pipeline===true||p.stages.some(stage=>stage.can_edit_stage_layout===true))));
             const native=!!editable?.original_pipeline_id;
             const pipeline=native?{...editable,pipeline_id:editable.original_pipeline_id}:editable;
             const q=stageQuery.trim().toLocaleLowerCase();

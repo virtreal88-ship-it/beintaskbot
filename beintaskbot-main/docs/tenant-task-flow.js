@@ -197,6 +197,10 @@
     }
   }
 
+  const retainedMoveAllowed=row=>row?.status==='open'&&/^[a-f0-9]{64}$/.test(row.offline_edit_revision||'');
+  const taskCanMove=(source,row)=>!pendingMove(source,row.id)&&(source==='kommo'
+    ?retainedMoveAllowed(row)||sourceActions(source).reschedule===true&&typeof row.source_revision==='string'&&!!row.source_revision
+    :taskActions(source,row,sourceActions(source)).update===true);
   function renderCombined(){
     const host=$('allTasksList'),counter=$('allTaskCount'),notice=$('allTasksNotice');
     if(!host||!counter||!notice)return;
@@ -217,7 +221,7 @@
     counter.title=counter.textContent?c.count.replace('{visible}',String(visibleRows.length)).replace('{shown}',String(loaded))+(more?' · '+c.more:''):'';
     if(counter.title)counter.setAttribute('aria-label',counter.title);else counter.removeAttribute('aria-label');
     const settings={target:'allTasksList',source:'all',labels:c,empty,completionId,
-      canMove:row=>(row.source==='kommo'?sourceActions(row.source).reschedule===true&&!!row.source_revision:taskActions(row.source,row,sourceActions(row.source)).update===true)&&!pendingMove(row.source,row.id),
+      canMove:row=>taskCanMove(row.source,row),
       pendingMove:row=>!!pendingMove(row.source,row.id),onCheckMove:(id,row)=>checkMove(row.source,id),
       onMove:(id,due,row)=>moveDue(row.source,id,due),onOpen:(id,row)=>open(row.source,id),
       canComplete:row=>sourceActions(row.source).complete===true};
@@ -236,7 +240,7 @@
     const emptyResult = search ? c.noMatches : status==='open' ? c.emptyOpen : status==='completed' ? c.emptyCompleted : c.empty;
     const empty=phase==='loading'||phase==='idle'?c.loading:phase==='auth'?(profile?c.auth:c.loading):phase==='forbidden'?c.denied:phase==='error'?c.error:emptyResult;
     const rendered=['ready','stale'].includes(phase)?selected:[];
-    const settings={target,source,labels:c,completionId,empty,canMove:row=>(source==='kommo'?sourceActions(source).reschedule===true&&typeof row.source_revision==='string'&&!!row.source_revision:taskActions(source,row,sourceActions(source)).update===true)&&!pendingMove(source,row.id),moveNeedsSync:row=>source==='kommo'&&sourceActions(source).reschedule===true&&!row.source_revision,pendingMove:row=>!!pendingMove(source,row.id),onCheckMove:id=>checkMove(source,id),onMove:(id,due)=>moveDue(source,id,due),complete:sourceActions(source).complete===true,completionId,onOpen:id=>open(source,id),onEdit:id=>edit(id),onState:(id,action)=>changeState(id,action)};
+    const settings={target,source,labels:c,completionId,empty,canMove:row=>taskCanMove(source,row),moveNeedsSync:row=>source==='kommo'&&sourceActions(source).reschedule===true&&!row.source_revision&&!retainedMoveAllowed(row),pendingMove:row=>!!pendingMove(source,row.id),onCheckMove:id=>checkMove(source,id),onMove:(id,due)=>moveDue(source,id,due),complete:sourceActions(source).complete===true,completionId,onOpen:id=>open(source,id),onEdit:id=>edit(id),onState:(id,action)=>changeState(id,action)};
     if(window.tenantChakraCRM?.renderTasks)window.tenantChakraCRM.renderTasks(rendered,settings);
     else $(target).innerHTML=rendered.length?rendered.map(row=>`<div class="task-flow-row" data-task-open-surface="${esc(row.id)}"><div><button class="task-flow-open" data-task-flow-open="${esc(row.id)}">${esc(taskFeedTitle(row).label)}</button>${taskContactMarkup(row)}${taskFeedTitle(row).description?'<p data-task-description>'+esc(taskFeedTitle(row).description)+'</p>':''}${row.company_name?'<p class="task-feed-company" data-task-company-name>'+esc(row.company_name)+'</p>':''}<p class="sub">${esc(row.deal_title||'')} ${esc(row.responsible_name||'')}</p>${taskFeedDeadline(row)}</div><div><span class="badge">${esc(c[row.status])}</span>${source==='kommo'&&row.status==='open'&&sourceActions(source).complete===true?(completionId(row.id)!==null?`<button class="outline" data-task-complete="${esc(row.id)}">${esc(c.complete)}</button>`:`<p class="sub">${esc(c.unsafeComplete)}</p>`):''}</div></div>`).join(''):`<div class="empty">${esc(empty)}</div>`;
     if(!window.tenantChakraCRM?.renderTasks)bindFallbackTaskCards($(target),source);
@@ -278,7 +282,7 @@
   async function moveDue(source,id,due){
     const scope=capture(),state=rows[source],lock=scope.key+':'+source+':'+id;
     const task=state?.rows.find(row=>row.id===id);
-    if(!['native','kommo'].includes(source)||!sourceVisible(source)||!current(scope)||!visible()||!task||task.status!=='open'||(source==='kommo'?sourceActions(source).reschedule!==true:taskActions(source,task,sourceActions(source)).update!==true)||movingTasks.has(lock))throw new Error('task_forbidden');
+    if(!['native','kommo'].includes(source)||!sourceVisible(source)||!current(scope)||!visible()||!task||task.status!=='open'||(source==='kommo'? !retainedMoveAllowed(task)&&sourceActions(source).reschedule!==true : taskActions(source,task,sourceActions(source)).update!==true)||movingTasks.has(lock))throw new Error('task_forbidden');
     if(due!==null&&(typeof due!=='string'||Number.isNaN(new Date(due).getTime())))throw new Error('invalid_due');
     if(pendingMove(source,id))throw new Error('board_outcome_unknown');
     movingTasks.add(lock);
@@ -286,6 +290,14 @@
     // newer edit; never resubmit an ambiguous write automatically.
     ++state.serial;state.promise=null;
     try{
+      if(source==='kommo'&&retainedMoveAllowed(task)){
+        if(!due||new Date(due).getTime()<=Date.now())throw new Error('invalid_due');
+        const receipt=await api('/api/platform/crm/tasks/offline-edit',{method:'POST',scope,body:{task_id:id,expected_revision:task.offline_edit_revision,due_at:due}});
+        if(!current(scope))throw staleError();
+        const saved=receipt.task;
+        if(receipt.local_only!==true||!rowValid(source,saved)||saved.id!==id||!retainedMoveAllowed(saved)||new Date(saved.due_at).getTime()!==new Date(due).getTime())throw Object.assign(new Error('invalid_receipt'),{unknown:true});
+        state.rows=state.rows.map(row=>row.id===id?{...row,...saved,source}:row);state.phase='ready';renderSource(source);if(activeSource==='all')renderCombined();saveFeedback();return;
+      }
       if(source==='kommo'){await moveKommoDue(task,due,scope);if(current(scope))saveFeedback();return;}
       const result=await api('/api/platform/crm/native/tasks/'+encodeURIComponent(id),{method:'POST',scope,body:{action:'update',due_at:due,expected_updated_at:task.updated_at,...identity()}});
       const saved=result.task;

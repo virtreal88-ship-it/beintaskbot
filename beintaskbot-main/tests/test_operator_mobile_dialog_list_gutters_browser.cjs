@@ -85,15 +85,10 @@ const server = http.createServer((req, res) => {
       assert.match(await newChat.getAttribute('aria-label'), /^(Yeni çat|Новый чат|New chat)$/);
       const plusBox = await newChat.boundingBox(), searchBox = await search.boundingBox(), filterBox = await page.locator('#operatorFiltersToggle').boundingBox();
       assert.ok(plusBox.width >= 44 && plusBox.height >= 44);
-      if (width <= 900) {
-        assert.ok(Math.abs(filterBox.x - searchBox.x - searchBox.width - 7) <= 2, `mobile search ends at the filter control at ${width}px`);
-        assert.ok(plusBox.x >= searchBox.x && Math.abs(plusBox.x + plusBox.width - searchBox.x - searchBox.width) <= 1);
-      } else {
-        assert.ok(Math.abs(plusBox.x - searchBox.x - searchBox.width - 7) <= 2, `desktop plus sits beside search at ${width}px`);
-        assert.ok(Math.abs(filterBox.x - plusBox.x - plusBox.width - 7) <= 2, `desktop filter follows plus at ${width}px`);
-      }
+      assert.ok(Math.abs(filterBox.x - searchBox.x - searchBox.width - 8) <= 2, `filter stays beside search at ${width}px`);
+      assert.ok(plusBox.x >= searchBox.x && Math.abs(plusBox.x + plusBox.width - searchBox.x - searchBox.width) <= 1, `plus stays within search at ${width}px`);
       assert.ok(Math.abs(plusBox.y - searchBox.y) <= 1 && plusBox.y + plusBox.height <= searchBox.y + searchBox.height + 1);
-      if (width <= 900) assert.ok(await search.evaluate(input => parseFloat(getComputedStyle(input).paddingInlineEnd)) >= plusBox.width);
+      assert.ok(await search.evaluate(input => parseFloat(getComputedStyle(input).paddingInlineEnd)) >= plusBox.width);
       await search.click(); // The autofill guard releases readonly on genuine pointer/focus interaction.
       await search.fill('Example');
       const clear = page.locator('#operatorSearchClear');
