@@ -401,7 +401,7 @@
     const state={...history.state,view:'tasks',taskTenant:profile.member.tenant_id,taskScroll:window.scrollY||0};history[push?'pushState':'replaceState'](state,'',url);
   }
   function clearTarget(){if(new URL(location.href).searchParams.get('view')!=='tasks')return;const url=new URL(location.href);for(const name of targetParams)url.searchParams.delete(name);const next={...history.state};delete next.taskTenant;history.replaceState(next,'',url);}
-  function ensureCard(){let modal=$('taskFlowCard');if(modal)return modal;modal=document.createElement('div');modal.id='taskFlowCard';modal.className='modal crm-modal task-flow-modal';modal.innerHTML='<section class="modal-card crm-modal-card" role="dialog" aria-modal="true" aria-labelledby="taskFlowCardTitle"><div class="modal-head"><h2 id="taskFlowCardTitle"></h2><button type="button" class="close" data-task-card-close>×</button></div><div id="taskDetailTabs" class="task-detail-tabs" role="tablist" hidden></div><div id="taskAlternatePanel" role="tabpanel" hidden></div><div id="taskFlowCardNotice" class="notice" role="status"></div><div id="taskFlowCardBody"></div><div id="taskFlowCardActions" class="crm-modal-actions"></div></section>';document.body.append(modal);modal.querySelector('[data-task-card-close]').onclick=closeCard;return modal;}
+  function ensureCard(){let modal=$('taskFlowCard');if(modal)return modal;modal=document.createElement('div');modal.id='taskFlowCard';modal.className='modal crm-modal task-flow-modal';modal.innerHTML='<section class="modal-card crm-modal-card" role="dialog" aria-modal="true" aria-labelledby="taskFlowCardTitle"><div class="modal-head"><div class="task-card-heading"><h2 id="taskFlowCardTitle"></h2><span id="taskFlowCardPriority" hidden></span></div><button type="button" class="close" data-task-card-close>×</button></div><div id="taskDetailTabs" class="task-detail-tabs" role="tablist" hidden></div><div id="taskAlternatePanel" role="tabpanel" hidden></div><div id="taskFlowCardNotice" class="notice" role="status"></div><div id="taskFlowCardBody"></div><div id="taskFlowCardActions" class="crm-modal-actions"></div></section>';document.body.append(modal);modal.querySelector('[data-task-card-close]').onclick=closeCard;return modal;}
   function activeRecordOrigin(){
     const button=document.activeElement,modal=button?.closest?.('#nativeEntityCard.show,#dealModal.show');
     if(!modal)return null;
@@ -806,6 +806,7 @@
   }
   function resetCardTabs({keepCompletion=false}={}){
     if(!keepCompletion)closeNativeCompletion();
+    const priority=$('taskFlowCardPriority');if(!keepCompletion&&priority){priority.replaceChildren();priority.hidden=true;}
     taskTabOwner=null;activeTaskTab='details';releaseTaskTab();
     $('taskFlowCard')?.removeAttribute('data-task-dialog-active');
     for(const id of ['taskDetailTabs','taskAlternatePanel']){const node=$(id);if(node){node.hidden=true;node.replaceChildren();}}
@@ -1088,7 +1089,8 @@
     slot.className='task-detail-field';slot.dataset.taskLinkedDealStage='';
     caption.textContent=words.label;
     const relation=body.querySelector('[data-task-deal-binding]');
-    if(relation)relation.after(slot);else body.append(slot);
+    const position=body.querySelector('[data-task-stage-position]');
+    if(position)position.replaceWith(slot);else if(relation)relation.after(slot);else body.append(slot);
     const valid=()=>{const latest=stageDealReference(value);return card===value&&current(scope)&&latest?.id===dealId&&latest?.source===ref.source;};
     const paint=()=>{
       if(!slot.isConnected||!valid())return;
@@ -1444,7 +1446,7 @@
     if(dealOrigin?.button?.isConnected&&dealOrigin.current()){
       dealOrigin.button.dispatchEvent(new CustomEvent('tenant-confirmed-deal-task',{detail:{...row,source}}));
     }
-    const field=(label,value,isDue=false)=>`<div class="task-detail-field"><b>${esc(label)}</b><div ${isDue?'data-task-due-value':''}>${esc(value||c.none)}</div></div>`;
+    const field=(label,value,isDue=false,isPriority=false)=>`<div class="task-detail-field" ${isPriority?'data-task-priority-field':''}><b>${esc(label)}</b><div ${isDue?'data-task-due-value':''}>${esc(value||c.none)}</div></div>`;
     const inlineNative=nativeCardWritable(card), relatedLabels=contextLabels();
     const offline=offlineTaskWritable(card),draft=offline?(card.offlineDraft??=offlineTaskFields(row)):null;
     const archiveRevision=source==='kommo'&&!kommoArchiveOnline()&&/^[a-f0-9]{64}$/.test(row.offline_archive_revision||'')
@@ -1452,7 +1454,7 @@
     const kommoDeal=source==='native'&&taskId('kommo',row.related_kommo_deal_id);
     const dealId=kommoDeal|| (source==='native'&&uuid(row.related_deal_id)?String(row.related_deal_id):source==='kommo'?linkedDeal(source,row):null);
     const dealField=row.task_deal_binding?'<section class="task-detail-field" data-task-deal-binding></section>':dealId?'<div class="task-detail-field"><b>'+esc(c.deal)+'</b><div><a data-task-open-deal href="#nativeEntityCard" style="color:#007fbd;overflow-wrap:anywhere" title="'+esc(row.deal_title||row.related_kommo_deal_title||'')+'">#'+esc(row.deal_number||dealId)+'</a></div></div>':row.deal_id||row.kommo_lead_id?field(c.deal,row.deal_title):'<section class="task-detail-field" data-task-deal-binding></section>';
-    body.innerHTML=source==='kommo'?`<div class="task-detail-fields${offline?' task-detail-fields-offline':''}">${field(c.assignee,row.responsible_name)}${offline?`<label class="task-detail-field"><b>${esc(c.due)}</b><input id="offlineTaskDue" type="datetime-local" value="${esc(draft.due)}" ${card.saving?'disabled':''}></label>`:actions.reschedule===true&&row.status==='open'&&row.source_revision?`<div class="task-detail-field"><b id="kommoTaskDueLabel">${esc(c.due)}</b><input aria-labelledby="kommoTaskDueLabel" id="kommoTaskDue" type="datetime-local" required value="${esc(localDue(row.due_at))}" ${card.saving||pendingMove('kommo',row.id)||textUpdatePending(row.id)?'disabled':''}></div>`:field(c.due,date(row.due_at),true)}${offline?`<label class="task-detail-field"><b>${esc(relatedLabels.priority)}</b><select id="offlineTaskPriority" ${card.saving?'disabled':''}><option value="">${esc(c.none)}</option>${nativePriorities.map(p=>'<option value="'+p+'"'+(p===draft.priority?' selected':'')+'>'+esc(relatedLabels[p])+'</option>').join('')}</select></label>`:field(relatedLabels.priority,nativePriorities.includes(row.priority)?relatedLabels[row.priority]:'')}${dealField}</div><label class="task-detail-description"><b>${esc(f.body)}</b><textarea id="kommoTaskText" data-task-description rows="4" maxlength="3500" ${(offline||actions.edit_text===true&&row.status==='open'&&row.source_revision&&!textUpdatePending(row.id))&&!card.saving?'':'readonly'}>${esc(offline?draft.text:card.textDraft??textUpdatePending(row.id)?.text??cleanText(row.text))}</textarea></label>`:`<div class="meta task-detail-fields">${inlineNative?'<label class="task-detail-field"><b>'+esc(c.assignee)+'</b><select data-native-card-assignee required></select></label>':field(c.assignee,row.responsible_name)}${inlineNative?'<label class="task-detail-field"><b>'+esc(c.due)+'</b><input type="datetime-local" data-native-card-due></label>':field(c.due,date(row.due_at),true)}${dealField}${inlineNative?'<label class="task-detail-field"><b>'+esc(relatedLabels.priority)+'</b><select data-native-card-priority>'+nativePriorities.map(p=>'<option value="'+p+'">'+esc(relatedLabels[p])+'</option>').join('')+'</select></label>':field(relatedLabels.priority,relatedLabels[row.priority||'normal'])}</div>`;
+    body.innerHTML=source==='kommo'?`<div class="task-detail-fields${offline?' task-detail-fields-offline':''}">${field(c.assignee,row.responsible_name)}${offline?`<label class="task-detail-field"><b>${esc(c.due)}</b><input id="offlineTaskDue" type="datetime-local" value="${esc(draft.due)}" ${card.saving?'disabled':''}></label>`:actions.reschedule===true&&row.status==='open'&&row.source_revision?`<div class="task-detail-field"><b id="kommoTaskDueLabel">${esc(c.due)}</b><input aria-labelledby="kommoTaskDueLabel" id="kommoTaskDue" type="datetime-local" required value="${esc(localDue(row.due_at))}" ${card.saving||pendingMove('kommo',row.id)||textUpdatePending(row.id)?'disabled':''}></div>`:field(c.due,date(row.due_at),true)}${offline?`<label class="task-detail-field" data-task-priority-field><b>${esc(relatedLabels.priority)}</b><select id="offlineTaskPriority" ${card.saving?'disabled':''}><option value="">${esc(c.none)}</option>${nativePriorities.map(p=>'<option value="'+p+'"'+(p===draft.priority?' selected':'')+'>'+esc(relatedLabels[p])+'</option>').join('')}</select></label>`:field(relatedLabels.priority,nativePriorities.includes(row.priority)?relatedLabels[row.priority]:'',false,true)}${dealField}</div><label class="task-detail-description"><b>${esc(f.body)}</b><textarea id="kommoTaskText" data-task-description rows="4" maxlength="3500" ${(offline||actions.edit_text===true&&row.status==='open'&&row.source_revision&&!textUpdatePending(row.id))&&!card.saving?'':'readonly'}>${esc(offline?draft.text:card.textDraft??textUpdatePending(row.id)?.text??cleanText(row.text))}</textarea></label>`:`<div class="meta task-detail-fields">${inlineNative?'<label class="task-detail-field"><b>'+esc(c.assignee)+'</b><select data-native-card-assignee required></select></label>':field(c.assignee,row.responsible_name)}${inlineNative?'<label class="task-detail-field"><b>'+esc(c.due)+'</b><input type="datetime-local" data-native-card-due></label>':field(c.due,date(row.due_at),true)}${dealField}${inlineNative?'<label class="task-detail-field" data-task-priority-field><b>'+esc(relatedLabels.priority)+'</b><select data-native-card-priority>'+nativePriorities.map(p=>'<option value="'+p+'">'+esc(relatedLabels[p])+'</option>').join('')+'</select></label>':field(relatedLabels.priority,relatedLabels[row.priority||'normal'],false,true)}</div>`;
     const dueValue=body.querySelector('[data-task-due-value],#offlineTaskDue,#kommoTaskDue,[data-native-card-due]');
     if(dueValue){
       const paintDue=deadline=>dueValue.toggleAttribute('data-task-overdue',
@@ -1588,6 +1590,18 @@
     syncOfflineButtons?.();
     card.syncLinkedDealStageSave=syncOfflineButtons||null;
     if(inlineNative)renderNativeCardEditor(body,card,description,footer);
+    const priorityField=body.querySelector('[data-task-priority-field]'),headerPriority=$('taskFlowCardPriority');
+    if(priorityField&&headerPriority){
+      const priority=priorityField.querySelector('select'),display=priority||priorityField.querySelector('div');
+      const position=document.createElement('span');position.hidden=true;position.dataset.taskStagePosition='';
+      priorityField.replaceWith(position);
+      if(display){
+        if(priority)priority.setAttribute('aria-label',relatedLabels.priority);
+        const paintPriority=()=>{headerPriority.dataset.priority=priority?.value??(row.priority||'normal');};
+        priority?.addEventListener('input',paintPriority);
+        headerPriority.replaceChildren(display);headerPriority.hidden=false;paintPriority();
+      }
+    }
     renderTaskDealStage(body,card);
     renderCustomer(body,card);
     renderCardTabs();

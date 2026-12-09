@@ -49,10 +49,22 @@ function stageFixture(){
       const stage=page.locator('[data-task-linked-deal-stage] select');
       await stage.waitFor(); assert.equal(await stage.inputValue(),'one'); assert.equal((await writes()).length,0);
       const save=page.locator('#taskFlowCard [data-crm-header-save]');
+      const priority=page.locator('#taskFlowCardPriority select');
+      assert.equal(await priority.isVisible(),true,'priority stays visible after tabs render');
+      assert.equal(await page.locator('#taskFlowCardBody [data-native-card-priority]').count(),0);
+      const geometry=await priority.evaluate(control=>{
+        const rect=control.getBoundingClientRect(), title=document.querySelector('#taskFlowCardTitle').getBoundingClientRect();
+        const style=getComputedStyle(control);
+        return {aligned:Math.abs(rect.y+rect.height/2-title.y-title.height/2)<=7,border:style.borderTopWidth,fill:style.backgroundColor};
+      });
+      assert.deepEqual(geometry,{aligned:true,border:'0px',fill:'rgba(0, 0, 0, 0)'});
+      await priority.selectOption('urgent');
+      assert.equal(await priority.locator('..').getAttribute('data-priority'),'urgent');
       await stage.selectOption('two');
       assert.equal((await writes()).length,0,'choosing an option alone never writes the deal');
       await save.click();
       await page.waitForFunction(()=>window.stageFixture.writes.length===1&&document.querySelector('[data-task-linked-deal-stage] select')?.value==='two');
+      assert.equal((await writes())[0].priority,'urgent');
       assert.deepEqual((await writes())[0].linked_deal_stage,{
         deal_id:await page.evaluate(()=>window.taskFlowFixture.deal),
         pipeline_id:'local',stage_id:'two',expected_updated_at:'2026-12-01T00:00:00+00:00'});
