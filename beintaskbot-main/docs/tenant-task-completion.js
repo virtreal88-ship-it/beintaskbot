@@ -54,7 +54,8 @@
     if(!pending && !resultText) return;
     const id=$('completeForm').dataset.taskId,taskId=taskFlow()?.completionId(id,!!retainedRevision)??(!taskFlow()?Number(id):null);
     if(taskId===null||typeof taskId==='number'&&(!Number.isSafeInteger(taskId)||taskId<=0))return;
-    pending ||= {request_id:crypto.randomUUID(),task_id:taskId,result_text:resultText,...(retainedRevision?{retained_revision:retainedRevision}:{})};
+    pending ||= {request_id:crypto.randomUUID(),task_id:taskId,result_text:resultText,
+      ...(retainedRevision?{retained_revision:retainedRevision,...(origin?.dealStage?{linked_deal_stage:origin.dealStage}:{})}:{})};
     try {sessionStorage.setItem(originalKey,JSON.stringify(pending));}
     catch { $('completeNotice').textContent=taskFlow()?copy().storage:'Brauzerdə sorğunu saxlamaq alınmadı. Əməliyyat göndərilmədi.';$('completeNotice').classList.add('show');return; }
     busy=true;$('completeText').disabled=true;$('completeSubmit').disabled=true;
@@ -67,6 +68,11 @@
       if(!current())return;
       if(!response.ok || !result || result.success!==true) {const error=Error(result?.error||'Tamamlama alınmadı.');error.pending=response.ok||!!result?.retry_same_request||response.status>=500;error.status=response.status;throw error;}
       if(taskFlow()&&(retainedRevision&&result.local_only!==true||!(result.approval_pending===true&&result.request_id===pending.request_id||result.completed===true&&String(result.task_id)===String(pending.task_id)))){const error=Error(copy().error);error.pending=true;throw error;}
+      const move=pending.linked_deal_stage, receipt=result.deal_stage_change;
+      if(move&&result.approval_pending!==true&&
+         (receipt?.deal_id!==move.deal_id||receipt.pipeline_id!==move.pipeline_id||receipt.stage_id!==move.stage_id)){
+        const error=Error(copy().error);error.pending=true;throw error;
+      }
       sessionStorage.removeItem(originalKey);
       pending=null;busy=false;close();$('tasksRefresh').click();
       if(taskFlow())taskFlow().operationMessage(result.approval_pending?copy().pending:result.local_only?localCopy().done:copy().done);else if(result.warning)alert(result.warning);
