@@ -12,7 +12,7 @@ const chrome=process.env.CHROMIUM_EXECUTABLE_PATH||process.env.CHROMIUM_PATH||
   await page.evaluate(()=>{
    document.body.innerHTML=`
     <main id="view-dialogs">
-     <div id="list">List</div><div id="header">Header</div>
+     <div id="operatorWorkspace"><aside id="list" class="operator-list-pane"><form id="search"><input placeholder="Search"><button id="filter">Filter</button></form><button class="operator-row" aria-selected="true">Selected</button></aside></div><div id="header">Header</div>
      <div id="operator" class="operator-chat-scrollarea">
       <div class="operator-history-tools"><button type="button" id="operatorEarlier" class="outline">Previous messages</button><button id="other" class="outline">Other</button></div>
       <div class="operator-chat-history">Recent message</div>
@@ -29,6 +29,7 @@ const chrome=process.env.CHROMIUM_EXECUTABLE_PATH||process.env.CHROMIUM_PATH||
    document.querySelector('#view-dialogs').classList.add('active');
    // Simulate the previous component rules, including the archive's original wallpaper.
    const previous=document.createElement('style');previous.textContent=`
+     .operator-list-pane{background:white}.operator-row[aria-selected=true]{background:rgb(217,253,211)}
      .operator-history-tools,.task-chat-tools,.deal-linked-dialog-tools{background:white;border-bottom:1px solid #ddd;box-shadow:0 1px 0 white}
      .deal-card-layout .deal-linked-dialog-body .operator-chat-history,.deal-linked-dialog-body .deal-archive-transcript,
      .task-dialog-layout .task-chat-transcript{background:#eee}
@@ -49,7 +50,9 @@ const chrome=process.env.CHROMIUM_EXECUTABLE_PATH||process.env.CHROMIUM_PATH||
     assert.equal(await button.evaluate(n=>getComputedStyle(n).textDecorationLine),'underline');
     assert.equal(await button.evaluate(n=>getComputedStyle(n).color),theme==='dark'?'rgb(139, 201, 255)':'rgb(20, 95, 148)');
    }
-   for(const id of ['list','header','composer','other'])assert.equal(await page.locator('#'+id).evaluate(e=>getComputedStyle(e).backgroundImage),'none');
+   assert.deepEqual(await page.locator('#list').evaluate(n=>[getComputedStyle(n).backgroundColor,getComputedStyle(n).backgroundImage]),surface);
+   assert.equal(await page.locator('.operator-row').evaluate(n=>getComputedStyle(n).backgroundColor),'rgb(217, 253, 211)');
+   for(const id of ['search','filter','header','composer','other'])assert.equal(await page.locator('#'+id).evaluate(e=>getComputedStyle(e).backgroundImage),'none');
   }
   await page.locator('#operatorEarlier').press('Enter');
   await page.getByText('Older message loaded',{exact:true}).waitFor();

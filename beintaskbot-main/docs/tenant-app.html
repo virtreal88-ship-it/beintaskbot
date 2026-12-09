@@ -20,13 +20,14 @@
   }catch{}})();
   </script>
   <style id="conversation-wallpaper">
-    /* Paint the history and its controls as one surface; leave the list, header and composer alone. */
+    /* Share the wallpaper between the conversation and its list; leave headers and composer alone. */
     :root{
       --chat-wallpaper-color:color-mix(in srgb,#6a98bf 13%,var(--card,#fff));
       --chat-wallpaper-dots:radial-gradient(circle at 2px 2px,color-mix(in srgb,#6a98bf 24%,transparent) 1px,transparent 1.2px);
       --chat-history-link:#145f94;
     }
     [data-app-theme=dark],[data-theme=dark]{--chat-history-link:#8bc9ff}
+    #view-dialogs #operatorWorkspace > .operator-list-pane,
     :is(#view-dialogs,.deal-linked-dialog-body,.task-linked-dialog-content) .operator-chat-scrollarea,
     .deal-linked-dialog-main:has(> .deal-linked-dialog-body > .deal-linked-transcript),
     .task-linked-dialog-content:has(> .task-chat-transcript){
