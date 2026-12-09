@@ -93,6 +93,8 @@ jobs:
           tests/test_crm_native_tasks.py
           tests/test_dialog_crm_relations_postgres.py
           tests/test_crm_native_task_api.py
+          tests/test_task_deal_stage_pglite.py
+          tests/test_retained_kommo_task_completion_pglite.py
           tests/test_tenant_task_api.py
           tests/test_task_titles.py
           tests/test_tenant_tasks.py
@@ -106,6 +108,8 @@ jobs:
       - name: Task states, interrupted saves and retained native task form
         run: |
           node tests/test_task_read_save_flow_ui.cjs
+          node tests/test_task_deal_stage_browser.cjs
+          node tests/test_retained_kommo_task_completion_browser.cjs
           node tests/test_tenant_task_dialog_tab.cjs
           node tests/test_task_company_tab_ui.cjs
           node tests/test_task_move_flow.cjs
