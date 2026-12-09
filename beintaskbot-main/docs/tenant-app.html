@@ -314,6 +314,13 @@
     padding-inline:0;
   }
 }
+/* Align the dialogue and support workspaces with the desktop CRM boards. */
+@media(min-width:901px){
+  body[data-app-ui="kwid"] main:has(> :is(#view-dialogs,#view-support_cases).active){
+    max-width:none!important;
+    padding-inline:12px!important;
+  }
+}
 /* Compact the outer gutters of CRM directories using the regular page width. */
 main { --crm-table-gutter-savings: clamp(6px, 2vw, 26px); }
 #view-deals #dealsList:has(table),
