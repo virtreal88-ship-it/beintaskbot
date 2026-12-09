@@ -69,7 +69,7 @@ def kommo_company_search(raw):
 
 def deal_filters(*, tenant_id: str, search: str = '', pipeline_ids: list[int] | None = None,
                  status_ids: list[int] | None = None, scope: list[dict] | None = None,
-                 creator_id: int | None = None) -> tuple[str, list]:
+                 creator_id: int | None = None, linked_ids=()) -> tuple[str, list]:
     clauses = ['tenant_id = %s::uuid', 'deleted_at IS NULL']
     values: list = [tenant_id]
     if scope is not None:
@@ -90,9 +90,12 @@ def deal_filters(*, tenant_id: str, search: str = '', pipeline_ids: list[int] | 
     if needle:
         predicate, params = search_predicate(needle, ('name', 'contact_name', 'phone', 'stage_name'), ('phone',))
         company, company_params = search_predicate(needle, ('company.name',))
+        linked = " OR kommo_lead_id=ANY(%s::bigint[])" if linked_ids else ""
         clauses.append(f"({predicate} OR EXISTS (SELECT 1 FROM jsonb_array_elements_text("
-                       f"{kommo_company_search('raw')}) AS company(name) WHERE {company}))")
+                       f"{kommo_company_search('raw')}) AS company(name) WHERE {company}){linked})")
         values.extend([*params, *company_params])
+        if linked_ids:
+            values.append(linked_ids)
     normalized_pipelines = [int(value) for value in (pipeline_ids or []) if str(value).isdigit()]
     normalized_statuses = [int(value) for value in (status_ids or []) if str(value).isdigit()]
     if normalized_pipelines:
@@ -104,8 +107,39 @@ def deal_filters(*, tenant_id: str, search: str = '', pipeline_ids: list[int] | 
     return ' AND '.join(clauses), values
 
 
+def kommo_task_actor_filter(scope, verified_task_ids=()):
+    values = []
+    branches = []
+    if scope.get('marker'):
+        branches.append('strpos(saas_crm_tasks.text, %s) > 0')
+        values.append(str(scope['marker']))
+    if scope.get('kommo_user_id'):
+        branches.append("saas_crm_tasks.raw->>'created_by'=%s")
+        values.append(str(int(scope['kommo_user_id'])))
+    pipeline_clauses = []
+    for item in scope.get('pipelines', []):
+        clause = '(d.pipeline_id = %s'
+        values.append(int(item['pipeline_id']))
+        if item.get('status_ids'):
+            clause += ' AND d.status_id = ANY(%s)'
+            values.append(item['status_ids'])
+        pipeline_clauses.append(clause + ')')
+    deal_clauses = list(pipeline_clauses)
+    if scope.get('kommo_user_id'):
+        deal_clauses.append("d.raw->>'created_by_id'=%s")
+        deal_clauses.append("d.raw->>'created_by'=%s")
+        values.extend([str(int(scope['kommo_user_id'])), str(int(scope['kommo_user_id']))])
+    if deal_clauses:
+        branches.append('EXISTS (SELECT 1 FROM saas_crm_deals d WHERE d.tenant_id=saas_crm_tasks.tenant_id '
+            'AND d.kommo_lead_id=saas_crm_tasks.kommo_lead_id AND ('+' OR '.join(deal_clauses)+'))')
+    if verified_task_ids:
+        branches.append('saas_crm_tasks.kommo_task_id=ANY(%s::bigint[])')
+        values.append(list(verified_task_ids))
+    return ('('+' OR '.join(branches)+')' if branches else 'FALSE'), values
+
+
 def task_filters(*, tenant_id: str, responsible_id: int | None = None,
-                 scope: dict | None = None) -> tuple[str, list]:
+                 scope: dict | None = None, verified_task_ids=()) -> tuple[str, list]:
     from tenant_kommo_task_offline_archive import visible_sql
 
     clauses = ['tenant_id = %s::uuid']
@@ -129,30 +163,9 @@ def task_filters(*, tenant_id: str, responsible_id: int | None = None,
             clauses.append('strpos(text, %s) > 0')
             values.append(str(scope['marker']))
         elif kind == 'kommo':
-            branches = []
-            if scope.get('marker'):
-                branches.append('strpos(saas_crm_tasks.text, %s) > 0')
-                values.append(str(scope['marker']))
-            if scope.get('kommo_user_id'):
-                branches.append("saas_crm_tasks.raw->>'created_by'=%s")
-                values.append(str(int(scope['kommo_user_id'])))
-            pipeline_clauses = []
-            for item in scope.get('pipelines', []):
-                clause = '(d.pipeline_id = %s'
-                values.append(int(item['pipeline_id']))
-                if item.get('status_ids'):
-                    clause += ' AND d.status_id = ANY(%s)'
-                    values.append(item['status_ids'])
-                pipeline_clauses.append(clause + ')')
-            deal_clauses = list(pipeline_clauses)
-            if scope.get('kommo_user_id'):
-                deal_clauses.append("d.raw->>'created_by_id'=%s")
-                deal_clauses.append("d.raw->>'created_by'=%s")
-                values.extend([str(int(scope['kommo_user_id'])), str(int(scope['kommo_user_id']))])
-            if deal_clauses:
-                branches.append('EXISTS (SELECT 1 FROM saas_crm_deals d WHERE d.tenant_id=saas_crm_tasks.tenant_id '
-                    'AND d.kommo_lead_id=saas_crm_tasks.kommo_lead_id AND ('+' OR '.join(deal_clauses)+'))')
-            clauses.append('('+' OR '.join(branches)+')' if branches else 'FALSE')
+            predicate, parameters = kommo_task_actor_filter(scope, verified_task_ids)
+            clauses.append(predicate)
+            values.extend(parameters)
         elif kind != 'all':
             clauses.append('FALSE')
     if responsible_id is not None:

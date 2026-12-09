@@ -1,11 +1,14 @@
 """Deal-local customer display fields. Never send this edit to Kommo."""
+import asyncio
 import hashlib
+import logging
 import json
 import re
 from dataclasses import asdict
 from uuid import UUID, uuid4
 
 from aiohttp import web
+from psycopg.errors import DeadlockDetected, LockNotAvailable, SerializationFailure
 from tenant_crm_relation_identity import lock_read_binding
 from tenant_kommo_deal_details import snapshot_fields
 from tenant_kommo_local_state import audit, enabled, write
@@ -379,6 +382,34 @@ def update_offline_people(profile, data):
         raise TaskFlowError(exc.code,exc.status) from None
 
 
+class _OfflineAssignmentAborted(Exception):
+    """A database transaction rolled back before the assignment was confirmed."""
+
+
+def _assign_offline_once(profile, data):
+    try:
+        return update_offline_people(profile, data)
+    except (LockNotAvailable, DeadlockDetected, SerializationFailure) as exc:
+        # Catch outside the transaction context. The CRM pool otherwise maps
+        # these errors to the same response as capacity/transport failures.
+        raise _OfflineAssignmentAborted(exc.sqlstate) from exc
+
+
+async def _run_offline_assignment(profile, data):
+    for attempt in range(2):
+        try:
+            # Keep the original revision and repeat all access, binding,
+            # and assignee checks. Never retry unknown commit or pool timeout.
+            return await record_read_io.run(_assign_offline_once, profile, data)
+        except _OfflineAssignmentAborted as exc:
+            logging.getLogger(__name__).info(
+                'retained_deal_assignment_transaction_aborted sqlstate=%s retry=%s',
+                exc.args[0], attempt == 0)
+            if attempt:
+                raise CapacityUnavailable() from exc
+            await asyncio.sleep(.20)
+
+
 def handler(*, member, origin, logger):
     def response(data,status=200):
         return web.json_response(data,status=status,headers={'Cache-Control':'no-store'})
@@ -396,7 +427,11 @@ def handler(*, member, origin, logger):
             except (ValueError,TypeError):
                 raise TaskFlowError('deal_invalid_customer') from None
             if isinstance(data,dict) and "offline_person" in data:
-                people=await record_read_io.run(update_offline_people,profile,data)
+                person=data['offline_person']
+                if isinstance(person,dict) and person.get('field')=='responsible_id':
+                    people=await _run_offline_assignment(profile,data)
+                else:
+                    people=await record_read_io.run(update_offline_people,profile,data)
                 return response({"success":True,"offline_people":people})
             result=await record_read_io.run(update,profile,data)
             return response({'success':True,'customer':result})

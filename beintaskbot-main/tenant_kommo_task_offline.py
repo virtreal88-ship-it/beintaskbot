@@ -17,12 +17,14 @@ PRIORITIES = {"low", "normal", "high", "urgent"}
 
 
 def normalize(body):
-    if not isinstance(body, dict) or set(body) != {"task_id", "expected_revision", "text", "due_at", "priority"}:
+    if not isinstance(body, dict) or set(body) not in ({"task_id", "expected_revision", "due_at"},
+                                                        {"task_id", "expected_revision", "text", "due_at", "priority"}):
         raise TaskFlowError("board_invalid_request")
     ident = body["task_id"]
-    revision, text, due, priority = (body[k] for k in ("expected_revision", "text", "due_at", "priority"))
+    due_only = "text" not in body
+    revision, text, due, priority = body["expected_revision"], body.get("text"), body["due_at"], body.get("priority")
     if (not isinstance(ident, str) or not isinstance(revision, str) or not re.fullmatch("[a-f0-9]{64}", revision)
-            or not isinstance(text, str) or not text.strip() or len(text) > 3500 or "\x00" in text
+            or not due_only and (not isinstance(text, str) or not text.strip() or len(text) > 3500 or "\x00" in text)
             or priority is not None and (not isinstance(priority, str) or priority not in PRIORITIES)):
         raise TaskFlowError("board_invalid_request")
     if due is not None:
@@ -35,7 +37,7 @@ def normalize(body):
             due = parsed.astimezone(timezone.utc).isoformat()
         except (ValueError, OverflowError):
             raise TaskFlowError("board_invalid_deadline") from None
-    return _positive(ident), revision, dict(text=text.strip(), due_at=due, priority=priority)
+    return _positive(ident), revision, ({"due_at": due} if due_only else dict(text=text.strip(), due_at=due, priority=priority))
 
 
 def _ready(cur):
@@ -121,16 +123,24 @@ def _version(proof, overlay):
 def project(row, info):
     _, proof, overlay, allowed = info
     changes = overlay.get("offline_task_fields")
+    if isinstance(overlay.get("text"), str):
+        row["text"] = row["description"] = overlay["text"]
     if isinstance(changes, dict):
         row.update({k: changes[k] for k in ("due_at", "priority", "text") if k in changes})
         row["description"] = row["text"]
-    elif isinstance(overlay.get("text"), str):
-        row["text"] = row["description"] = overlay["text"]
     if allowed and row["status"] == "open":
         row["offline_edit_revision"] = _version(proof, overlay)
 
 
 def update(profile, body):
+    stage=None
+    if isinstance(body,dict) and 'linked_deal_stage' in body:
+        from tenant_task_deal_stage import normalize as normalize_stage
+        try:
+            stage=normalize_stage(body['linked_deal_stage'])
+        except (ValueError,TypeError):
+            raise TaskFlowError('board_invalid_request') from None
+        body={k:v for k,v in body.items() if k!='linked_deal_stage'}
     ident, expected, proposed = normalize(body)
     # Lock the binding fence even when the legacy scope flag is off.
     def operation(cur, member, _profiles):
@@ -165,16 +175,22 @@ def update(profile, body):
         before = {key: row.get(key) for key in proposed}
         if before["due_at"]:
             before["due_at"] = datetime.fromisoformat(before["due_at"]).astimezone(timezone.utc).isoformat()
-        if before["priority"] not in PRIORITIES:
+        if "priority" in before and before["priority"] not in PRIORITIES:
             before["priority"] = None
         changed = [key for key in proposed if proposed[key] != before[key]]
         if changed:
+            previous = overlay.get("offline_task_fields")
+            fields = {**(previous if isinstance(previous, dict) else {}), **proposed}
             write(cur, binding, "tasks", int(ident), {
-                **overlay, "offline_task_fields": proposed, "offline_task_fields_revision": str(uuid4()),
+                **overlay, "offline_task_fields": fields, "offline_task_fields_revision": str(uuid4()),
             })
             audit(cur, binding, int(member["telegram_id"]), "kommo_task_offline_edit", "kommo_task", int(ident),
                   {"fields": changed, "connection_generation": binding.connection_generation})
             row = _rows(cur, member, "kommo", task_id=ident)[0]
+        if stage:
+            from tenant_task_deal_stage import apply_retained
+            moved=apply_retained(cur,member,ident,binding,cached['raw'],stage)
+            row={**row,'deal_stage_change':moved}
         return {"local_only": True, "task": row}
 
     return _attempt(profile, operation, lock_binding=True)

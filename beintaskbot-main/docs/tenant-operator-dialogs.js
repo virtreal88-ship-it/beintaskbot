@@ -4645,24 +4645,6 @@
     }
     #operatorWorkspace .operator-list-pane #operatorSearch:focus-visible{border-color:var(--brand)}
     #operatorWorkspace .operator-list-pane #operatorFiltersToggle{border-radius:50%;box-shadow:none}
-    @media(min-width:901px){
-    #operatorDialogs #operatorWorkspace .operator-filters:has(> #operatorNewChat:not([hidden])){grid-template-columns:minmax(0,1fr) 44px 44px}
-    #operatorDialogs #operatorWorkspace .operator-filters:has(> #operatorNewChat:not([hidden])) > #operatorNewChat{
-      grid-area:1/2;border:1px solid var(--line);border-radius:50%;background:var(--card)
-    }
-    #operatorDialogs #operatorWorkspace .operator-filters:has(> #operatorNewChat:not([hidden])) > #operatorFiltersToggle{grid-column:3}
-    #operatorDialogs #operatorWorkspace .operator-filters:has(> #operatorNewChat:not([hidden])) #operatorSearch{padding-inline-end:42px}
-    #operatorDialogs #operatorWorkspace .operator-filters .operator-search:has(+ #operatorNewChat:not([hidden])) #operatorSearchClear:not([hidden]){inset-inline-end:2px}
-    #operatorDialogs #operatorWorkspace #operatorNewChat::before{border-radius:50%}
-    #operatorWorkspace #operatorInboxModes{display:flex;flex-wrap:wrap;gap:7px;margin-block:2px 8px}
-    #operatorWorkspace #operatorInboxModes button[data-inbox-tab]{
-      flex:0 0 auto;min-height:34px;padding:4px 12px;border:1px solid var(--line);
-      border-radius:999px;background:var(--card);color:var(--muted);font-weight:600;box-shadow:none
-    }
-    #operatorWorkspace #operatorInboxModes button[data-inbox-tab][aria-pressed=true]{
-      border-color:transparent;background:color-mix(in srgb,var(--brand) 16%,var(--card));color:var(--brand-deep,var(--brand))
-    }
-    }
     #operatorWorkspace #operatorInboxModes button[data-inbox-tab]:focus-visible,
     #operatorWorkspace #operatorFiltersToggle:focus-visible{outline:2px solid var(--brand);outline-offset:1px}
     :is(.operator-history-tools,.deal-linked-dialog-tools,.task-chat-tools):has(>.operator-history-date:not([hidden])){

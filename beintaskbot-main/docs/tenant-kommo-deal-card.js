@@ -826,7 +826,7 @@
       }
     }
 
-    function note(item,mutate,{local=false}={}){
+    function note(item,mutate,{local=false,allowRemove=true}={}){
       if(!item?.id||noteRows.has(String(item.id)))return;
       const words=({ru:{note:'Примечание',save:'Подтвердить',remove:'Удалить',cancel:'Отмена',confirm:'Удалить это примечание из CRM?',failed:'Примечание не изменено. Обновите ленту и проверьте результат.'},
         en:{note:'Note',save:'Confirm',remove:'Delete',cancel:'Cancel',confirm:'Remove this note from CRM?',failed:'Could not confirm the change. Refresh the feed and check.'},
@@ -851,9 +851,9 @@
         const status=document.createElement('span');status.setAttribute('role','status');
         const mk=(label,type)=>{const b=document.createElement('button');b.type=type;b.textContent=label;b.className=type==='submit'?'primary':'outline';return b;};
         const save=mk(copy.save,'submit'),remove=mk(copy.remove,'button'),cancel=mk(copy.cancel,'button');
-        cancel.onclick=()=>reset(true);remove.dataset.feedNoteRemove="";remove.onclick=()=>{if(confirm(copy.confirm))void change(true);};
+        cancel.onclick=()=>reset(true);remove.dataset.feedNoteRemove="";remove.onclick=()=>{if(allowRemove&&confirm(copy.confirm))void change(true);};
         form.onsubmit=event=>{event.preventDefault();if(field.value.trim())void change(false);};
-        bar.append(status,cancel,remove,save);form.append(field,bar);const menu=row.querySelector(":scope>.deal-feed-menu");row.replaceChildren(meta,form);if(menu)row.append(menu);field.focus();
+        bar.append(status,cancel);if(allowRemove)bar.append(remove);bar.append(save);form.append(field,bar);const menu=row.querySelector(":scope>.deal-feed-menu");row.replaceChildren(meta,form);if(menu)row.append(menu);field.focus();
         let busy=false;
         if(removeImmediately===true){if(confirm(copy.confirm))void change(true);else reset(true);}
         async function change(deleting){
@@ -873,7 +873,7 @@
       }
       reset();
       feedMenu(row,'note:'+noteId,{edit:value.editable===true&&value.revision&&mutate?edit:undefined,
-        remove:value.editable===true&&value.revision&&mutate?()=>edit(true):undefined});
+        remove:allowRemove&&value.editable===true&&value.revision&&mutate?()=>edit(true):undefined});
       noteRows.set(noteId,row);if(local)localNoteTimes.set(noteId,item.created_at);entry(row,item.created_at);
     }
     const calls=new Map();
@@ -1342,7 +1342,7 @@
       }
     });
   }
-  function customerEditor({general,deal,api,current,view,identity}){
+  function customerEditor({general,deal,api,current,view,identity,readyPipeline,allowsPipeline}){
     if(deal.can_edit_customer!==true||!identity?.expected_tenant_id||!identity?.expected_user_id||
        !/^[a-f0-9]{64}$/.test(deal.customer_revision||'')||!deal.form_details)return;
     const host=general.querySelector('[data-deal-customer-read]'),locale=window.tenantI18n?.language;
@@ -1367,6 +1367,7 @@
     };
     bindStageAutosave(editor,{button:save,status,current:stillCurrent,baseline:()=>clean,form,
       commit:async(pipeline_id,stage_id,baseline)=>{
+        if(!allowsPipeline(pipeline_id))throw Error('invalid_pipeline');
         const {budget,...fields}=baseline;
         return write({fields:{...fields,pipeline_id,stage_id}});
       },changed:(stage,receipt)=>{
@@ -1382,9 +1383,10 @@
         try{const updated=await write({relation:{field:key,id}});if(String(updated[key]||'')!==String(id||''))throw Error('invalid_relation_receipt');}
         finally{linkBusy=false;if(stillCurrent())save.disabled=false;}
       },changed:(field,id)=>{clean[field]=id;dirty();host.closest('.modal')?.dispatchEvent(new Event('deal-dialogues-refresh'));document.dispatchEvent(new CustomEvent('tenant-kommo-deal-contact-changed',{detail:{identity}}));}});
-    void Promise.allSettled([api('/api/platform/crm/deal-board-preferences'),api('/api/platform/crm/native/deals?options=1')]).then(([board,native])=>{
+    void Promise.allSettled([api('/api/platform/crm/deal-board-preferences'),api('/api/platform/crm/native/deals?options=1'),readyPipeline?.()]).then(([board,native])=>{
       if(!stillCurrent())return;
-      const choices=(board.value?.move_stage_targets||[]).filter(chosenStages(board.value)),sources=board.value?.move_stage_sources||[];
+      const chosen=chosenStages(board.value);
+      const choices=(board.value?.move_stage_targets||[]).filter(t=>allowsPipeline(t.pipeline_id)&&chosen(t)),sources=board.value?.move_stage_sources||[];
       const permitted=sources.some(x=>String(x.pipeline_id)===String(initial.pipeline_id)&&String(x.stage_id)===String(initial.stage_id));
       const stageHints=({ru:['Не удалось проверить доступные этапы.','Этот этап нельзя менять с текущими правами.','Для этой сделки нет другого доступного этапа.'],
         en:['Could not check available stages.','Your current permissions do not allow changing this stage.','There is no other available stage for this deal.'],
@@ -1501,7 +1503,7 @@
     }
     return reads;
   }
-  function mount({host,deal,api=window.tenantTaskFlow?.api,isCurrent,editCustomer=false,primed=null,offlinePlacement=null,retained=false,retainedStages=null}){
+  function mount({host,deal,api=window.tenantTaskFlow?.api,isCurrent,editCustomer=false,primed=null,offlinePlacement=null,retained=false,retainedStages=null,readyPipeline,allowsPipeline=()=>true}){
     const c=labels(),words=copy(),locale=detailsCopy(),general=document.createElement('section'),tasksPanel=document.createElement('section'),notesPanel=document.createElement('section');
     general.innerHTML=retained?retainedOverview(deal,words):overview(deal,words);
     tasksPanel.className=notesPanel.className='kommo-deal-section';
@@ -1560,7 +1562,7 @@
     const offline=Array.isArray(integrations)&&!integrations.some(row=>['kommo','kommo_manual'].includes(row.provider)&&row.status==='connected');
     if(offline&&(deal.native_placement||offlinePlacement))stageBar.dataset.retainedDealControls='';
     window.tenantSupportInbox?.mountDealComposer?.(view,{source:'kommo',id:String(deal.kommo_lead_id)},isCurrent,{offline});
-    if(!retained)customerEditor({general,deal,api,current,view,autoOpen:editCustomer,identity:flow?.identity?.()});
+    if(!retained)customerEditor({general,deal,api,current,view,autoOpen:editCustomer,identity:flow?.identity?.(),readyPipeline,allowsPipeline});
     const peopleLinks=deal.offline_people&&offlinePeopleEditor({general,deal,api,current,identity:flow?.identity?.(),view,retained});
     if(!peopleLinks&&!general.querySelector('[data-deal-customer-form]'))showReadOnlyCompany({
       host:view.companyHost,contactId:deal.offline_people?.contact?.id||deal.form_details?.contact_id||deal.linked_contact_id,
@@ -1713,13 +1715,14 @@
         };
         stageBar.addEventListener('focusout',event=>{if(event.relatedTarget&&!stageBar.contains(event.relatedTarget))close();});
       }).catch(()=>{if(current())feedback.textContent=l.failed;});
-    } else void Promise.resolve().then(()=>api('/api/platform/crm/deal-board-preferences')).then(policy=>{
+    } else void Promise.all([api('/api/platform/crm/deal-board-preferences'),readyPipeline?.()]).then(([policy])=>{
       if(!current())return;
       const sources=policy.move_stage_sources||[],isChosen=chosenStages(policy),baseTargets=(policy.move_stage_targets||[]).filter(isChosen);
       stageCatalog=policy.catalog||[];
       const catalogFor=id=>policy.catalog?.find(p=>String(p.pipeline_id)===String(id));
       const permitted=()=>sources.some(t=>String(t.pipeline_id)===String(stageRow.pipeline_id)&&String(t.stage_id)===String(stageRow.status_id));
       const targetsFor=id=>{
+        if(!allowsPipeline(id))return [];
         // Completing in another pipeline would bypass the approval workflow.
         // First choose a regular stage there, then use its successful stage.
         const same=String(id)===String(stageRow.pipeline_id);
@@ -1839,20 +1842,38 @@
           en:'Showing notes saved in CRM. Notes stored only in Kommo are unavailable.',
           az:'CRM-də saxlanılan qeydlər göstərilir. Yalnız Kommo-da olan qeydlər əlçatan deyil.'})[window.tenantI18n?.language]||'Only saved CRM notes are available.';
         notes.removeAttribute('aria-busy');
-        for(const item of deal.feed_saved_notes)view.note(item,null,{local:true});
-        view.reconcileLegacyNoteHeadings();
+        if(!offline){
+          for(const item of deal.feed_saved_notes)view.note(item,null,{local:true});
+          view.reconcileLegacyNoteHeadings();
+        }
       }
       const leadId=String(deal.kommo_lead_id),path='/api/platform/crm/deal/notes?local=1&lead_id='+encodeURIComponent(leadId);
       if(offline){
         const local=path+'&offline=1';
-        if(!scope||!flow?.api||!window.tenantKommoDealNoteCreate?.mount){notes.removeAttribute('aria-busy');return;}
+        const saved=Array.isArray(deal.feed_saved_notes)?deal.feed_saved_notes:null;
+        const renderSaved=(skip=new Set())=>{
+          for(const item of saved||[])if(!skip.has(String(item.id)))view.note(item,null,{local:true});
+          view.reconcileLegacyNoteHeadings();
+        };
+        if(!scope||!flow?.api||!window.tenantKommoDealNoteCreate?.mount){renderSaved();notes.removeAttribute('aria-busy');return;}
         void flow.api(local,{scope}).then(result=>{
-          if(!current()||!result||!Array.isArray(result.notes))return;
-          if(!Array.isArray(deal.feed_saved_notes))notes.replaceChildren();
-          const add=item=>view.note(item,null,{local:true});
-          result.notes.forEach(add);
-          if(result.can_create!==true||!(/^[a-f0-9]{64}$/).test(result.offline_revision||''))return;
+          if(!current())return;
+          if(!result||!Array.isArray(result.notes)){renderSaved();return;}
+          if(!saved)notes.replaceChildren();
           const offline_revision=result.offline_revision;
+          const canEdit=result.can_create===true&&/^[a-f0-9]{64}$/.test(offline_revision||'');
+          const change=async body=>{
+            if(!current()||body.action!=='edit_note')throw Error('deal_changed');
+            const receipt=await flow.api(local,{scope,method:'POST',body:{...body,offline_revision}});
+            if(current()&&receipt.note?.id===body.id&&receipt.note.text===body.text&&receipt.note.revision){
+              document.dispatchEvent(new CustomEvent('tenant-kommo-deal-note-edited',{detail:{identity:scope}}));
+            }
+            return receipt;
+          };
+          const add=item=>view.note(item,canEdit?change:null,{local:true,allowRemove:false});
+          renderSaved(new Set(result.notes.map(item=>String(item.id))));
+          result.notes.forEach(add);
+          if(!canEdit)return;
           window.tenantKommoDealNoteCreate?.mount({container:notesPanel,leadId,scope,current,canCreate:true,
             namespace:'kommo-offline',onSaved:add,inline:view.feedComposer,flow:{api:async(url,options)=>{
               if(!current())throw Error('deal_changed');
@@ -1862,7 +1883,7 @@
                 {note:(await flow.api(local,{scope})).notes?.find(item=>item.id===id)};
               return receipt.note?{state:'confirmed',request_id:id,lead_id:leadId,note:receipt.note}:{state:'unknown'};
             }}});
-        }).catch(()=>{if(current()&&!Array.isArray(deal.feed_saved_notes))notes.textContent=c.error;})
+        }).catch(()=>{if(current()){renderSaved();if(!saved)notes.textContent=c.error;}})
           .finally(()=>notes.removeAttribute('aria-busy'));
         return;
       }

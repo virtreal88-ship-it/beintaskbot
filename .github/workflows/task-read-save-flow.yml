@@ -77,6 +77,7 @@ jobs:
           tests/test_moderation_demo.py
           tests/test_tenant_task_view_preferences.py
           tests/test_deal_feed_snapshot_pglite.py
+          tests/test_staff_offline_deal_feed_pglite.py
           tests/test_tenant_deal_view_preferences.py
           tests/test_task_read_save_flow_postgres.py
           tests/test_deal_feed_postgres.py
@@ -89,10 +90,13 @@ jobs:
           tests/test_task_customer_context_postgres.py
           tests/test_external_dialog_documents_postgres.py
           tests/test_task_read_save_flow_bounds.py
+          tests/test_retained_task_pipeline_read.py
           tests/test_native_task_assignee_access.py
           tests/test_crm_native_tasks.py
           tests/test_dialog_crm_relations_postgres.py
           tests/test_crm_native_task_api.py
+          tests/test_task_deal_stage_pglite.py
+          tests/test_retained_kommo_task_completion_pglite.py
           tests/test_tenant_task_api.py
           tests/test_task_titles.py
           tests/test_tenant_tasks.py
@@ -106,6 +110,8 @@ jobs:
       - name: Task states, interrupted saves and retained native task form
         run: |
           node tests/test_task_read_save_flow_ui.cjs
+          node tests/test_task_deal_stage_browser.cjs
+          node tests/test_retained_kommo_task_completion_browser.cjs
           node tests/test_tenant_task_dialog_tab.cjs
           node tests/test_task_company_tab_ui.cjs
           node tests/test_task_move_flow.cjs
@@ -124,6 +130,7 @@ jobs:
           node tests/test_crm_sync_live_browser.cjs
           node tests/test_deal_source_picker_browser.cjs
           node tests/test_kommo_native_placement_browser.cjs
+          node tests/test_staff_offline_deal_feed_browser.cjs
           node tests/test_deal_server_search_browser.cjs
           node tests/test_crm_list_return_browser.cjs
           node tests/test_deal_pagination_browser.cjs
