@@ -69,7 +69,7 @@ def kommo_company_search(raw):
 
 def deal_filters(*, tenant_id: str, search: str = '', pipeline_ids: list[int] | None = None,
                  status_ids: list[int] | None = None, scope: list[dict] | None = None,
-                 creator_id: int | None = None) -> tuple[str, list]:
+                 creator_id: int | None = None, linked_ids=()) -> tuple[str, list]:
     clauses = ['tenant_id = %s::uuid', 'deleted_at IS NULL']
     values: list = [tenant_id]
     if scope is not None:
@@ -90,9 +90,12 @@ def deal_filters(*, tenant_id: str, search: str = '', pipeline_ids: list[int] | 
     if needle:
         predicate, params = search_predicate(needle, ('name', 'contact_name', 'phone', 'stage_name'), ('phone',))
         company, company_params = search_predicate(needle, ('company.name',))
+        linked = " OR kommo_lead_id=ANY(%s::bigint[])" if linked_ids else ""
         clauses.append(f"({predicate} OR EXISTS (SELECT 1 FROM jsonb_array_elements_text("
-                       f"{kommo_company_search('raw')}) AS company(name) WHERE {company}))")
+                       f"{kommo_company_search('raw')}) AS company(name) WHERE {company}){linked})")
         values.extend([*params, *company_params])
+        if linked_ids:
+            values.append(linked_ids)
     normalized_pipelines = [int(value) for value in (pipeline_ids or []) if str(value).isdigit()]
     normalized_statuses = [int(value) for value in (status_ids or []) if str(value).isdigit()]
     if normalized_pipelines:
