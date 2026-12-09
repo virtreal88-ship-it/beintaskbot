@@ -37,7 +37,7 @@ function stageFixture(){
   const browser=await chromium.launch({headless:true,executablePath:process.env.CHROMIUM_EXECUTABLE_PATH||'/usr/bin/chromium',args:['--no-sandbox']});
   try{
     for(const width of [390,1440]){
-      const page=await browser.newPage({viewport:{width,height:900}});
+      const page=await browser.newPage({viewport:{width,height:width===390?740:900}});
       const errors=[];page.on('pageerror',e=>errors.push(e.message));
       await page.addInitScript({content:'('+installFixture.toString()+')({});('+stageFixture.toString()+')();'});
       await page.route('https://fixture.test/app**',r=>r.fulfill({contentType:'text/html',body:appHtml()}));
@@ -69,7 +69,16 @@ function stageFixture(){
         deal_id:await page.evaluate(()=>window.taskFlowFixture.deal),
         pipeline_id:'local',stage_id:'two',expected_updated_at:'2026-12-01T00:00:00+00:00'});
       await stage.selectOption('three');
-      await page.locator('#taskFlowCard [data-task-card-state]').click();
+      const complete=page.locator('#taskFlowCard .task-detail-completion-native [data-task-card-state]');
+      const completionLayout=await complete.evaluate(button=>{
+        const b=button.getBoundingClientRect(),group=button.parentElement,g=group.getBoundingClientRect();
+        return {centered:Math.abs(b.left+b.width/2-g.left-g.width/2)<2, background:getComputedStyle(button).backgroundColor,
+          width:b.width,visible:b.top>=0&&b.bottom<=innerHeight&&button.contains(document.elementFromPoint(b.left+b.width/2,b.top+b.height/2))};
+      });
+      assert(completionLayout.centered&&completionLayout.visible,JSON.stringify(completionLayout));
+      assert.equal(completionLayout.background,'rgb(241, 245, 249)');
+      if(width===390)assert(completionLayout.width>=300);
+      await complete.click();
       await page.locator('[data-native-complete-confirm]').click();
       await page.waitForFunction(()=>window.stageFixture.writes.length===2&&
         document.querySelector('#taskFlowCard [data-task-status]')?.dataset.taskStatus==='completed');
