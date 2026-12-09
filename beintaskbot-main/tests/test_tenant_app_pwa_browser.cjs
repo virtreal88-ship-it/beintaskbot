@@ -9,7 +9,7 @@ const root = path.resolve(__dirname, '..');
 const docs = path.join(root, 'docs');
 const source = name => fs.readFileSync(path.join(docs, name), 'utf8');
 const mime = name => name.endsWith('.js') ? 'text/javascript' : name.endsWith('.css') ? 'text/css' : name.endsWith('.webmanifest') ? 'application/manifest+json' : name.endsWith('.png') ? 'image/png' : name.endsWith('.svg') ? 'image/svg+xml' : 'text/html';
-let workerVersion = 1;
+let workerVersion = 2;
 let assetRequests = 0;
 let apiRequests = 0;
 
@@ -21,12 +21,12 @@ const server = http.createServer((req, res) => {
   if (url.pathname === '/app/push-test') return send(200, 'text/html; charset=utf-8', '<!doctype html><title>Push worker fixture</title>', {'cache-control':'no-store'});
   if (url.pathname === '/app/manifest.webmanifest') return send(200, 'application/manifest+json', source('tenant-app.webmanifest'), {'cache-control':'no-store'});
   if (url.pathname === '/app/pwa-sw.js') {
-    const body = source('tenant-app-pwa-sw.js').replace('beintaskbot-app-pwa-v1', `beintaskbot-app-pwa-v${workerVersion}`);
+    const body = source('tenant-app-pwa-sw.js').replace('beintaskbot-app-pwa-v2', `beintaskbot-app-pwa-v${workerVersion}`);
     return send(200, 'text/javascript', body, {'cache-control':'no-store', 'service-worker-allowed':'/app'});
   }
   if (url.pathname === '/app/push-sw.js') return send(200, 'text/javascript', source('tenant-push-sw.js'), {'cache-control':'no-store', 'service-worker-allowed':'/app/'});
-  if (url.pathname === '/app/pwa-icon-192.png') return send(200, 'image/png', fs.readFileSync(path.join(docs, 'icon-192.png')));
-  if (url.pathname === '/app/pwa-icon-512.png') return send(200, 'image/png', fs.readFileSync(path.join(docs, 'icon-512.png')));
+  if (['/app/pwa-icon-192.png','/app/beinone-icon-192.png'].includes(url.pathname)) return send(200, 'image/png', fs.readFileSync(path.join(docs, 'icon-192.png')));
+  if (['/app/pwa-icon-512.png','/app/beinone-icon-512.png'].includes(url.pathname)) return send(200, 'image/png', fs.readFileSync(path.join(docs, 'icon-512.png')));
   if (url.pathname === '/assets/tenant-pwa.js') return send(200, 'text/javascript', source('tenant-pwa.js'), {'cache-control':'no-store'});
   if (url.pathname === '/assets/pwa-probe.js') { assetRequests++; return send(200, 'text/javascript', 'window.__pwaProbeLoaded=(window.__pwaProbeLoaded||0)+1;', {'cache-control':'no-store'}); }
   if (url.pathname === '/sw.js') return send(200, 'text/javascript', source('retired-sw.js'), {'cache-control':'no-store'});
@@ -83,7 +83,10 @@ const server = http.createServer((req, res) => {
     assert.equal(criteria.secure,true);
     assert.equal(criteria.scope,'/app');
     assert.equal(criteria.script,'/app/pwa-sw.js');
+    assert.equal(criteria.manifest.id,'/app');
+    assert.equal(criteria.manifest.name,'BeinOne');
     assert.equal(criteria.manifest.start_url,'/app');
+    await page.waitForFunction(()=>{const logo=document.querySelector('img[alt="BeinOne"]');return logo?.complete&&logo.naturalWidth>0;});
     assert.equal(criteria.manifest.display,'standalone');
     assert.deepEqual(criteria.manifest.icons.map(icon=>icon.sizes).sort(),['192x192','512x512']);
 
@@ -107,7 +110,7 @@ const server = http.createServer((req, res) => {
     const offlineAsset = await page.evaluate(async()=>{
       const script=document.createElement('script');script.src='/assets/pwa-probe.js';document.body.append(script);
       await new Promise((resolve,reject)=>{script.onload=resolve;script.onerror=()=>reject(Error('cached public script missing'));});
-      return {loaded:window.__pwaProbeLoaded,token:await caches.open('beintaskbot-app-pwa-v1').then(cache=>cache.keys()).then(keys=>keys.some(key=>key.url.includes('fixture-secret')))};
+      return {loaded:window.__pwaProbeLoaded,token:await caches.open('beintaskbot-app-pwa-v2').then(cache=>cache.keys()).then(keys=>keys.some(key=>key.url.includes('fixture-secret')))};
     });
     assert.equal(offlineAsset.loaded,3,'safe public asset can use its app cache on a network failure');
     assert.equal(offlineAsset.token,false,'asset query strings are not persisted as cache keys');
@@ -132,18 +135,18 @@ const server = http.createServer((req, res) => {
     assert.ok(apiRequests>=3,'online tenant reads and logout reach the network');
 
     const cachesBefore = await page.evaluate(()=>caches.keys());
-    assert.ok(cachesBefore.includes('beintaskbot-app-pwa-v1'));
+    assert.ok(cachesBefore.includes('beintaskbot-app-pwa-v2'));
     assert.ok(cachesBefore.includes('beintaskbot-app-pwa-v0'));
     assert.ok(cachesBefore.includes('beintaskbot-webapp-v-test'));
     assert.ok(cachesBefore.includes('beintaskbot-media-v1'));
 
     await page.evaluate(() => { window.__unsentWorkFixture = 'unsent draft stays in the page'; });
-    workerVersion = 2;
+    workerVersion = 3;
     await page.evaluate(async()=>{const registration=await navigator.serviceWorker.getRegistration('/app');await registration.update();});
     await page.waitForFunction(async()=>{
       const keys=await caches.keys();
       const registration=await navigator.serviceWorker.getRegistration('/app');
-      return registration?.active?.scriptURL && !keys.includes('beintaskbot-app-pwa-v1') && !keys.includes('beintaskbot-app-pwa-v0');
+      return registration?.active?.scriptURL && !keys.includes('beintaskbot-app-pwa-v2') && !keys.includes('beintaskbot-app-pwa-v0');
     },null,{timeout:10000});
     const cachesAfter = await page.evaluate(()=>caches.keys());
     assert.ok(cachesAfter.includes('beintaskbot-webapp-v-test'),'app activation preserves the legacy webapp cache');
@@ -156,13 +159,13 @@ const server = http.createServer((req, res) => {
     assert.equal(pageStateAfterUpdate.unsentWork, 'unsent draft stays in the page', 'worker updates preserve in-memory work');
 
     await page.evaluate(async()=>{
-      await caches.open('beintaskbot-app-pwa-v2');
+      await caches.open('beintaskbot-app-pwa-v3');
       await caches.open('beintaskbot-v2026-09-30-triage-actions-wa-fix');
     });
     await page.evaluate(async()=>navigator.serviceWorker.register('/sw.js',{scope:'/'}));
     await page.waitForFunction(async()=>!!(await navigator.serviceWorker.getRegistration('/'))?.active);
     const cachesAfterLegacyActivation = await page.evaluate(()=>caches.keys());
-    assert.ok(cachesAfterLegacyActivation.includes('beintaskbot-app-pwa-v2'),'legacy /webapp activation preserves /app PWA cache');
+    assert.ok(cachesAfterLegacyActivation.includes('beintaskbot-app-pwa-v3'),'legacy /webapp activation preserves /app PWA cache');
     await page.waitForFunction(()=>navigator.serviceWorker.controller?.scriptURL.endsWith('/app/pwa-sw.js'));
 
     const workerSource = source('tenant-app-pwa-sw.js');

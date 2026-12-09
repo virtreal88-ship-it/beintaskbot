@@ -4,36 +4,36 @@ already-authorized incoming-message delivery to an opted-in device.
 import re
 from urllib.parse import parse_qs, urlsplit
 
-_DEFAULT = {'title': 'CRM Smart Assistant',
+_DEFAULT = {'title': 'BeinOne',
             'body': 'Yeni tapşırıq təsdiq sorğusu. Kabinetdə yoxlayın.',
             'url': '/app', 'tag': 'crm-task-approval'}
 _PAYLOADS = {
     'deal_completion_requested': {
-        'title': 'CRM Smart Assistant',
+        'title': 'BeinOne',
         'body': 'Sövdələşmə tamamlanması üçün təsdiq var. Kabinetdə yoxlayın.',
         'url': '/app?view=approvals', 'tag': 'crm-deal-approval', 'kind': 'deal_approval'},
     'task_approval_decided': {
-        'title': 'CRM Smart Assistant',
+        'title': 'BeinOne',
         'body': 'Tapşırıq təsdiqinin nəticəsi hazırdır. Kabinetdə yoxlayın.',
         'url': '/app?view=tasks', 'tag': 'crm-task-decision', 'kind': 'task_decided'},
     'linear_done': {
-        'title': 'CRM Smart Assistant',
+        'title': 'BeinOne',
         'body': 'Linear tapşırığının statusu dəyişib. Kabinetdə yoxlayın.',
         'url': '/app?view=linear', 'tag': 'crm-linear', 'kind': 'linear'},
     'proactive_risk': {
-        'title': 'CRM Smart Assistant',
+        'title': 'BeinOne',
         'body': 'Tapşırıq üzrə yoxlanmalı siqnal var. Kabinetdə yoxlayın.',
         'url': '/app?view=linear', 'tag': 'crm-proactive-risk', 'kind': 'risk_alert'},
     'hot_order_available': {
-        'title': 'CRM Smart Assistant',
+        'title': 'BeinOne',
         'body': 'Yeni isti sifariş var. Kabinetdə yoxlayın.',
         'url': '/app?view=hot_orders', 'tag': 'crm-hot-order', 'kind': 'hot_order'},
     'hot_order_completion_requested': {
-        'title': 'CRM Smart Assistant',
+        'title': 'BeinOne',
         'body': 'İsti sifariş üzrə yenilik var. Kabinetdə yoxlayın.',
         'url': '/app?view=approvals', 'tag': 'crm-hot-order-review', 'kind': 'hot_order_review'},
     'hot_order_completion_decided': {
-        'title': 'CRM Smart Assistant',
+        'title': 'BeinOne',
         'body': 'İsti sifariş üzrə yenilik var. Kabinetdə yoxlayın.',
         'url': '/app?view=hot_orders', 'tag': 'crm-hot-order-review', 'kind': 'hot_order_decided'},
 }
@@ -44,7 +44,7 @@ for _event, _body, _view in (
     ('new_lead', 'Yeni sövdələşmə var. Kabinetdə yoxlayın.', 'customers'),
     ('incoming_message', 'Yeni mesaj var. Kabinetdə yoxlayın.', 'customers'),
 ):
-    _PAYLOADS[_event] = {'title': 'CRM Smart Assistant', 'body': _body,
+    _PAYLOADS[_event] = {'title': 'BeinOne', 'body': _body,
                          'url': '/app?view=' + _view, 'tag': 'crm-' + _event, 'kind': 'crm_notice', 'event': _event}
 
 
@@ -100,7 +100,7 @@ def _notification_text(value: object, limit: int, *, display_label: bool = False
 
 def _incoming_copy(context: object) -> tuple[str, str]:
     if not isinstance(context, dict):
-        return 'CRM Smart Assistant', 'Yeni mesaj var. Kabinetdə yoxlayın.'
+        return 'BeinOne', 'Yeni mesaj var. Kabinetdə yoxlayın.'
     group = context.get('conversation_kind') == 'group'
     name = _notification_text(context.get('display_name'), 80, display_label=True)
     if group:

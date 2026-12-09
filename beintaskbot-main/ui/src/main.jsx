@@ -706,7 +706,7 @@ const nativeDealPipeline = id => 'native|' + encodeURIComponent(String(id));
 const dealCardSource = row => row._nativeDeal ? 'native' : 'kommo';
 const dealCardRecordId = row => String(row._nativeDeal?.id ?? row.kommo_lead_id);
 const dealCardKey = row => dealCardSource(row)+'|'+dealCardRecordId(row);
-const dealSourceName = row => dealCardSource(row)==='native' ? 'Beintaskbot' : 'Kommo';
+const dealSourceName = row => dealCardSource(row)==='native' ? 'BeinOne' : 'Kommo';
 const nativeDealDisplay = (row, previous=null) => ({...previous, _nativeDeal:row, name:row.title,
   pipeline_id:nativeDealPipeline(row.pipeline_id), status_id:row.stage_id, stage_name:row.stage_name ?? previous?.stage_name,
   pipeline_name:row.pipeline_name, contact_name:row.contact_name, phone:row.phone||row.contact_phone,
@@ -1032,7 +1032,7 @@ function DealPipelinePicker({feed,groups,language,selected}) {
         <option value="all">{c.all}</option>
         {selected!=='all'&&!groups.some(({pipeline})=>dealPipelineKey(pipeline)===selected)&&
           <option value={selected} disabled>{({ru:'Воронка недоступна',en:'Pipeline unavailable',az:'Vərəq əlçatan deyil'})[language]}</option>}
-        {groups.map(({pipeline})=><option key={dealPipelineKey(pipeline)} value={dealPipelineKey(pipeline)}>{pipeline.name}{groups.some(({pipeline:peer})=>peer!==pipeline&&pipelineLabelKey(peer)===pipelineLabelKey(pipeline))?' · '+(pipeline.original_pipeline_id?'Beintaskbot':'Kommo'):''}</option>)}
+        {groups.map(({pipeline})=><option key={dealPipelineKey(pipeline)} value={dealPipelineKey(pipeline)}>{pipeline.name}{groups.some(({pipeline:peer})=>peer!==pipeline&&pipelineLabelKey(peer)===pipelineLabelKey(pipeline))?' · '+(pipeline.original_pipeline_id?'BeinOne':'Kommo'):''}</option>)}
       </select></label>
       {identity&&<Button ref={trigger} variant="outline" aria-label={c.create} title={c.create} disabled={pending||feed.preferenceBusy}
         onClick={()=>{setMessage('');setDraft({id:'native-'+crypto.randomUUID(),name:'',stage:c.stageDefault});}}>+</Button>}
@@ -1385,7 +1385,7 @@ function LegacyIntegrationMarketplace() {
             <Box>
               <Heading size="md">Tətbiq marketi</Heading>
               <Text mt="1" color="app.muted" fontSize="sm">
-                CRM Assistant imkanlarını şirkətinizə uyğun xidmətlərlə
+                BeinOne imkanlarını şirkətinizə uyğun xidmətlərlə
                 genişləndirin.
               </Text>
             </Box>

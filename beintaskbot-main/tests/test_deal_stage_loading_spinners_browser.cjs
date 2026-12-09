@@ -110,7 +110,7 @@ function choicesFixture(){
     else{
       const success=page.locator('#crmSaveSuccess');
       await success.waitFor();
-      assert.equal(await success.innerText(),'Успешно сохранено в Beintaskbot.');
+      assert.equal(await success.innerText(),'Успешно сохранено в BeinOne.');
       assert.equal(await card.getByText('Этап сохранён внутри CRM.',{exact:true}).count(),0,
         'the stage must not show a second inline success notice');
     }

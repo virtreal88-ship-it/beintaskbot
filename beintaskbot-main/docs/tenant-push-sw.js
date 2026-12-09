@@ -36,7 +36,7 @@ function safeMessageText(value,limit){
 self.addEventListener('push',event=>{
   let kind='';try{kind=event.data?.json()?.kind || '';}catch{}
   if(kind==='crm_notice'){
-    let eventKey='',target='/app',title='CRM Smart Assistant',body='',notificationId='';try{const payload=event.data.json();eventKey=payload.event||'';target=allowedTarget(payload.url);if(eventKey==='incoming_message'){title=safeMessageText(payload.title,120)||title;body=safeMessageText(payload.body,180);notificationId=payload.notification_id||'';}}catch{}
+    let eventKey='',target='/app',title='BeinOne',body='',notificationId='';try{const payload=event.data.json();eventKey=payload.event||'';target=allowedTarget(payload.url);if(eventKey==='incoming_message'){title=safeMessageText(payload.title,120)||title;body=safeMessageText(payload.body,180);notificationId=payload.notification_id||'';}}catch{}
     const task=['task_assigned','task_overdue'].includes(eventKey);
     event.waitUntil(self.registration.showNotification(title,{
       body:task?'Tapşırıq üzrə yenilik var. Kabinetdə yoxlayın.':eventKey==='incoming_message'?(body||'Yeni mesaj var. Kabinetdə yoxlayın.'):'Yeni mesaj və ya sövdələşmə var. Kabinetdə yoxlayın.',
@@ -45,7 +45,7 @@ self.addEventListener('push',event=>{
   }
   const linear=kind==='linear',risk=kind==='risk_alert',hot=kind==='hot_order',review=['hot_order_review','hot_order_decided'].includes(kind);
   let target='/app?view=linear';try{const payload=event.data.json();if(risk)target=allowedTarget(payload.url);}catch{}
-  event.waitUntil(self.registration.showNotification('CRM Smart Assistant',{
+  event.waitUntil(self.registration.showNotification('BeinOne',{
     body:risk ? 'Tapşırıq üzrə yoxlanmalı siqnal var. Kabinetdə yoxlayın.' : linear ? 'Linear tapşırığının statusu dəyişib. Kabinetdə yoxlayın.' : review ? 'İsti sifariş üzrə yenilik var. Kabinetdə yoxlayın.' : hot ? 'Yeni isti sifariş var. Kabinetdə yoxlayın.' : 'Yeni tapşırıq təsdiq sorğusu. Kabinetdə yoxlayın.',
     tag:risk ? 'crm-proactive-risk' : linear ? 'crm-linear' : hot||review ? 'crm-hot-order' : 'crm-task-approval',data:{url:risk ? target : linear ? '/app?view=linear' : kind==='hot_order_review' ? '/app?view=approvals' : hot||review ? '/app?view=hot_orders' : '/app'}
   }));

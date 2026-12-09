@@ -140,7 +140,7 @@ def handlers(context: AuthApiContext) -> dict[str, Callable]:
 
     async def connector_page(request: web.Request) -> web.Response:
         """Serve the independent Connect landing page on the CRM domain."""
-        return _page(context, 'connector-landing.html', 'Страница Beintaskbot Connect не найдена.')
+        return _page(context, 'connector-landing.html', 'Страница BeinOne Connect не найдена.')
 
     async def connector_access_page(request: web.Request) -> web.Response:
         return _page(context, 'connector-access.html', 'Страница доступа Connect не найдена.')

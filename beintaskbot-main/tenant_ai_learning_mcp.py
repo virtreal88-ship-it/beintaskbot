@@ -1202,7 +1202,7 @@ def _consent_text(scopes):
 async def authorize(request, member_from_request):
     try:
         cfg=_require_cfg(); profile=member_from_request(request)
-        if not profile: return web.Response(text='Sign in to Beintaskbot, then retry this ChatGPT connection.',status=401,content_type='text/plain')
+        if not profile: return web.Response(text='Sign in to BeinOne, then retry this ChatGPT connection.',status=401,content_type='text/plain')
         if request.method=='GET':
             client_id=request.query.get('client_id',''); redirect_uri=request.query.get('redirect_uri','')
             _chatgpt_client(client_id,redirect_uri)

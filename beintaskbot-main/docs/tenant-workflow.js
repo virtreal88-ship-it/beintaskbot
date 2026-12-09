@@ -49,7 +49,7 @@
         <button class="outline" data-wf-tab="pipelines" role="tab" aria-selected="true">Vərəqlər və mərhələlər</button>
         <button class="outline" data-wf-tab="members" role="tab" aria-selected="false">Vərəqlərə giriş</button>
         <button class="outline" data-wf-tab="rules" role="tab" aria-selected="false">İş qaydaları</button>
-      </div><div id="wf-pipelines" class="wf-pane"></div><div id="wf-members" class="wf-pane" hidden></div><div id="wf-rules" class="wf-pane" hidden></div><button class="outline" id="wfAddLocalPipeline" type="button">+ Beintaskbot vərəqi yarat</button>
+      </div><div id="wf-pipelines" class="wf-pane"></div><div id="wf-members" class="wf-pane" hidden></div><div id="wf-rules" class="wf-pane" hidden></div><button class="outline" id="wfAddLocalPipeline" type="button">+ BeinOne vərəqi yarat</button>
       <div class="wf-footer"><button class="primary" id="wfSave" type="button">Ayarları saxla</button><span class="wf-hint">Dəyişikliklər növbəti sorğudan etibarən tətbiq olunur.</span></div></div>
       <div id="wfResult" class="wf-result" role="status" aria-live="polite"></div></article>`);
     const invite = $('inviteRole');
@@ -96,15 +96,15 @@
     $('wf-pipelines').innerHTML=rows.map(row => `<details class="wf-card" data-pipeline="${escape(row.pipeline_id)}">
       <summary>${escape(row.name)}</summary>${check('active','Bu vərəq aktivdir',row.active)}
       <label>Vərəqin sahibi<select data-owner><option value="">Təyin edilməyib</option>${memberOptions}</select></label>
-      <p class="wf-hint">Bu tenant vərəqi Beintaskbot-da saxlanılır; Kommo dəyişdirilmir.</p><button class="outline" type="button" data-add-stage="${escape(row.pipeline_id)}">+ Mərhələ</button>
+      <p class="wf-hint">Bu tenant vərəqi BeinOne-da saxlanılır; Kommo dəyişdirilmir.</p><button class="outline" type="button" data-add-stage="${escape(row.pipeline_id)}">+ Mərhələ</button>
       ${(row.stages || []).map(stage => `<div class="wf-grid wf-card" data-stage="${escape(stage.stage_id)}">
         <div>${check('visible',stage.name,stage.settings?.visible !== false)}</div>
         <label>Sıra<input type="number" data-sort value="${Number(stage.sort_order) || 0}" min="0"></label>
         <label>Növ<select data-stage-type><option value="open">İşdə</option><option value="won">Uğurlu</option><option value="lost">İmtina</option></select></label>
-        <label class="wf-wide"><input type="checkbox" data-native-task-enabled ${stage.settings?.native_task?.enabled ? 'checked' : ''}> Mərhələyə daxil olduqda Beintaskbot tapşırığı yarat</label>
+        <label class="wf-wide"><input type="checkbox" data-native-task-enabled ${stage.settings?.native_task?.enabled ? 'checked' : ''}> Mərhələyə daxil olduqda BeinOne tapşırığı yarat</label>
         <label class="wf-wide">Tapşırıq mətni<input data-native-task-text maxlength="3500" value="${escape(stage.settings?.native_task?.text || '')}" placeholder="Müştəri ilə əlaqə saxla"></label>
         <label>İcraçı<select data-native-task-responsible><option value="">Sövdələşmənin məsulu</option>${taskMemberOptions}</select></label>
-        <label>Son tarix (gün)<input type="number" data-native-task-days min="0" max="365" value="${Number(stage.settings?.native_task?.due_days ?? 1)}"></label></div>`).join('')}</details>`).join('') || '<p>Beintaskbot vərəqi yaradın; Kommo bağlantısı tələb olunmur.</p>';
+        <label>Son tarix (gün)<input type="number" data-native-task-days min="0" max="365" value="${Number(stage.settings?.native_task?.due_days ?? 1)}"></label></div>`).join('')}</details>`).join('') || '<p>BeinOne vərəqi yaradın; Kommo bağlantısı tələb olunmur.</p>';
     rows.forEach(row => {
       const element=$('wf-pipelines').querySelector(`[data-pipeline="${CSS.escape(String(row.pipeline_id))}"]`);
       element.querySelector('[data-owner]').value=String(row.owner_telegram_id || '');
@@ -130,7 +130,7 @@
   }
   let localIdCounter=0;
   function nextLocalId(){localIdCounter++;return Math.floor(1000000000+Math.random()*8000000000000000);}
-  function addLocalPipeline(){const name=prompt('Yeni Beintaskbot vərəqinin adı:');if(!name||!name.trim())return;const id=String(nextLocalId()),stage={stage_id:String(nextLocalId()),name:'Yeni',sort_order:0,stage_type:'open',settings:{visible:true}};catalog.pipelines.push({pipeline_id:id,name:name.trim().slice(0,180),active:true,owner_telegram_id:null,stages:[stage],settings:{provider:'beintaskbot'},native:true});render();}
+  function addLocalPipeline(){const name=prompt('Yeni BeinOne vərəqinin adı:');if(!name||!name.trim())return;const id=String(nextLocalId()),stage={stage_id:String(nextLocalId()),name:'Yeni',sort_order:0,stage_type:'open',settings:{visible:true}};catalog.pipelines.push({pipeline_id:id,name:name.trim().slice(0,180),active:true,owner_telegram_id:null,stages:[stage],settings:{provider:'beintaskbot'},native:true});render();}
   const flags = root => Object.fromEntries([...root.querySelectorAll('input[data-wf]')].map(input => [input.dataset.wf,input.checked]));
   async function save() {
     if(!loaded || loading) return;

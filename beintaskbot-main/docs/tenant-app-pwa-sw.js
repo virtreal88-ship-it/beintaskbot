@@ -3,9 +3,9 @@
 
 const APP_CACHE_PREFIX = 'beintaskbot-app-pwa-';
 // Bump the cache suffix when changing the cacheable asset policy or required assets.
-const APP_CACHE_NAME = 'beintaskbot-app-pwa-v1';
+const APP_CACHE_NAME = 'beintaskbot-app-pwa-v2';
 const SAFE_APP_ASSET = /^\/assets\/[A-Za-z0-9._/-]+$/;
-const SAFE_APP_ICONS = new Set(['/app/pwa-icon-192.png', '/app/pwa-icon-512.png']);
+const SAFE_APP_ICONS = new Set(['/app/pwa-icon-192.png', '/app/pwa-icon-512.png', '/app/beinone-icon-192.png', '/app/beinone-icon-512.png']);
 const CACHEABLE_TYPES = /^(?:application\/javascript|text\/javascript|text\/css|image\/(?:png|svg\+xml)|font\/woff2?)(?:\s*;|$)/i;
 
 self.addEventListener('install', event => event.waitUntil(self.skipWaiting()));
