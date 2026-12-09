@@ -85,3 +85,32 @@ def test_native_message_preview_exact_and_batched(db,monkeypatch):
         (A,str(uuid4()),CA,actor,actor))
     db.commit()
     assert previews()=={}  # Do not substitute the full chat for a historical episode.
+
+    episode,msg,unmapped=map(str,(uuid4() for _ in range(3)))
+    db.execute('''INSERT INTO saas_dialog_episodes
+       (tenant_id,id,channel_id,conversation_id,lead_id,accepted_by,operator_id,closed_at)
+       VALUES(%s::uuid,%s::uuid,%s::uuid,'preview',911,%s,%s,now())''',(A,episode,CA,actor,actor))
+    db.execute('''INSERT INTO saas_dialog_workflows(tenant_id,channel_id,conversation_id,id,state,operator_id,closed_at)
+       SELECT tenant_id,channel_id,conversation_id,id,'closed',operator_id,closed_at
+       FROM saas_dialog_episodes WHERE tenant_id=%s::uuid AND id=%s::uuid''',(A,episode))
+    for ident,kind,body,delta in ((msg,'audio','must not expose caption',10),(unmapped,'text','different episode',20)):
+        db.execute('''INSERT INTO saas_crm_messages
+          (id,tenant_id,external_id,channel,kommo_lead_id,direction,message_type,body,happened_at)
+          VALUES(%s::uuid,%s::uuid,%s,%s,911,'incoming',%s,%s,now()+%s*interval '1 second')''',
+          (ident,A,str(uuid4()),'connect:'+CA,kind,body,delta))
+    db.execute('''INSERT INTO saas_dialog_episode_messages(tenant_id,episode_id,message_id)
+       VALUES(%s::uuid,%s::uuid,%s::uuid)''',(A,episode,msg))
+    db.commit()
+    shown_card=cards()[shown]
+    assert shown_card['last_message_kind']=='audio' and 'last_message' not in shown_card
+    assert shown_card['last_note']=={'text':'Separate saved note'}
+    assert cards()[linked]['last_message_kind']=='audio'
+    assert 'last_message_kind' not in cards()[wrong]
+    db.execute('''UPDATE saas_crm_messages SET raw='{"message_deleted":true}'::jsonb
+       WHERE tenant_id=%s::uuid AND id=%s::uuid''',(A,msg))
+    db.commit()
+    assert all('last_message_kind' not in row and 'last_message' not in row for row in cards().values())
+    db.execute("UPDATE saas_crm_messages SET raw='{}'::jsonb WHERE tenant_id=%s::uuid AND id=%s::uuid",(A,msg))
+    db.execute("UPDATE saas_dialog_workflows SET operator_id=11 WHERE tenant_id=%s::uuid AND channel_id=%s::uuid AND conversation_id='preview'",(A,CA))
+    db.commit()
+    assert all('last_message_kind' not in row and 'last_message' not in row for row in cards().values())
