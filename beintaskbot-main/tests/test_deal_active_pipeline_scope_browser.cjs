@@ -86,23 +86,22 @@ function funnelScope(granted){
    await page.getByRole('button',{name:'Таблица',exact:true}).click();
    await list.locator('tr[data-deal-source=kommo]').getByText('Moved legacy',{exact:true}).waitFor();
    assert.equal(await list.getByText('Unplaced legacy',{exact:true}).count(),0);
-   const openDirect=async id=>{
-     await page.evaluate(id=>{
-       const member=taskFlowFixture.profile.member;
-       sessionStorage.setItem('crm:open-deal-card:v1',JSON.stringify({source:'native',id,tenant:String(member.tenant_id),actor:String(member.telegram_id)}));
-     },id);
-     await page.reload();
-     await page.waitForFunction(()=>document.querySelector('#dealPipelineControls select')?.value==='native|1');
-   };
+   const openDirect=id=>page.evaluate(id=>{
+     const link=document.createElement('button');
+     link.dataset.nativeOpen='deal:'+id;document.body.append(link);link.click();link.remove();
+   },id);
    await openDirect('10000000-0000-4000-8000-000000000101');
    const card=page.locator('#nativeEntityCard');
    const trigger=card.getByRole('button',{name:'Воронка и этап',exact:true});
-   await card.getByRole('tab',{name:'Данные',exact:true}).click();
+   await card.locator('.deal-stage-combined-value').waitFor({state:'attached'});
+   if(!(await trigger.isVisible()))await card.getByRole('tab',{name:'Данные',exact:true}).click();
    await trigger.click();
    assert.equal(await card.getByRole('option',{name:'Native qualified',exact:true}).count(),1);
    assert.equal(await card.getByRole('option',{name:'Outside',exact:true}).count(),0);
+   await page.keyboard.press('Escape');
    await openDirect('10000000-0000-4000-8000-000000000102');
-   await card.getByRole('tab',{name:'Данные',exact:true}).click();
+   await card.locator('.deal-stage-combined-value').waitFor({state:'attached'});
+   if(!(await trigger.isVisible()))await card.getByRole('tab',{name:'Данные',exact:true}).click();
    assert.match(await card.locator('.deal-stage-combined-value').innerText(),/Outside/u,'direct card displays its real current stage');
    await trigger.click();
    assert.equal(await card.getByRole('option',{name:'Outside',exact:true}).count(),0,'no out-of-funnel target on directly opened deal');
