@@ -206,6 +206,64 @@ def _offline_feed(cur, profile, row):
 
 
 
+
+def _retained_linked_contact_phones(cur, profile, rows, expected):
+    """Use the exact retained deal relation and the card's existing rights."""
+    from tenant_crm_native_access import scoped_sql
+    from tenant_crm_relation_contract import ProviderBinding
+    from tenant_crm_relation_identity import kommo_connected
+    from tenant_kommo_board_provenance import digest
+    from tenant_kommo_deal_customer import _retained_contact_account, can_edit_offline
+    from tenant_kommo_native_placement import ready
+
+    tenant = str(profile['tenant_id'])
+    if (not TenantPolicy(profile).allows_action('customers', 'view')
+            or kommo_connected(cur, tenant) or not ready(cur)):
+        return rows
+    predicate, params = scoped_sql(profile, 'customers', 'view', 'c')
+    cur.execute(f"""SELECT b.external_id::text AS lead_id, b.account_id, b.connection_generation,
+        b.raw_digest, b.source_revision, d.raw, l.value, COALESCE(c.phone, '') AS phone
+      FROM saas_crm_board_provenance b
+      JOIN saas_crm_deals d ON d.tenant_id=b.tenant_id AND d.kommo_lead_id=b.external_id
+         AND d.deleted_at IS NULL
+      JOIN saas_crm_kommo_local_state l ON l.tenant_id=b.tenant_id AND l.resource=b.resource
+         AND l.external_id=b.external_id AND l.account_id=b.account_id
+         AND l.connection_generation=b.connection_generation
+      LEFT JOIN saas_crm_native_contacts c ON c.tenant_id=b.tenant_id AND c.archived_at IS NULL
+         AND c.id::text=l.value->'deal_fields'->>'contact_id' AND ({predicate})
+      WHERE b.tenant_id=%s::uuid AND b.resource='leads' AND b.external_id=ANY(%s::bigint[])
+         AND (l.value->'deal_fields') ? 'contact_id'""",
+        [*params, tenant, [int(ident) for ident in expected]])
+    candidates = {item['lead_id']: item for item in cur.fetchall()}
+    accounts, result = {}, []
+    for row in rows:
+        ident = str(row.get('kommo_lead_id'))
+        item = candidates.get(ident)
+        if not item or expected[ident].get('source') == 'connect':
+            result.append(row)
+            continue
+        try:
+            binding = ProviderBinding(tenant, 'kommo', item['account_id'], item['connection_generation'])
+        except ValueError:
+            result.append(row)
+            continue
+        proof = item['source_revision']
+        if (expected[ident] != item['raw'] or item['raw_digest'] != digest(expected[ident])
+                or proof != digest({'binding': vars(binding), 'resource': 'leads',
+                                    'id': ident, 'raw': item['raw_digest']})
+                or not can_edit_offline(profile, row, project(row, item['value'], proof))):
+            result.append(row)
+            continue
+        if binding.account_id not in accounts:
+            accounts[binding.account_id] = _retained_contact_account(cur, binding)
+        if not accounts[binding.account_id]:
+            result.append(row)
+            continue
+        phone = item['phone']
+        result.append({**row, 'contact_phone': phone, 'phone': phone})
+    return result
+
+
 def project_linked_contacts(profile, rows):
     """Batch only explicit, proven Kommo-to-CRM contacts on the authorized page."""
     from tenant_crm_native_access import scoped_sql
@@ -222,9 +280,14 @@ def project_linked_contacts(profile, rows):
         return rows
     with _connect() as conn,conn.cursor() as cur:
         binding=lock_read_binding(cur,tenant)
-        if not binding:
+        try:
+            fresh,_=_profiles(cur,tenant,actor)
+        except TaskFlowError as error:
+            if error.status != 403:
+                raise
             return rows
-        fresh,_=_profiles(cur,tenant,actor)
+        if not binding:
+            return _retained_linked_contact_phones(cur,fresh,rows,expected)
         predicate,params=scoped_sql(fresh,'customers','view','c')
         proof=revisions(cur,tenant,'leads',list(expected),binding,expected_raw=expected)
         if not proof:

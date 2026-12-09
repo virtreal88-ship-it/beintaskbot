@@ -5,7 +5,7 @@ from tenant_task_flow import TaskFlowError
 import tenant_platform_core
 import tenant_platform
 from tenant_kommo_deal_customer import update_offline_people
-from tenant_kommo_local_deal import deal_projection
+from tenant_kommo_local_deal import deal_projection, project_linked_contacts
 from tenant_kommo_local_state import read
 
 def test_edit_people_on_transferred_deal_offline(offline, monkeypatch):
@@ -39,6 +39,13 @@ def test_edit_people_on_transferred_deal_offline(offline, monkeypatch):
     saved=cmd(first['revision'],'contact_id',local)
     assert saved['contact']['id']==local
     assert card()['offline_people']==saved
+    board_row = repo.get_deal(tenant_id=A, kommo_lead_id=12)
+    db.commit()
+    shown = project_linked_contacts(user, [board_row])[0]
+    assert shown['phone'] == shown['contact_phone'] == saved['contact']['phone']
+    stale = {**board_row, 'raw': {**board_row['raw'], 'updated_at': -1}}
+    assert project_linked_contacts(user, [stale]) == [stale]
+    assert project_linked_contacts({**user, 'telegram_id': 99999}, [board_row]) == [board_row]
     with pytest.raises(TaskFlowError,match='deal_customer_changed'):
         cmd(first['revision'],'responsible_id','11')
     db.rollback()
@@ -47,6 +54,7 @@ def test_edit_people_on_transferred_deal_offline(offline, monkeypatch):
     assert card()['offline_people']==assigned
     cleared=cmd(assigned['revision'],'contact_id',None)
     assert cleared['contact'] is None and cleared['responsible_id']=='11'
+    assert project_linked_contacts(user, [board_row])[0]['phone'] == ''
     with db.cursor() as cur:
         data=read(cur,obs.binding,'leads',12)
         assert data['deal_fields']['title']=='Preserve me'
@@ -71,7 +79,7 @@ def test_staff_editor_and_placement_require_current_pipeline_and_update(offline,
     from tenant_crm_native_access import CRMAccessError
     from tenant_scoped_access_store import read_access_profile
     from tenant_kommo_deal_customer import update_offline_people
-    from tenant_kommo_local_deal import deal_projection
+    from tenant_kommo_local_deal import deal_projection, project_linked_contacts
     from tenant_kommo_local_state import write
 
     db,obs,raw,repo=offline
