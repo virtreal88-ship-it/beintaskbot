@@ -80,6 +80,7 @@ function choicesFixture(){
    await card.getByRole('button',{name:'Действия',exact:true}).click();
    assert.deepEqual(await card.locator('.crm-header-menu-panel button:visible').allTextContents(),['Удалить']);
    await card.getByRole('button',{name:'Удалить',exact:true}).press('Escape');
+   if(width<900)await card.locator('[data-deal-pane=data]').click();
    const stages=card.getByRole('listbox',{name:'Этап сделки',exact:true});
    const wait=card.locator('[data-deal-stage-spinner]'),choose=label=>stages.getByRole('option',{name:label,exact:true});
    await stage.press('ArrowDown');

@@ -200,7 +200,12 @@ def _offline_feed(cur, profile, row):
     tasks={'linked':linked,'kommo':[{key:item[key] for key in
         ('id','source','kommo_lead_id','feed_deal_id','text','description','status','due_at','created_at','created_by_name')}
         for item in imported[:200]],'kommo_has_more':len(imported)>200}
-    return {**row,**({'offline_people':people} if people else {}),'feed_saved_notes':notes,'feed_tasks':tasks,
+    task_create={}
+    if policy.allows_action('tasks','create') and policy.action_scope('deals','view') in (None,'all'):
+        from tenant_deal_feed_tasks import retained_task_revision
+        task_create={'feed_task_create_revision':retained_task_revision(
+            binding,ident,project(row,overlay,proof)['source_revision'])}
+    return {**row,**({'offline_people':people} if people else {}),**task_create,'feed_saved_notes':notes,'feed_tasks':tasks,
         'feed_events':feed_events(cur,tenant,'kommo_lead',ident,binding,stage_catalog=policy.deal_board(),
                                    placement_pipeline_ids=internal_stage_history_scope(profile))}
 

@@ -1633,7 +1633,7 @@
       return p?.from_deal?.source===source.source&&p.from_deal.id===source.id&&uuid(p.request_id)&&typeof p.text==='string'&&Number.isFinite(Date.parse(p.due_at))?p:null;
     }catch{return null;}
   }
-  function feedTask(source,onSaved,isCurrent){
+  function feedTask(source,onSaved,isCurrent,{offlineRevision}={}){
     const words=({ru:{saved:'Задача сохранена',assignee:'У сделки нет доступного ответственного для задачи.',permission:'Нет прав назначить задачу ответственному по сделке.'},
       en:{saved:'Task saved',assignee:'This deal has no available assignee.',permission:'You cannot assign a task to the deal owner.'},
       az:{saved:'Tapşırıq saxlanıldı',assignee:'Sövdələşmənin uyğun məsul şəxsi yoxdur.',permission:'Məsul şəxsə tapşırıq təyin etmək icazəniz yoxdur.'}})[window.tenantI18n?.language];
@@ -1643,7 +1643,8 @@
         if(!allowed()||!current(scope)||!isCurrent())return {message:text().unavailable};
         const parsed=new Date(due);
         if(!previous&&(!textValue||!Number.isFinite(parsed.getTime())))return {message:text().unavailable};
-        const command=previous||{request_id:crypto.randomUUID(),from_deal:source,text:textValue,due_at:parsed.toISOString()};
+        const command=previous||{request_id:crypto.randomUUID(),from_deal:source,text:textValue,due_at:parsed.toISOString(),
+          ...(/^[a-f0-9]{64}$/.test(offlineRevision||'')?{offline_revision:offlineRevision}:{})};
         try{
           sessionStorage.setItem(key,JSON.stringify(command));
           const receipt=await api('/api/platform/crm/native/tasks',{scope,method:'POST',body:{...command,...identity()}});

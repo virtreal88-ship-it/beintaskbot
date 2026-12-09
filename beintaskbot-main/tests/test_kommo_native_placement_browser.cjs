@@ -70,6 +70,7 @@ function placementFixture(){
     assert.equal(await first.getByRole('combobox',{name:'Внутренний этап',exact:true}).count(),0);
     assert.equal(await first.getByRole('button',{name:'Перенести внутри CRM',exact:true}).count(),0);
     const card=page.locator('#dealModal'), change=card.getByRole('button',{name:'Этап сделки',exact:true});
+    const dataPane=async()=>{if(width<900)await card.locator('[data-deal-pane=data]').click();};
     const savedInCrm=async()=>{
       const success=page.locator('#crmSaveSuccess');
       await success.waitFor();
@@ -78,11 +79,13 @@ function placementFixture(){
         'the card must not repeat the shared confirmation');
     };
     await page.locator('[data-deal-source="kommo"][data-deal-open-surface="2"]').click();
+    await dataPane();
     await card.getByText('Источник сделки не подтверждён.',{exact:true}).waitFor();
     assert.equal(await change.isDisabled(),true);
     assert.deepEqual(await page.evaluate(()=>placementWrites),[]);
     await card.getByRole('button',{name:'Закрыть',exact:true}).click();
     await first.click();
+    await dataPane();
     await change.click();
     await card.getByRole('option',{name:'Native stage',exact:true}).click();
     await savedInCrm();
@@ -102,10 +105,11 @@ function placementFixture(){
     await tableRow.getByText('Native stage',{exact:true}).waitFor();
     await tableRow.getByText('Kommo Alpha',{exact:true}).click();
     await page.waitForFunction(()=>placementOpens.includes('1'));
+    await dataPane();
     await change.click();
     await card.getByRole('option',{name:'Second internal',exact:true}).click();
     await savedInCrm();
-    assert.equal(await change.innerText(),'Second internal');
+    assert.equal(await card.locator('[data-retained-stage] .deal-stage-combined-value').innerText(),'Second internal');
     assert.deepEqual((await page.evaluate(()=>placementWrites)).at(-1).command,
       {lead_id:'1',pipeline_id:'1',stage_id:'20',revision:'2'.repeat(64)});
     assert.equal(await card.isVisible(),true);
