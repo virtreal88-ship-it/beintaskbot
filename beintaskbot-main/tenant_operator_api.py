@@ -232,6 +232,11 @@ def handler(member_from_request,origin,logger,resource, *, group_work_updates=No
                         options['defer_busy_groups']=True
                     if query.get('completion_preview')=='1': options['completion_preview']=True
                     if 'lifecycle' in query: options['lifecycle']=query['lifecycle']
+                    if 'page_size' in query:
+                        page_size=query['page_size']
+                        if not re.fullmatch(r'[1-9][0-9]?',page_size) or int(page_size)>50:
+                            raise TenantLinearError('Некорректный размер страницы.',400)
+                        options['page_size']=int(page_size)
                     if query.get('search_overview')=='1' and query.get('search','').strip():
                         _expected(query,profile)
                         options['search_overview']=True

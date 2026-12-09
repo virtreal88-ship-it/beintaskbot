@@ -130,7 +130,10 @@
     if(!authorized())return;
     if((detailDirty||clarificationDirty||caseBoundaryMode)&&!window.confirm(ct('unsaved')))return;
     const version=++openVersion;
-    try{const result=await api(base+'/'+encodeURIComponent(id)+'?'+new URLSearchParams(expected()));if(version!==openVersion)return;detail=result;selected=result.candidate||result;showCard();}
+    try{
+      if(!metadataAt||Date.now()-metadataAt>30000)await prepare({direct:true});
+      if(version!==openVersion||!authorized())return;
+      const result=await api(base+'/'+encodeURIComponent(id)+'?'+new URLSearchParams(expected()));if(version!==openVersion)return;detail=result;selected=result.candidate||result;showCard();}
     catch(error){if(version===openVersion)notice(error.message);}
   }
 
@@ -530,12 +533,19 @@
   function dateValue(date){const value=new Date(date);value.setMinutes(value.getMinutes()-value.getTimezoneOffset());return value.toISOString().slice(0,10);}
   function setPeriodPreset(){const preset=$('casesPeriodPreset'),from=$('casesFrom'),to=$('casesTo');if(!preset)return;const days=Number(preset.value);const custom=!days;from.disabled=!custom;to.disabled=!custom;if(custom)return;const end=new Date(),start=new Date(end);start.setDate(start.getDate()-(days-1));from.value=dateValue(start);to.value=dateValue(end);}
   function bind(){setPeriodPreset();$('casesPeriodPreset').onchange=setPeriodPreset;$('casesSearch').oninput=renderCards;$('casesChannel').onchange=()=>{populateConversations();batchId=null;batchState=null;};$('casesConversation').onchange=()=>{batchId=null;batchState=null;};$('casesLoad').onclick=()=>{batchId=null;batchState=null;load();};$('casesReset').onclick=()=>{ $('casesStatus').value='';$('casesChannel').value='';populateConversations();$('casesConversation').value='';$('casesShowRejected').checked=false;$('casesUnified').checked=true;$('casesPeriodPreset').value='7';setPeriodPreset();batchId=null;batchState=null;load();};$('casesShowRejected').onchange=()=>{};$('casesMore').onclick=()=>load(true);$('casesAnalyse').onclick=analyse;}
-  async function prepare(){
-    if(!authorized()||!root())return;if(preparing)return preparing;
-    const current=sessionEpoch;if(!$('casesList'))render();
+  const casesVisible=()=>!!root()&&(!root().closest('.view')||root().closest('.view').classList.contains('active'));
+  const caseCardVisible=()=>{const modal=$('supportCaseModal');return !!modal&&!caseReturnPending&&!modal.hidden&&modal.style.display!=='none';};
+  // The navigation badge needs case rows, not another full dialog projection.
+  function prepareList(){
+    if(!$('casesList'))render();
+    return !listReadAt||Date.now()-listReadAt>=30000?load(false,true):Promise.resolve();
+  }
+  async function prepare({direct=false}={}){
+    if(!authorized()||!root()||(!direct&&!casesVisible()&&!caseCardVisible()))return;if(preparing)return preparing;
+    const current=sessionEpoch;
     const work=(async()=>{try{
       // Lists can revalidate immediately; warm metadata is independent of them.
-      const list=!listReadAt||Date.now()-listReadAt>=30000?load(false,true):Promise.resolve();
+      const list=prepareList();
       if(!metadataAt||Date.now()-metadataAt>30000){
         const results=await Promise.all([api('/api/platform/ai/dialogs'),api('/api/platform/ai/agents'),api('/api/platform/ai/channels?'+new URLSearchParams(expected()))]);
         if(current!==sessionEpoch||paused)return;
@@ -550,7 +560,7 @@
   function conceal(on){for(const node of [root(),$('supportCaseModal')])if(node){node.style.visibility=on?'hidden':'';node.inert=on;}}
   function resetSession(){sessionEpoch++;listReadAt=0;invalidateReads();preparing=null;metadataAt=0;directCaseKey='';caseReturnPending=false;clearTimeout(pollTimer);clearCaseMedia(true);$('supportCaseModal')?.remove();dialogs=[];channels=[];agents=[];selected=null;detail=null;batchRequest=null;batchId=null;batchState=null;detailDirty=false;clarificationDirty=false;caseBoundaryMode=false;root()?.replaceChildren();}
   function openDirectCase(){const query=new URLSearchParams(location.search),id=query.get('support_case_id')||'';if(!authorized()||query.get('view')!=='support_cases'||!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id))return;const key=sessionEpoch+':'+id;if(directCaseKey===key)return;directCaseKey=key;void openCard(id);}
-  function applyProfile(data){const resume=paused;const next=profileKey(data);if(next!==scopeKey){resetSession();scopeKey=next;}member=data?.member||null;paused=false;conceal(false);if(authorized()){prepare();openDirectCase();if(resume&&batchState?.status==='running'){const tenant=member.tenant_id;pollTimer=setTimeout(()=>pollBatch(batchId,tenant),2500);}}else resetSession();}
+  function applyProfile(data){const resume=paused;const next=profileKey(data);if(next!==scopeKey){resetSession();scopeKey=next;}member=data?.member||null;paused=false;conceal(false);if(authorized()){if(casesVisible()||caseCardVisible())prepare();else if(root())void prepareList();openDirectCase();if(resume&&batchState?.status==='running'){const tenant=member.tenant_id;pollTimer=setTimeout(()=>pollBatch(batchId,tenant),2500);}}else resetSession();}
   document.addEventListener('tenant-profile',event=>applyProfile(event.detail));
   document.addEventListener('tenant-auth-pending',()=>{paused=true;sessionEpoch++;generation++;openVersion++;readFlights.clear();preparing=null;metadataAt=0;clearTimeout(pollTimer);conceal(true);});
   document.addEventListener('tenant-auth-invalid',()=>{resetSession();member=null;scopeKey='';paused=true;});

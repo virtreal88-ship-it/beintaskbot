@@ -1264,7 +1264,7 @@ def colleague_options(profile):
         return {'enabled':True,'operators':sorted(result,key=lambda item:item['name'].casefold())}
 
 
-def _colleague_listing(cur,tenant,policy,target,search,channel,lifecycle,offset):
+def _colleague_listing(cur,tenant,policy,target,search,channel,lifecycle,offset,page_size=50):
     if channel=='connect:*':channel=''
     from tenant_operator_access import authorize_observer
     from tenant_dialog_access import sql_filter
@@ -1291,18 +1291,18 @@ def _colleague_listing(cur,tenant,policy,target,search,channel,lifecycle,offset)
                 FROM (SELECT DISTINCT 'connect:'||channel_id AS id, channel_name AS name FROM selected) x) AS channels,
              (SELECT COALESCE(jsonb_agg(y ORDER BY y.last_message_at DESC NULLS LAST,y.lead_id),'[]'::jsonb)
                 FROM (SELECT * FROM selected WHERE %s='' OR 'connect:'||channel_id=%s
-                      ORDER BY last_message_at DESC NULLS LAST,lead_id LIMIT 51 OFFSET %s) y) AS rows
+                      ORDER BY last_message_at DESC NULLS LAST,lead_id LIMIT %s OFFSET %s) y) AS rows
       """,(tenant,tenant,*params,runtime_flag('AI_AGENTS_ENABLED'),tenant,target,states,query,query,
-           channel,channel,channel,channel,offset))
+           channel,channel,channel,channel,page_size+1,offset))
     snapshot=cur.fetchone()
     rows=snapshot['rows']
     cards=[{**r,'customer_name':_safe_group_name(r) if r['customer_kind']=='group' else r['customer_name'],
             'colleague_read_only':True,'archive_read_only':True,'unread_count':0,
             'can_send':False,'controls_allowed':False,'lifecycle_enabled':True,
-            'lifecycle':{'state':r['state'],'operator_id':str(target)}} for r in rows[:50]]
+            'lifecycle':{'state':r['state'],'operator_id':str(target)}} for r in rows[:page_size]]
     return {'dialogs':cards,'channels':snapshot['channels'],'agents':[],'unread_count':None,
             'attention_count':None,'ai_management_restricted':True,'total_count':int(snapshot['total']),
-            'next_offset':offset+50 if len(rows)>50 else None}
+            'next_offset':offset+page_size if len(rows)>page_size else None}
 
 
 def _kommo_explicitly_disconnected(cur, tenant):
@@ -1316,9 +1316,11 @@ def _kommo_explicitly_disconnected(cur, tenant):
 
 def listing(profile,search='',channel='',agent='',state='',offset=0,*,all_rows=False,completion_preview=False,lifecycle="active",include_read_cursors=False,combine_history=False,
             owner_overview=False,search_overview=False,allow_mixed_history_card=False,observed_operator_id=None,
-            include_message_revision=False,defer_busy_groups=False,own_work=False,work_operator_id=None):
+            include_message_revision=False,defer_busy_groups=False,own_work=False,work_operator_id=None,page_size=50):
     if lifecycle not in {'active','all','completed'}: raise TenantLinearError('Некорректный режим диалогов.',400)
     if state not in {'','automatic','manual','review','needs_assignment','attention','no_agent'}: raise TenantLinearError('Некорректный статус.')
+    if type(page_size) is not int or not 1<=page_size<=50:
+        raise TenantLinearError('Некорректный размер страницы.',400)
     offset=max(0,min(int(offset),1000000))
     with _connect() as conn:
         from tenant_platform import _ensure_schema
@@ -1343,7 +1345,7 @@ def listing(profile,search='',channel='',agent='',state='',offset=0,*,all_rows=F
                 if (all_rows or completion_preview or include_read_cursors or combine_history
                         or owner_overview or search_overview or agent or state):
                     raise TenantLinearError('Некорректный режим просмотра.',400)
-                return _colleague_listing(cur,tenant,policy,observed_operator_id,search,str(channel or '')[:250],lifecycle,offset)
+                return _colleague_listing(cur,tenant,policy,observed_operator_id,search,str(channel or '')[:250],lifecycle,offset,page_size)
             revisions={}
             if include_message_revision:
                 from tenant_dialog_message_revision import visible_revision
@@ -1694,14 +1696,14 @@ def listing(profile,search='',channel='',agent='',state='',offset=0,*,all_rows=F
             if not all_rows and not completion_preview and not search_overview:
                 rows = _fold_verified_splits(cur, tenant, rows)
             total_count=len(rows)
-            if not all_rows:rows=rows[offset:offset+51]
+            if not all_rows:rows=rows[offset:offset+page_size+1]
             if interactive and rollout.enforced:
-                _attach_missed_call_attention(cur,tenant,rows[:50])
+                _attach_missed_call_attention(cur,tenant,rows[:page_size])
                 from tenant_operator_group_status import attach_active_operators
-                attach_active_operators(cur,tenant,policy,rows[:50])
+                attach_active_operators(cur,tenant,policy,rows[:page_size])
             if not all_rows and not completion_preview:
                 from tenant_dialog_company_binding import attach_list_company_names
-                cards = rows[:50]
+                cards = rows[:page_size]
                 owner = policy.profile.get('role') == 'owner'
                 contact_cards = cards if owner else [r for r in cards if not r.get('archive_read_only')]
                 _attach_verified_phones(cur,tenant,contact_cards,check_conflicts=True)
@@ -1717,10 +1719,10 @@ def listing(profile,search='',channel='',agent='',state='',offset=0,*,all_rows=F
             **revisions,
             **({'groups_pending':True} if pending_groups else {}),
             **({'reset_channel':True} if reset_channel else {}),
-            'dialogs':rows if all_rows else rows[:50],'channels':channels,'agents':agents,
+            'dialogs':rows if all_rows else rows[:page_size],'channels':channels,'agents':agents,
             'ai_management_restricted':restricted_ai,
             'attention_count':count,'unread_count':unread_total,'total_count':total_count,
-            'next_offset':None if all_rows or pending_groups else offset+50 if len(rows)>50 else None}
+            'next_offset':None if all_rows or pending_groups else offset+page_size if len(rows)>page_size else None}
 
 
 def mark_read(profile,payload):
