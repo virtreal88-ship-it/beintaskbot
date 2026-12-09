@@ -89,6 +89,7 @@ jobs:
           tests/test_task_customer_context_postgres.py
           tests/test_external_dialog_documents_postgres.py
           tests/test_task_read_save_flow_bounds.py
+          tests/test_retained_task_pipeline_read.py
           tests/test_native_task_assignee_access.py
           tests/test_crm_native_tasks.py
           tests/test_dialog_crm_relations_postgres.py
