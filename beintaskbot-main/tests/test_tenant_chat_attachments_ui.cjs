@@ -8,25 +8,31 @@ function control(properties){
   const attributes=new Map();
   return {...properties,setAttribute(name,value){attributes.set(name,String(value));},getAttribute(name){return attributes.get(name)??null;}};
 }
-function fixture(){
-  const events={},calls=[],revoked=[],hosts=[];let response,downloadClicks=0;
+function fixture({provisional=false,automaticPhoto=false}={}){
+  const events={},calls=[],revoked=[],hosts=[],controls=new Map();let response,downloadClicks=0;
+  const attachmentSelector='#chatRows [data-chat-attachment], [data-learning-chat] [data-chat-attachment], [data-support-dialog-history] [data-chat-attachment], .task-chat-transcript [data-linked-task-id][data-chat-attachment]';
+  const rect=()=>({top:10,bottom:110,left:0,right:300,width:300,height:100});
+  const shell={dataset:{dialogKey:'connect:channel:conversation:7'},getBoundingClientRect:rect};
+  const ancestor=selector=>selector==='[data-cache-provisional="true"]'?(provisional?shell:null):['#chatRows','#chatRows,[data-support-dialog-history]','[data-dialog-key]','#view-dialogs.active,.deal-linked-dialog:not([hidden]),#supportDetail:not([hidden]),.task-linked-dialog-content:not([hidden])'].includes(selector)?shell:null;
+  shell.closest=ancestor;
   const makeHost=id=>{
-    const button=control({disabled:false,hidden:false,dataset:{},isConnected:true,click(){this.onclick?.();},closest(){return host;}});
-    const menuLoad={dataset:{},disabled:false,hidden:false,textContent:'Load file',closest:()=>({removeAttribute(){}})};const downloadButton=control({disabled:false,dataset:{mediaDownload:'/api/platform/crm/chat/attachment?download=1'},isConnected:true,closest:()=>host});
+    const button=control({disabled:false,hidden:false,dataset:{},isConnected:true,click(){return this.onclick?.();},closest:selector=>host.closest(selector)});
+    const menuLoad={dataset:{},disabled:false,hidden:false,textContent:'Load file',closest:selector=>selector==='details'?{removeAttribute(){}}:host.closest(selector)};const downloadButton=control({disabled:false,dataset:{mediaDownload:'/api/platform/crm/chat/attachment?download=1'},isConnected:true,click(){return this.onclick?.();},closest:selector=>host.closest(selector)});
     const status={textContent:''};
-    const host={dataset:{chatAttachment:id,connectMedia:'true',attachmentLeadId:'1002',channelId:'channel',conversationId:'conversation'},isConnected:true,children:[],
-      querySelector:selector=>selector==='button' || selector==='button[data-media-open]' || selector==='[data-media-open]'?button:selector==='[role="status"]'?status:selector==='[data-media-menu-load]'?menuLoad:selector==='[data-media-download]'?downloadButton:selector==='[data-media-preview]'?null:selector==='.operator-native-audio'?null:null,
-      querySelectorAll:()=>[],append(node){this.children.push(node);},insertBefore(node){this.children.push(node);},
+    const host={dataset:{chatAttachment:id,connectMedia:'true',attachmentLeadId:'1002',channelId:'channel',conversationId:'conversation',...(automaticPhoto?{mediaKind:'image',mediaVersion:'a'.repeat(64)}:{})},isConnected:true,children:[],getBoundingClientRect:rect,
+      closest:selector=>['[data-chat-attachment]','.operator-media-card'].includes(selector)?host:ancestor(selector),
+      querySelector:selector=>selector==='button' || selector==='button[data-media-open]' || selector==='[data-media-open]'?button:selector==='[role="status"]'||selector==='[data-media-load-status]'?status:selector==='[data-media-menu-load]'?menuLoad:selector==='[data-media-download]'?downloadButton:selector==='[data-media-preview]'?host.children.find(node=>node.dataset?.mediaPreview&&!node.removed)||null:null,
+      querySelectorAll:selector=>selector==='button[data-media-open]'?[button]:[],append(node){this.children.push(node);},insertBefore(node){this.children.push(node);},
     };
-    button.closest=()=>host;menuLoad.onclick=null;hosts.push(host);return {host,button,status,menuLoad,downloadButton};
+    menuLoad.onclick=null;hosts.push(host);controls.set(host,{downloadButton});return {host,button,status,menuLoad,downloadButton};
   };
   const primary=makeHost('message-id'),{host,button,status,menuLoad,downloadButton}=primary;
   const nodes={closeModal:{addEventListener(name,fn){events['close:'+name]=fn;}},dealModal:{addEventListener(name,fn){events['modal:'+name]=fn;}}};
   class LocalURL extends URL{}LocalURL.createObjectURL=()=> 'blob:local';LocalURL.revokeObjectURL=url=>revoked.push(url);
-  const env={Set,URL:LocalURL,URLSearchParams,Blob,AbortController,setTimeout,clearTimeout,
+  const env={Set,URL:LocalURL,URLSearchParams,Blob,AbortController,setTimeout,clearTimeout,innerWidth:390,innerHeight:780,
     document:{hidden:false,addEventListener:(name,fn)=>events[name]=fn,getElementById:id=>nodes[id],
-      querySelectorAll:()=>hosts,createElement:tag=>({tagName:tag.toUpperCase(),remove(){this.removed=true;},click(){downloadClicks++;}})},
-    window:{tenantI18n:{t:key=>key==='mediaRetryAfter'?'Try again in {seconds} seconds.':key==='mediaBusy'?'Other attachments are loading. Try again when they finish.':''}},
+      querySelectorAll:selector=>{const live=hosts.filter(host=>host.isConnected);return selector==='[data-media-download]'?live.map(host=>controls.get(host).downloadButton):[attachmentSelector,'[data-chat-attachment]','#chatRows [data-chat-attachment]'].includes(selector)?live:[];},createElement:tag=>({tagName:tag.toUpperCase(),dataset:{},remove(){this.removed=true;},click(){downloadClicks++;}})},
+    window:{addEventListener:(name,fn)=>events['window:'+name]=fn,tenantI18n:{t:key=>key==='mediaRetryAfter'?'Try again in {seconds} seconds.':key==='mediaBusy'?'Other attachments are loading. Try again when they finish.':''}},
     fetch:async(url,options)=>{if(url==='/api/platform/me')return {ok:true,json:async()=>({member:{tenant_id:'company',telegram_id:20}})};calls.push({url,options});return response();}};
   vm.runInNewContext(source,env);
   events['tenant-profile']({detail:{member:{tenant_id:'company',telegram_id:20}}});
@@ -34,7 +40,7 @@ function fixture(){
   const good=()=>({ok:true,headers:{get:name=>name==='Content-Type'?'image/png':'3'},body:{getReader:()=>{
     let once=false;return {read:async()=>once?{done:true}:(once=true,{done:false,value:new Uint8Array([1,2,3])}),cancel:async()=>{}};}}});
   response=async()=>good();
-  return {events,calls,revoked,host,button,status,menuLoad,downloadButton,hosts,makeHost,downloadClicks:()=>downloadClicks,window:env.window,setResponse:fn=>response=fn,good};
+  return {events,calls,revoked,host,button,status,menuLoad,downloadButton,hosts,makeHost,downloadClicks:()=>downloadClicks,window:env.window,setProvisional:value=>provisional=value,setResponse:fn=>response=fn,good};
 }
 const flush=()=>new Promise(resolve=>setImmediate(resolve));
 (async()=>{
@@ -70,5 +76,21 @@ const flush=()=>new Promise(resolve=>setImmediate(resolve));
   for(const statusCode of [403,404,410,413,415]){f=fixture();f.setResponse(async()=>({ok:false,status:statusCode,headers:{get:()=>null},json:async()=>({error:'not available'})}));await f.button.onclick();assert.equal(f.button.disabled,true,`${statusCode} blocks futile retry from the card`);assert.equal(f.menuLoad.disabled,true,`${statusCode} disables retry in the menu`);f=fixture();f.setResponse(async()=>({ok:false,status:statusCode,headers:{get:()=>null},json:async()=>({error:'not available'})}));await f.window.tenantDownloadAttachment(f.downloadButton,f.downloadButton.dataset.mediaDownload,f.status);assert.equal(f.downloadButton.disabled,true,`${statusCode} keeps futile download retry disabled after request completion`);}
   f=fixture();f.setResponse(async()=>({ok:false,status:503,headers:{get:()=>null},json:async()=>({error:'temporarily unavailable'})}));await f.button.onclick();assert.equal(f.menuLoad.disabled,false,'503 leaves a manual retry available');assert.equal(f.menuLoad.textContent,'Retry loading');
   f=fixture();let release=[];f.setResponse(()=>new Promise(resolve=>release.push(resolve)));const second=f.makeHost('second'),third=f.makeHost('third');f.events['tenant-chat-loaded']({detail:{}});const one=f.button.onclick(),two=second.button.onclick();await flush();assert.equal(f.calls.length,2);await third.button.onclick();assert.equal(f.calls.length,2,'third Connect request is held at the safe concurrency cap');assert.match(third.status.textContent,/Other attachments/);release.forEach(resolve=>resolve(f.good()));await Promise.all([one,two]);
-  console.log('PASS: explicit media load, Connect concurrency cap, shared 429 cooldown, identity binding, double click, error, close and stale response protection.');
+  f=fixture({provisional:true,automaticPhoto:true});await flush();
+  for(const event of ['tenant-profile','window:online','visibilitychange']){
+    f.events[event]({detail:{member:{tenant_id:'company',telegram_id:20}}});await flush();
+    assert.equal(f.button.onclick,undefined,`${event} must not bind provisional media`);
+    assert.equal(f.downloadButton.onclick,undefined,`${event} must not bind provisional downloads`);
+    assert.equal(f.host._photoCacheLoad,undefined,`${event} must not queue provisional photos`);
+    assert.equal(f.calls.length,0,`${event} must not acquire provisional media`);
+  }
+  await f.button.click();await f.downloadButton.click();assert.equal(f.calls.length,0);assert.equal(f.downloadClicks(),0);
+  f.setProvisional(false);f.events['tenant-chat-loaded']({detail:{}});await flush();
+  assert.equal(typeof f.button.onclick,'function');assert.equal(typeof f.downloadButton.onclick,'function');
+  assert.equal(f.calls.length,1,'fresh media binds and acquires once after provisional state is removed');
+  assert.match(f.calls[0].url,/cache_only=1/);assert.equal(f.host.children[0].tagName,'IMG');
+  f.events['visibilitychange']();await flush();assert.equal(f.calls.length,1,'rebinding the loaded photo must not duplicate acquisition');
+  f.setResponse(async()=>({ok:false,status:404,headers:{get:()=>null},json:async()=>({error:'access removed'})}));await f.downloadButton.click();
+  assert.equal(f.calls.length,2);assert.match(f.calls[1].url,/download=1/);assert.equal(f.downloadButton.disabled,true);
+  console.log('PASS: explicit media load, Connect concurrency cap, shared 429 cooldown, identity binding, double click, error, close, stale response and provisional media protection.');
 })().catch(error=>{console.error(error);process.exitCode=1;});

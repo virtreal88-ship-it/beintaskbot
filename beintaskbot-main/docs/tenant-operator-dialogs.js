@@ -119,7 +119,7 @@
     .operator-source-items button[aria-pressed=true]{background:var(--paper);font-weight:600}
   `;document.head.append(sourceBarStyle);
   const dialogLoadingStyle=document.createElement('style');dialogLoadingStyle.textContent='.operator-dialog-loading-preview{margin:0 0 10px;padding:10px 12px;border:1px solid var(--line);border-radius:9px;background:var(--paper);animation:operator-dialog-preview-in 140ms ease-out both}.operator-dialog-loading-preview small{color:var(--muted)}.operator-dialog-loading-preview p{margin:4px 0 0;overflow-wrap:anywhere;color:var(--ink)}.operator-dialog-loading .operator-chat-history{animation:operator-dialog-preview-in 140ms ease-out both}.operator-dialog-skeleton-line{position:relative;overflow:hidden}.operator-dialog-skeleton-line::after{content:"";position:absolute;inset:0;background:linear-gradient(100deg,transparent 20%,color-mix(in srgb,var(--ink) 9%,transparent) 48%,transparent 76%);transform:translateX(-100%);animation:operator-dialog-shimmer 1.35s ease-in-out infinite}.operator-dialog-skeleton-line:nth-of-type(2)::after{animation-delay:120ms}.operator-dialog-skeleton-line:nth-of-type(3)::after{animation-delay:240ms}.operator-dialog-refresh-shimmer{height:3px;flex:none;border-radius:3px;background:linear-gradient(90deg,transparent,color-mix(in srgb,var(--ink) 24%,transparent),transparent);background-size:200% 100%;animation:operator-dialog-refresh-sweep 950ms linear infinite}@keyframes operator-dialog-shimmer{to{transform:translateX(100%)}}@keyframes operator-dialog-refresh-sweep{to{background-position:-200% 0}}@keyframes operator-dialog-preview-in{from{opacity:.78;transform:translateY(3px)}to{opacity:1;transform:translateY(0)}}@media(prefers-reduced-motion:reduce){.operator-dialog-loading-preview,.operator-dialog-loading .operator-chat-history,.operator-dialog-skeleton-line::after,.operator-dialog-refresh-shimmer{animation:none!important}}';document.head.append(dialogLoadingStyle);
-  const dialogLoadingLayoutStyle=document.createElement('style');dialogLoadingLayoutStyle.textContent='.operator-dialog-shell.operator-dialog-loading.operator-dialog-loading-with-composer{justify-content:flex-start}.operator-dialog-loading-history{display:flex;flex:1;min-height:0;flex-direction:column;justify-content:flex-end;gap:12px;overflow:hidden}.operator-dialog-loading-history .operator-dialog-skeleton-line{flex:none}.operator-dialog-loading .operator-chat-scrollarea{flex:1;min-height:0}.operator-dialog-loading-composer{display:flex;flex:none;flex-direction:column;align-items:stretch;gap:6px;margin-top:auto;padding:10px 12px;border:1px solid var(--line);border-radius:14px;background:var(--card)}.operator-dialog-loading-compose-row{display:flex;align-items:flex-end;gap:10px;width:100%}.operator-dialog-loading-composer textarea{display:block;flex:1;min-width:0;min-height:54px;max-height:100px;resize:none;box-sizing:border-box;padding:8px 4px;border:0;background:transparent;color:var(--ink);font:inherit;opacity:1}.operator-dialog-loading-composer textarea::placeholder{color:var(--muted);opacity:1}.operator-dialog-loading-composer button{width:40px;height:40px;flex:none;border:0;border-radius:50%;background:var(--brand);color:#fff;font-size:22px;opacity:.55}.operator-dialog-cache-preview .operator-composer-actions>button:not(#sendChat){display:none!important}.operator-dialog-cache-preview .operator-chat-history>.operator-message{content-visibility:auto;contain-intrinsic-size:auto 82px}';document.head.append(dialogLoadingLayoutStyle);
+  const dialogLoadingLayoutStyle=document.createElement('style');dialogLoadingLayoutStyle.textContent='.operator-dialog-shell.operator-dialog-loading.operator-dialog-loading-with-composer{justify-content:flex-start}.operator-dialog-loading-history{display:flex;flex:1;min-height:0;flex-direction:column;justify-content:flex-end;gap:12px;overflow:hidden}.operator-dialog-loading-history .operator-dialog-skeleton-line{flex:none}.operator-dialog-loading .operator-chat-scrollarea{flex:1;min-height:0}.operator-dialog-loading-composer{display:flex;flex:none;flex-direction:column;align-items:stretch;gap:6px;margin-top:auto;padding:10px 12px;border:1px solid var(--line);border-radius:14px;background:var(--card)}.operator-dialog-loading-compose-row{display:flex;align-items:flex-end;gap:10px;width:100%}.operator-dialog-loading-composer textarea{display:block;flex:1;min-width:0;min-height:54px;max-height:100px;resize:none;box-sizing:border-box;padding:8px 4px;border:0;background:transparent;color:var(--ink);font:inherit;opacity:1}.operator-dialog-loading-composer textarea::placeholder{color:var(--muted);opacity:1}.operator-dialog-loading-composer button{width:40px;height:40px;flex:none;border:0;border-radius:50%;background:var(--brand);color:#fff;font-size:22px;opacity:.55}';document.head.append(dialogLoadingLayoutStyle);
   const dialogLoadingComposerPriorityStyle=document.createElement('style');dialogLoadingComposerPriorityStyle.textContent='.operator-dialog-shell.operator-dialog-loading.operator-dialog-loading-with-composer .operator-dialog-loading-composer.operator-composer{display:flex;flex:none;flex-direction:column;align-items:stretch;gap:6px;margin:0;padding:10px 12px;border:1px solid var(--line);border-radius:14px;background:var(--card)}.operator-dialog-shell.operator-dialog-loading .operator-dialog-loading-composer.operator-composer textarea{display:block;flex:1;width:100%;min-width:0;min-height:54px;max-height:100px;resize:none;box-sizing:border-box;padding:8px 4px;border:0;background:transparent;color:var(--ink);font:inherit;opacity:1}.operator-dialog-shell.operator-dialog-loading .operator-dialog-loading-compose-row{display:flex;align-items:flex-end;gap:10px;width:100%}';document.head.append(dialogLoadingComposerPriorityStyle);
   const endpoint=window.TENANT_AI_AGENTS_CONFIG?.endpoint||'/api/platform/ai/';
   const pullRefreshLabel=()=>({ru:'Обновляем список…',az:'Siyahı yenilənir…',en:'Refreshing conversations…'}[i18n.language]||'Refreshing conversations…');
@@ -3868,19 +3868,22 @@
   function cachedDialogMessageMarkup(route,page){
     const messages=(Array.isArray(page?.messages)?page.messages:[]).slice(-DIALOG_PREVIEW_MESSAGES_LIMIT);
     if(!messages.length)return esc(t('emptyHistory'));
-    return messages.map(message=>{
-      const id=quoteRowId(message),direction=['incoming','outgoing'].includes(message.direction)?message.direction:'incoming';
-      const deleted=message.message_deleted===true;
-      const attachment=isAttachmentMessage(message),shared=message.source==='connect'&&['contact','location'].includes(message.message_type);
-      const body=deleted?(globalThis.window?.tenantWhatsAppMessageActions?.t('messageDeleted')||t('attachment')):
-        attachment?(message.body||attachmentLabel(message)):
-        shared?sharedMessageCopy()[message.message_type]:String(message.body||t('attachment'));
-      const content=deleted?`<div class="operator-message-deleted" data-message-deleted>${esc(body)}</div>`:
-        attachment?`<div class="operator-media-card"><span data-media-title>${esc(body)}</span></div>`:
-        `<div data-user-content>${esc(body)}</div>`;
-      const stamp=message.happened_at||message.created_at,clock=messageClock(stamp),author=compactMessageAuthor(message);
-      return `<article class="operator-message" data-direction="${direction}" data-message-id="${esc(id)}">${content}<footer class="operator-message-meta"><span class="operator-message-origin" data-user-content>${esc(author)}</span>${clock?`<time>${esc(clock)}</time>`:''}</footer></article>`;
-    }).join('');
+    const template=document.createElement('template');
+    template.innerHTML=messageMarkup(messages,route,{readOnly:true,canReply:()=>false,quoteItems:messages});
+    passiveDialogPreview(template.content);
+    return template.innerHTML;
+  }
+  function passiveDialogPreview(host){
+    // A read proof authorizes this transcript, not actions or media requests.
+    // Attachment hydration also explicitly skips provisional shells.
+    // Standalone read-only views expose downloads inline; a cached dialog
+    // keeps them in the same collapsed slot as its eventual live view.
+    for(const actions of host.querySelectorAll('[data-media-actions]'))actions.hidden=true;
+    for(const media of host.querySelectorAll('audio,video,source,img')){
+      if(media.tagName==='IMG'&&/^data:image\//.test(media.getAttribute('src')||''))continue;
+      media.removeAttribute('src');media.removeAttribute('srcset');media.removeAttribute('autoplay');
+    }
+    for(const button of host.querySelectorAll('button,input,select'))button.disabled=true;
   }
   function bindDialogCachedComposer(route){
     const composer=$('chatText');if(!composer)return;
@@ -3888,59 +3891,73 @@
     composer._dialogCacheDraftController=controller;
     composer.dataset.draftStorageKey=key;
     try{composer.value=route.compose_draft??sessionStorage.getItem(key)??'';}catch{}
-    const autosize=()=>{composer.style.height='auto';composer.style.height=Math.min(180,Math.max(54,composer.scrollHeight||54))+'px';composer.style.overflowY=composer.scrollHeight>composer.clientHeight?'auto':'hidden';};
-    composer.addEventListener('input',()=>{try{sessionStorage.setItem(composer.dataset.draftStorageKey||key,composer.value);}catch{}autosize();},{signal:controller.signal});composer.style.height='54px';restoreCaseDraft(route,composer);
+    const autosize=()=>{composer.style.height='auto';composer.style.height=Math.min(180,Math.max(40,composer.scrollHeight||40))+'px';composer.style.overflowY=composer.scrollHeight>composer.clientHeight?'auto':'hidden';};
+    const primary=()=>window.tenantDialogComposer?.paintPreviewPrimary?.(composer.closest('.operator-composer')?.querySelector('[data-dialog-preview-primary]'),Boolean(composer.value.trim()));
+    composer.addEventListener('input',()=>{try{sessionStorage.setItem(composer.dataset.draftStorageKey||key,composer.value);}catch{}autosize();primary();},{signal:controller.signal});composer.style.height='40px';restoreCaseDraft(route,composer);if(composer.value)autosize();primary();
   }
   // Only fresh previews can be promoted: they have no live controls or
   // listeners to rebind other than the provisional draft and scroll handlers.
   const promotableDialogPreviews=new WeakSet();
-  function promoteDialogPreview(shell,markup){
-    const template=document.createElement('template');template.innerHTML=markup;
+  function patchDialogPreviewNode(node,fresh){
+    if(node.id==='chatText')return; // Do not detach or rewrite the live editor.
+    if(node.nodeType!==1){if(node.nodeValue!==fresh.nodeValue)node.nodeValue=fresh.nodeValue;return;}
+    if(node.isEqualNode(fresh))return;
     const refreshAttributes=(node,fresh)=>{
       for(const {name} of [...node.attributes])if(!fresh.hasAttribute(name))node.removeAttribute(name);
       for(const {name,value} of fresh.attributes)if(node.getAttribute(name)!==value)node.setAttribute(name,value);
     };
-    const structure=new Set(['operator-chat-main','operator-chat-scrollarea','operator-history-tools',
-      'operator-composer','operator-composer-actions']);
-    const key=(node,timeline)=>{
-      if(timeline)return node.matches('article[data-message-id]')&&node.dataset.messageId?
-        'message:'+node.dataset.messageId:'';
-      if(node.id)return '#'+node.id;
-      return [...node.classList].find(name=>structure.has(name))||'';
+    const key=child=>{
+      if(child.nodeType!==1)return '';
+      if(child.id)return '#'+child.id;
+      if(child.matches('article[data-message-id]'))return 'message:'+child.dataset.messageId;
+      if(child.hasAttribute('data-message-day'))return 'day:'+child.getAttribute('aria-label');
+      const className=[...child.classList].find(name=>name.startsWith('operator-'));
+      return className?child.tagName+':'+className:'';
     };
-    function patch(node,fresh){
-      if(node.id==='chatText')return; // Do not detach or rewrite the live editor.
-      const timeline=node.id==='chatRows';
-      refreshAttributes(node,fresh);
-      if(!timeline&&!node.children.length&&!fresh.children.length){
-        if(node.textContent!==fresh.textContent)node.textContent=fresh.textContent;
-        return;
-      }
-      const existing=new Map([...node.children].map(child=>[key(child,timeline),child]).filter(([id])=>id));
-      const selected=new Set(),ordered=[];
-      for(const child of [...fresh.childNodes]){
-        const id=child.nodeType===1?key(child,timeline):'', before=id&&existing.get(id);
-        if(before&&before.tagName===child.tagName&&!selected.has(before)){
-          if(timeline){
-            // Warm rows are presentation-only. Add the server-confirmed
-            // controls and content without replacing the article itself.
-            refreshAttributes(before,child);
-            if(before.innerHTML!==child.innerHTML)before.replaceChildren(...child.childNodes);
-          }else patch(before,child);
-          ordered.push(before);selected.add(before);
-        }else ordered.push(child);
-      }
-      for(const child of [...node.childNodes])if(!selected.has(child))child.remove();
-      let cursor=node.firstChild;
-      for(const child of ordered){
-        if(child===cursor)cursor=cursor.nextSibling;
-        else node.insertBefore(child,cursor);
-      }
+    refreshAttributes(node,fresh);
+    const old=[...node.childNodes],byKey=new Map();
+    for(const child of old){const id=key(child);if(id){const candidates=byKey.get(id)||[];candidates.push(child);byKey.set(id,candidates);}}
+    const selected=new Set(),ordered=[];
+    for(const [index,child] of [...fresh.childNodes].entries()){
+      const id=key(child),candidate=id?byKey.get(id)?.find(item=>!selected.has(item)):old[index];
+      const before=candidate&&!selected.has(candidate)&&candidate.nodeType===child.nodeType&&candidate.nodeName===child.nodeName&&(!id?!key(candidate):true)?candidate:null;
+      if(before){patchDialogPreviewNode(before,child);ordered.push(before);selected.add(before);}
+      else ordered.push(child);
     }
+    for(const child of old)if(!selected.has(child))child.remove();
+    let cursor=node.firstChild;
+    for(const child of ordered){
+      if(child===cursor)cursor=cursor.nextSibling;
+      else node.insertBefore(child,cursor);
+    }
+  }
+  function promoteDialogPreview(shell,markup){
+    const template=document.createElement('template');template.innerHTML=markup;
     const chat=shell.querySelector('#chatRows');chat._dialogCacheScrollController?.abort();
     delete chat._dialogCacheScrollController;
     promotableDialogPreviews.delete(shell);
-    patch(shell,template.content.firstElementChild);
+    patchDialogPreviewNode(shell,template.content.firstElementChild);
+  }
+  const hasDialogSourceTabs=route=>!route.case_attachment&&(route.provider==='operator_widget'||route.provider==='connect'&&(
+    route.can_add_internal_comment===true||capabilities.operator_widget===true&&(route.wecall||/@(s\.whatsapp\.net|g\.us|lid)$/i.test(route.conversation_id||''))));
+  function renderDialogPreviewControls(route,shell){
+    // This route comes from the current authorized list. State selects a
+    // decorative label only; cached permissions, revisions and handlers are
+    // never restored. The full response owns all executable actions.
+    const composer=shell.querySelector('.operator-composer');
+    shell.querySelector('[data-dialog-preview-tabs]')?.remove();
+    if(composer&&hasDialogSourceTabs(route))composer.insertAdjacentHTML('beforebegin',
+      window.tenantDialogSourceTabs?.previewMarkup?.({source:route.provider==='operator_widget'?'widget':'whatsapp'})||'');
+    for(const id of ['operatorAcceptAction','operatorActiveLifecycleActions'])shell.querySelector('#'+id)?.replaceChildren();
+    const state=route.lifecycle_enabled&&route.lifecycle?.state;
+    const action=['closed','dismissed'].includes(state)?'start':state==='waiting'?'accept':state==='accepted'?'close':'';
+    if(action){
+      const button=document.createElement('button');button.type='button';button.disabled=true;
+      button.className=action==='close'?'outline':'primary';button.dataset.dialogPreviewLifecycle=action;button.dataset.operatorLifecycle=action;
+      button.textContent=lifecycleText(action);decorateLifecycleAction(button,action);
+      shell.querySelector(action==='close'?'#operatorActiveLifecycleActions':'#operatorAcceptAction')?.append(button);
+    }
+    for(const button of shell.querySelectorAll('button,input,select'))button.disabled=true;
   }
   function renderDialogCachedPreview(route,page,{newShell=false,receiptTranscript=null}={}){
     const content=$('operatorConversationContent'),header=$('operatorConversationHeader');
@@ -3950,7 +3967,12 @@
       existing.setAttribute('aria-busy','true');historyRefreshError('');
       return;
     }
-    if(header){header.className='operator-conversation-header';header.innerHTML=`<button type="button" class="operator-back-to-list" data-operator-back aria-label="${esc(t('backToList'))}" title="${esc(t('backToList'))}">‹</button><div class="operator-conversation-head-copy">${dialogueHeaderIdentity(route,{interactive:false,showAvatar:false})}</div>`;}
+    if(header){
+      header.className='operator-conversation-header';header.dataset.dialogPreviewHeader='true';header.innerHTML=dialogHeadMarkup(route);
+      const identity=header.querySelector('.operator-conversation-head-copy');if(identity)identity.inert=true;
+      for(const button of header.querySelectorAll('button:not([data-operator-back])'))button.disabled=true;
+      hydrateAvatars();
+    }
     const cachedHistory=receiptTranscript?'':cachedDialogMessageMarkup(route,page);
     if(!newShell&&existing?.querySelector('#chatRows')){
       existing.dataset.dialogKey=key;existing.dataset.cacheProvisional='true';existing.classList.add('operator-dialog-cache-preview');existing.classList.remove('operator-dialog-loading');existing.setAttribute('aria-busy','true');
@@ -3963,14 +3985,14 @@
       const source=existing.querySelector('#operatorComposerSource');if(source){source.hidden=true;source.replaceChildren();}
       const quote=existing.querySelector('#operatorReplyQuote');if(quote){quote.hidden=true;quote.replaceChildren();}
       const composer=existing.querySelector('#chatText');composer?._dialogCacheDraftController?.abort();
-      if(composer){const draftKey=contextKey('draft',route);composer.dataset.draftStorageKey=draftKey;try{composer.value=route.compose_draft??sessionStorage.getItem(draftKey)??'';}catch{composer.value=route.compose_draft||'';}composer.style.height='54px';}
+      if(composer){const draftKey=contextKey('draft',route);composer.dataset.draftStorageKey=draftKey;try{composer.value=route.compose_draft??sessionStorage.getItem(draftKey)??'';}catch{composer.value=route.compose_draft||'';}composer.style.height='40px';}
       const send=existing.querySelector('#sendChat');if(send){send.disabled=true;send.textContent='↑';}
       existing.querySelector('#operatorActiveLifecycleActions')?.replaceChildren();
       const copilot=existing.querySelector('#operatorCopilot');if(copilot)copilot.hidden=true;
       const backdrop=existing.querySelector('#operatorCopilotBackdrop');if(backdrop)backdrop.hidden=true;
       if(composer?._dialogAutosize){restoreCaseDraft(route,composer);afterLayout(()=>setTimeout(()=>{if(composer.isConnected)composer._dialogAutosize();},0));}else bindDialogCachedComposer(route);
     }else{
-      content.innerHTML=`<section data-operator-dialog data-dialog-key="${esc(key)}" data-cache-provisional="true" class="operator-dialog-shell operator-dialog-cache-preview" aria-busy="true"><p id="operatorChatError" class="operator-error" role="status" aria-live="polite"></p><div class="operator-dialog-body" id="operatorDialogBody"><section class="operator-chat-main"><div class="operator-chat-scrollarea"><div class="operator-history-tools"><button type="button" class="outline" id="operatorEarlier" hidden>${t('earlier')}</button></div><div id="chatRows" class="operator-chat-history">${cachedHistory}</div><button type="button" class="outline" id="operatorNewMessages" hidden></button></div><p id="operatorAIReplyStatus" class="operator-error" role="status" aria-live="polite"></p><p id="operatorSendReason" class="sub"></p><div id="operatorAcceptAction" class="operator-accept-action"></div><div class="operator-composer"><div id="operatorComposerSource" hidden></div><div id="operatorReplyQuote" hidden></div><textarea id="chatText" data-operator-composer rows="1" aria-label="${esc(t('message'))}" placeholder="${esc(t('message'))}"></textarea><div class="operator-composer-actions"><div id="operatorActiveLifecycleActions" class="operator-active-lifecycle-actions"></div><button type="button" class="primary" id="sendChat" aria-label="${esc(t('send'))}" title="${esc(t('send'))}" disabled>↑</button></div></div></section></div></section>`;
+      content.innerHTML=dialogShellMarkup({...page,dialog:route},{firstMarkup:cachedHistory,preview:true});
       promotableDialogPreviews.add(content.firstElementChild);
       bindDialogCachedComposer(route);
     }
@@ -3979,10 +4001,12 @@
         // The receipt owns its detached read-only snapshot; the mounted view
         // may gain live controls only after the server confirms this route.
         const snapshot=receiptTranscript.firstElementChild.cloneNode(true);
-        chat.inert=true;
+        passiveDialogPreview(snapshot);
         chat.replaceChildren(...snapshot.childNodes);
       }
       const shell=content.querySelector('[data-operator-dialog]'),scrollKey=contextKey('scroll',route);
+      chat.inert=true;passiveDialogPreview(chat);syncMessageDays(chat);
+      renderDialogPreviewControls(route,shell);
       chat.dataset.dialogScrollRestoring='true';
       chat.dataset.scrollStorageKey=scrollKey;
       if(promotableDialogPreviews.has(shell)){
@@ -4058,6 +4082,9 @@
     finally{readInFlight.delete(key);if(readMarkers.get(key)===signature&&owner===identity(member)&&sameDialog(route,currentDialog)&&currentPage!==page)void markDialogReadIfVisible(currentPage);}
   }
   function messageAuthor(m){
+    // Older display snapshots omitted the type and sometimes the name.
+    // Missing metadata does not prove a sender role or a system event.
+    if(!m.author_type)return m.author_name||({ru:'Отправитель',az:'Göndərən',en:'Sender'})[i18n.language]||'Sender';
     if(m.author_type==='linked_phone')return 'WhatsApp';
     if(m.author_type==='ai')return t('aiAgent');
     if(m.sending_number)return `${m.author_name||t('operator')} · ${m.sending_number}`;
@@ -4268,7 +4295,7 @@
     const tools=chat.previousElementSibling;
     if(tools?.matches('.operator-history-tools'))updateVisibleHistoryDay(chat,tools);
   }
-  const compactMessageAuthor=m=>m.sending_number&&!['ai','linked_phone'].includes(m.author_type)?m.author_name||t('operator'):messageAuthor(m);
+  const compactMessageAuthor=m=>m.author_type&&m.sending_number&&!['ai','linked_phone'].includes(m.author_type)?m.author_name||t('operator'):messageAuthor(m);
   const isGroupMessageRoute=route=>route?.customer_kind==='group'||route?.conversation_kind==='group'||/@g[.]us$/i.test(route?.conversation_id||'');
   function groupCustomerPhone(m,route){
     if((m.author_type!=='participant'&&m.author_type!=='customer')||m.direction!=='incoming')return '';
@@ -4530,14 +4557,60 @@
     const key=dialogKey(route);if(announcedChatRouteKey===key)return;
     announcedChatRouteKey=key;document.dispatchEvent(new CustomEvent('tenant-chat-open',{detail:{lead_id:route.lead_id,surface:'operator'}}));
   }
+  const separatePreviewMessageFields=['id','external_id','provider_message_id','quoted_provider_message_id',
+    'source','channel','source_channel_id','source_conversation_id','source_lead_id',
+    'direction','body','message_type','happened_at','created_at','author_type','author_name','crm_employee_author',
+    'participant_jid','participant_alt','participant_phone','sending_number','recipient_name',
+    'delivery_state','message_deleted','message_deleted_at','message_delete_source','wa_edited','message_edited',
+    'call_is_video','media_filename','file_name','media_mime_type','media_size_bytes','media_version','duration_seconds',
+    'has_transcription','audio_transcript','analysis_state','wa_reaction','own_reaction'];
+  const separatePreviewDialogFields=['provider','channel_id','conversation_id','lead_id','customer_name','customer_kind',
+    'conversation_kind','channel_name','manual_display_name','avatar_status'];
+  function previewScalars(value,fields){
+    const result={};
+    for(const name of fields){const item=value?.[name];if(item===null||['string','number','boolean'].includes(typeof item))result[name]=item;}
+    return result;
+  }
+  function separatePreviewMessage(message){
+    const result=previewScalars(message,separatePreviewMessageFields);
+    for(const name of ['wa_peer_reactions','peer_reactions'])if(Array.isArray(message?.[name]))
+      result[name]=message[name].map(item=>previewScalars(item,['emoji','count']));
+    if(Array.isArray(message?.contacts))result.contacts=message.contacts.map(item=>({
+      ...previewScalars(item,['name']),phones:Array.isArray(item?.phones)?item.phones.filter(phone=>typeof phone==='string'):[]}));
+    if(message?.location&&typeof message.location==='object')result.location=previewScalars(message.location,['latitude','longitude','name','address']);
+    if(Array.isArray(message?.sources))result.sources=message.sources.map(item=>previewScalars(item,['direction','channel_name']));
+    if(message?.call_recording&&typeof message.call_recording==='object')result.call_recording=previewScalars(message.call_recording,
+      ['id','direction','duration_ms','complete','expires_at','test_recording','account_number','archived_owner_binding']);
+    const thumbnail=message?.media_thumbnail;
+    if(typeof thumbnail==='string'&&thumbnail.length<=24023&&/^data:image\/(?:jpeg|png|webp);base64,[A-Za-z0-9+/]+=*$/.test(thumbnail))result.media_thumbnail=thumbnail;
+    return result;
+  }
+  // The independent proof authorizes this transcript, not CRM timelines or actions.
+  // Apply the same display allowlist on reads, including old IndexedDB records.
+  function separatePreviewPage(page){
+    if(!page?.dialog||!Array.isArray(page.messages))return null;
+    const dialog=previewScalars(page.dialog,separatePreviewDialogFields);
+    for(const name of ['phone','manual_display_phone']){
+      const phone=!page.dialog.contact_identity_conflict&&!page.dialog.identity_conflict&&verifiedDialogPhone({phone:page.dialog[name]});
+      if(phone)dialog[name]=phone;
+    }
+    return {presentation_version:2,independent_read_scope:page.independent_read_scope,
+      messages:page.messages.slice(-DIALOG_PREVIEW_MESSAGES_LIMIT).map(separatePreviewMessage),dialog,
+      has_earlier:page.has_earlier===true||!!page.next_before||page.messages.length>DIALOG_PREVIEW_MESSAGES_LIMIT};
+  }
+  function separatePreviewRoute(route,display){
+    // A newer authorized list row wins over an older presentation snapshot.
+    return {...display,...route};
+  }
   function saveSeparatePreview(access,page){
     if(!access?.allows(page.independent_read_scope)||!page.independent_read_scope)return;
-    const dialog=page.dialog;
-    const messages=(page.messages||[]).slice(-10).map(({id,external_id,direction,body,message_type,happened_at,created_at,author_name,message_deleted})=>
-      ({id,external_id,direction,body,message_type,happened_at,created_at,author_name,message_deleted}));
-    void access.save({independent_read_scope:page.independent_read_scope,messages,
-      dialog:{provider:dialog.provider,channel_id:dialog.channel_id,conversation_id:dialog.conversation_id,lead_id:dialog.lead_id,
-        customer_name:dialog.customer_name,customer_kind:dialog.customer_kind}});
+    const preview=separatePreviewPage(page);if(!preview)return;
+    // Drop thumbnails before they push an otherwise small preview out of warm memory.
+    // Larger text snapshots keep the existing bounded IndexedDB fallback.
+    const fits=()=>JSON.stringify(preview).length<=65536;
+    if(JSON.stringify(preview).length*2+256>65536)for(const message of preview.messages)delete message.media_thumbnail;
+    while(!fits()&&preview.messages.length>1){preview.messages.shift();preview.has_earlier=true;}
+    if(fits())void access.save(preview);
   }
   async function openDialog(route,fromHistory=false,caseLocationKey='',options={}){
     if(route?.provider==='instagram'&&(route.nativeInstagram===true||options.replaceHistoryEntry&&route.channel_id===capabilities.instagram_inbox&&route.source_revision)){
@@ -4630,10 +4703,10 @@
     if(!retained&&!(cached&&embeddedConversation)){
       currentPage=null;
       updateSelectedDialogRows();
-      const warm=options.readingPosition?null:access?.cachedNow?.();
+      const warm=options.readingPosition?null:separatePreviewPage(access?.cachedNow?.());
       const warmReceipt=route.provider==='connect'&&receipt?.transcript?.firstElementChild&&
         window.tenantDialogOnlineCache.remaining(receipt)>0&&sameDialog(receipt.dialog,route);
-      if(warm&&sameDialog(warm.dialog,route))renderDialogCachedPreview({...route,...warm.dialog},warm,{newShell:true});
+      if(warm&&sameDialog(warm.dialog,route))renderDialogCachedPreview(separatePreviewRoute(route,warm.dialog),warm,{newShell:true});
       else if(warmReceipt)renderDialogCachedPreview({...route,...receipt.dialog},null,{newShell:true,receiptTranscript:receipt.transcript});
       else if(options.widgetResume)showMobileSuspendedRoute(route);
       else renderDialogSkeleton(route,receipt);
@@ -4648,9 +4721,9 @@
         if(access!==separateRead||version!==epoch||revision!==openRevision||readSerial!==dialogReadSerial)return false;
         if(state!=='allowed'||!access.allows()){hideReadWindow('expired',true);return false;}
         if(!retained&&(!options.readingPosition||options.workState)){
-          const warm=await access.cached();
+          const warm=separatePreviewPage(await access.cached());
           if(access!==separateRead||version!==epoch||revision!==openRevision||readSerial!==dialogReadSerial||!access.allows())return false;
-          if(warm&&sameDialog(warm.dialog,route))renderDialogCachedPreview({...route,...warm.dialog},warm);
+          if(warm&&sameDialog(warm.dialog,route))renderDialogCachedPreview(separatePreviewRoute(route,warm.dialog),warm);
         }
     }
     if(receipt?.transcript&&!retained){
@@ -5136,10 +5209,14 @@
   function headerActionMenu(items){
     return `<details id="operatorMoreActions" class="operator-more-actions"><summary class="operator-icon-button" aria-label="${esc(t('moreActions'))}" title="${esc(t('moreActions'))}">⋯</summary><div class="operator-action-menu" role="menu">${items}</div></details>`;
   }
-  function composerContents({messageLabel=t('message'),sendLabel=t('send'),nativeTools=true,assistantReason=''}={}){
+  function composerContents({messageLabel=t('message'),sendLabel=t('send'),nativeTools=true,assistantReason='',preview=false}={}){
     const message=esc(messageLabel),send=esc(sendLabel);
     const assistant=esc(assistantReason||copilotText('title'));
     const extraActions=nativeTools?`<button type="button" class="outline operator-icon-action" id="operatorAIReply" aria-label="${esc(t('aiReply'))}" title="${esc(t('aiReply'))}"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 3.5 13.8 9l5.7 1.8-5.7 1.8L12 18.3l-1.8-5.7-5.7-1.8L10.2 9 12 3.5Zm7.2 11.8.9 2.6 2.4.8-2.4.8-.9 2.5-.8-2.5-2.5-.8 2.5-.8.8-2.6ZM5 15l.8 2.2 2.2.8-2.2.8L5 21l-.8-2.2-2.2-.8 2.2-.8L5 15Z"/></svg></button><button type="button" class="outline operator-icon-action operator-voice-launcher" id="operatorCopilotVoiceToggle" aria-label="${esc(copilotText('voice'))}" title="${esc(copilotText('voice'))}" data-voice-state="idle"><span class="operator-voice-wave" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span></button><button type="button" class="outline" id="operatorTraining">${esc(trainingText('button'))}</button>`:'';
+    const previewControls=preview&&nativeTools&&window.tenantDialogComposer?.previewMarkup?.();
+    if(previewControls)return `<div id="operatorComposerSource" hidden></div><div id="operatorReplyQuote" hidden></div>
+      <textarea id="chatText" data-operator-composer rows="1" aria-label="${message}" placeholder="${message}"></textarea>
+      <div class="operator-composer-actions"><div id="operatorActiveLifecycleActions" class="operator-active-lifecycle-actions"></div>${previewControls}<button type="button" id="sendChat" disabled hidden>${send}</button></div>`;
     return `${nativeTools?'<div id="operatorComposerSource" hidden></div><div id="operatorReplyQuote" hidden></div>':''}
       <textarea ${nativeTools?'id="chatText" data-operator-composer':'maxlength="6000"'} rows="1" aria-label="${message}" placeholder="${message}"></textarea>
       <div class="operator-composer-actions">
@@ -5155,6 +5232,10 @@
   }
   function companyPanelFrame(title,extra=''){
     return `<header class="operator-client-panel-header">${title?`<h2>${esc(title)}</h2>`:''}<button type="button" id="operatorCompanyPanelClose" aria-label="${esc(clientCardText('close'))}">×</button></header><div class="operator-client-panel-content"><div id="operatorClientCompanyHost"></div>${extra}</div>`;
+  }
+  function dialogHeadMarkup(route){
+    const editable=route.provider==='connect'&&!route.archive_read_only,phone=visualDialogPhone(route);
+    return `<button type="button" class="operator-back-to-list" data-operator-back aria-label="${esc(t('backToList'))}" title="${esc(t('backToList'))}">‹</button><div class="operator-conversation-head-copy">${dialogueHeaderIdentity(route,{name:conversationHeaderName(route),phone:phone||phoneUnavailable(),interactive:true,showAvatar:true})}<div class="operator-dialog-head-secondary">${!editable?`<span class="operator-agent-label" data-user-content>${esc(assignmentLabel(route))}</span>`:''}<span id="operatorCreateTicketHost"></span><span id="operatorBrowserCallHost"></span><span id="operatorDialogPartnerName" data-user-content hidden></span>${headerActionMenu(`${!editable?`<div class="operator-menu-agent"><small>${esc(t('agent'))}</small><span data-user-content>${esc(assignmentLabel(route))}</span></div>`:''}<div id="operatorPrimaryAction" class="operator-primary-action"></div><div id="operatorMenuExtra"></div>`)}</div></div><p id="operatorActionReason" class="operator-status-explanation" role="status" hidden></p>`;
   }
   function configureDialogHead(route,saveDisplayName){
     const head=$('operatorConversationHeader'),layout=$('operatorConversationLayout');
@@ -5181,7 +5262,12 @@
     const developerNodes=sameCard?[...($('operatorClientDeveloperHost')?.childNodes||[])]:[],developerStatus=sameCard?[...($('operatorClientDeveloperStatus')?.childNodes||[])]:[];
     clientCardDispose(Boolean(companySnapshot));
     oldCard?.remove();oldCompany?.remove();
-    head.className='operator-conversation-header';head.innerHTML=`<button type="button" class="operator-back-to-list" data-operator-back aria-label="${esc(t('backToList'))}" title="${esc(t('backToList'))}">‹</button><div class="operator-conversation-head-copy">${dialogueHeaderIdentity(route,{name:conversationHeaderName(route),phone:phone||phoneUnavailable(),interactive:true,showAvatar:true})}<div class="operator-dialog-head-secondary">${!editable?`<span class="operator-agent-label" data-user-content>${esc(assignmentLabel(route))}</span>`:''}<span id="operatorCreateTicketHost"></span><span id="operatorBrowserCallHost"></span><span id="operatorDialogPartnerName" data-user-content hidden></span>${headerActionMenu(`${!editable?`<div class="operator-menu-agent"><small>${esc(t('agent'))}</small><span data-user-content>${esc(assignmentLabel(route))}</span></div>`:''}<div id="operatorPrimaryAction" class="operator-primary-action"></div><div id="operatorMenuExtra"></div>`)}</div></div><p id="operatorActionReason" class="operator-status-explanation" role="status" hidden></p>`;
+    head.className='operator-conversation-header';
+    const headMarkup=dialogHeadMarkup(route);
+    if(head.dataset.dialogPreviewHeader==='true'){
+      const fresh=head.cloneNode(false);delete fresh.dataset.dialogPreviewHeader;fresh.innerHTML=headMarkup;
+      patchDialogPreviewNode(head,fresh);
+    }else head.innerHTML=headMarkup;
     if(menuWasOpen)$('operatorMoreActions').open=true;
     head.parentElement.querySelector('[data-identity-warning]')?.remove();if(route.identity_conflict){const warning=document.createElement('p');warning.dataset.identityWarning='true';warning.className='operator-ai-context';warning.setAttribute('role','status');warning.textContent=({ru:'История WhatsApp разделена между JID/LID. AI остановлен до проверки связи диалогов.',az:'WhatsApp tarixçəsi JID/LID arasında bölünüb. Əlaqə yoxlanana qədər AI dayandırılıb.',en:'WhatsApp history is split between JID/LID. AI is blocked pending identity review.'})[i18n.language];head.after(warning);}
     const trigger=$('operatorClientCardOpen'),title=$('operatorDialogTitleText');
@@ -5989,6 +6075,13 @@
     }).finally(()=>draftFlights.delete(key));
   }
 
+  // The initial authorized snapshot and the live view share their layout.
+  // Only renderDialog binds actions after a fresh full history response.
+  function dialogShellMarkup(page,{firstMarkup,preview=false}={}){
+    const route=page.dialog;
+    return `<section data-operator-dialog data-dialog-key="${esc(dialogKey(route))}" ${route.owner_overview_read_only?'data-owner-overview-read-only':''} ${preview?'data-cache-provisional="true" aria-busy="true"':''} class="operator-dialog-shell${preview?' operator-dialog-cache-preview':''}"><p id="operatorChatError" class="operator-error" role="status"></p><div class="operator-dialog-body" id="operatorDialogBody"><section class="operator-chat-main"><div id="operatorMergedReadRoutes" hidden></div><div class="operator-chat-scrollarea"><div class="operator-history-tools"><button type="button" class="outline" id="operatorEarlier" ${(preview?page.has_earlier===true:page.next_before)?'':'hidden'}>${t('earlier')}</button><button type="button" id="operatorLatestIncoming" hidden>${esc(({ru:'К последнему входящему',az:'Son gələn mesaja',en:'Latest incoming'})[i18n.language]||'Latest incoming')}</button></div><div id="chatRows" class="operator-chat-history">${firstMarkup||(preview?cachedDialogMessageMarkup(route,page):dialogMessageMarkup(page.messages))||t('emptyHistory')}</div><button type="button" class="outline" id="operatorNewMessages" hidden>${esc(({ru:'Новые сообщения ↓',az:'Yeni mesajlar ↓',en:'New messages ↓'})[i18n.language]||'New messages ↓')}</button></div><p id="operatorAIReplyStatus" class="operator-error" role="status" aria-live="polite"></p><div id="operatorAIContextUsage" class="operator-ai-context" hidden></div><p id="operatorSendReason" class="sub"></p><div id="operatorAcceptAction" class="operator-accept-action"></div><div class="operator-composer">${composerContents({preview})}</div></section><div class="operator-copilot-backdrop" id="operatorCopilotBackdrop" hidden aria-hidden="true"></div><section class="operator-copilot" id="operatorCopilot" role="dialog" aria-label="${esc(copilotText('title'))}" hidden><header class="operator-copilot-header"><div><strong>${copilotText('title')}</strong><small>${esc(dialogTitle(route))}</small></div><button type="button" class="operator-icon-button" id="operatorCopilotClose" aria-label="${esc(completionText('close'))}" title="${esc(completionText('close'))}">×</button></header><div class="operator-copilot-actions operator-copilot-modes" aria-label="${esc(copilotText('title'))}"><button type="button" class="outline" data-copilot-mode="chat">${copilotText('question')}</button><button type="button" class="outline" data-copilot-mode="solution">${copilotText('solution')}</button><button type="button" class="outline" data-copilot-mode="instruction">${copilotText('instruction')}</button></div><label class="operator-copilot-prompt-label" for="operatorCopilotPrompt">${copilotText('prompt')}</label><textarea id="operatorCopilotPrompt" maxlength="1600" aria-label="${copilotText('prompt')}" placeholder="${copilotText('prompt')}"></textarea><div class="operator-copilot-actions"><button type="button" class="primary" id="operatorCopilotAsk">${copilotText('ask')}</button><button type="button" class="outline" id="operatorCopilotClear">${copilotText('clear')}</button></div><p id="operatorCopilotStatus" class="operator-error" role="status"></p><div id="operatorCopilotResult" class="operator-copilot-result" hidden></div><button type="button" class="outline" id="operatorCopilotInsert" hidden>${copilotTemplateText('insertResult')}</button><details id="operatorCopilotTemplates" class="operator-copilot-templates" hidden aria-label="${copilotTemplateText('title')}"><summary>${copilotTemplateText('title')}</summary><div id="operatorCopilotTemplateList" class="operator-copilot-template-list"></div><button type="button" class="outline" id="operatorCopilotTemplateCreate">${copilotTemplateText('create')}</button><form id="operatorCopilotTemplateForm" hidden><label>${copilotTemplateText('name')}<input id="operatorCopilotTemplateName" maxlength="80" required></label><label>${copilotTemplateText('question')}<textarea id="operatorCopilotTemplateQuestion" maxlength="1600" required></textarea></label><div class="operator-copilot-actions"><button type="submit" class="primary">${copilotTemplateText('save')}</button><button type="button" class="outline" id="operatorCopilotTemplateCancel">${copilotTemplateText('cancel')}</button></div></form><p id="operatorCopilotTemplateStatus" class="operator-error" role="status" aria-live="polite"></p></details></section></div></section>`;
+  }
+
   function renderDialog(page,{suppressRead=false,replaceMergedHistory=false,firstMarkup,readingPosition,workState,widgetResume}={}){
     const route=page.dialog,host=$('operatorConversationContent');if(!host)return;
     if(!route.colleague_read_only)refreshDeliveryStatuses(page,route);
@@ -6050,7 +6143,7 @@
     const revision=openRevision,version=epoch,who=identity(member),renderSerial=++dialogRenderSerial;
     const same=()=>renderSerial===dialogRenderSerial&&version===epoch&&revision===openRevision&&currentDialog?.lead_id===route.lead_id&&currentDialog?.channel_id===route.channel_id&&currentDialog?.conversation_id===route.conversation_id&&host.querySelector('[data-operator-dialog]');
     const reasonText=dialogReason(route);
-    const markup=`<section data-operator-dialog data-dialog-key="${esc(dialogKey(route))}" ${route.owner_overview_read_only?'data-owner-overview-read-only':''} class="operator-dialog-shell"><p id="operatorChatError" class="operator-error" role="status"></p><div class="operator-dialog-body" id="operatorDialogBody"><section class="operator-chat-main"><div id="operatorMergedReadRoutes" hidden></div><div class="operator-chat-scrollarea"><div class="operator-history-tools"><button type="button" class="outline" id="operatorEarlier" ${page.next_before?'':'hidden'}>${t('earlier')}</button><button type="button" id="operatorLatestIncoming" hidden>${esc(({ru:'К последнему входящему',az:'Son gələn mesaja',en:'Latest incoming'})[i18n.language]||'Latest incoming')}</button></div><div id="chatRows" class="operator-chat-history">${firstMarkup||dialogMessageMarkup(page.messages)||t('emptyHistory')}</div><button type="button" class="outline" id="operatorNewMessages" hidden>${esc(({ru:'Новые сообщения ↓',az:'Yeni mesajlar ↓',en:'New messages ↓'})[i18n.language]||'New messages ↓')}</button></div><p id="operatorAIReplyStatus" class="operator-error" role="status" aria-live="polite"></p><div id="operatorAIContextUsage" class="operator-ai-context" hidden></div><p id="operatorSendReason" class="sub"></p><div id="operatorAcceptAction" class="operator-accept-action"></div><div class="operator-composer">${composerContents()}</div></section><div class="operator-copilot-backdrop" id="operatorCopilotBackdrop" hidden aria-hidden="true"></div><section class="operator-copilot" id="operatorCopilot" role="dialog" aria-label="${esc(copilotText('title'))}" hidden><header class="operator-copilot-header"><div><strong>${copilotText('title')}</strong><small>${esc(dialogTitle(route))}</small></div><button type="button" class="operator-icon-button" id="operatorCopilotClose" aria-label="${esc(completionText('close'))}" title="${esc(completionText('close'))}">×</button></header><div class="operator-copilot-actions operator-copilot-modes" aria-label="${esc(copilotText('title'))}"><button type="button" class="outline" data-copilot-mode="chat">${copilotText('question')}</button><button type="button" class="outline" data-copilot-mode="solution">${copilotText('solution')}</button><button type="button" class="outline" data-copilot-mode="instruction">${copilotText('instruction')}</button></div><label class="operator-copilot-prompt-label" for="operatorCopilotPrompt">${copilotText('prompt')}</label><textarea id="operatorCopilotPrompt" maxlength="1600" aria-label="${copilotText('prompt')}" placeholder="${copilotText('prompt')}"></textarea><div class="operator-copilot-actions"><button type="button" class="primary" id="operatorCopilotAsk">${copilotText('ask')}</button><button type="button" class="outline" id="operatorCopilotClear">${copilotText('clear')}</button></div><p id="operatorCopilotStatus" class="operator-error" role="status"></p><div id="operatorCopilotResult" class="operator-copilot-result" hidden></div><button type="button" class="outline" id="operatorCopilotInsert" hidden>${copilotTemplateText('insertResult')}</button><details id="operatorCopilotTemplates" class="operator-copilot-templates" hidden aria-label="${copilotTemplateText('title')}"><summary>${copilotTemplateText('title')}</summary><div id="operatorCopilotTemplateList" class="operator-copilot-template-list"></div><button type="button" class="outline" id="operatorCopilotTemplateCreate">${copilotTemplateText('create')}</button><form id="operatorCopilotTemplateForm" hidden><label>${copilotTemplateText('name')}<input id="operatorCopilotTemplateName" maxlength="80" required></label><label>${copilotTemplateText('question')}<textarea id="operatorCopilotTemplateQuestion" maxlength="1600" required></textarea></label><div class="operator-copilot-actions"><button type="submit" class="primary">${copilotTemplateText('save')}</button><button type="button" class="outline" id="operatorCopilotTemplateCancel">${copilotTemplateText('cancel')}</button></div></form><p id="operatorCopilotTemplateStatus" class="operator-error" role="status" aria-live="polite"></p></details></section></div></section>`;
+    const markup=dialogShellMarkup(page,{firstMarkup});
     if(promoteCache)promoteDialogPreview(existingShell,markup);
     else host.innerHTML=markup;
     renderDealProposal(route);
@@ -6117,9 +6210,7 @@
       moreHost._syncDialogResume();
     }else if(resumeUiAllowed&&primaryAction!=='resume')appendMenu(actionButton(resumeLabel,'resume'));
     const websiteChat=route.provider==='operator_widget';
-    const whatsappTabs=route.provider==='connect'&&(route.can_add_internal_comment===true||
-      capabilities.operator_widget===true&&(route.wecall||/@(s\.whatsapp\.net|g\.us|lid)$/i.test(route.conversation_id||'')));
-    if(!route.case_attachment&&(websiteChat||whatsappTabs)){
+    if(hasDialogSourceTabs(route)){
       const canComment=()=>identity(member)===who&&sameDialog(route,currentDialog)&&currentDialog.can_add_internal_comment===true&&
         !currentDialog.owner_overview_read_only&&!currentDialog.search_overview_read_only&&!currentDialog.colleague_read_only;
       window.tenantDialogSourceTabs?.({
