@@ -103,6 +103,70 @@ def test_group_proof_matches_history_with_active_lifecycle(episodes, monkeypatch
     assert access.connect_confirmation(profile, route) == dialogs.history(profile, 'connect', 41, CA, group)['independent_read_scope']
 
 
+def owner_group(episodes, monkeypatch, *, participant=True):
+    """Stored shared episode: the owner joins a group led by an employee."""
+    enable(monkeypatch)
+    monkeypatch.setenv('DIALOG_READ_ACCESS_GROUP_TENANTS', A)
+    monkeypatch.setattr(platform, '_connect', lambda: episodes)
+    monkeypatch.setattr(dialogs, '_connect', lambda: episodes)
+    group = '120363000000700000@g.us'
+    episode = str(uuid.uuid4())
+    episodes.execute("UPDATE saas_connect_conversations SET conversation_id=%s, conversation_kind='group' WHERE tenant_id=%s::uuid AND connect_channel_id=%s::uuid AND lead_id=41", (group, A, CA))
+    episodes.execute("INSERT INTO saas_connect_channels(tenant_id,connect_channel_id,name) VALUES(%s::uuid,%s::uuid,'Second group source')", (A, CB))
+    episodes.execute("INSERT INTO saas_connect_conversations(tenant_id,connect_channel_id,conversation_id,conversation_kind,lead_id) VALUES(%s::uuid,%s::uuid,%s,'group',43)", (A, CB, group))
+    episodes.execute("INSERT INTO saas_crm_messages(id,tenant_id,kommo_lead_id,external_id,channel,direction,body) VALUES(%s::uuid,%s::uuid,43,'group-source-b',%s,'incoming','Second source message')", (str(uuid.uuid4()), A, 'connect:'+CB))
+    episodes.execute("""INSERT INTO saas_dialog_episodes
+      (tenant_id,id,channel_id,conversation_id,lead_id,accepted_by,operator_id,group_leader_channel_id)
+      VALUES(%s::uuid,%s::uuid,%s::uuid,%s,43,33,33,%s::uuid)""", (A, episode, CB, group, CB))
+    for channel in (CA, CB):
+        episodes.execute("""INSERT INTO saas_dialog_workflows
+          (tenant_id,channel_id,conversation_id,id,state,operator_id,revision)
+          VALUES(%s::uuid,%s::uuid,%s,%s::uuid,'accepted',33,1)""", (A, channel, group, episode))
+    for actor, channel in ((33, CB), (11, CA)) if participant else ((33, CB),):
+        episodes.execute("""INSERT INTO saas_dialog_group_participants
+          (tenant_id,id,episode_id,channel_id,conversation_id,actor_id,account_jid,generation,gateway_id)
+          VALUES(%s::uuid,%s::uuid,%s::uuid,%s::uuid,%s,%s,%s,'synthetic-group',%s::uuid)""",
+          (A, str(uuid.uuid4()), episode, channel, group, actor, '9945000001'+str(actor)+'@s.whatsapp.net', str(uuid.uuid4())))
+    episodes.commit()
+    return {'tenant_id': A, 'telegram_id': 11}, dict(ROUTE, conversation_id=group, lead_id=41), episode
+
+
+def test_owner_overview_group_participant_uses_same_exact_proof(episodes, monkeypatch):
+    profile, route, _ = owner_group(episodes, monkeypatch)
+    both = access.connect_confirmation(profile, route)
+    page = dialogs.history(profile, 'connect', 41, CA, route['conversation_id'], owner_overview=True)
+    assert not page['dialog'].get('owner_overview_read_only')
+    assert page['dialog']['lifecycle']['group_work']['role'] == 'participant'
+    assert page['independent_read_scope'] == both == access.group_scope_key(A, route, [CA, CB])
+    assert {message['body'] for message in page['messages']} == {'Internet is down', 'Second source message'}
+
+    # The other physical source closes under its employee. Both the ordinary
+    # proof and owner overview history must drop it before group deduplication.
+    episodes.execute("UPDATE saas_dialog_workflows SET state='closed', closed_at=clock_timestamp() WHERE tenant_id=%s::uuid AND channel_id=%s::uuid", (A, CB))
+    episodes.commit()
+    one = access.connect_confirmation(profile, route)
+    page = dialogs.history(profile, 'connect', 41, CA, route['conversation_id'], owner_overview=True)
+    assert one != both
+    assert page['independent_read_scope'] == one == access.group_scope_key(A, route, [CA])
+    assert {message['body'] for message in page['messages']} == {'Internet is down'}
+    with pytest.raises(TenantLinearError) as denied:
+        access.connect_confirmation(profile, dict(route, channel_id=CB, lead_id=43))
+    assert denied.value.status in (403, 404)
+
+
+@pytest.mark.parametrize('archived', [False, True])
+def test_owner_overview_observer_and_archive_keep_legacy_scope(episodes, monkeypatch, archived):
+    profile, route, episode = owner_group(episodes, monkeypatch, participant=False)
+    if archived:
+        episodes.execute("UPDATE saas_dialog_episodes SET closed_at=clock_timestamp() WHERE tenant_id=%s::uuid AND id=%s::uuid", (A, episode))
+        episodes.execute("UPDATE saas_dialog_workflows SET state='closed', closed_at=clock_timestamp() WHERE tenant_id=%s::uuid", (A,))
+        episodes.commit()
+    page = dialogs.history(profile, 'connect', 41, CA, route['conversation_id'], owner_overview=True)
+    assert page['dialog'].get('archive_read_only' if archived else 'owner_overview_read_only') is True
+    assert 'independent_read_scope' not in page
+    assert {message['body'] for message in page['messages']} == {'Internet is down'}
+
+
 def test_endpoint_origin_session_route_and_flags(monkeypatch):
     class Inline:
         async def run(self, fn, *args):

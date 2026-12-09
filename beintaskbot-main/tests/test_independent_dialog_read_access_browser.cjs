@@ -12,7 +12,7 @@ const delay=(ms)=>new Promise(resolve=>setTimeout(resolve,ms));
 function hold(){let seen,release;const waiting=new Promise(resolve=>seen=resolve),held=new Promise(resolve=>release=resolve);return{waiting,release,block:async()=>{seen();await held;}};}
 async function observed(promise,label){let timer;try{return await Promise.race([promise,new Promise((_,reject)=>timer=setTimeout(()=>reject(Error(label)),8000))]);}finally{clearTimeout(timer);}}
 async function scenario(browser,kind,{mobileResume=false}={}){
- const group=kind==='connect-group',provider=group?'connect':kind;
+ const ownerGroup=kind==='connect-owner-group',group=ownerGroup||kind==='connect-group',provider=group?'connect':kind;
  const wa=group?{...globalWa,conversation_id:'1234567890-123456@g.us',customer_kind:'group',customer_name:'Synthetic group'}:globalWa;
  const wa2={...wa,conversation_id:'994100000779@s.whatsapp.net',lead_id:103,customer_name:'Explicit link fixture'},secondScope='c'.repeat(64);
  const viewport={width:mobileResume?390:Number(process.env.DIALOG_TEST_WIDTH)||1280,height:780};
@@ -25,7 +25,7 @@ async function scenario(browser,kind,{mobileResume=false}={}){
  const wrongExplicitRequests=[];
  let head=50,historyGate=null,accessGate=null,denied=false,checks=0,checkFlight=0,maxFlight=0,revision=1,delivery='sent',operatorEvent=false,offlineProfile=false,changedIgRevision=false,changedTikRevision=false;
  const errors=[];page.on('pageerror',error=>errors.push(error.message));
- const profile={success:true,member:{tenant_id:tenant,telegram_id:33,role:ig?'employee':'operator',active:true,permissions:['dialogs']},
+ const profile={success:true,member:{tenant_id:tenant,telegram_id:33,role:ownerGroup?'owner':ig?'employee':'operator',active:true,permissions:['dialogs']},
    capabilities:{modules:{dialogs:true},dialog_read_access_providers:[provider],...(group?{dialog_read_access_groups:true}:{}),...(tik?{tiktok_inbox:channel}:ig?{instagram_inbox:channel}:{})}};
  // Mark the explicit-navigation document, not the whole test. The old
  // document may have a valid renewal already in flight while navigation starts.
@@ -81,6 +81,7 @@ async function scenario(browser,kind,{mobileResume=false}={}){
    if(igAPI&&!q.has('thread'))return reply({dialogs:[{id:igThread,title:'Synthetic Instagram',updated:1790000000000000,
      work:changedIgRevision?{...igWork,source_revision:'c'.repeat(64)}:igWork,can_reply:true,can_comment:true,unread:0,incoming_at:0}]});
    if(igAPI||ttAPI&&q.has('thread')||name.endsWith('/dialogs/history')){
+     if(ownerGroup)assert.equal(q.get('owner_overview'),'1','ordinary owner groups must exercise the All queue history path');
      const snapshotTikScope=changedTikRevision?newTikScope:scope;
      const alternate=!tik&&!ig&&q.get('lead_id')===String(wa2.lead_id),actual=alternate?wa2:wa;
      if(job.headers()['x-synthetic-explicit-navigation']==='1'&&actual!==wa2)wrongExplicitRequests.push('history:'+actual.lead_id);
@@ -484,7 +485,7 @@ async function scenario(browser,kind,{mobileResume=false}={}){
 }
 (async()=>{const browser=await chromium.launch({args:['--no-sandbox'],...(process.env.PLAYWRIGHT_CHROME_PATH?{executablePath:process.env.PLAYWRIGHT_CHROME_PATH}:{})});try{
  if(process.env.DIALOG_TEST_MOBILE_RESUME!=='1'){
-   for(const provider of (process.env.DIALOG_TEST_PROVIDER?[process.env.DIALOG_TEST_PROVIDER]:['connect','connect-group','instagram']))await scenario(browser,provider);
+   for(const provider of (process.env.DIALOG_TEST_PROVIDER?[process.env.DIALOG_TEST_PROVIDER]:['connect','connect-group','connect-owner-group','instagram']))await scenario(browser,provider);
  }
  if(process.env.DIALOG_TEST_MOBILE_RESUME==='1'||!process.env.DIALOG_TEST_PROVIDER)
    for(const provider of (process.env.DIALOG_TEST_PROVIDER?[process.env.DIALOG_TEST_PROVIDER]:['connect','instagram']))

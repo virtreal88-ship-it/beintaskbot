@@ -51,6 +51,7 @@ jobs:
           node tests/test_tenant_dialog_contact_identity_ui.cjs
           node tests/test_dialog_duplicate_owner_ui.cjs
           node tests/test_tenant_operator_auto_refresh_ui.cjs
+          node tests/test_dialog_read_renewal.cjs
           node tests/test_case_attachment_download_ui.cjs
           node tests/test_support_cases_modal_ui.cjs
           node tests/test_support_tab_retention_ui.cjs
@@ -112,6 +113,8 @@ jobs:
           PLAYWRIGHT_MODULE: ../.support-test-deps/node_modules/playwright
         run: |
           node tests/test_stable_background_refresh_browser.cjs
+          node tests/test_dialog_legacy_renewal_browser.cjs
+          node tests/test_dialog_list_refresh_browser.cjs
           node tests/test_stable_deals_refresh_browser.cjs
           node tests/test_dialog_group_cards_browser.cjs
           node tests/test_dialog_group_work_browser.cjs

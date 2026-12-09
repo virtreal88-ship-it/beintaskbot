@@ -2356,7 +2356,10 @@ def history(profile,provider,lead_id,channel='',conversation='',before=None,anch
     from tenant_browser_calls import offer as offer_browser_call
     dialog['browser_call_available']=not shared_archive and offer_browser_call(profile,dialog)
     fast_scope = {}
-    if (provider=='connect' and not anchor and not shared_archive and not owner_overview and not search_overview
+    # Opening through the owner's overview does not make a personal active
+    # group route an observer view. The effective shared_archive boundary above
+    # still excludes actual observer/archive transcripts from ordinary proofs.
+    if (provider=='connect' and not anchor and not shared_archive and not search_overview
             and not history_merge and not paired_history and len(history_members)==1
             and (group_jid(conversation) or dialog.get('customer_kind') in ('contact',''))
             and requested_route==history_scope['canonical_route']):
