@@ -2423,7 +2423,6 @@
     const revision=++listRevision,version=epoch;
     const loadedCount=options.keepPages&&!append&&displayedListScope===scope?Math.max(rows.length,nextOffset||0):0;
     let retryBusyGroups=false,retryTransport=false;
-    if(!displayedListScope||listConcealed)notice(t('loading'));
     $('operatorRows').setAttribute('aria-busy','true');
     const promise=(async()=>{try{
       const needsRevision=!observed&&!append&&!messageRevision;

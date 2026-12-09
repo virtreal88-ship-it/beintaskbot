@@ -103,7 +103,7 @@ async function dialogTests(){
   reply(historyRequests[1],{dialog:row(2),messages:[],has_more:false});await b;reply(historyRequests[0],{dialog:row(1),messages:[],has_more:false});await a;
   assert.match(w.document.getElementById('operatorConversationHeader').textContent,/Synthetic 2/);
   const failedList=w.tenantOperator.refresh();reply(requests.at(-1),{},503);await failedList;
-  assert.match(w.document.getElementById('operatorNotice').textContent,/Synthetic failure/,'real list errors remain visible');
+  assert.match(w.document.getElementById('operatorNotice').textContent,/Retrying conversations|Повторяем загрузку диалогов|Dialoqlar yenidən yüklənir/,'transient list errors remain visible with a localized recovery notice');
   const inflight=w.tenantOperator.refresh();emit('tenant-profile',{...profile,member:{...profile.member,permissions:[],role:'worker'},capabilities:{modules:{dialogs:false}}});reply(requests.at(-1),list([row(1)]));await inflight;
   assert.equal(w.document.getElementById('operatorRows').textContent,'');assert.doesNotMatch(w.document.getElementById('operatorConversationContent').textContent,/Synthetic/);
   const count=requests.length;emit('tenant-view',{view:'dialogs'});assert.equal(requests.length,count,'revoked scope cannot reuse or fetch dialogs');
