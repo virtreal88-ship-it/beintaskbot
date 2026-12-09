@@ -11,6 +11,10 @@ function installOffline(){
   if((opt.method||'GET')==='POST'&&['/api/platform/crm/tasks/update','/api/platform/crm/tasks/reschedule'].includes(u.pathname))flow.provider.push(u.pathname);
   if(u.pathname!=='/api/platform/crm/tasks/offline-edit')return base(url,opt);
   const c=JSON.parse(opt.body);flow.writes.push(c);
+  if(u.searchParams.get('expected_tenant_id')!==f.A||u.searchParams.get('expected_user_id')!=='11')
+   return new Response(JSON.stringify({success:false,error:'task_context_changed'}),{status:409});
+  if(Object.keys(c).sort().join(',')!=='due_at,expected_revision,priority,task_id,text')
+   return new Response(JSON.stringify({success:false,error:'board_invalid_request'}),{status:400});
   if(flow.reject)return new Response(JSON.stringify({success:false,error:'board_conflict'}),{status:409});
   Object.assign(f.kommo[0],{offline_edit_revision:'b'.repeat(64),text:c.text,due_at:c.due_at,priority:c.priority});
   return new Response(JSON.stringify({success:true,local_only:true,task:f.kommo[0]}));
@@ -23,7 +27,11 @@ function installOffline(){
  await page.addInitScript('('+installFixture.toString()+')({manager:true,taskSource:"kommo"});('+installOffline.toString()+')()');
  await page.route('**/*',r=>r.request().isNavigationRequest()?r.fulfill({contentType:'text/html',body:appHtml()}):r.abort());
  await page.goto('https://fixture.test/app?view=tasks&lang=ru');await page.waitForFunction(()=>window.tenantTaskFlow?.sourceActions('kommo').view);
- await page.evaluate(()=>window.tenantTaskFlow.open('kommo','301'));
+ await page.evaluate(()=>{
+  const button=document.createElement('button');document.body.append(button);
+  return window.tenantTaskFlow.openFromDeal('kommo','301',{current:()=>true,button,dealSource:'kommo',dealId:'410071'},{kind:'kommo_deal',id:'410071'});
+ });
+ assert.equal(await page.locator('#taskFlowCard[data-task-deal-origin]').count(),1);
  const save=page.locator('[data-offline-task-save]'), due=page.locator('#offlineTaskDue'), desc=page.locator('#kommoTaskText'), priority=page.locator('#offlineTaskPriority');
  assert.equal(await save.isDisabled(),true);
  const legacy=page.locator('[data-task-open-deal]');
@@ -41,15 +49,17 @@ function installOffline(){
  await due.fill('2034-02-02T10:00');
  await desc.fill('Сохранённое описание');
  await priority.selectOption('high');
- await save.click();
+ await page.locator('#taskFlowCard [data-crm-header-save]:visible').click();
  await page.getByText('Не удалось подтвердить сохранение.',{exact:false}).waitFor();
  assert.equal(await save.isDisabled(),true);assert.equal(await desc.inputValue(),'Сохранённое описание');
  await page.evaluate(()=>offlineUI.reject=false);
  const refresh=page.getByRole('button',{name:'Загрузить текущую задачу',exact:true});
  assert.equal(await refresh.count(),1);await refresh.click();await page.waitForFunction(()=>!document.querySelector('[data-offline-task-save]').disabled);
- await save.click();
+ await page.locator('#taskFlowCard [data-crm-header-save]:visible').click();
  await page.waitForFunction(()=>offlineUI.writes.length===2&&document.querySelector('[data-offline-task-save]').getAttribute('aria-busy')==='false');
  assert.equal(await desc.inputValue(),'Сохранённое описание');assert.equal(await due.inputValue(),'2034-02-02T10:00');assert.equal(await priority.inputValue(),'high');
+ assert.equal(await page.evaluate(()=>taskFlowFixture.kommo[0].offline_edit_revision),'b'.repeat(64));
+ assert.equal(await page.getByText('Не удалось подтвердить сохранение.',{exact:false}).count(),0);
  assert.equal((await page.evaluate(()=>offlineUI.writes))[1].due_at,'2034-02-02T06:00:00.000Z');
  assert.deepEqual(await page.evaluate(()=>offlineUI.provider),[]);
  await page.evaluate(()=>window.tenantTaskFlow.open('kommo','302'));
