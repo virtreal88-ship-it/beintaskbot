@@ -68,6 +68,7 @@ jobs:
           tests/test_kommo_board_catalog.py
           tests/test_tenant_deal_board_preferences.py
           tests/test_dialog_view_preferences.py
+          tests/test_dialog_list_page_size.py
           tests/test_dialog_online_cache.py
           tests/test_independent_dialog_read_access.py
           tests/test_tenant_crm_repository.py
@@ -115,6 +116,7 @@ jobs:
           node tests/test_stable_background_refresh_browser.cjs
           node tests/test_dialog_legacy_renewal_browser.cjs
           node tests/test_dialog_list_refresh_browser.cjs
+          node tests/test_dialog_list_paging_browser.cjs
           node tests/test_stable_deals_refresh_browser.cjs
           node tests/test_dialog_group_cards_browser.cjs
           node tests/test_dialog_group_work_browser.cjs

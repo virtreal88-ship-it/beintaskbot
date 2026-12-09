@@ -8,7 +8,7 @@ async function settle(){for(let i=0;i<8;i++)await tick();}
 const profile=(tenant='tenant-a',user=11)=>({member:{tenant_id:tenant,telegram_id:user,role:'owner',active:true,permissions:['read','write']},capabilities:{modules:{ai_agents:true}}});
 const candidate=(id='case-a',title='Case A')=>({id,title,version:1,status:'pending_review',symptoms:[],operator_actions:[],resolution_steps:['Restart'],cause:{status:'unknown',text:''},outcome:{status:'unconfirmed',text:'',message_ids:[]},source_message_ids:[],can_approve:false});
 const base='/api/platform/ai/knowledge-candidates',knowledge='/api/platform/ai/knowledge';
-function fixture(view,{campaign=true,auto=true}={}){
+function fixture(view,{campaign=true,auto=true,caseController=view==='support_cases'}={}){
  const w=new JSDOM(`<nav class="nav"><button id="knowledgeCenterNav" data-view="knowledge_center"></button><button data-view="support_cases"></button></nav><section class="view ${view==='support_cases'?'active':''}" id="view-support_cases"><div id="supportCases"></div></section><span id="supportCasesPending"></span><section class="view ${view==='knowledge_center'?'active':''}" id="view-knowledge_center"><div id="knowledgeCenter"></div></section>`,{url:`https://fixture.test/app?view=${view}`,runScripts:'outside-only'}).window;
  const f={w,d:w.document,calls:[],holds:[],rows:[candidate()],sources:[{id:'source-a',title:'Source A',active:true,origin_type:'knowledge_source'}],fail:new Set(),hold:null};
  w.tenantI18n={language:'en'};w.confirm=()=>true;w.URL.revokeObjectURL=()=>{};
@@ -37,7 +37,7 @@ function fixture(view,{campaign=true,auto=true}={}){
  };
  w.fetch=(input,opt={})=>{const u=new URL(input,w.location.href);f.calls.push({url:u,opt});if(f.hold?.(u,opt))return new Promise(resolve=>f.holds.push({u,opt,resolve}));return Promise.resolve(f.reply(u,opt));};
  if(campaign)w.eval(source('tenant-knowledge-campaigns.js'));else w.TenantKnowledgeCampaigns={mount:async(root,ctx)=>{f.ctx=ctx;}};
- f.start=()=>{if(!baseline&&view==='support_cases')w.eval(source('tenant-summary-language.js'));w.eval(source(view==='support_cases'?'tenant-knowledge-candidates.js':'tenant-knowledge-center.js'));};
+ f.start=()=>{if(!baseline&&caseController)w.eval(source('tenant-summary-language.js'));w.eval(source(caseController?'tenant-knowledge-candidates.js':'tenant-knowledge-center.js'));};
  f.close=()=>w.close();return f;
 }
 async function metrics(){
@@ -134,4 +134,42 @@ async function retryAfterContractTest(){
  await assert.rejects(f.ctx.api(base+'/campaigns/campaign/current-media-check',{method:'POST',body:'{}'}),error=>error.status===429&&error.retryAfter===13);
  f.close();console.log('PASS campaign API propagates Retry-After');
 }
-(async()=>{await metrics();if(!baseline){await knowledgeTests();await caseTests();await tabRaces();await mutationAndBatchTests();await authorizationFailureTests();await firstListAndDetailTests();await retryAfterContractTest();}})().catch(error=>{console.error(error);process.exitCode=1;});
+async function lazyCaseStartupTests(){
+ const metadata=['/api/platform/ai/dialogs','/api/platform/ai/agents','/api/platform/ai/channels'];
+ const heavy=f=>f.calls.filter(call=>metadata.includes(call.url.pathname)||call.url.pathname.startsWith(base+'/campaigns')||call.url.pathname==='/api/platform/chat/ai/settings');
+ const f=fixture('dialogs',{caseController:true});f.start();await settle();
+ assert.equal(heavy(f).length,0,'hidden cases must not request a second dialog list, agent/channel metadata or campaigns');
+ assert.equal(f.calls.filter(call=>call.url.pathname===base).length,1,'the small review list still supplies its navigation badge');
+ assert.equal(f.d.querySelector('#supportCasesPending').textContent,'1');assert.equal(f.d.querySelector('#supportCasesPending').hidden,false);
+ f.emit('tenant-profile',profile());f.emit('tenant-language');await settle();assert.equal(heavy(f).length,0,'profile and language events cannot prepare an inactive case screen');
+ f.hold=u=>metadata.includes(u.pathname);f.d.querySelector('#view-support_cases').classList.add('active');
+ f.w.history.replaceState({},'','/app?view=support_cases');f.emit('tenant-view',{view:'support_cases'});f.emit('tenant-view',{view:'support_cases'});await tick();
+ assert.equal(f.holds.length,3,'the actual case screen starts one shared metadata preparation');
+ for(const h of f.holds.splice(0))h.resolve(f.reply(h.u,h.opt));await settle();
+ for(const endpoint of metadata)assert.equal(f.calls.filter(call=>call.url.pathname===endpoint).length,1);
+ assert.equal(f.calls.filter(call=>call.url.pathname===base+'/campaigns').length,1,'duplicate entry events share the campaign mount');f.close();
+
+ const d=fixture('dialogs',{caseController:true});const directReply=d.reply;
+ d.reply=(u,opt)=>u.pathname==='/api/platform/ai/agents'?d.response([{id:'agent-a',name:'Current case agent'}]):directReply(u,opt);
+ d.start();await settle();d.hold=u=>metadata.includes(u.pathname);
+ const first=d.w.tenantKnowledgeCases.openCard('case-a'),second=d.w.tenantKnowledgeCases.openCard('case-a');await tick();
+ assert.equal(d.holds.length,3,'direct card requests share one cold metadata preparation');
+ for(const h of d.holds.splice(0))h.resolve(d.reply(h.u,h.opt));d.hold=null;await Promise.all([first,second]);await settle();
+ assert.equal(d.calls.filter(call=>call.url.pathname===base+'/case-a').length,1);
+ assert.equal(d.d.querySelector('#caseTitle').value,'Case A');assert.match(d.d.querySelector('#caseAgents').textContent,/Current case agent/,'direct opens have real agent choices');
+ d.d.querySelector('#supportCaseModal').style.display='none';const now=d.w.Date.now();d.w.Date.now=()=>now+31000;d.calls=[];
+ d.emit('tenant-profile',profile());d.emit('tenant-language');await settle();assert.equal(heavy(d).length,0,'a case hidden while reading its source dialogue is not an active screen');d.close();
+
+ const a=fixture('dialogs',{caseController:true});a.start();await settle();a.hold=u=>metadata.includes(u.pathname);
+ const stale=a.w.tenantKnowledgeCases.openCard('case-a');await tick();const old=a.holds.splice(0);assert.equal(old.length,3);
+ a.rows=[candidate('case-b','New tenant case')];a.emit('tenant-profile',profile('tenant-b',12));await settle();
+ for(const h of old)h.resolve(a.response(h.u.pathname.endsWith('/agents')?[{id:'old',name:'OLD TENANT'}]:h.u.pathname.endsWith('/channels')?{channels:[{channel_id:'old',provider:'connect',name:'OLD TENANT'}]}:{dialogs:[{channel_id:'old',conversation_id:'old',customer_name:'OLD TENANT'}]}));
+ await stale;await settle();assert.equal(a.d.querySelector('#supportCaseModal'),null,'a new profile cancels an awaiting direct open');
+ assert.doesNotMatch(a.d.querySelector('#supportCases').textContent,/OLD TENANT/);assert.equal(a.calls.filter(call=>call.url.pathname===base+'/campaigns').length,0,'old metadata cannot mount a campaign in a new profile');
+ a.hold=null;await a.w.tenantKnowledgeCases.openCard('case-b');await settle();assert.equal(a.d.querySelector('#caseTitle').value,'New tenant case');
+ const detail=a.calls.find(call=>call.url.pathname===base+'/case-b');assert.equal(detail.url.searchParams.get('expected_tenant_id'),'tenant-b');assert.equal(detail.url.searchParams.get('expected_user_id'),'12');
+ a.emit('tenant-profile',{...profile('tenant-b',12),member:{...profile('tenant-b',12).member,active:false}});const count=a.calls.length;
+ a.emit('tenant-view',{view:'support_cases'});await a.w.tenantKnowledgeCases.openCard('case-b');await settle();assert.equal(a.calls.length,count,'revoked membership cannot prepare or open a case');a.close();
+ console.log('PASS lazy cases: chat startup/profile/language avoid heavy reads; badge, visible entry/direct card and profile fences remain correct');
+}
+(async()=>{await metrics();if(!baseline){await knowledgeTests();await caseTests();await tabRaces();await mutationAndBatchTests();await authorizationFailureTests();await firstListAndDetailTests();await retryAfterContractTest();await lazyCaseStartupTests();}})().catch(error=>{console.error(error);process.exitCode=1;});
