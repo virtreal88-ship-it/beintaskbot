@@ -38,6 +38,10 @@
       background-image:var(--chat-wallpaper-dots);
       background-size:20px 20px;
     }
+    /* Keep the history wallpaper visible around the existing accept button and reply tabs. */
+    #view-dialogs .operator-chat-main:is(:has(> .operator-chat-scrollarea)) > :is(.operator-accept-action,.dialog-source-tabs){
+      background:transparent;
+    }
     #view-dialogs .operator-chat-main > .operator-chat-scrollarea,
     :is(#view-dialogs,.deal-linked-dialog-body,.task-linked-dialog-content) .operator-chat-scrollarea > :is(.operator-chat-history,.operator-history-tools),
     .deal-linked-dialog-main:has(> .deal-linked-dialog-body > .deal-linked-transcript) > .deal-linked-dialog-tools,
