@@ -119,6 +119,7 @@ jobs:
           node tests/test_dialog_list_paging_browser.cjs
           node tests/test_stable_deals_refresh_browser.cjs
           node tests/test_dialog_inbox_tabs_mobile_browser.cjs
+          node tests/test_dialog_multi_source_browser.cjs
           node tests/test_dialog_group_cards_browser.cjs
           node tests/test_dialog_group_work_browser.cjs
           node tests/test_dialog_cached_reopen_browser.cjs
