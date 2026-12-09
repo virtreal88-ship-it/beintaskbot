@@ -20,7 +20,9 @@ const modeStyle=mode=>mode.evaluate(button=>{
     const ok=result=>route.fulfill({json:{success:true,result}});
     if(url.pathname.endsWith('/me'))return route.fulfill({json:{member:{
       tenant_id:'tenant',telegram_id:33,role:'owner',active:true
-    },capabilities:{modules:{dialogs:true},instagram_inbox:'fixture'}}});
+    },capabilities:{modules:{dialogs:true},instagram_inbox:'fixture',tiktok_zernio_read:{source_id:'00000000-0000-0000-0000-000000000123',comments:true}}}});
+    if(url.pathname.endsWith('/tiktok/zernio/comments'))return route.fulfill({json:{posts:[{video:'TikTok fixture',source_revision:'a'.repeat(64)}],next_before:null}});
+    if(url.pathname.endsWith('/instagram/comments'))return route.fulfill({json:{generation:'a'.repeat(32),sync_status:'ok',summary:{head:9,unread:2},items:[]}});
     if(url.pathname.endsWith('/dialogs/new'))return ok({sources:[{id:'fixture-whatsapp',label:'Fixture WhatsApp'}]});
     if(url.pathname.endsWith('/dialogs/preferences'))return ok({channel:'',agent:'',state:'',lifecycle:'all'});
     if(url.pathname.endsWith('/dialogs'))return ok({dialogs:[],agents:[],channels:[],total_count:457,unread_count:0,next_offset:null});
@@ -33,12 +35,12 @@ const modeStyle=mode=>mode.evaluate(button=>{
      document.querySelectorAll('aside').forEach(node=>node.style.display='none');
      document.querySelector('.shell').style.gridTemplateColumns='minmax(0,1fr)';
    });
-   for(const name of ['tenant-operator-i18n','tenant-comment-publications','tenant-instagram-comments','tenant-operator-dialogs','tenant-dialog-new-chat'])
+   for(const name of ['tenant-operator-i18n','tenant-comment-publications','tenant-instagram-comments','tenant-zernio-trial','tenant-operator-dialogs','tenant-dialog-new-chat'])
      await page.addScriptTag({path:path.join(root,'docs/'+name+'.js')});
    const modes=page.locator('#operatorInboxModes button[data-inbox-tab]');
-   const chats=modes.nth(0),comments=modes.nth(1);
+   const chats=modes.nth(0),tiktok=modes.nth(1),comments=modes.nth(2);
    await comments.waitFor();
-   assert.deepEqual(await modes.allTextContents(),['Çatlar','Şərhlər']);
+   assert.deepEqual(await modes.allTextContents(),['Çatlar','TikTok şərhləri','Instagram şərhləri']);
    assert.equal(await chats.getAttribute('aria-pressed'),'true');
    {
      assert.deepEqual(await modeStyle(chats),{layout:'flex',radius:'999px',
@@ -54,14 +56,37 @@ const modeStyle=mode=>mode.evaluate(button=>{
      assert.deepEqual(header,{searchBorder:'8px',filterBorder:'8px',filterColor:'rgb(56, 189, 248)',plusColor:'rgb(56, 189, 248)',plusInside:true,filterBeside:true,stack:true,commentsBg:'rgba(0, 0, 0, 0)'});
      assert.match(await page.locator('#operatorResultsCount').innerText(),/457/);
      await page.evaluate(()=>delete document.documentElement.dataset.theme);
-     assert(await page.locator('#operatorInboxModes').evaluate(bar=>bar.scrollWidth<=bar.clientWidth));
+     assert.equal(await page.locator('#operatorInboxModes').evaluate(bar=>getComputedStyle(bar).scrollbarWidth),'none');
+     assert.equal(await page.locator('#operatorInboxModes').evaluate(bar=>getComputedStyle(bar).overflowX),'auto');
+   }
+   if(width===360){
+     const bar=page.locator('#operatorInboxModes');
+     await bar.evaluate(el=>el.style.maxWidth='190px');
+     assert(await bar.evaluate(el=>el.scrollWidth>el.clientWidth));
+     await chats.focus();await chats.press('End');
+     assert.equal(await page.locator(':focus').getAttribute('data-inbox-tab'),'instagram');
+     await page.waitForFunction(()=>document.querySelector('#operatorInboxModes').scrollLeft>0);
+     await bar.evaluate(el=>el.style.removeProperty('max-width'));
    }
    const filter=page.locator('#operatorFiltersToggle');
    assert.equal(await filter.evaluate(button=>getComputedStyle(button).borderRadius),'8px');
    await filter.click();await page.locator('#operatorAdvanced').waitFor();
    assert.equal(await filter.getAttribute('aria-expanded'),'true');
    await filter.click();assert.equal(await filter.getAttribute('aria-expanded'),'false');
+   await chats.focus();await chats.press('ArrowRight');await tiktok.press('Enter');
+   assert.equal(await tiktok.getAttribute('aria-pressed'),'true');
+   await page.locator('section[data-comment-provider="tiktok"]').waitFor();
+   assert.equal(await page.locator('section[data-comment-provider="instagram"]').count(),0);
+   assert.equal(await tiktok.locator('.operator-comment-unread').count(),0);
+   await page.evaluate(()=>window.tenantOperator.setInstagramCommentUnread({head:9,unread:2}));
+   assert.equal(await comments.locator('.operator-comment-unread').textContent(),'2');
    await comments.click();
+   await page.locator('section[data-comment-provider="instagram"]').waitFor();
+   assert.equal(await page.locator('section[data-comment-provider="tiktok"]').count(),0);
+   await page.evaluate(()=>window.tenantOperator.setInstagramCommentUnread({head:0,unread:0},9));
+   assert.equal(await comments.locator('.operator-comment-unread').count(),0);
+   await page.evaluate(()=>window.tenantOperator.setInstagramCommentUnread({head:9,unread:2}));
+   assert.equal(await comments.locator('.operator-comment-unread').count(),0,'stale poll must not restore read total');
    assert.equal(await comments.getAttribute('aria-pressed'),'true');
    assert.equal(await chats.getAttribute('aria-pressed'),'false');
    {
