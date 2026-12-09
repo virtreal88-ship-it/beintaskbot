@@ -17,7 +17,7 @@ const html = fs.readFileSync(path.join(docs, 'tenant-app.html'), 'utf8').replace
       fs.readFileSync(path.join(docs, file), 'utf8').replace(/<\/script/gi, '<\\/script') + '</script>' : '';
   });
 
-function installDealResponses({native, linking, limited, operatorCompany, longDetails, pilot, phoneInChat, autoLink, dialogPhone, dialogCompany, firstPaint}) {
+function installDealResponses({native, linking, limited, operatorCompany, longDetails, pilot, phoneInChat, autoLink, dialogPhone, dialogCompany, firstPaint, retainedTask}) {
   const f = window.taskFlowFixture, originalFetch = window.fetch;
   const channel = '10000000-0000-4000-8000-000000000301';
   const route = {provider:'connect', channel_id:channel,
@@ -70,7 +70,12 @@ function installDealResponses({native, linking, limited, operatorCompany, longDe
   f.profile.capabilities.pages={deals:true,dialogs:true,tasks:true,profile:true};
   f.profile.capabilities.deal_operator_company=operatorCompany;
   if(dialogCompany)f.profile.capabilities.dialog_company_binding=true;
-  f.profile.integrations=[{provider:'kommo',status:'connected'}];
+  f.profile.integrations=[{provider:'kommo',status:retainedTask?'disconnected':'connected'}];
+  if(retainedTask){
+    kommo.responsible_id=null;
+    kommo.feed_task_create_revision='a'.repeat(64);
+    kommo.feed_tasks={linked:[],kommo:[]};
+  }
   f.kommo=[{source:'kommo',id:'8',kommo_lead_id:7,description:'Согласовать время установки'}];
   window.dealProof={route,requests:[],rejectMove:false,
     linked:pilot&&sessionStorage.getItem('fixture-deal-dialog-link')==='saved'};
@@ -109,9 +114,11 @@ function installDealResponses({native, linking, limited, operatorCompany, longDe
         const expected={source:native?'native':'kommo',id:native?f.deal:'7'};
         if(limited||String(command.expected_user_id)!=='11'||command.expected_tenant_id!==f.A||
           command.from_deal.source!==expected.source||command.from_deal.id!==expected.id||
-          !command.request_id||!Number.isFinite(Date.parse(command.due_at)))return json({error:'Wrong task scope'},403);
+          !command.request_id||!Number.isFinite(Date.parse(command.due_at))||
+          (retainedTask?command.offline_revision!=='a'.repeat(64):'offline_revision' in command))
+          return json({error:'Wrong task scope'},403);
         return json({task:{id:'10000000-0000-4000-8000-000000000331',source:'native',text:command.text,
-          due_at:command.due_at,priority:'normal',created_by:11,responsible_id:22,responsible_name:'Eligible employee',
+          due_at:command.due_at,priority:'normal',created_by:11,responsible_id:retainedTask?11:22,responsible_name:'Eligible employee',
           status:'open',deal_title:detail.title,contact_id:contact},linked_deal:expected});
       }
     }
@@ -270,12 +277,12 @@ async function checkDealFirstPaint(browser,native){
   }finally{await page.close();}
 }
 
-async function checkCreateTaskFromDeal(browser,native){
+async function checkCreateTaskFromDeal(browser,native,retainedTask=false){
   const page=await browser.newPage({viewport:{width:390,height:900}});
   page.setDefaultTimeout(8000);
   try{
-    await page.addInitScript(installFixture,{empty:true,taskSource:native?'kommo':'native'});
-    await page.addInitScript(installDealResponses,{native,linking:'none',limited:false});
+    await page.addInitScript(installFixture,{manager:retainedTask,empty:true,taskSource:native?'kommo':'native'});
+    await page.addInitScript(installDealResponses,{native,linking:'none',limited:false,retainedTask});
     await page.route('**/*',route=>route.request().isNavigationRequest()?route.fulfill({contentType:'text/html',body:html}):route.abort());
     await page.goto('https://fixture.test/app?view=deals&lang=ru');
     const deal=await open(page,native);
@@ -302,6 +309,9 @@ async function checkCreateTaskFromDeal(browser,native){
     assert.equal(writes[0].body.text,'Задача из карточки сделки');
     assert.equal(writes[0].body.responsible_id,undefined,'the server determines the assignee');
     assert.equal(writes[0].body.contact_id,undefined,'the server inherits the linked contact');
+    assert.equal(writes[0].body.offline_revision,retainedTask?'a'.repeat(64):undefined);
+    if(retainedTask)assert.equal(await page.evaluate(()=>dealProof.requests.some(r=>r.method!=='GET'&&
+      r.p!=='/api/platform/crm/native/tasks'&&r.p.includes('/api/platform/crm/tasks'))),false);
     assert.equal(String(writes[0].body.expected_user_id),'11');
   }finally{await page.close();}
 }
@@ -788,6 +798,7 @@ async function checkDealDialogueRecovery(browser){
     await checkCreateDealFromDialog(browser,{width:1440,limited:true});
     await checkDealDialogueRecovery(browser);
     for(const native of [true,false])await checkCreateTaskFromDeal(browser,native);
+    await checkCreateTaskFromDeal(browser,false,true);
     console.log('PASS deal card: Chromium native + Kommo, scoped WhatsApp linkage, responsive layout, stage/edit, lazy related data, authorised and missing routes');
   }finally{await browser.close();}
 })().catch(error=>{console.error(error);process.exitCode=1;});
