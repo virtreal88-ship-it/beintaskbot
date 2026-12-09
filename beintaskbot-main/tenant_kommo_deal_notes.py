@@ -112,7 +112,6 @@ def _note_revision(note):
 
 
 def local_notes(profile, ident, command, provider, *, offline=False):
-    from tenant_crm_native_access import CRMAccessError
     from tenant_deal_feed_tasks import kommo_target
     from tenant_kommo_deal_customer import can_edit
     from tenant_kommo_local_deal import locked_snapshot
@@ -136,16 +135,21 @@ def local_notes(profile, ident, command, provider, *, offline=False):
         editable=can_edit(current,base,effective)
         state=read(cur,binding,'leads',int(ident)) or {}
         notes=dict(state.get('crm_notes') or {})
+        def own_offline_note(row):
+            return (isinstance(row,dict) and row.get('offline_created') is True
+                    and row.get('actor')==str(actor) and not row.get('deleted'))
+
         def public_offline(row):
-            return {key:row[key] for key in ('id','text','created_at','revision')} | {'editable':False}
+            return {key:row[key] for key in ('id','text','created_at','revision')} | {'editable':editable}
         if offline:
             if not command:
                 # Never return imported/owner-only history from this endpoint.
                 return {'notes':[public_offline(row) for row in notes.values()
-                                 if row.get('offline_created') and row.get('actor')==str(actor)
-                                 and not row.get('deleted')],
+                                 if own_offline_note(row)],
                         'can_create':editable, 'offline_revision':offline_revision}
-            if command.get('action')!='add_note' or set(command)!={'action','request_id','text','offline_revision'}:
+            required={'add_note':{'action','request_id','text','offline_revision'},
+                      'edit_note':{'action','id','revision','text','offline_revision'}}
+            if not isinstance(command.get('action'),str) or set(command)!=required.get(command['action']):
                 raise TaskFlowError('board_invalid_request')
             if command['offline_revision']!=offline_revision:
                 raise TaskFlowError('board_connection_changed',409)
@@ -188,6 +192,10 @@ def local_notes(profile, ident, command, provider, *, offline=False):
                 raise TaskFlowError('board_invalid_request')
             old=notes.get(ident_note)
             table=notes
+            # Detached notes must belong to this author and this proven CRM
+            # deal. Never enter the connected provider-lookup branch.
+            if offline and not own_offline_note(old):
+                raise TaskFlowError('note_unavailable',404)
             if old is None:
                 _positive(ident_note)
                 remote=provider(binding,'GET','leads/'+ident+'/notes/'+ident_note)

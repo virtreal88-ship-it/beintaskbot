@@ -63,7 +63,7 @@ def test_staff_note_is_exact_author_only_and_never_reads_owner_history(staff_fee
     command={'action':'add_note','request_id':str(uuid4()),'text':'New staff note',
              'offline_revision':info['offline_revision']}
     fresh=notes.local_notes(staff,'12',command,no_provider,offline=True)
-    assert fresh['note']['text']=='New staff note' and fresh['note']['editable'] is False
+    assert fresh['note']['text']=='New staff note' and fresh['note']['editable'] is True
     assert notes.local_notes(staff,'12',command,no_provider,offline=True)==fresh
     assert notes.local_notes(staff,'12',None,no_provider,offline=True)['notes']==[fresh['note']]
     assert notes.local_notes(actor(80),'12',None,no_provider,offline=True)['notes']==[]
@@ -79,6 +79,61 @@ def test_staff_note_is_exact_author_only_and_never_reads_owner_history(staff_fee
         state=read(cur,observation.binding,'leads',12)
         assert state['crm_note_overrides']=={'private':{'id':'private','text':'Hidden owner feed'}}
         assert state['crm_notes']['old']['text']=='Hidden older note'
+
+
+def test_edit_own_offline_note_keeps_history_and_checks_author_and_revision(staff_feed):
+    from tenant_deal_last_note import _latest_kommo
+
+    db, observation = staff_feed
+    staff = actor(77)
+    info = notes.local_notes(staff,'12',None,no_provider,offline=True)
+    db.commit()
+    def add(text):
+        return notes.local_notes(staff,'12',{'action':'add_note','request_id':str(uuid4()),
+            'text':text,'offline_revision':info['offline_revision']},no_provider,offline=True)['note']
+    older = add('Older note')
+    latest = add('Latest note')
+    def change(note, text, person=staff, **overrides):
+        return notes.local_notes(person,'12',{'action':'edit_note','id':note['id'],
+            'revision':note['revision'],'text':text,'offline_revision':info['offline_revision'],
+            **overrides},no_provider,offline=True)['note']
+    def state():
+        with db.cursor() as cur:
+            return read(cur,observation.binding,'leads',12)
+    updated = change(older,'Older note corrected')
+    assert updated['id']==older['id'] and updated['created_at']==older['created_at']
+    assert updated['revision']!=older['revision'] and updated['editable'] is True
+    assert _latest_kommo(state(),offline=True)=={'text':'Latest note'}
+    db.commit()
+    with pytest.raises(TaskFlowError,match='note_changed'):
+        change(older,'Stale overwrite')
+    db.rollback()
+    with pytest.raises(TaskFlowError,match='note_unavailable'):
+        change(latest,'Not the author',actor(80))
+    db.rollback()
+    with pytest.raises(TaskFlowError,match='task_forbidden'):
+        change(latest,'No update permission',actor(78))
+    db.rollback()
+    with pytest.raises(TaskFlowError,match='board_connection_changed'):
+        change(latest,'Wrong deal proof',offline_revision='0'*64)
+    db.rollback()
+    for hidden in ('old','private','99999'):
+        with pytest.raises(TaskFlowError,match='note_unavailable'):
+            change({'id':hidden,'revision':'synthetic'},'Cannot edit hidden notes')
+        db.rollback()
+    with pytest.raises(TaskFlowError,match='board_invalid_request'):
+        change(latest,'Cannot delete',action='delete_note')
+    db.rollback()
+    corrected = change(latest,'Latest note corrected')
+    reloaded = notes.local_notes(staff,'12',None,no_provider,offline=True)
+    assert {item['id']:item for item in reloaded['notes']}=={older['id']:updated,latest['id']:corrected}
+    saved = state()
+    assert saved['crm_notes'][latest['id']]['actor']=='77'
+    assert saved['crm_notes'][latest['id']]['created_at']==latest['created_at']
+    assert _latest_kommo(saved,offline=True)=={'text':'Latest note corrected'}
+    events=db.execute("SELECT actor_telegram_id,payload FROM saas_tenant_audit_events WHERE action='crm_deal_edit_note'")
+    assert len(events)==2 and all(row['actor_telegram_id']==77 for row in events)
+    assert {row['payload']['note_id'] for row in events}=={older['id'],latest['id']}
 
 
 def test_offline_case_requires_own_support_create_grant_not_note_update(staff_feed):

@@ -77,6 +77,7 @@ jobs:
           tests/test_moderation_demo.py
           tests/test_tenant_task_view_preferences.py
           tests/test_deal_feed_snapshot_pglite.py
+          tests/test_staff_offline_deal_feed_pglite.py
           tests/test_tenant_deal_view_preferences.py
           tests/test_task_read_save_flow_postgres.py
           tests/test_deal_feed_postgres.py
@@ -129,6 +130,7 @@ jobs:
           node tests/test_crm_sync_live_browser.cjs
           node tests/test_deal_source_picker_browser.cjs
           node tests/test_kommo_native_placement_browser.cjs
+          node tests/test_staff_offline_deal_feed_browser.cjs
           node tests/test_deal_server_search_browser.cjs
           node tests/test_crm_list_return_browser.cjs
           node tests/test_deal_pagination_browser.cjs
