@@ -3082,7 +3082,7 @@ body[data-app-ui=kwid] .app-avatar-button{position:relative;border-radius:50%}
 
 /* Completion is secondary to Save; on compact cards keep it in reach. */
 #taskFlowCard #taskFlowCardBody .task-detail-completion-native{
-  display:flex;justify-content:center;margin:16px 0 0;padding:0 0 3px;background:var(--card)
+  display:flex;justify-content:center;margin:12px 0 0;padding:0 0 3px;background:var(--card)
 }
 #taskFlowCard #taskFlowCardBody .task-detail-completion-native>button{
   display:inline-flex;align-items:center;justify-content:center;gap:8px;width:100%;min-height:44px;padding:0 16px;
@@ -3178,6 +3178,8 @@ html[data-app-theme=dark] #taskFlowCard #taskFlowCardBody .task-detail-completio
 #nativeTaskModal[data-crm-header] #nativeTaskForm>.crm-modal-actions:not(:has(button:not(.crm-header-original):not([hidden]))){display:none!important}
 #nativeTaskModal .modal-head>.crm-header-actions{gap:12px;margin-block:4px;margin-inline-end:8px}
 #taskFlowCard .modal-head>.crm-header-actions{margin-block-start:0}
+#taskFlowCard:not([data-task-dialog-active])>.crm-modal-card>.modal-head{padding-block-start:14px}
+@media(max-width:600px){#taskFlowCard:not([data-task-dialog-active])>.crm-modal-card>.modal-head{padding-block-start:10px}}
 #taskFlowCard .task-card-heading{display:flex;align-items:baseline;gap:10px;flex-wrap:wrap;min-width:0}
 #taskFlowCard .task-card-heading h2{margin:0}
 #taskFlowCard #taskFlowCardPriority{color:var(--muted);font-size:13px;font-weight:650;white-space:nowrap}

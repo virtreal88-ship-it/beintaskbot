@@ -58,6 +58,7 @@ function stageFixture(){
         return {aligned:Math.abs(rect.y+rect.height/2-title.y-title.height/2)<=7,border:style.borderTopWidth,fill:style.backgroundColor};
       });
       assert.deepEqual(geometry,{aligned:true,border:'0px',fill:'rgba(0, 0, 0, 0)'});
+      assert.equal(await page.locator('#taskFlowCard .modal-head').evaluate(header=>getComputedStyle(header).paddingTop),width===390?'10px':'14px');
       await priority.selectOption('urgent');
       assert.equal(await priority.locator('..').getAttribute('data-priority'),'urgent');
       await stage.selectOption('two');
@@ -78,7 +79,7 @@ function stageFixture(){
       assert(completionLayout.centered&&completionLayout.visible,JSON.stringify(completionLayout));
       assert.equal(completionLayout.background,'rgb(241, 245, 249)');
       assert(Math.abs(completionLayout.width-completionLayout.groupWidth)<=1);
-      assert.equal(completionLayout.topGap,'16px');
+      assert.equal(completionLayout.topGap,'12px');
       await complete.click();
       await page.locator('[data-native-complete-confirm]').click();
       await page.waitForFunction(()=>window.stageFixture.writes.length===2&&
