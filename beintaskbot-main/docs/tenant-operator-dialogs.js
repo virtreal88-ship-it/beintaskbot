@@ -2,7 +2,7 @@
 (()=>{
   const $=id=>document?.getElementById(id),i18n=window.tenantI18n,t=key=>i18n.t(key);
   const searchValue=input=>window.tenantSearchInputs?.read(input)??input?.value??'';
-  const setSearchLoading=active=>{const status=$('operatorSearchLoading');if(status)status.hidden=!active;$('operatorSearch')?.setAttribute('aria-busy',String(active));};
+  const setSearchLoading=(active,label='searching')=>{const status=$('operatorSearchLoading');if(status){status.hidden=!active;if(status.lastElementChild)status.lastElementChild.textContent=t(label);}$('operatorSearch')?.setAttribute('aria-busy',String(active));};
   const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
   const helperStyle=document.createElement('style');helperStyle.textContent=`
     #operatorDealProposal{display:flex;align-items:center;gap:6px;flex-wrap:wrap;padding:4px 8px}
@@ -2345,7 +2345,7 @@
   }
   let lastUnreadCount=null,readRefreshAfterListFlight=false,tikTokUnread=0,instagramUnread=0;
   let nativeListCount=0,zernioListCount=0,zernioListHasMore=false;
-  let displayedListScope='',completeListScope='',listConcealed=false,listRetryTimer=null;
+  let displayedListScope='',completeListScope='',listConcealed=false,listRetryTimer=null,listRestoreDepth=null;
   const listSelection=()=>JSON.stringify([identity(member),filterSnapshot(),searchValue($('operatorSearch')).trim(),ownerWorkFilter(),colleagueId(),ownerOverviewMode()]);
   const listReadScope=key=>key.replace(/([?&]offset=)[^&]*/,(_,prefix)=>prefix+'0');
   const listReadNotice=retrying=>({
@@ -2364,7 +2364,7 @@
   }
   function forgetDialogList(){
     clearTimeout(listRetryTimer);listRetryTimer=null;
-    displayedListScope='';completeListScope='';listConcealed=false;nativeListCount=0;syncListVisibility();
+    displayedListScope='';completeListScope='';listConcealed=false;listRestoreDepth=null;nativeListCount=0;syncListVisibility();
   }
   function paintDialogueListCount(){
     const label=$('operatorResultsCount');if(!label)return;
@@ -2400,26 +2400,28 @@
       return refreshEmbeddedConversation();
     }
     if(!hasRight('dialogs'))return Promise.resolve();install();
-    if(!filterPreferencesLoaded){const version=epoch;return loadFilterPreferences().then(()=>{if(version===epoch&&hasRight('dialogs'))return refresh(append,reuse,options);});}
+    if(!filterPreferencesLoaded){const version=epoch;if(!displayedListScope||listConcealed)setSearchLoading(true,'loading');return loadFilterPreferences().then(()=>{if(version===epoch&&hasRight('dialogs'))return refresh(append,reuse,options);});}
     if(inDialogsView()&&!document.hidden)syncNativeDialogSources();
     const work=ownerWorkFilter();
     const workOptions=work==='own-work'?{own_work:'1'}:work?{work_operator_id:work}:{paired_history:'1'};
     const search=searchValue($('operatorSearch')).trim(),overview=ownerOverviewMode()||Boolean(search)||Boolean(work);
     const observed=colleagueId();
     const key=observed?'dialogs?'+new URLSearchParams({search,channel:$('operatorChannel').value,lifecycle:queueMode(),
-      offset:append?nextOffset||0:0,observed_operator_id:observed,expected_tenant_id:member.tenant_id,expected_user_id:member.telegram_id}):
-      'dialogs?'+new URLSearchParams({search,channel:$('operatorChannel').value,agent:$('operatorAgent').value,state:$('operatorState').value,lifecycle:queueMode(),offset:append?nextOffset||0:0,...workOptions,defer_busy_groups:'1',...(!work&&queueMode()==='all'?{mixed_history_card:'1'}:{}),...(ownerOverviewMode()?{owner_overview:'1'}:{}),...(search?{search_overview:'1'}:{}),...(overview?{expected_tenant_id:member.tenant_id,expected_user_id:member.telegram_id}:{})});
+      offset:append?nextOffset||0:0,page_size:'10',observed_operator_id:observed,expected_tenant_id:member.tenant_id,expected_user_id:member.telegram_id}):
+      'dialogs?'+new URLSearchParams({search,channel:$('operatorChannel').value,agent:$('operatorAgent').value,state:$('operatorState').value,lifecycle:queueMode(),offset:append?nextOffset||0:0,page_size:'10',...workOptions,defer_busy_groups:'1',...(!work&&queueMode()==='all'?{mixed_history_card:'1'}:{}),...(ownerOverviewMode()?{owner_overview:'1'}:{}),...(search?{search_overview:'1'}:{}),...(overview?{expected_tenant_id:member.tenant_id,expected_user_id:member.telegram_id}:{})});
     // A later page cannot reauthorize the concealed head (or another filter).
     if(append&&(listConcealed||displayedListScope!==listReadScope(key)))return refresh(false,false,{...options,keepPages:true});
     if(listFlight?.key===key)return listFlight.promise;
     if(reuse&&!append&&!listConcealed&&key===lastListKey&&Date.now()-lastListAt<5000){renderRows(false,true);return Promise.resolve();}
     clearTimeout(listRetryTimer);listRetryTimer=null;
     const scope=listReadScope(key),selection=listSelection();
+    if(listRestoreDepth?.scope!==scope)listRestoreDepth=null;
     if(displayedListScope&&displayedListScope!==scope)concealDialogList();
-    setSearchLoading(Boolean(search));
+    setSearchLoading(Boolean(search)||!displayedListScope||listConcealed,search?'searching':'loading');
     const revision=++listRevision,version=epoch;
-    const loadedCount=options.keepPages&&!append&&displayedListScope===scope?Math.max(rows.length,nextOffset||0):0;
-    let retryBusyGroups=false,retryTransport=false;
+    const restoreCount=listRestoreDepth?.count||0;
+    const loadedCount=(options.keepPages||restoreCount>0)&&!append&&displayedListScope===scope?Math.max(rows.length,nextOffset||0,restoreCount):0;
+    let retryBusyGroups=false,retryTransport=false,retryRestore=false;
     $('operatorRows').setAttribute('aria-busy','true');
     const promise=(async()=>{try{
       const needsRevision=!observed&&!append&&!messageRevision;
@@ -2431,11 +2433,18 @@
       }
       const groupsPending=result.groups_pending===true;
       retryBusyGroups=groupsPending&&!options.busyGroupsRetried;
-      // A busy ownership check is an incomplete snapshot, not evidence that
-      // the previously authorized groups disappeared from this same query.
-      // Concealed rows remain withheld until a fresh complete list succeeds.
-      if(groupsPending&&(append||completeListScope===scope||loadedCount>50)){notice(t('dialogGroupsPending'));return result;}
-      while(result.next_offset!=null&&result.next_offset<loadedCount){
+      // Keep a visible authorized snapshot while group checks are incomplete.
+      // After suspension, publish only rows authorized by this fresh response;
+      // an unchecked old group must not block (or reappear with) those rows.
+      if(groupsPending&&!listConcealed&&(append||completeListScope===scope||loadedCount>0)){notice(t('dialogGroupsPending'));return result;}
+      // Preserve only the explicitly requested depth, without permission to
+      // show old rows. Publish the fresh head before restoring further pages.
+      const deferRestore=listConcealed&&loadedCount>0;
+      if(deferRestore){
+        listRestoreDepth={scope,count:loadedCount};
+        retryRestore=!groupsPending&&result.next_offset!=null&&result.next_offset<loadedCount;
+      }
+      while(!groupsPending&&!deferRestore&&result.next_offset!=null&&result.next_offset<loadedCount){
         const offset=result.next_offset;
         const page=await api(key.replace(/([?&]offset=)0(?=&|$)/,(_,prefix)=>prefix+offset));
         if(version!==epoch||revision!==listRevision)return;
@@ -2444,6 +2453,7 @@
         result.dialogs=[...new Map(combined.map(row=>[dialogListKey(row),row])).values()];
         result.next_offset=page.next_offset>offset?page.next_offset:null;
       }
+      if(!groupsPending&&!retryRestore)listRestoreDepth=null;
       if(needsRevision&&typeof result.message_revision==='string'){
         messageRevision=result.message_revision;
         companyRevision=typeof result.company_revision==='string'?result.company_revision:'';
@@ -2495,13 +2505,13 @@
     finally{
       if(version===epoch&&revision===listRevision){
         listFlight=null;$('operatorRows').setAttribute('aria-busy','false');setSearchLoading(false);
-        if(retryBusyGroups||retryTransport)listRetryTimer=setTimeout(()=>{
+        if(retryRestore||retryBusyGroups||retryTransport)listRetryTimer=setTimeout(()=>{
           listRetryTimer=null;
           if(version===epoch&&revision===listRevision&&selection===listSelection()&&inDialogsView()&&!document.hidden&&navigator.onLine!==false)
             void refresh(append,false,{...options,suppressRead:true,messageChangeOnly:true,
               busyGroupsRetried:retryBusyGroups||options.busyGroupsRetried,
               transportRetries:(options.transportRetries||0)+(retryTransport?1:0)});
-        },retryTransport?1000*(1+(options.transportRetries||0)):1500);
+        },retryRestore?0:retryTransport?1000*(1+(options.transportRetries||0)):1500);
       }
     }})();
     listFlight={key,promise};return promise;
@@ -3069,7 +3079,7 @@
       else existing.parentElement.remove();
     }else if(name)body.querySelector('.operator-row-meta')?.insertAdjacentHTML('afterend',companyLabelMarkup(name));
   }
-  const rowPaints=new WeakMap();
+  const rowPaints=new WeakMap(),rowKeys=new WeakMap();
   const invalidateRowPaints=records=>{
     for(const {target} of records){
       const element=target.nodeType===1?target:target.parentElement;
@@ -3138,12 +3148,29 @@
     });
     if(rowPaintObserver){invalidateRowPaints(rowPaintObserver.takeRecords());rowPaintObserver.disconnect();}
     const previous=incremental&&rowPaintObserver?[...host.querySelectorAll(':scope > [data-open-operator]')]:[];
-    if(markup.length&&previous.length===markup.length){
+    if(markup.length&&previous.length){
+      const byKey=new Map(previous.map(node=>[rowKeys.get(node),node])),kept=new Set();
+      let cursor=host.firstChild;
       markup.forEach((html,i)=>{
-        const node=previous[i],paint=rowPaints.get(node);
-        if(paint?.key===dialogListKey(rows[i])&&paint.html===html)return;
-        node.insertAdjacentHTML('beforebegin',html);node.remove();
+        const key=dialogListKey(rows[i]);
+        let node=byKey.get(key);
+        const paint=node&&rowPaints.get(node);
+        if(!node||paint?.html!==html){
+          const template=document.createElement('template');template.innerHTML=html;
+          const fresh=template.content.firstElementChild;
+          if(node){
+            for(const attr of [...node.attributes])if(attr.name!=='style'&&!fresh.hasAttribute(attr.name))node.removeAttribute(attr.name);
+            for(const attr of fresh.attributes)if(node.getAttribute(attr.name)!==attr.value)node.setAttribute(attr.name,attr.value);
+            node.replaceChildren(...fresh.childNodes);
+          }else node=fresh;
+          rowPaints.set(node,{key,html});
+        }
+        kept.add(node);
+        if(node===cursor)cursor=cursor.nextSibling;
+        else host.insertBefore(node,cursor);
       });
+      for(const node of previous)if(!kept.has(node))node.remove();
+      for(const node of host.querySelectorAll(':scope > .operator-conversation-placeholder'))node.remove();
     }else{
       const nativeMarkup=markup.join('')||`<p class="operator-conversation-placeholder">${t(groupsPending?'dialogGroupsPending':'empty')}</p>`;
       const externalRows=[...host.querySelectorAll(':scope > :is([data-zernio-trial-rows],[data-instagram-dialog-rows])')];
@@ -3155,6 +3182,7 @@
     }
     for(const node of host.querySelectorAll(':scope > [data-open-operator]')){
       const i=Number(node.dataset.openOperator);
+      rowKeys.set(node,dialogListKey(rows[i]));
       if(!rowPaints.has(node))rowPaints.set(node,{key:dialogListKey(rows[i]),html:markup[i]});
     }
     rowPaintObserver?.observe(host,{subtree:true,childList:true,attributes:true,characterData:true});
