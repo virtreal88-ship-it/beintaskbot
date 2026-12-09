@@ -24,6 +24,7 @@
       contactConflict:'Several contacts match this number. Choose the correct contact.',source:'Source',stage:'Stage',owner:'Responsible',status:'Status',due:'Due',channel:'Channel',
       saveError:'Could not save the link. Check permissions and the company relationship.',saved:'Contact linked.',denied:'The source did not respond or access is restricted.'}
   };
+  const sourceLabel=value=>!value||String(value).toLowerCase()==='beintaskbot'?'BeinOne':String(value);
   const lang=()=>window.tenantI18n?.language||'az';
   const text=key=>(copy[lang()]||copy.az)[key]||key;
   const node=(tag,value)=>{const el=document.createElement(tag);if(value!=null)el.textContent=value;return el;};
@@ -63,7 +64,7 @@
       const item=button('',()=>openContact(s,contact));item.className='operator-dialog-crm-card operator-dialog-crm-open';
       const head=node('div');head.className='operator-dialog-crm-card-head';head.append(node('strong',contact.display_name||'—'));
       if(contact.phone)head.append(node('span',contact.phone));item.append(head);
-      item.append(node('small',text('source')+': '+(contact.source||'Beintaskbot')));
+      item.append(node('small',text('source')+': '+sourceLabel(contact.source)));
       if(contact.company_name)item.append(node('small',text('company')+': '+contact.company_name));
       if(data.contact_binding&&contact.selected)item.append(node('small',text('link')));
       section.append(item);
@@ -127,20 +128,20 @@
     const data=s.data||{},results=s.results;results.replaceChildren();
     if(data.source_errors&&Object.keys(data.source_errors).length){
       const errors=node('div');errors.className='operator-dialog-crm-errors';errors.setAttribute('role','status');
-      for(const [source,message] of Object.entries(data.source_errors))errors.append(node('p',source+': '+message));results.append(errors);
+      for(const [source,message] of Object.entries(data.source_errors))errors.append(node('p',sourceLabel(source)+': '+String(message).replace(/\bBeintaskbot\b/gi,'BeinOne')));results.append(errors);
     }
     if(data.company_conflict)results.append(node('p',text('companyConflict')));
     results.append(contactSection(s,data));
     results.append(listSection(s,'deals',data.deals,(deal)=>{
       const item=button('',()=>openDeal(s,deal));item.className='operator-dialog-crm-card operator-dialog-crm-open';
       const title=node('strong',deal.title||'—');item.append(title);
-      item.append(node('small',[(deal.stage||deal.stage_name)?text('stage')+': '+(deal.stage||deal.stage_name):'',deal.responsible_name||deal.responsible?text('owner')+': '+(deal.responsible_name||deal.responsible):'',deal.source||'Beintaskbot',text(deal.relation==='company'?'companyRelation':'contact')].filter(Boolean).join(' · ')));
+      item.append(node('small',[(deal.stage||deal.stage_name)?text('stage')+': '+(deal.stage||deal.stage_name):'',deal.responsible_name||deal.responsible?text('owner')+': '+(deal.responsible_name||deal.responsible):'',sourceLabel(deal.source),text(deal.relation==='company'?'companyRelation':'contact')].filter(Boolean).join(' · ')));
       return item;
     }));
     results.append(listSection(s,'tasks',data.tasks,(task)=>{
       const item=button('',()=>openTask(s,task));item.className='operator-dialog-crm-card operator-dialog-crm-open';item.append(node('strong',task.title||task.text||'—'));
       const due=task.due_at?new Date(task.due_at).toLocaleString():'';
-      item.append(node('small',[text('status')+': '+(task.status||''),due?text('due')+': '+due:'',task.responsible_name?text('owner')+': '+task.responsible_name:'',task.source||'Beintaskbot'].filter(Boolean).join(' · ')));
+      item.append(node('small',[text('status')+': '+(task.status||''),due?text('due')+': '+due:'',task.responsible_name?text('owner')+': '+task.responsible_name:'',sourceLabel(task.source)].filter(Boolean).join(' · ')));
       return item;
     }));
     if(data.dialogs?.length)results.append(listSection(s,'dialogs',data.dialogs,(dialog)=>{

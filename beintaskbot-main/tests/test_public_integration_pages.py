@@ -38,6 +38,14 @@ class PublicIntegrationPagesTests(unittest.TestCase):
         self.assertIn('/assets/landing-language.js', crm)
         self.assertIn("link.href='/?site_lang='+lang", connector)
 
+    def test_localized_product_brand_uses_shared_logo_without_renaming_company(self):
+        for filename in ("integration-en.html", "integration-ru.html"):
+            html = (ROOT / "docs" / filename).read_text(encoding="utf-8")
+            self.assertIn('src="/assets/beinone-wordmark.png" alt="BeinOne"', html)
+            self.assertIn('href="/app/favicon.ico?v=beinone"', html)
+            self.assertIn("BeinSystems", html)
+            self.assertNotIn("beintaskbot", html.lower())
+
     def test_crm_landing_language_script_defaults_to_english_and_persists_choice(self):
         script = (ROOT / "docs" / "landing-language.js").read_text(encoding="utf-8")
         self.assertIn("|| 'en'", script)

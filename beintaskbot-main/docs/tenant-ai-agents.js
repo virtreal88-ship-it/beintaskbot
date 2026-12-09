@@ -249,7 +249,7 @@
   host.innerHTML=(agentOptions.pipelines||[]).map(pipeline=>{
    const provider=pipeline.provider||'kommo';
    const rows=stageRows.filter(row=>String(row.pipeline_id)===String(pipeline.pipeline_id)).map(row=>({...row,key:stageKey({...row,provider})}));
-   const name=(provider==='native_stage'?'Beintaskbot':'Kommo')+' · '+(pipeline.name||pipeline.pipeline_id);
+   const name=(provider==='native_stage'?'BeinOne':'Kommo')+' · '+(pipeline.name||pipeline.pipeline_id);
    if(!rows.length)return '';
    const enabled=rows.some(row=>selectedStages.has(row.key));
    return `<details class="ai-pipeline-card" data-pipeline="${provider}" ${enabled?'open':''}>
@@ -951,7 +951,7 @@ $('aiTriggerCreate').onclick=beginCreateTrigger;$('aiTriggerSearch').oninput=()=
    if((result.agents||[]).length)details.push(`Агенты: ${result.agents.map(agent=>`${agent.name||agent.agent_id}: ${agent.enabled?'включён':'выключен'}, ${agent.mode||'режим не задан'}, Connect scope ${(agent.connect_scope_channel_ids||[]).join(', ')||'не задан'}`).join('; ')}`);
    if(state.active_connect_channels&&!matchingAgents.length)details.push('Нет включённого агента с Connect scope для привязанного канала. В редакторе агента выберите точный WhatsApp-канал и сохраните.');
    if(runtime.configured_auto_send_enabled&&!flags.auto_send_enabled&&runtime.staging_mode)details.push('Переменная автоотправки задана, но runtime блокирует её в режиме STAGING_MODE. Проверьте, что production-сервис worker не запущен как staging.');
-   if(!latest){details.push('Входящих событий Connect в Beintaskbot нет. Регистрация канала сама по себе не подтверждает доставку webhook: проверьте доставку событий на стороне Connect.');notice(details.join(' · '));return;}
+   if(!latest){details.push('Входящих событий Connect в BeinOne нет. Регистрация канала сама по себе не подтверждает доставку webhook: проверьте доставку событий на стороне Connect.');notice(details.join(' · '));return;}
    details.push(`Последнее событие: ${latest.received_at||'время неизвестно'}`,`состояние webhook: ${latest.event_state||'неизвестно'}`);
    if(latest.event_error)details.push(`webhook: ${latest.event_error}`);
    details.push(`агент: ${latest.agent_name||'не выбран'}`);

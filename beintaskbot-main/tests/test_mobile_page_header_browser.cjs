@@ -8,7 +8,8 @@ const shell=read('ui/src/app-shell.js').replace("import themeCss from './app-the
 (async()=>{const browser=await chromium.launch({executablePath:process.env.CHROMIUM_EXECUTABLE_PATH||'/usr/bin/chromium',args:['--no-sandbox']});try{
  for(const width of [320,390,430,1023,1440])for(const theme of ['light','dark']){
   const page=await browser.newPage({viewport:{width,height:860}}),errors=[];page.on('pageerror',e=>errors.push(e.message));
-  await page.route('https://layout.test/**',route=>route.request().isNavigationRequest()?route.fulfill({contentType:'text/html',body:html}):route.abort());
+  await page.route('https://layout.test/**',route=>route.request().isNavigationRequest()?route.fulfill({contentType:'text/html',body:html}):
+    new URL(route.request().url()).pathname==='/assets/beinone-wordmark.png'?route.fulfill({contentType:'image/png',body:fs.readFileSync(path.join(root,'docs/beinone-wordmark.png'))}):route.abort());
   await page.goto('https://layout.test/app');await page.evaluate(()=>{window.tenantI18n={language:'ru',t:k=>({dialogs:'Диалоги',tasks:'Задачи',deals:'Сделки'}[k]||k)};window.tenantOpenSettingsHub=()=>window.settingsOpened=true;});
   await page.addScriptTag({content:moduleSource+'\n'+shell});await page.addScriptTag({content:read('docs/tenant-mobile-crm-toolbar.js')});await page.evaluate(theme=>document.documentElement.dataset.appTheme=theme,theme);
   for(const route of ['tasks','deals','dialogs','profile']){
@@ -32,7 +33,9 @@ const shell=read('ui/src/app-shell.js').replace("import themeCss from './app-the
   };
   if(width>1023){
    assert.equal((await topbar.boundingBox()).height,64,'main top bar height is unchanged');
-   assert.match(await brandHeader.locator('.brand').textContent(),/CRM Smart Assistant/);
+   const wordmark=brandHeader.getByRole('img',{name:'BeinOne'});
+   assert(await wordmark.isVisible(), 'desktop brand wordmark is visible');
+   assert(await wordmark.evaluate(img=>img.complete&&img.naturalWidth>0), 'desktop brand asset loaded');
    await assertDesktopHeaderAlignment();
    const chevron=brandHeader.getByRole('button');
    await chevron.click();await page.waitForFunction(()=>document.body.dataset.sidebar==='collapsed');

@@ -1,9 +1,9 @@
 <!doctype html>
 <html lang="ru">
-<head>
+<head><link rel="icon" href="/app/favicon.ico?v=beinone" sizes="any">
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
-    <title>Beintaskbot — вход</title>
+    <title>BeinOne — вход</title>
   <style>
     body{margin:0;background:#f5f8f7;color:#14241f;font:15px system-ui;display:grid;min-height:100vh;place-items:center}
     .card{width:min(440px,calc(100% - 32px));background:#fff;border:1px solid #dce7e2;border-radius:18px;padding:28px;box-sizing:border-box;box-shadow:0 14px 42px #10322912}
@@ -18,7 +18,7 @@
 </head>
 <body>
   <main class="card">
-    <h1 id="brand">Beintaskbot</h1>
+    <h1 id="brand"><img src="/assets/beinone-wordmark.png" alt="BeinOne" width="152" height="31" style="display:inline-block;width:152px;max-width:100%;height:auto;vertical-align:middle;border-radius:4px"><span id="brand-product"></span></h1>
     <p id="subtitle">Создайте рабочее пространство компании.</p>
     <form id="register">
       <label>Ваше имя<input name="name" required maxlength="120" autocomplete="name"></label>
@@ -66,9 +66,9 @@
       $('register').hidden = login; $('login').hidden = !login;
       $('toggle').hidden = connectorLogin;
       $('telegram-link').hidden = connectorLogin;
-      $('brand').textContent = connectProduct ? 'Beintaskbot Connect' : 'Beintaskbot';
+      $('brand-product').textContent = connectProduct ? ' Connect' : '';
       $('toggle').textContent = login ? 'Создать новый аккаунт' : 'У меня уже есть аккаунт';
-      $('subtitle').textContent = connectProduct ? (login ? 'Войдите в Beintaskbot, чтобы продолжить в Connect.' : 'Создайте аккаунт для Beintaskbot Connect.') : login ? 'Войдите в кабинет компании.' : 'Создайте рабочее пространство компании.';
+      $('subtitle').textContent = connectProduct ? (login ? 'Войдите в BeinOne, чтобы продолжить в Connect.' : 'Создайте аккаунт для BeinOne Connect.') : login ? 'Войдите в кабинет компании.' : 'Создайте рабочее пространство компании.';
       $('notice').textContent = '';
     }
     view();

@@ -74,7 +74,7 @@ function placementFixture(){
     const savedInCrm=async()=>{
       const success=page.locator('#crmSaveSuccess');
       await success.waitFor();
-      assert.equal(await success.innerText(),'Успешно сохранено в Beintaskbot.');
+      assert.equal(await success.innerText(),'Успешно сохранено в BeinOne.');
       assert.equal(await card.getByText('Этап сохранён внутри CRM.',{exact:true}).count(),0,
         'the card must not repeat the shared confirmation');
     };

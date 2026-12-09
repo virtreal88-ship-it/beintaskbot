@@ -36,7 +36,7 @@ const css=app.match(/#crmSaveSuccess\{[^}]+\}/)[0];
    await page.locator('#save').click();
    const status=page.locator('#crmSaveSuccess');
    assert.equal(await status.count(),1);
-   assert.equal(await status.textContent(),'uğurla beintaskbot da saxlanıldı.');
+   assert.equal(await status.textContent(),'uğurla BeinOne-da saxlanıldı.');
    assert.equal(await status.evaluate(n=>getComputedStyle(n).borderTopColor),'rgb(17, 134, 91)');
    assert.equal(await page.locator('#receipt').textContent(),'');
    assert.equal(await page.evaluate(()=>window.starts),1);
@@ -89,7 +89,7 @@ const css=app.match(/#crmSaveSuccess\{[^}]+\}/)[0];
     assert.equal(await actual.evaluate(()=>window.sounds),0);
    }else{
     await actual.locator('#crmSaveSuccess').waitFor();
-    assert.equal(await actual.locator('#crmSaveSuccess').textContent(),'uğurla beintaskbot da saxlanıldı.');
+    assert.equal(await actual.locator('#crmSaveSuccess').textContent(),'uğurla BeinOne-da saxlanıldı.');
     assert.equal(await actual.locator('#taskSavedNotice').isVisible(),false);
     assert.equal(await actual.evaluate(()=>window.sounds),1,'one chime for the real controller after confirmed save');
    }
