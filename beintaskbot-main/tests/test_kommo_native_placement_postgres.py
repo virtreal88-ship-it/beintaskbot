@@ -203,3 +203,56 @@ def test_native_pipeline_filter_before_page(offline,monkeypatch):
     second=native.list_deals(A,limit=1,actor_id=11,pipeline_id='local',offset=1)
     assert {first[0]['title'],second[0]['title']}=={'Native A','Native B'}
     assert native.list_deals(A,actor_id=11,pipeline_id='foreign')==[]
+
+@pytest.mark.parametrize("failure,expected,attempts",[
+    ("lock_once",200,2),("lock_twice",503,2),
+    ("revision_conflict",409,0),("unknown_commit",503,1),
+])
+def test_single_stage_save_retries_only_definitely_aborted_transaction(offline, monkeypatch,
+                                                                      failure, expected, attempts):
+    import asyncio
+    from aiohttp import web
+    from aiohttp.test_utils import TestClient, TestServer
+    from psycopg import OperationalError
+    from psycopg.errors import LockNotAvailable
+    from tenant_scoped_access_store import read_access_profile
+
+    db, _, _, repo = offline
+    with db.cursor() as cur:
+        profile = read_access_profile(cur, A, 11)
+    row = repo.get_deal(tenant_id=A, kommo_lead_id=12)
+    db.commit()
+    real_audit = placement.audit
+    tried = []
+    def audit(*args):
+        tried.append(True)
+        event = real_audit(*args)
+        if failure == "lock_twice" or failure == "lock_once" and len(tried) == 1:
+            raise LockNotAvailable("synthetic lock timeout after audit insert")
+        if failure == "unknown_commit":
+            raise OperationalError("synthetic lost connection")
+        return event
+    monkeypatch.setattr(placement, "audit", audit)
+
+    async def request():
+        origin = "https://synthetic.example"
+        app = web.Application()
+        path = "/api/platform/crm/deals/native-placement"
+        app.router.add_post(path, placement.handler(lambda request: profile, origin))
+        async with TestClient(TestServer(app)) as client:
+            response = await client.post(path, headers={"Origin":origin},
+                params={"expected_tenant_id":A,"expected_user_id":"11"},
+                json={"lead_id":"12","pipeline_id":"local","stage_id":"one",
+                      "revision":"0"*64 if failure == "revision_conflict" else row["native_placement_revision"]})
+            assert response.status == expected
+            receipt = await response.json()
+            assert receipt["success"] == (expected == 200)
+            if expected == 200:
+                assert receipt["native_placement"]["stage_id"] == "one"
+            elif expected == 409:
+                assert receipt["error"] == "native_placement_changed"
+
+    asyncio.run(request())
+    saved = db.execute("SELECT count(*)::int AS n FROM saas_tenant_audit_events WHERE action='kommo_deal_native_placement'")
+    assert saved == [{"n":int(expected == 200)}]
+    assert len(tried) == attempts
