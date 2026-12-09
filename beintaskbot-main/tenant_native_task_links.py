@@ -81,8 +81,8 @@ def proof(cur, profile, ref, *, tiktok_thread=None):
     tenant=profile['tenant_id']
     kind=ref.get('kind')
     if kind=='kommo_deal':
-        from tenant_deal_feed_tasks import kommo_target
-        return kommo_target(cur,profile,ref.get('id'))[0]
+        from tenant_deal_feed_tasks import task_deal_target
+        return task_deal_target(cur,profile,ref.get('id'))[0]
     if kind=='case':
         from tenant_support_access import require
         require(cur,profile,identifier(ref.get('id')))

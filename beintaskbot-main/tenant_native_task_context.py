@@ -230,9 +230,9 @@ def visible_context(cur, profile, task):
             else:
                 task['ordinary_dialog_read']=True
     if origin.get('kind')=='kommo_deal':
-        from tenant_deal_feed_tasks import kommo_origin,kommo_target
+        from tenant_deal_feed_tasks import kommo_origin,task_deal_target
         try:
-            binding,deal,_=kommo_target(cur,profile,origin.get('id'))
+            binding,deal,_=task_deal_target(cur,profile,origin.get('id'))
         except CRMAccessError as error:
             if error.status not in (403,404,409):
                 raise

@@ -1799,9 +1799,11 @@
       view.taskEntry(button,item,when,button.onclick,item.capabilities?.delete===true?()=>flow.archiveFromDeal(item.id,origin):undefined);
     };
     if(flow?.feedTask){
-      const handler=flow.feedTask({source:'kommo',id:ref.id},add,current);
-      if(handler.canSubmit()||window.tenantTaskBridge?.canCreate?.())view.feedComposer.register('task',handler);
-      void flow.read('native',{},scope).then(result=>{
+      const offlineRevision=offline?deal.feed_task_create_revision:'';
+      const createAvailable=!offline||/^[a-f0-9]{64}$/.test(offlineRevision||'');
+      const handler=flow.feedTask({source:'kommo',id:ref.id},add,current,{offlineRevision});
+      if(handler.canSubmit()||createAvailable&&window.tenantTaskBridge?.canCreate?.())view.feedComposer.register('task',handler);
+      if(createAvailable)void flow.read('native',{},scope).then(result=>{
         if(current()&&result.sources?.find(item=>item.source==='native')?.create===true)view.feedComposer.register('task',handler);
       }).catch(()=>{});
       if(Array.isArray(deal.feed_tasks?.linked))deal.feed_tasks.linked.forEach(add);
