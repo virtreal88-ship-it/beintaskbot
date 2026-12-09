@@ -94,6 +94,7 @@ def feature_routes(context: TenantWebContext) -> list[tuple[str, str, Handler]]:
          dialog_company_handler(member, origin, logger, message_updates=message_updates), ('GET','POST')),
         ('/api/platform/test-call-recordings', call_recordings_handler(member,origin,logger), ('GET','POST')),
         ('/api/platform/browser-calls', browser_calls_handler(member,origin,logger), ('GET','POST')),
+        ('/api/platform/browser-calls/preferences', browser_calls_handler(member,origin,logger,'preferences'), ('GET','POST')),
         ('/api/platform/call-sources/{channel_id:[0-9a-fA-F-]{36}}', call_sources_handler(member,origin,logger), ('GET','POST')),
         ('/api/platform/integrations/whatsapp', whatsapp_integration_handler(member,origin,logger), ('GET','POST')),
         ('/api/platform/integrations/instagram/account', instagram_handler(member,origin), ('GET','POST')),
