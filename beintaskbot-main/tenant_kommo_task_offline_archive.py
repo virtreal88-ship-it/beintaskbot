@@ -41,7 +41,7 @@ def visible_sql(alias='saas_crm_tasks'):
     )"""
 
 
-def _allowed(cur, profile, row, binding):
+def _allowed(cur, profile, row, binding, *, action='delete'):
     from tenant_kommo_board_provenance import revisions
     from tenant_kommo_task_offline import _task_scope
     from tenant_policy import TenantPolicy, positive_id
@@ -49,7 +49,7 @@ def _allowed(cur, profile, row, binding):
     policy = TenantPolicy(profile)
     tenant = binding.tenant_id
     if (profile.get('active') is not True or not policy.kommo_task_access()
-            or not _task_scope(policy, 'view', tenant) or not _task_scope(policy, 'delete', tenant)):
+            or not _task_scope(policy, 'view', tenant) or not _task_scope(policy, action, tenant)):
         return False
     if policy.privileged:
         return True  # Entry point still checks ordinary task visibility incl archived parent.

@@ -250,17 +250,28 @@ def handlers(context: TaskApiContext) -> dict[str, Callable]:
         except Exception:
             context.logger.exception('Task flow authority unavailable')
             return flow_error(TaskFlowError('task_unavailable', 503))
-        if not _can_use_tasks(context, profile):
-            return web.json_response({"success": False, "error": "İcazə yoxdur."}, status=403)
         if not _valid_write(request, context.origin):
             return web.json_response({"success": False, "error": "Sorğunun mənbəyi düzgün deyil."}, status=403)
         try:
+            body = await _object_body(request)
+            retained = 'retained_revision' in body
+            if not retained and not _can_use_tasks(context, profile):
+                return web.json_response({'success': False, 'error': 'İcazə yoxdur.'}, status=403)
             transport = context.crm_request
-            if params.get('flow') == '1':
+            if retained:
+                if request.headers.get('Origin', '').rstrip('/') != context.origin.rstrip('/'):
+                    raise TaskFlowError('task_forbidden', 403)
+                # Deliberately route to code that cannot use the provider.
+                if params.get('flow') != '1' or params.get('source') != 'kommo' or params.get('task_id') or params.get('request_id'):
+                    raise TaskFlowError('task_invalid_query')
+                async def deny_provider(*_args, **_kwargs):
+                    raise TaskFlowError('task_forbidden', 403)
+                transport = deny_provider
+            elif params.get('flow') == '1':
                 if params.get('source') not in (None, 'kommo') or params.get('task_id') or params.get('request_id'):
                     raise TaskFlowError('task_invalid_query')
                 profile, transport = await guarded_transport(profile)
-            result = await context.complete_task(profile, await _object_body(request), transport)
+            result = await context.complete_task(profile, body, transport)
             return web.json_response({"success": True, **result})
         except TaskFlowError as exc:
             return flow_error(exc)
