@@ -47,9 +47,16 @@ const modeStyle=mode=>mode.evaluate(button=>{
      await page.evaluate(()=>delete document.documentElement.dataset.theme);
      assert(await page.locator('#operatorInboxModes').evaluate(bar=>bar.scrollWidth<=bar.clientWidth));
    }else{
-     assert.deepEqual(await modeStyle(chats),{layout:'grid',radius:'0px',
-       top:'0px',bottom:'2px',bg:'rgba(0, 0, 0, 0)',minHeight:'44px'});
+     const desktop=await modeStyle(chats);
+     assert.deepEqual({layout:desktop.layout,radius:desktop.radius,top:desktop.top,bottom:desktop.bottom,minHeight:desktop.minHeight},
+       {layout:'flex',radius:'999px',top:'1px',bottom:'1px',minHeight:'34px'});
+     assert.notEqual(desktop.bg,(await modeStyle(comments)).bg);
    }
+   const filter=page.locator('#operatorFiltersToggle');
+   assert.equal(await filter.evaluate(button=>getComputedStyle(button).borderRadius),'50%');
+   await filter.click();await page.locator('#operatorAdvanced').waitFor();
+   assert.equal(await filter.getAttribute('aria-expanded'),'true');
+   await filter.click();assert.equal(await filter.getAttribute('aria-expanded'),'false');
    await comments.click();
    assert.equal(await comments.getAttribute('aria-pressed'),'true');
    assert.equal(await chats.getAttribute('aria-pressed'),'false');
@@ -62,6 +69,6 @@ const modeStyle=mode=>mode.evaluate(button=>{
    assert.equal(await chats.getAttribute('aria-pressed'),'true');
    await page.close();
   }
-  console.log('PASS compact mobile inbox tabs, dark theme, desktop unchanged, and keyboard tab switching');
+  console.log('PASS compact mobile inbox tabs, dark theme, desktop rounded, and keyboard tab switching');
  }finally{await browser.close();}
 })().catch(error=>{console.error(error);process.exitCode=1;});

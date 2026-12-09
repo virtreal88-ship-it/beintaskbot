@@ -220,6 +220,7 @@
       const title=node('footer','task-chat-message-meta');
       const when=new Date(stamp||'');
       if(Number.isFinite(+when)){
+        article.dataset.messageAt=when.toISOString();
         article.dataset.taskDay=[when.getFullYear(),when.getMonth()+1,when.getDate()].join('-');
         article.dataset.taskDayLabel=when.toLocaleDateString(window.tenantI18n?.language||undefined,{day:'numeric',month:'long'});
       }
@@ -307,6 +308,7 @@
           earlier.hidden=!cursor;
           if(!log.children.length){const empty=node('p','sub',c.empty);empty.dataset.taskDialogEmpty='';log.append(empty);}
           log.scrollTop=before?top+log.scrollHeight-height:log.scrollHeight;
+          window.tenantOperator?.updateVisibleHistoryDay?.(log,toolbar);
           footer.hidden=false;setNotice();
         }catch(error){
           if(!selected()||controller.signal.aborted)return;
@@ -578,7 +580,7 @@
     .task-chat-person{display:grid;gap:3px;min-width:0;overflow-wrap:anywhere;font-size:17px}
     .task-chat-person small,.task-chat-message-meta,.task-chat-read-only{font-size:12px;color:var(--muted)}
     .task-chat-tools{display:flex;flex-wrap:wrap;gap:6px;padding-inline:12px}
-    .task-chat-tools:not(:has(button:not([hidden]))){display:none}
+    .task-chat-tools:not(:has(button:not([hidden]),.operator-history-date:not([hidden]))){display:none}
     .task-chat-transcript{display:flex;flex-direction:column;gap:12px;flex:1;min-height:0;overflow:auto;padding:12px}
     .task-chat-transcript .task-chat-message{width:fit-content;max-width:85%;padding:12px 14px;border:1px solid var(--line);border-radius:14px;background:var(--app-raised,var(--paper))}
     .task-chat-transcript .task-chat-message[data-direction=outgoing]{align-self:flex-end;background:color-mix(in srgb,var(--brand) 11%,var(--card))}

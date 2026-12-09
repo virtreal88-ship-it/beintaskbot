@@ -877,6 +877,7 @@
     setText(view.workStatus,''); view.workStatus.hidden=true;
     view.peer=null; showPeer(view);
     view.log.replaceChildren(); view.nodes.clear(); view.messages.length=0; view.checked=false; view.next=null; view.tail=null; view.earlier.hidden=true;
+    window.tenantOperator?.updateVisibleHistoryDay?.(view.log,view.earlier.parentElement,view.scroll);
     view.status.textContent=words()[6]; view.status.hidden=false;
   }
   async function readHistory(view, direction) {
@@ -932,6 +933,7 @@
           }
         }
         window.tenantOperator.syncMessageDays(view.log);
+        window.tenantOperator.updateVisibleHistoryDay?.(view.log,view.earlier.parentElement,view.scroll);
       }
       if(older)view.scroll.scrollTop=prevTop+view.scroll.scrollHeight-prevHeight;
       else if(pinned||!prevHeight)view.scroll.scrollTop=view.scroll.scrollHeight;
