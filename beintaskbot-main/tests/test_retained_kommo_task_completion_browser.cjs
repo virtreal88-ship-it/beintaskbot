@@ -1,0 +1,49 @@
+const assert=require('node:assert/strict');
+const {chromium}=require(process.env.PLAYWRIGHT_PATH||'../.support-test-deps/node_modules/playwright');
+const {appHtml,installFixture}=require('./task_read_save_flow_fixture.cjs');
+function detached(){
+ const f=taskFlowFixture;
+ f.flags[1].complete=false;f.flags[1].local_completion=true;
+ f.profile.integrations=[];
+ f.kommo.splice(0,1,{...f.kommo[0],id:'301',kommo_task_id:'301',kommo_lead_id:'410071',
+   deal_readable:true,offline_edit_revision:'b'.repeat(64),offline_completion_revision:'a'.repeat(64)});
+ f.kommo.push({...f.kommo[0],id:'302',kommo_task_id:'302',offline_completion_revision:undefined});
+ const base=fetch;
+ window.fetch=async(input,options={})=>{
+  const route=new URL(input,location.href);
+  if(route.pathname!=='/api/platform/crm/tasks/complete')return base(input,options);
+  const body=JSON.parse(options.body);
+  f.completion={query:route.search,body};
+  if(body.task_id!==301||body.retained_revision!=='a'.repeat(64))return new Response(JSON.stringify({success:false,error:'task_forbidden'}),{status:403});
+  Object.assign(f.kommo[0],{status:'completed',completed:true,offline_edit_revision:undefined,offline_completion_revision:undefined});
+  return new Response(JSON.stringify({success:true,completed:true,task_id:301,local_only:true}));
+ };
+}
+(async()=>{
+ const browser=await chromium.launch({executablePath:process.env.CHROMIUM_EXECUTABLE_PATH||'/usr/bin/chromium',args:['--no-sandbox']});
+ try{for(const width of [390,1440]){
+  const page=await browser.newPage({viewport:{width,height:900}});page.setDefaultTimeout(9000);
+  await page.addInitScript('('+installFixture.toString()+')({manager:true,taskSource:"kommo"});('+detached.toString()+')()');
+  await page.route('**/*',r=>r.request().isNavigationRequest()?r.fulfill({contentType:'text/html',body:appHtml()}):r.abort());
+  await page.goto('https://fixture.test/app?view=tasks&lang=ru');
+  await page.waitForFunction(()=>window.tenantTaskFlow?.sourceActions('kommo').view);
+  await page.evaluate(()=>{
+   const button=document.createElement('button');document.body.append(button);
+   window.fromDeal=id=>window.tenantTaskFlow.openFromDeal('kommo',id,{current:()=>true,button,dealSource:'kommo',dealId:'410071'});
+   return fromDeal('302');
+  });
+  assert.equal(await page.locator('#taskFlowCard [data-task-complete]').count(),0);
+  await page.evaluate(()=>fromDeal('301'));
+  const finish=page.locator('#taskFlowCard [data-task-complete]');
+  await finish.click();
+  await page.locator('#completeText').fill('Only local CRM');
+  await page.locator('#completeSubmit').click();
+  await page.locator('#taskFlowCard.show').waitFor();
+  await page.waitForFunction(()=>taskFlowFixture.kommo[0].status==='completed'&&!document.querySelector('#taskFlowCard [data-task-complete]'));
+  const captured=await page.evaluate(()=>taskFlowFixture.completion);
+  assert.match(captured.query,/expected_user_id=11/);
+  assert.equal(captured.body.result_text,'Only local CRM');
+  await page.close();
+ }console.log('PASS detached manager completion uses per-task proof and local-only receipt, with no legacy grant');
+ }finally{await browser.close();}
+})().catch(e=>{console.error(e);process.exitCode=1});

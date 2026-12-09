@@ -276,6 +276,16 @@ def _rows(cur, profile, source, *, task_id=None, request_id=None, limit=None, se
             where = 'saas_crm_tasks.' + where
             completed = "(saas_crm_tasks.completed OR COALESCE(local_kommo.value->'completed' = 'true'::jsonb,FALSE))"
             local_columns = ", local_kommo.value->>'result_text' AS local_result_text, local_kommo.value->>'text' AS local_task_text"
+        elif not binding and enabled(profile['tenant_id']):
+            from tenant_kommo_task_offline import _ready
+            from tenant_crm_relation_identity import kommo_connected
+            if _ready(cur) and not kommo_connected(cur, profile['tenant_id']):
+                # A verified detached completion must participate in filters
+                # before limits/offsets, without trusting an ID-only join.
+                from tenant_kommo_retained_task_completion import projection_join
+                local_join = projection_join()
+                completed = "(saas_crm_tasks.completed OR retained_completion.value IS NOT NULL)"
+                local_columns = ", retained_completion.value->>'result_text' AS local_result_text"
         if task_id:
             where += ' AND kommo_task_id=%s'; args.append(_positive(task_id))
         if deal_filter or native_deal_filter:
@@ -368,6 +378,8 @@ def _rows(cur, profile, source, *, task_id=None, request_id=None, limit=None, se
                 from tenant_kommo_task_offline import project
                 project(row, info)
                 if task_id and not binding and not historical_binding and not retained_deal_feed:
+                    from tenant_kommo_retained_task_completion import project_completion
+                    project_completion(cur, profile, row, info)
                     from tenant_kommo_task_offline_archive import archive_revision
                     revision = archive_revision(cur, profile, row, info)
                     if revision:
