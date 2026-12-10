@@ -1226,46 +1226,14 @@ async def process_connect_one(job, logger):
             else:
                 pilot_action=pilot_decision['action']
             if pilot_decision is not None and pilot_action=='consult_developer':
-                # The owner-attested pilot's configured WhatsApp group is the
-                # recipient. This path does not depend on the global employee
-                # no-answer policy or invent a tenant member identity.
-                from tenant_ai_pilot import manual_live_job,configured_group_scope
-                group_scope=configured_group_scope() if manual_live_job(job) else None
-                if not group_scope:
-                    _ai_diag(logger,job,'initial_developer_consultation','blocked_missing_recipient')
-                    lang=str(reservation.get('agent_language') or 'auto')
-                    draft={
-                      'az':'Hazırda texniki komandaya yönləndirməni təsdiqləyə bilmirəm, buna görə müraciətinizin onlara çatdığını deyə bilmərəm.',
-                      'ru':'Сейчас я не могу подтвердить передачу обращения технической команде, поэтому не буду утверждать, что они его получили.',
-                      'tr':'Şu anda bildirimin teknik ekibe iletildiğini doğrulayamıyorum; bu nedenle ulaştığını söylemeyeceğim.',
-                      'en':'I can’t confirm routing this report to the technical team right now, so I can’t say they have received it.',
-                    }.get(lang,'I can’t confirm routing this report to the technical team right now, so I can’t say they have received it.')
-                else:
-                    group_policy={}
-                    # Persist only the strict parser's exact client quote for
-                    # the case. Do not copy a generic recent-history window
-                    # into the developer handoff.
-                    handoff_query=str(pilot_decision.get('evidence_quote') or '').strip()
-                    case_message_ids=_pilot_case_message_ids(context,handoff_query,
-                        str(source.get('external_id') or ''))
-                    outcome=await _apply_no_answer_policy(job,reservation,group_policy,'unsupported_evidence',source,
-                        handoff_query,lines,knowledge,None,None,logger,pilot_group_destination=True,
-                        case_message_ids=case_message_ids)
-                    if outcome.get('stale'):
-                        return
-                    receipt=outcome.get('consultation') if isinstance(outcome,dict) else None
-                    delivery=(receipt or {}).get('pilot_group_delivery') if isinstance(receipt,dict) else None
-                    ack=(receipt or {}).get('pilot_customer_ack') if isinstance(receipt,dict) else None
-                    _ai_diag(logger,job,'initial_developer_consultation',
-                        (ack or {}).get('state') or (delivery or {}).get('state')
-                        or (receipt or {}).get('status') or 'unconfirmed')
-                    if (delivery or {}).get('state')=='sent' and (ack or {}).get('state')=='sent':
-                        await asyncio.to_thread(finish_superseded,job,reservation,'pilot_initial_consultation_sent')
-                    elif (delivery or {}).get('state')=='unknown' or (ack or {}).get('state')=='unknown':
-                        await asyncio.to_thread(finish_unknown,job,reservation,'pilot_initial_consultation_unknown')
-                    else:
-                        await asyncio.to_thread(finish_superseded,job,reservation,'pilot_initial_consultation_not_confirmed')
-                    return
+                # Legacy pilot output is routed as a normal internal case.
+                # Do not require a developer destination or send an acknowledgment.
+                handoff_query=str(pilot_decision.get('evidence_quote') or '').strip()
+                case_message_ids=_pilot_case_message_ids(context,handoff_query,str(source.get('external_id') or ''))
+                await _apply_no_answer_policy(job,reservation,{},'unsupported_evidence',source,
+                    handoff_query,lines,knowledge,None,None,logger,pilot_group_destination=True,
+                    case_message_ids=case_message_ids)
+                return
             elif pilot_decision is not None:
                 draft=pilot_decision['message']
         if pilot_case_turn:
