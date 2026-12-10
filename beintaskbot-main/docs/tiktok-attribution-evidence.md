@@ -1,0 +1,9 @@
+# TikTok evidence journal
+
+BeinOne's existing TikTok dialogue route carries the Zernio thread in conversation_id, scoped by tenant and source. Use the existing Zernio authorization when resolving it. Retain the account scope and the stable external identifier. No additional Direct transport is needed.
+
+The initial reader returns unknown. A subsequent writer must verify a provider-owned Paid record with advertiser ID and native Ad ID and a common documented conversation or message key on both sides. A Leads Center row alone is insufficient. Ads Manager spend, matching initials, content, phone and time are insufficient. Keep the exact source record ID, its namespace, verification actor and time. Use append-only corrections and a unique key scoped by tenant, provider account and record ID. Until the provider payload proves the join, keep the write path disabled. An unknown observation must never upgrade itself to organic or paid.
+
+## First payment via Operator
+
+The existing /user/history projection provides moment, amount, payment source and optional currency. It does not currently project a stable settled transaction ID or reversal reference. Agree a read-only contract on the existing Operator integration. Require stable transaction and ERP account IDs, stable currency and amount, settled status and settlement time, identity of the linked company, and the original transaction ID for reversals. Treat order or invoice ID as an optional verified allocation, never as a payment substitute. Require historical coverage before calling a company new. Key replay protection by tenant, ERP account and provider transaction ID. Keep full and partial reversals distinct. Verify access, duplicate and late events, prior payments, and refunds in a sandbox before reporting a first paid company. Customer data must not be sent to TikTok from this work.
