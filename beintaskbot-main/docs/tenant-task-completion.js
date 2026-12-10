@@ -12,14 +12,15 @@
     en:{hint:'The result stays in CRM only. Approval rules still apply.',done:'Task completed in CRM only.',sync:'Could not verify the task source from saved data. No changes were made.',denied:'You do not have permission to complete this task.'}
   }[language()]||{hint:'Nəticə yalnız CRM-də saxlanacaq.',done:'Tapşırıq yalnız CRM-də tamamlandı.',sync:'Tapşırığın mənbəyi təsdiqlənmədi.',denied:'İcazə yoxdur.'});
   const modal = document.createElement('div'); modal.id = 'tenantCompleteModal'; modal.className = 'modal';
-  modal.innerHTML = '<form class="modal-card" id="completeForm" style="max-height:calc(100dvh - 32px);overflow:auto"><div class="modal-head"><h2>Tapşırığı tamamla</h2><button class="close" type="button" id="completeClose" aria-label="Bağla">×</button></div><p class="sub" id="completeHint"></p><label style="display:grid;gap:8px">Nəticə<textarea id="completeText" required maxlength="3500" style="width:100%;min-height:110px;resize:none;font:inherit;padding:12px;border:1px solid var(--line);border-radius:10px"></textarea></label><div class="notice" id="completeNotice"></div><div style="position:sticky;bottom:0;background:white;display:flex;gap:12px;padding:16px 0 max(16px,env(safe-area-inset-bottom))"><button type="submit" class="primary" id="completeSubmit">Tamamla</button><button type="button" class="outline" id="completeCancel">Bağla</button></div></form>';
+  modal.innerHTML = '<form class="modal-card" id="completeForm" style="max-height:calc(100dvh - 32px);overflow:auto"><div class="modal-head"><h2>Tapşırığı tamamla</h2><button class="close" type="button" id="completeClose" aria-label="Bağla">×</button></div><p class="sub" id="completeHint"></p><label style="display:grid;gap:8px">Nəticə<textarea id="completeText" required maxlength="3500" style="width:100%;min-height:110px;resize:none;font:inherit;padding:12px;border:1px solid var(--line);border-radius:10px"></textarea></label><div id="completeDealStage" hidden></div><div class="notice" id="completeNotice"></div><div style="position:sticky;bottom:0;background:white;display:flex;gap:12px;padding:16px 0 max(16px,env(safe-area-inset-bottom))"><button type="submit" class="primary" id="completeSubmit">Tamamla</button><button type="button" class="outline" id="completeCancel">Bağla</button></div></form>';
   document.body.append(modal);
   const identity = () => profile ? `${profile.tenant_id}:${profile.telegram_id}` : '';
   const resize = () => {const t=$('completeText');t.style.height='auto';t.style.height=`${t.scrollHeight}px`;};
-  const close = () => {if(!busy){modal.classList.remove('show');const previous=origin;origin=null;if(previous)void taskFlow()?.restoreAfterCompletion(previous);else returnFocus?.isConnected&&returnFocus.focus?.();}};
+  const clearStage=()=>{const host=$('completeDealStage');host.textContent='';host.hidden=true;};
+  const close = () => {if(!busy){modal.classList.remove('show');clearStage();const previous=origin;origin=null;if(previous)void taskFlow()?.restoreAfterCompletion(previous);else returnFocus?.isConnected&&returnFocus.focus?.();}};
   const permitted=()=>retainedRevision?taskFlow()?.ready()===true&&(!pending||typeof pending.retained_revision==='string'):taskFlow()?.sourceActions('kommo').complete===true;
-  function translate(){if(!taskFlow())return;const c=copy(),canComplete=permitted();modal.querySelector('h2').textContent=c.title;modal.querySelector('label').firstChild.textContent=c.result;$('completeHint').textContent=retainedRevision||taskFlow().sourceActions('kommo').local_completion===true?localCopy().hint:c.hint;$('completeClose').setAttribute('aria-label',c.close);$('completeCancel').textContent=c.close;$('completeSubmit').textContent=busy?c.waiting:pending?c.check:c.submit;$('completeSubmit').disabled=busy||!canComplete;$('completeText').disabled=busy||!!pending||!canComplete;}
-  if(taskFlow()){const style=document.createElement('style');style.textContent='#tenantCompleteModal .modal-card{width:calc(100% - 24px);max-width:680px;box-sizing:border-box}#tenantCompleteModal button{min-height:44px}#tenantCompleteModal textarea{box-sizing:border-box;max-width:100%}#tenantCompleteModal form>div:last-child{flex-wrap:wrap}#tenantCompleteModal :focus-visible{outline:3px solid #087c5c;outline-offset:3px}';document.head.append(style);}
+  function translate(){if(!taskFlow())return;const c=copy(),canComplete=permitted();modal.querySelector('h2').textContent=c.title;modal.querySelector('label').firstChild.textContent=c.result;$('completeHint').textContent=retainedRevision||taskFlow().sourceActions('kommo').local_completion===true?localCopy().hint:c.hint;$('completeClose').setAttribute('aria-label',c.close);$('completeCancel').textContent=c.close;$('completeSubmit').textContent=busy?c.waiting:pending?c.check:c.submit;$('completeSubmit').disabled=busy||!canComplete;$('completeText').disabled=busy||!!pending||!canComplete;const stage=$('completeDealStage').querySelector('select');if(stage)stage.disabled=busy||!!pending||!canComplete;}
+  if(taskFlow()){const style=document.createElement('style');style.textContent='#tenantCompleteModal .modal-card{width:calc(100% - 24px);max-width:680px;box-sizing:border-box}#tenantCompleteModal button{min-height:44px}#tenantCompleteModal textarea{box-sizing:border-box;max-width:100%}#tenantCompleteModal [data-task-linked-deal-stage]{display:grid;gap:6px;margin:10px 0}#tenantCompleteModal [data-task-linked-deal-stage][hidden]{display:none}#tenantCompleteModal form>div:last-child{flex-wrap:wrap}#tenantCompleteModal :focus-visible{outline:3px solid #087c5c;outline-offset:3px}';document.head.append(style);}
   $('completeClose').onclick = close; $('completeCancel').onclick = close;
   modal.onclick = event => {if(event.target === modal) close();};
   document.addEventListener('keydown', event => {if(event.key === 'Escape') close();});
@@ -44,6 +45,10 @@
     $('completeSubmit').textContent = pending ? 'Eyni sorğunu yoxla' : 'Tamamla';
     $('completeNotice').classList.remove('show');
     $('completeHint').textContent = 'Tapşırıq #' + taskId + '. Nəticəni yazın. Təsdiq qaydaları şirkətinizin ayarlarına əsaslanır.';
+    const stageHost=$('completeDealStage');
+    clearStage();
+    stageHost.hidden=!(retained&&!pending&&origin?.mountDealStage);
+    if(!stageHost.hidden)origin.mountDealStage(stageHost,()=>busy||!!pending||!permitted());
     modal.classList.add('show'); resize();translate();(pending?$('completeSubmit'):$('completeText')).focus?.();
   });
   $('completeForm').onsubmit = async event => {
@@ -54,11 +59,13 @@
     if(!pending && !resultText) return;
     const id=$('completeForm').dataset.taskId,taskId=taskFlow()?.completionId(id,!!retainedRevision)??(!taskFlow()?Number(id):null);
     if(taskId===null||typeof taskId==='number'&&(!Number.isSafeInteger(taskId)||taskId<=0))return;
+    const dealStage=!pending&&retainedRevision?origin?.selectedDealStage?.():null;
     pending ||= {request_id:crypto.randomUUID(),task_id:taskId,result_text:resultText,
-      ...(retainedRevision?{retained_revision:retainedRevision,...(origin?.dealStage?{linked_deal_stage:origin.dealStage}:{})}:{})};
+      ...(retainedRevision?{retained_revision:retainedRevision,...(dealStage?{linked_deal_stage:dealStage}:{})}:{})};
     try {sessionStorage.setItem(originalKey,JSON.stringify(pending));}
     catch { $('completeNotice').textContent=taskFlow()?copy().storage:'Brauzerdə sorğunu saxlamaq alınmadı. Əməliyyat göndərilmədi.';$('completeNotice').classList.add('show');return; }
     busy=true;$('completeText').disabled=true;$('completeSubmit').disabled=true;
+    const stage=retainedRevision?$('completeDealStage').querySelector('select'):null;if(stage)stage.disabled=true;
     $('completeSubmit').innerHTML='<i class="spinner" style="display:inline-block"></i>Gözləyin…';
     try {
       const query = taskFlow() ? '?'+new URLSearchParams({flow:'1',source:'kommo',expected_tenant_id:flowScope.expected_tenant_id,expected_user_id:flowScope.expected_user_id}) : '';
@@ -88,13 +95,13 @@
   function apply(data) {
     const previous=identity(),nextKey=JSON.stringify([data.member,data.capabilities]);profile=data.capabilities?.modules?.tasks||data.member?.active===true&&taskFlow()?data.member:null;
     if(nextKey!==profileKey){generation++;profileKey=nextKey;busy=false;}
-    if(identity()!==previous) {modal.classList.remove('show');pending=null;key=null;origin=null;$('completeText').value='';}
+    if(identity()!==previous) {modal.classList.remove('show');clearStage();pending=null;key=null;origin=null;$('completeText').value='';}
     modal.style.visibility='';
   }
   document.addEventListener('tenant-profile',event=>{profileReceived=true;apply(event.detail);});
   document.addEventListener('tenant-language',translate);
-  document.addEventListener('tenant-auth-pending',()=>{generation++;busy=false;modal.style.visibility='hidden';});
-  document.addEventListener('tenant-auth-invalid',()=>{generation++;busy=false;profile=null;pending=null;key=null;modal.classList.remove('show');$('completeText').value='';});
-  if(typeof window!=='undefined')window.tenantTaskCompletion={render:translate,leave:()=>{generation++;busy=false;origin=null;modal.classList.remove('show');}};
+  document.addEventListener('tenant-auth-pending',()=>{generation++;busy=false;clearStage();modal.style.visibility='hidden';});
+  document.addEventListener('tenant-auth-invalid',()=>{generation++;busy=false;clearStage();profile=null;pending=null;key=null;modal.classList.remove('show');$('completeText').value='';});
+  if(typeof window!=='undefined')window.tenantTaskCompletion={render:translate,leave:()=>{generation++;busy=false;clearStage();origin=null;modal.classList.remove('show');}};
   fetch('/api/platform/me',{credentials:'same-origin'}).then(r=>r.json()).then(data=>{if(data.success&&!profileReceived)apply(data);}).catch(()=>{});
 })();

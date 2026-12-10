@@ -46,7 +46,6 @@ function detached(){
   await page.evaluate(()=>fromDeal('301'));
   const stage=page.locator('[data-task-linked-deal-stage] select');
   await stage.waitFor();assert.equal(await stage.inputValue(),'one');
-  await stage.selectOption('two');
   const finish=page.locator('#taskFlowCard [data-task-complete]');
   const visibleAtOpen=()=>finish.evaluate(button=>{
    const r=button.getBoundingClientRect(),body=document.getElementById('taskFlowCardBody'),b=body.getBoundingClientRect();
@@ -61,6 +60,15 @@ function detached(){
    await editor.evaluate(e=>e.style.removeProperty('height'));
   }
   await finish.click();
+  const completionStage=page.locator('#completeDealStage select');
+  await completionStage.waitFor();assert.equal(await completionStage.inputValue(),'one');
+  await completionStage.selectOption('two');
+  assert.equal(await page.evaluate(()=>taskFlowFixture.completion??null),null);
+  await page.locator('#completeCancel').click();
+  await finish.waitFor();
+  await finish.click();
+  assert.equal(await completionStage.inputValue(),'one','cancel leaves the stage unchanged');
+  await completionStage.selectOption('two');
   await page.locator('#completeText').fill('Only local CRM');
   await page.locator('#completeSubmit').click();
   await page.locator('#taskFlowCard.show').waitFor();
