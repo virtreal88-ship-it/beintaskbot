@@ -68,6 +68,10 @@ def create_order(profile: dict, data: dict) -> dict:
             raise TenantHotOrderError('Müştəri, xidmət və mətn sahələrini düzgün doldurun.')
         payload[key] = value.strip()
     payload['priority'] = data.get('priority', 'normal')
+    from tenant_order_deal_links import reference
+    deal = reference(data['deal']) if 'deal' in data else None
+    if deal:
+        payload['deal'] = deal
     if payload['priority'] not in ('normal', 'urgent'):
         raise TenantHotOrderError('Prioritet düzgün deyil.')
     if payload['service_id'] not in {row['id'] for row in policy.services()}:
@@ -78,6 +82,16 @@ def create_order(profile: dict, data: dict) -> dict:
     with _connect() as conn:
         ensure_hot_order_schema(conn)
         with conn.cursor() as cur:
+            if deal:
+                from tenant_order_deal_links import current, require_deal
+                fresh, policy = current(cur, profile)
+                if not policy.allowed('create'):
+                    raise TenantHotOrderError('Sifariş yaratmaq üçün icazəniz yoxdur.',403)
+                _, writable = require_deal(cur, fresh, deal, update=True)
+                if not writable:
+                    raise TenantHotOrderError('İcazə yoxdur.',403)
+                if payload['service_id'] not in {item['id'] for item in policy.services()}:
+                    raise TenantHotOrderError('Aktiv xidmət seçin.')
             cur.execute('''INSERT INTO saas_hot_orders
                 (tenant_id,id,request_id,fingerprint,status,service_id,client_name,description,phone,address,priority,reward_minor,created_by)
                 VALUES (%s::uuid,%s::uuid,%s::uuid,%s,'open',%s,%s,%s,%s,%s,%s,%s,%s)
@@ -87,6 +101,9 @@ def create_order(profile: dict, data: dict) -> dict:
                  service_reward(policy.settings, payload['service_id']), user))
             row = cur.fetchone()
             if row:
+                if deal:
+                    from tenant_order_deal_links import insert_link
+                    insert_link(cur, fresh, order_id, deal)
                 audit(cur, profile, order_id, 'create')
             else:
                 cur.execute('''SELECT * FROM saas_hot_orders
@@ -100,11 +117,14 @@ def create_order(profile: dict, data: dict) -> dict:
     return public_row(row, policy)
 
 
-def list_orders(profile: dict, *, limit: int = 50, offset: int = 0, approvals_only: bool = False) -> dict:
+def list_orders(profile: dict, *, limit: int = 50, offset: int = 0, approvals_only: bool = False, order_id=None) -> dict:
     policy = authorize(profile)
     limit, offset = max(1, min(int(limit), 100)), max(0, min(int(offset), 100000))
     tenant, user = str(profile['tenant_id']), int(profile['telegram_id'])
     where, values = 'tenant_id=%s::uuid AND archived_at IS NULL', [tenant]
+    if order_id is not None:
+        where += ' AND id=%s::uuid'
+        values.append(identity(order_id))
     if approvals_only:
         if not policy.policy.privileged:
             raise TenantHotOrderError('Təsdiq üçün icazəniz yoxdur.',403)
@@ -118,7 +138,9 @@ def list_orders(profile: dict, *, limit: int = 50, offset: int = 0, approvals_on
         with conn.cursor() as cur:
             cur.execute('SELECT count(*) AS total FROM saas_hot_orders WHERE ' + where, values)
             total = int(cur.fetchone()['total'])
-            cur.execute('SELECT * FROM saas_hot_orders WHERE ' + where +
+            cur.execute('SELECT o.*, EXISTS(SELECT 1 FROM saas_hot_order_deal_links l '
+                        'WHERE l.tenant_id=o.tenant_id AND l.order_id=o.id) AS has_deal '
+                        'FROM saas_hot_orders o WHERE ' + where +
                         ' ORDER BY created_at DESC,id DESC LIMIT %s OFFSET %s', [*values,limit,offset])
             rows = cur.fetchall()
     return {'orders':[public_row(row, policy) for row in rows], 'total':total, 'limit':limit, 'offset':offset}

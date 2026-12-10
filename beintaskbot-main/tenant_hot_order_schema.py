@@ -49,5 +49,17 @@ def ensure_hot_order_schema(conn) -> None:
             migrate_hot_order_notices(cur)
             migrate_hot_order_completion(cur)
             migrate_hot_order_rewards(cur)
+            cur.execute("""CREATE TABLE IF NOT EXISTS saas_hot_order_deal_links (
+                tenant_id UUID NOT NULL,
+                order_id UUID NOT NULL,
+                source TEXT NOT NULL CHECK (source IN ('native','kommo')),
+                deal_id TEXT NOT NULL,
+                linked_by BIGINT NOT NULL,
+                linked_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+                PRIMARY KEY (tenant_id,order_id),
+                FOREIGN KEY (tenant_id,order_id) REFERENCES saas_hot_orders(tenant_id,id)
+            )""")
+            cur.execute("""CREATE INDEX IF NOT EXISTS saas_hot_order_deal_lookup
+                ON saas_hot_order_deal_links(tenant_id,source,deal_id,order_id)""")
         conn.commit()
         _ready = True

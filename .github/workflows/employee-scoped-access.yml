@@ -67,6 +67,7 @@ jobs:
           tests/test_scope_activation_preflight_bootstrap.py
           tests/test_scoped_access_foundation_postgres.py
           tests/test_instagram_work.py
+          tests/test_order_deal_links.py
           tests/test_instagram_work_postgres.py
           tests/test_employee_scope_settings_postgres.py
           tests/test_employee_creation_scopes.py
