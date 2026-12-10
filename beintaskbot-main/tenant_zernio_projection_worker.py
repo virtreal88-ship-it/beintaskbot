@@ -11,7 +11,7 @@ log = logging.getLogger(__name__)
 ENABLED = "ZERNIO_TIKTOK_PROJECTION_ENABLED"
 
 
-def batch(connection, receiver, *, direct_info=False, direct_work=False, direct_contact=False):
+def batch(connection, receiver, *, direct_info=False, direct_work=False, direct_contact=False, automatic=None):
     # Commit claims before work. A crash releases unfinished items by lease.
     scope = receiver.scope
     with connection() as conn, conn.cursor() as cur:
@@ -35,6 +35,11 @@ def batch(connection, receiver, *, direct_info=False, direct_work=False, direct_
                         def observe_live(c,e,r):
                             if r.live_observation and e.kind == "message.received":
                                 observed=observe(c,receiver,e.item.conversation_id,e.item.platform_message_id)
+                                if observed and automatic:
+                                    from tenant_zernio_automatic_queue import admit,ready as automatic_ready
+                                    from tenant_zernio_automatic_worker import clock
+                                    if automatic_ready(c):
+                                        admit(c,receiver,e,r,enabled_since=automatic,now=clock())
                                 if observed and direct_contact:
                                     from tenant_zernio_contact import materialize_observed
                                     item=e.item
@@ -73,9 +78,12 @@ async def deliver(*, env=None, connection=None):
         from tenant_zernio_direct_info import info_enabled
         from tenant_zernio_direct_work import enabled as work_enabled
         from tenant_zernio_contact import enabled as contact_enabled
+        from tenant_zernio_automatic_worker import runtime as auto_runtime
+        configured=auto_runtime(env)
+        automatic=configured[1] if configured and configured[0]==receiver else None
         result = await asyncio.to_thread(batch,connection,receiver,
                                        direct_info=info_enabled(env),direct_work=work_enabled(env),
-                                       direct_contact=contact_enabled(env))
+                                       direct_contact=contact_enabled(env),automatic=automatic)
         if result["failed"]:
             # Webhook 204 proves durable receipt, not projection. Warn once
             # per batch after committed terminal failures, with no payload,
@@ -96,9 +104,15 @@ def install(app, *, env=None, connection=None):
     if env.get(ENABLED) != "1" or configured_receiver(env) is None:
         return
 
+    wake=asyncio.Event()
+    from tenant_zernio_automatic_worker import install as install_automatic
+    install_automatic(app,wake,env=env,connection=connection)
+
     async def loop():
         while True:
-            await deliver(env=env, connection=connection)
+            projected=await deliver(env=env, connection=connection)
+            if projected and projected["projected"]:
+                wake.set()
             await asyncio.sleep(5)
 
     async def context(_app):
