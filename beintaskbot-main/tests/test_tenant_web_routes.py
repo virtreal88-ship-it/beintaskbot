@@ -20,6 +20,7 @@ EXPECTED_API += (("GET","/api/platform/crm/chat/quote-receipt"), ("GET","/api/pl
 EXPECTED_API += (("POST","/api/platform/ai/analytics/tools"),("POST","/api/platform/ai/analytics/ask"),
                  ("GET","/api/platform/ai/analytics/settings"),("PATCH","/api/platform/ai/analytics/settings"),
                  ("POST","/api/platform/ai/analytics/voice/preflight"),("GET","/api/platform/ai/analytics/voice/ws"))
+EXPECTED_API += (("GET","/api/platform/ai/analytics/ads"),("POST","/api/platform/ai/analytics/ads"))
 EXPECTED_API += (("GET","/api/platform/crm/chat/reaction"),("POST","/api/platform/crm/chat/reaction"))
 EXPECTED_API += (("POST","/api/platform/crm/chat/send-media"),("GET","/api/platform/crm/chat/media-capability"),("GET","/api/platform/crm/chat/media-receipt"))
 EXPECTED_API += (("POST","/api/platform/crm/chat/send-voice"),("GET","/api/platform/crm/chat/voice-receipt"),("POST","/api/platform/crm/chat/voice-manual-confirmation"),("GET","/api/platform/crm/chat/voice-capability"),("GET","/api/platform/crm/chat/voice-status"))
@@ -45,7 +46,7 @@ EXPECTED_ASSETS += ['/assets/tenant-instagram-ai.js']
 EXPECTED_ASSETS += ['/assets/tenant-beinsystems-operator-settings.js']
 EXPECTED_ASSETS += ['/assets/tenant-operator-company-import.js']
 EXPECTED_ASSETS += ['/assets/tenant-ai-business-analyst.js']
-EXPECTED_ASSETS += ['/assets/tenant-ai-analytics.js']
+EXPECTED_ASSETS += ['/assets/tenant-ai-analytics.js','/assets/tenant-tiktok-ads.js']
 EXPECTED_ASSETS += ['/assets/tenant-ai-business-analyst.css']
 EXPECTED_ASSETS += ['/assets/tenant-ai-dashboard.css']
 
@@ -94,6 +95,7 @@ AI_API = tuple((method, '/api/platform/ai/' + path) for path, methods in [
     ('analytics/tools', ('POST',)),
     ('analytics/ask', ('POST',)),
     ('analytics/settings', ('GET', 'PATCH')),
+    ('analytics/ads', ('GET', 'POST')),
     ('analytics/voice/preflight', ('POST',)), ('analytics/voice/ws', ('GET',)),
     ('dialogs/audio-transcription', ('GET', 'POST')),
     ('dialogs/read', ('POST',)),
@@ -198,6 +200,7 @@ FACTORIES = ('dialog_company_handler', 'notification_center_handler', 'instructi
     'chat_history_handler', 'chat_attachment_handler', 'chat_review_handler', 'historical_replay_handler',
     'diagnostics_handler', 'deal_completion_handler', 'ai_agents_handler', 'administrator_handler', 'support_handler', 'knowledge_candidates_handler', 'operator_handler', 'reply_templates_handler', 'operator_voice_handler', 'dialog_consultations_handler', 'owner_asr_comparison_handler', 'dialog_audio_transcription_handler', 'business_analytics_handler', 'agent_reports_handler', 'night_report_handler', 'testing_handler', 'simulation_handler', 'ai_state_handler', 'ai_instructor_handler')
 FACTORIES += ('business_analyst_handler','business_analyst_preferences_handler','business_analytics_voice_handler')
+FACTORIES += ('tiktok_ad_stats_handler',)
 FACTORIES += ('reminders_handler','employee_work_status_handler')
 FACTORIES += ('call_recordings_handler','browser_calls_handler','call_sources_handler')
 FACTORIES += ('whatsapp_integration_handler',)
