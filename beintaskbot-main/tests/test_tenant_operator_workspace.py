@@ -261,6 +261,12 @@ def test_kommo_dialogs_keep_pipeline_scope_and_deny_unassigned_operator(operator
         db.execute("INSERT INTO saas_crm_messages(id,tenant_id,kommo_lead_id,external_id,channel,direction,body) VALUES(%s::uuid,%s::uuid,%s,%s,'whatsapp','incoming','Kommo message')",(str(uuid.uuid4()),A,lead,str(lead)))
     db.commit()
     assert [row['lead_id'] for row in dialogs.listing(person)['dialogs'] if row['provider']=='kommo']==[51]
+    mixed=dialogs.listing(person,sources=['connect','kommo','tiktok'])
+    assert {row['provider'] for row in mixed['dialogs']}=={'connect','kommo'}
+    assert [row['lead_id'] for row in mixed['dialogs'] if row['provider']=='kommo']==[51]
+    assert mixed['total_count']==2 and mixed['next_offset'] is None
+    assert dialogs.listing(person,sources=['tiktok'])['total_count']==0
+    assert dialogs.listing(person,sources=['kommo'],channel='connect:*')['dialogs']==[]
     page=dialogs.history(person,'kommo',51,'whatsapp','')
     assert page['messages'][0]['body']=='Kommo message'
     assert not page['dialog']['controls_allowed']

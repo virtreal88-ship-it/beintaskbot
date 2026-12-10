@@ -1264,7 +1264,7 @@ def colleague_options(profile):
         return {'enabled':True,'operators':sorted(result,key=lambda item:item['name'].casefold())}
 
 
-def _colleague_listing(cur,tenant,policy,target,search,channel,lifecycle,offset,page_size=50):
+def _colleague_listing(cur,tenant,policy,target,search,channel,lifecycle,offset,page_size=50,sources=()):
     if channel=='connect:*':channel=''
     from tenant_operator_access import authorize_observer
     from tenant_dialog_access import sql_filter
@@ -1295,13 +1295,13 @@ def _colleague_listing(cur,tenant,policy,target,search,channel,lifecycle,offset,
       """,(tenant,tenant,*params,runtime_flag('AI_AGENTS_ENABLED'),tenant,target,states,query,query,
            channel,channel,channel,channel,page_size+1,offset))
     snapshot=cur.fetchone()
-    rows=snapshot['rows']
+    rows=snapshot['rows'] if not sources or 'connect' in sources else []
     cards=[{**r,'customer_name':_safe_group_name(r) if r['customer_kind']=='group' else r['customer_name'],
             'colleague_read_only':True,'archive_read_only':True,'unread_count':0,
             'can_send':False,'controls_allowed':False,'lifecycle_enabled':True,
             'lifecycle':{'state':r['state'],'operator_id':str(target)}} for r in rows[:page_size]]
     return {'dialogs':cards,'channels':snapshot['channels'],'agents':[],'unread_count':None,
-            'attention_count':None,'ai_management_restricted':True,'total_count':int(snapshot['total']),
+            'attention_count':None,'ai_management_restricted':True,'total_count':int(snapshot['total']) if not sources or 'connect' in sources else 0,
             'next_offset':offset+page_size if len(rows)>page_size else None}
 
 
@@ -1316,7 +1316,9 @@ def _kommo_explicitly_disconnected(cur, tenant):
 
 def listing(profile,search='',channel='',agent='',state='',offset=0,*,all_rows=False,completion_preview=False,lifecycle="active",include_read_cursors=False,combine_history=False,
             owner_overview=False,search_overview=False,allow_mixed_history_card=False,observed_operator_id=None,
-            include_message_revision=False,defer_busy_groups=False,own_work=False,work_operator_id=None,page_size=50):
+            include_message_revision=False,defer_busy_groups=False,own_work=False,work_operator_id=None,page_size=50,sources=()):
+    from tenant_dialog_source_filter import validate_dialog_sources
+    source_filter=frozenset(validate_dialog_sources(sources))
     if lifecycle not in {'active','all','completed'}: raise TenantLinearError('Некорректный режим диалогов.',400)
     if state not in {'','automatic','manual','review','needs_assignment','attention','no_agent'}: raise TenantLinearError('Некорректный статус.')
     if type(page_size) is not int or not 1<=page_size<=50:
@@ -1345,7 +1347,7 @@ def listing(profile,search='',channel='',agent='',state='',offset=0,*,all_rows=F
                 if (all_rows or completion_preview or include_read_cursors or combine_history
                         or owner_overview or search_overview or agent or state):
                     raise TenantLinearError('Некорректный режим просмотра.',400)
-                return _colleague_listing(cur,tenant,policy,observed_operator_id,search,str(channel or '')[:250],lifecycle,offset,page_size)
+                return _colleague_listing(cur,tenant,policy,observed_operator_id,search,str(channel or '')[:250],lifecycle,offset,page_size,source_filter)
             revisions={}
             if include_message_revision:
                 from tenant_dialog_message_revision import visible_revision
@@ -1661,6 +1663,8 @@ def listing(profile,search='',channel='',agent='',state='',offset=0,*,all_rows=F
             if channel:
                 rows=[r for r in rows if (r.get('provider')=='connect' if channel=='connect:*' else
                       str(r.get('provider') or '')+':'+str(r.get('channel_id') or '')==str(channel)[:250])]
+            if source_filter:
+                rows=[r for r in rows if r.get('provider') in source_filter]
             if agent or state:
                 # Agent metadata is intentionally redacted on passive rows.
                 # Do not misclassify those dialogs as unassigned or infer
