@@ -73,12 +73,12 @@ def test_exact_task_origin_is_offered_only_for_accepted_reader(width,role):
                     return await route.abort()
                 args=parse_qs(url.query)
                 if 'thread' not in args:
-                    return await route.fulfill(json={'dialogs':[{'thread':THREAD,'journal_source_revision':REV,
+                    return await route.fulfill(json={'shadow':role=='operator','dialogs':[{'thread':THREAD,'journal_source_revision':REV,
                         'peer':{'verified':True,'display_name':'Synthetic task client'},
-                        'last_message_at':'2026-12-05T13:00:00Z'}],'next_before':None})
+                        'preview':'Synthetic task client','last_message_at':'2026-12-05T13:00:00Z'}],'next_before':None})
                 if args['thread']!=[THREAD] or args.get('expected_revision')!=[REV]:
                     return await route.fulfill(status=404,json={'error':'dialog_unavailable'})
-                return await route.fulfill(json={'thread':THREAD,'journal_source_revision':REV,
+                return await route.fulfill(json={'shadow':role=='operator','thread':THREAD,'journal_source_revision':REV,
                     'messages':[{'message':'m1','body':'Synthetic proof','sent_at':'2026-12-05T13:00:00Z',
                                  'outgoing':0,'attachments':[]}],'read_only':True,'can_reply':False,
                     'work':{'state':'accepted' if accepted else 'waiting','operator':'11' if accepted else None,'revision':2},
@@ -102,6 +102,10 @@ def test_exact_task_origin_is_offered_only_for_accepted_reader(width,role):
             }""")
             for script in ('tenant-operator-i18n.js','tenant-zernio-trial.js','tenant-operator-dialogs.js'):
                 await page.add_script_tag(path=str(docs/script))
+            if role=='operator':
+                picker=page.locator('[data-source-filter="tiktok"]')
+                await picker.evaluate("el=>{el.checked=true;el.dispatchEvent(new Event('change',{bubbles:true}));}")
+                await page.evaluate("window.tenantOperator.refresh(false,false,{listOnly:true})")
             node=page.get_by_role('button',name='Synthetic task client',exact=False)
             await node.click()
             action=page.locator('[data-zernio-task-create]')
