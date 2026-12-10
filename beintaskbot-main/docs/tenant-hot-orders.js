@@ -13,11 +13,11 @@
   let linkOpened=false;
   let focusedOrder='', navigationPending=false;
   const dealLabels={
-    ru:{create:'Создать заказ',link:'Привязать существующий заказ',query:'Найти по клиенту или номеру заказа',bind:'Связать',
+    ru:{create:'Создать заказ',createCompact:'+ Заказ',link:'Привязать существующий заказ',query:'Найти по клиенту или номеру заказа',bind:'Связать',
       order:'Открыть заказ',deal:'Открыть сделку',all:'Все заказы',pending:'Сначала завершите предыдущую отправку заказа',choose:'Выберите заказ',search:'Найти'},
-    az:{create:'Sifariş yarat',link:'Mövcud sifarişi bağla',query:'Müştəri və ya sifariş nömrəsi ilə axtar',bind:'Bağla',
+    az:{create:'Sifariş yarat',createCompact:'+ Sifariş',link:'Mövcud sifarişi bağla',query:'Müştəri və ya sifariş nömrəsi ilə axtar',bind:'Bağla',
       order:'Sifarişi aç',deal:'Sövdələşməni aç',all:'Bütün sifarişlər',pending:'Əvvəlki sifariş göndərişini tamamlayın',choose:'Sifarişi seçin',search:'Axtar'},
-    en:{create:'Create order',link:'Link an existing order',query:'Find by customer or order number',bind:'Link',
+    en:{create:'Create order',createCompact:'+ Order',link:'Link an existing order',query:'Find by customer or order number',bind:'Link',
       order:'Open order',deal:'Open deal',all:'All orders',pending:'Resolve the previous order submission first',choose:'Select an order',search:'Search'}
   };
   const dealCopy=()=>dealLabels[window.tenantI18n?.language]||dealLabels.az;
@@ -66,7 +66,18 @@
     .deal-order-picker{position:absolute;z-index:4;inset:100% 0 auto auto;display:grid;gap:7px;
       width:min(320px,calc(100vw - 40px));padding:10px;background:var(--card);border:1px solid var(--line);border-radius:9px}
     .deal-order-picker select{max-width:100%}
-    @media(max-width:700px){.deal-order-tools{gap:2px}.deal-order-tools>button{font-size:12px;padding:3px 4px}}
+    .deal-order-create{white-space:nowrap!important}
+    @media(max-width:899px){
+      .deal-card-tabbar{flex-wrap:wrap;gap:0;padding:0}
+      .deal-card-tabs{box-sizing:border-box;flex:1 0 100%;width:100%;padding:0;gap:0}
+      .deal-card-tabs button{flex:1 1 0;width:0;max-width:none;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+      .deal-card-tab-actions{box-sizing:border-box;flex:1 0 100%;width:100%;justify-content:flex-end;padding:0 8px 4px}
+      .deal-order-tools{width:100%;justify-content:flex-end;gap:2px}
+      .deal-order-tools>button{font-size:12px;padding:4px 8px}
+      .deal-order-tools>.deal-order-link{display:none}
+      .deal-order-tools>.deal-order-create{font-size:0;min-height:32px;padding:4px 10px}
+      .deal-order-tools>.deal-order-create::after{content:attr(data-compact-label);font-size:14px}
+    }
   `;
   function pages() {
     $('hotOrderPrev').disabled=loading || busy || offset===0;
@@ -241,15 +252,20 @@
           const label=[copy.order,order.id.slice(0,8),order.client_name,labels[order.status]||order.status].filter(Boolean).join(' · ');
           items.append(dealButton(label,()=>{if(closeCard()!==false)showOrder(order.id);}));
         }
-        if(result.can_create)tools.append(dealButton(copy.create,()=>open({ref:{...ref,label:deal.title||deal.name},status,refresh,closeCard,
-          contact:result.contact,company:result.company,price:result.budget,
-          phone:String(deal.client_phone_override||deal.contact_phone||deal.dialog_phone||deal.phone||'')})));
+        if(result.can_create){
+          const create=dealButton(copy.create,()=>open({ref:{...ref,label:deal.title||deal.name},status,refresh,closeCard,
+            contact:result.contact,company:result.company,price:result.budget,
+            phone:String(deal.client_phone_override||deal.contact_phone||deal.dialog_phone||deal.phone||'')}));
+          create.classList.add('deal-order-create');create.dataset.compactLabel=copy.createCompact;
+          create.setAttribute('aria-label',copy.create);tools.append(create);
+        }
         if(result.can_link){
           const link=dealButton(copy.link,()=>{
             const openPanel=tools.querySelector('.deal-order-picker');
             if(openPanel){openPanel.remove();link.setAttribute('aria-expanded','false');}
             else picker(link);
           });
+          link.classList.add('deal-order-link');
           link.setAttribute('aria-expanded','false');tools.append(link);
         }
       } catch(error) {if(valid() && request===revision)status.textContent=error.message;}
