@@ -97,7 +97,6 @@ from tenant_task_commands import task_executor_profiles, TaskCommandPending, pen
 from tenant_task_completion import complete_task as complete_tenant_task
 from tenant_task_approvals import decide_task_approval
 from tenant_notification_worker import deliver_approval_notifications
-from tenant_consultation_notification_worker import deliver_consultation_notifications
 from tenant_push_worker import deliver_push_notifications
 from tenant_hot_order_notification_worker import deliver_hot_order_notifications
 from tenant_linear_observer_worker import observe_and_notify as observe_tenant_linear
@@ -16884,8 +16883,6 @@ async def check_tenant_approval_notifications(context: ContextTypes.DEFAULT_TYPE
         ('proactive_risk_alerts', partial(deliver_from, 'tenant_proactive_risk_delivery', context.bot, VAPID_PRIVATE_KEY, VAPID_CLAIMS, logger)),
         ('connect_health', partial(deliver_from, 'tenant_connect_health', context.bot, logger)),
         ('task_approvals', partial(deliver_approval_notifications, context.bot, logger)),
-        ('ai_consultations', partial(deliver_consultation_notifications, context.bot, logger)),
-        ('dialog_consultation_drafts', partial(deliver_from, 'tenant_dialog_consultations_worker', logger)),
         ('push_approvals', partial(deliver_push_notifications, VAPID_PRIVATE_KEY, VAPID_CLAIMS, logger)),
         ('task_decisions', partial(deliver_from, 'tenant_task_decision_worker', context.bot, VAPID_PRIVATE_KEY, VAPID_CLAIMS, logger)),
         ('deal_approvals', partial(deliver_from, 'tenant_deal_notice_worker', context.bot, VAPID_PRIVATE_KEY, VAPID_CLAIMS, logger)),

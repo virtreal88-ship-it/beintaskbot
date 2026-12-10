@@ -5,15 +5,21 @@ const {chromium}=require('../.support-test-deps/node_modules/playwright');
 const root=path.join(__dirname,'..'),tenant='00000000-0000-0000-0000-000000000101',channel='00000000-0000-0000-0000-000000000201',ticket='00000000-0000-0000-0000-000000000401',consult='00000000-0000-0000-0000-000000000501',caseReply='00000000-0000-0000-0000-000000000601',dialogReply='00000000-0000-0000-0000-000000000602';
 const source={provider:'connect',lead_id:41,channel_id:channel,conversation_id:'994501234567@s.whatsapp.net',customer_name:'Synthetic customer',customer_kind:'contact',channel_name:'WhatsApp',display_state:'human',state:'human',can_send:true,controls_allowed:true,available_actions:[],agent_id:null,agent_mode:'manual',agent_status:'unmanaged'};
 const url=(id,caseId='')=>'/app?'+new URLSearchParams({view:'dialogs',open_dialog:'1',provider:'connect',lead_id:'41',channel_id:channel,conversation_id:source.conversation_id,consultation_reply_id:id,...(caseId?{support_ticket_id:caseId}:{})});
-async function fixture(browser,width,height,{historyFailure=false,caseFailure=false,missingReply=false,holdReplies=false}={}){
+async function fixture(browser,width,height,{historyFailure=false,caseFailure=false,missingReply=false,holdReplies=false,retired=false}={}){
  const context=await browser.newContext({viewport:{width,height},timezoneId:'Asia/Baku'}),page=await context.newPage(),calls=[],errors=[];
  const rows=[{id:'notice-case',reply_id:caseReply,consultation_id:consult,case_id:ticket,kind:'consultation',event_key:'dialog_consultation:'+caseReply,title:'Synthetic customer',body:'CASE:'+consult+' Replace the printer cable.',created_at:'2026-11-01 13:00:00+00:00',read_at:null,target_url:url(caseReply,ticket)},{id:'notice-dialog',reply_id:dialogReply,consultation_id:consult,kind:'consultation',event_key:'dialog_consultation:'+dialogReply,title:'Second customer',body:'CONSULT:'+consult+' Restart the terminal.',created_at:'2026-11-01T12:00:00Z',read_at:null,target_url:url(dialogReply)},{id:'notice-task',kind:'tasks',event_key:'task:assigned',title:'Проверить подключение',body:'Позвонить клиенту',created_at:'2026-11-01T11:00:00Z',read_at:null,target_url:''}];
+ if(retired)rows.splice(0,2);
  let handled=false,releaseReplies;const replyGate=holdReplies?new Promise(resolve=>releaseReplies=resolve):Promise.resolve();
  const replies=()=>[{id:caseReply,consultation_id:consult,case_id:ticket,source_channel:channel,source_conversation:source.conversation_id,customer:'Synthetic customer',author:'Developer',body:rows[0].body,happened_at:rows[0].created_at,draft_state:'not_requested',can_draft:false,handled_at:handled?'2026-11-01T15:00:00Z':null,url:url(caseReply,ticket)},{id:dialogReply,consultation_id:consult,source_channel:channel,source_conversation:source.conversation_id,customer:'Second customer',author:'Developer',body:rows[1].body,happened_at:rows[1].created_at,draft_state:'not_requested',can_draft:false,handled_at:null,url:url(dialogReply)}];
  page.on('pageerror',error=>errors.push(error.message));
  await page.route('**/*',async route=>{
   const request=route.request(),u=new URL(request.url()),name=u.pathname,method=request.method(),body=request.postData()?JSON.parse(request.postData()):null;calls.push({path:name,query:u.search,method,body});
-  if(name==='/app')return route.fulfill({contentType:'text/html',body:fs.readFileSync(path.join(root,'docs/tenant-app.html'),'utf8')});
+  if(name==='/app'){
+  const app=fs.readFileSync(path.join(root,'docs/tenant-app.html'),'utf8');
+  const html=retired?app:app.replace(' data-developer-consultations="retired"','')
+   .replace('</body>','<script src="/assets/tenant-support-consultations.js"></script></body>');
+  return route.fulfill({contentType:'text/html',body:html});
+ }
   if(name.startsWith('/assets/')){const file=path.join(root,'docs',path.basename(name));return fs.existsSync(file)?route.fulfill({path:file}):route.fulfill({status:404,body:''});}
   if(name==='/api/platform/me')return route.fulfill({json:{success:true,member:{tenant_id:tenant,telegram_id:33,role:'owner',permissions:['dialogs','support','tasks'],active:true},capabilities:{modules:{dialogs:true,support:true,tasks:true}}}});
   let result={};
@@ -31,12 +37,23 @@ async function fixture(browser,width,height,{historyFailure=false,caseFailure=fa
   return route.fulfill({json:{success:true,result}});
  });
  await page.goto('https://crm.test/app?view=dialogs');await selectAppLanguage(page,'ru');
- await revealAccountControl(page,'#dialogConsultationBell');await page.locator('#dialogConsultationBell .notification-unread-badge').getByText('3',{exact:true}).waitFor();
+ await revealAccountControl(page,'#dialogConsultationBell');await page.locator('#dialogConsultationBell .notification-unread-badge').getByText(retired?'1':'3',{exact:true}).waitFor();
  return{context,page,calls,rows,errors,releaseReplies:()=>releaseReplies?.(),async close(){await context.close();}};
 }
 async function openMenu(ctx){const bell=await revealAccountControl(ctx.page,'#dialogConsultationBell');await bell.click();await ctx.page.locator('[data-notification-id]').first().waitFor();}
 const reads=ctx=>ctx.calls.filter(c=>c.method==='POST'&&c.path.startsWith('/api/platform/notifications/')&&c.path.endsWith('/read'));
 (async()=>{const browser=await chromium.launch({executablePath:process.env.CHROMIUM_EXECUTABLE_PATH||(fs.existsSync('/usr/bin/chromium')?'/usr/bin/chromium':chromium.executablePath()),args:['--no-sandbox']});try{
+ const retired=await fixture(browser,390,844,{retired:true});
+ try{
+  await retired.page.evaluate(route=>window.tenantOperator.openDialog(route,true),source);
+  await openMenu(retired);
+  assert.equal(await retired.page.locator('[data-notification-id]').count(),1);
+  assert.equal(await retired.page.locator('#dialogDeveloperMarker,#dialogHelperType,#dialogConsultationStart').count(),0);
+  assert.equal(retired.calls.some(c=>c.path.includes('/dialog-consultations/')),false);
+  await retired.page.locator('[data-notification-action="read"]').click();
+  await retired.page.waitForFunction(()=>!document.querySelector('#dialogConsultationBell .notification-unread-badge'));
+  assert.equal(reads(retired).length,1);
+ }finally{await retired.close();}
  for(const [width,height]of [[1280,900],[390,844],[390,500]]){
   const ctx=await fixture(browser,width,height);try{const{page}=ctx;
    if(width<=1023){

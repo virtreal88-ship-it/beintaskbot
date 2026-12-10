@@ -379,6 +379,10 @@ async def _apply_no_answer_policy(job,reservation,policy,signal,source,query,lin
             return {'handled':False,'knowledge':list(knowledge or [])+evidence,'expert_result':expert_result}
         decision={'action':policy.get('fallback_action','stop'),'reason':'expert_evidence_unverifiable'}
     action=decision['action']
+    # Old saved policies still work as an ordinary handoff rather than
+    # sending customer evidence to the retired developer consultation flow.
+    if action=='consult_developer':
+        action='handoff'
     if action=='clarify':
         limit=int(policy.get('max_clarifications') or 1)
         outcome=await asyncio.to_thread(clarification_decision,job,str(source.get('external_id') or ''),limit)
@@ -402,45 +406,13 @@ async def _apply_no_answer_policy(job,reservation,policy,signal,source,query,lin
             return {'handled':True,'sent':sent,'clarification_count':outcome.get('count')}
     if action=='handoff':
         reason='ai_no_answer_handoff:'+str(decision.get('reason') or signal)
-        handed_off=await _handoff_current_connect(job,reservation,source,reason)
+        retired=decision['action']=='consult_developer'
+        handed_off=await _handoff_current_connect(job,reservation,source,reason,
+            **({'case_message_ids':case_message_ids} if retired else {}))
         if not handed_off:
             await asyncio.to_thread(finish_superseded,job,reservation,'connect_handoff_turn_stale')
+            if retired:return {'handled':True,'stale':True}
         return {'handled':True}
-    if action=='consult_developer':
-        # No customer reply is created here.  Handoff first produces the
-        # existing tenant/channel-scoped support case; the consultation is
-        # then linked to that case and the claimed webhook receipt.
-        if job.get('provider')!='connect':
-            action=str(policy.get('fallback_action') or 'stop')
-        else:
-            reason='ai_developer_consultation:'+str(decision.get('reason') or signal)
-            handed_off=await _handoff_current_connect(job,reservation,source,reason,
-                case_message_ids=case_message_ids)
-            if not handed_off:
-                await asyncio.to_thread(finish_superseded,job,reservation,'connect_handoff_turn_stale')
-                return {'handled':True,'stale':True}
-            from tenant_internal_consultations import create_from_ai
-            receipt=await asyncio.to_thread(create_from_ai,job,
-                recipient_id=None if pilot_group_destination else policy['developer_id'],
-                destination='pilot_group' if pilot_group_destination else 'employee',reason=reason,
-                evidence={'query':str(query or '')[:1500],'signal':str(signal),
-                    'source_external_id':str(source.get('external_id') or ''),
-                    'case_message_ids':list(case_message_ids or [])[:30]},
-                run_id=(reservation or {}).get('run_id'))
-            if receipt.get('id'):
-                from tenant_ai_pilot import manual_live_job
-                if pilot_group_destination and manual_live_job(job):
-                    from tenant_consultation_group import deliver_pilot_consultation_to_group
-                    group_delivery=await asyncio.to_thread(deliver_pilot_consultation_to_group,job,
-                        receipt['id'],str(query or ''),str(source.get('external_id') or ''))
-                    receipt['pilot_group_delivery']=group_delivery
-                    if group_delivery.get('state')=='sent':
-                        from tenant_consultation_group import acknowledge_pilot_consultation_to_customer
-                        receipt['pilot_customer_ack']=await asyncio.to_thread(
-                            acknowledge_pilot_consultation_to_customer,job,receipt['id'],
-                            str(source.get('external_id') or ''),str(reservation.get('agent_language') or 'auto'))
-            _ai_diag(logger,job,'developer_consultation',receipt.get('status') or receipt.get('reason','unknown'))
-            return {'handled':True,'consultation':receipt}
     if action=='create_task':
         reason='ai_no_answer_request:'+str(decision.get('reason') or signal)
         if job.get('provider')=='connect':
@@ -883,6 +855,10 @@ async def process_connect_one(job, logger):
             generation_budget_available)
         tenant = str(job['tenant_id'])
         assert_job_allowed(job)
+        queued_payload=job.get('payload') or {}
+        if any(queued_payload.get(key) is True for key in ('developer_case_followup','pilot_developer_followup')):
+            await asyncio.to_thread(skip_job,job,'developer_consultations_retired')
+            return
         rows = await asyncio.to_thread(connect_history, tenant, int(job['lead_id']), str(job['channel_id']))
         source_id = str((job.get('payload') or {}).get('message_id') or '')
         source = next((row for row in rows if row['external_id'] == source_id and row['direction'] == 'incoming'), None)
@@ -1250,46 +1226,14 @@ async def process_connect_one(job, logger):
             else:
                 pilot_action=pilot_decision['action']
             if pilot_decision is not None and pilot_action=='consult_developer':
-                # The owner-attested pilot's configured WhatsApp group is the
-                # recipient. This path does not depend on the global employee
-                # no-answer policy or invent a tenant member identity.
-                from tenant_ai_pilot import manual_live_job,configured_group_scope
-                group_scope=configured_group_scope() if manual_live_job(job) else None
-                if not group_scope:
-                    _ai_diag(logger,job,'initial_developer_consultation','blocked_missing_recipient')
-                    lang=str(reservation.get('agent_language') or 'auto')
-                    draft={
-                      'az':'Hazırda texniki komandaya yönləndirməni təsdiqləyə bilmirəm, buna görə müraciətinizin onlara çatdığını deyə bilmərəm.',
-                      'ru':'Сейчас я не могу подтвердить передачу обращения технической команде, поэтому не буду утверждать, что они его получили.',
-                      'tr':'Şu anda bildirimin teknik ekibe iletildiğini doğrulayamıyorum; bu nedenle ulaştığını söylemeyeceğim.',
-                      'en':'I can’t confirm routing this report to the technical team right now, so I can’t say they have received it.',
-                    }.get(lang,'I can’t confirm routing this report to the technical team right now, so I can’t say they have received it.')
-                else:
-                    group_policy={}
-                    # Persist only the strict parser's exact client quote for
-                    # the case. Do not copy a generic recent-history window
-                    # into the developer handoff.
-                    handoff_query=str(pilot_decision.get('evidence_quote') or '').strip()
-                    case_message_ids=_pilot_case_message_ids(context,handoff_query,
-                        str(source.get('external_id') or ''))
-                    outcome=await _apply_no_answer_policy(job,reservation,group_policy,'unsupported_evidence',source,
-                        handoff_query,lines,knowledge,None,None,logger,pilot_group_destination=True,
-                        case_message_ids=case_message_ids)
-                    if outcome.get('stale'):
-                        return
-                    receipt=outcome.get('consultation') if isinstance(outcome,dict) else None
-                    delivery=(receipt or {}).get('pilot_group_delivery') if isinstance(receipt,dict) else None
-                    ack=(receipt or {}).get('pilot_customer_ack') if isinstance(receipt,dict) else None
-                    _ai_diag(logger,job,'initial_developer_consultation',
-                        (ack or {}).get('state') or (delivery or {}).get('state')
-                        or (receipt or {}).get('status') or 'unconfirmed')
-                    if (delivery or {}).get('state')=='sent' and (ack or {}).get('state')=='sent':
-                        await asyncio.to_thread(finish_superseded,job,reservation,'pilot_initial_consultation_sent')
-                    elif (delivery or {}).get('state')=='unknown' or (ack or {}).get('state')=='unknown':
-                        await asyncio.to_thread(finish_unknown,job,reservation,'pilot_initial_consultation_unknown')
-                    else:
-                        await asyncio.to_thread(finish_superseded,job,reservation,'pilot_initial_consultation_not_confirmed')
-                    return
+                # Legacy pilot output is routed as a normal internal case.
+                # Do not require a developer destination or send an acknowledgment.
+                handoff_query=str(pilot_decision.get('evidence_quote') or '').strip()
+                case_message_ids=_pilot_case_message_ids(context,handoff_query,str(source.get('external_id') or ''))
+                await _apply_no_answer_policy(job,reservation,{},'unsupported_evidence',source,
+                    handoff_query,lines,knowledge,None,None,logger,pilot_group_destination=True,
+                    case_message_ids=case_message_ids)
+                return
             elif pilot_decision is not None:
                 draft=pilot_decision['message']
         if pilot_case_turn:
