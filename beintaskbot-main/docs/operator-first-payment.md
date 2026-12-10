@@ -29,3 +29,10 @@ The available BeinOne session showed a company named `test`, but `Texniki d…ôst…
 A refund is a separate transaction, not a replacement of the original row. Declare settled status only after funds are confirmed. The evaluator receives only settled entries after all pages have been read. Missing coverage, missing fields, a changed snapshot, an unauthorized company or a conflicting replay suppresses a payment claim. A finance status verifies only its own records. CAC requires separate verified attribution.
 
 Acceptance needs a sanitized actual response from an authorized test company with a settled original, a renewal, a refund and a documented completeness signal. The running BeinOne projection establishes only the display fields moment, amount, payment_source and optional currency. It does not establish what additional keys Operator may currently send upstream.
+
+
+## Request for a verified Operator sample
+
+Use the existing authenticated JSON read path POST /user/history with body {"account":"<authorized test ERP account>"} and existing Operator credentials handled by the integration. First capture the upstream shape in a restricted test environment before BeinOne applies its projection. Keep field names, types and internally consistent pseudonymous IDs only. Never copy authentication material. If the current endpoint cannot prove the transactions below, request the additive ledger_version:1 contract and repeat with {"account":"<authorized test ERP account>","ledger_version":1}; follow only the documented same-snapshot cursor.
+
+Please supply a company with complete history, a settled initial charge, a settled renewal and a settled refund linked to the original transaction. Include the original currency, minor-unit amounts, settlement timestamps, stable account/company/transaction IDs and the completeness signal. Prefer examples of a partial refund and a full reversal, plus the exact pagination and authorization behavior. Reconcile against the Operator transaction ledger. A completed order alone does not meet acceptance. No CAC use until that sample is validated.
