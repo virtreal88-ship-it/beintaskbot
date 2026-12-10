@@ -1,0 +1,41 @@
+name: TikTok Ads report
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/tiktok-ads-report.yml'
+      - 'beintaskbot-main/tenant_tiktok_ad_stats.py'
+      - 'beintaskbot-main/tenant_web_routes.py'
+      - 'beintaskbot-main/tenant_web_assets.py'
+      - 'beintaskbot-main/docs/tenant-ai-analytics.js'
+      - 'beintaskbot-main/docs/tenant-tiktok-ads.js'
+      - 'beintaskbot-main/docs/tenant-app.html'
+      - 'beintaskbot-main/tests/test_tenant_tiktok_ad_stats.*'
+      - 'beintaskbot-main/tests/test_tenant_tiktok_ad_stats_ui.cjs'
+
+permissions:
+  contents: read
+
+jobs:
+  report:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    defaults:
+      run:
+        working-directory: beintaskbot-main
+    env:
+      DATABASE_URL: postgresql://invalid.invalid/disabled
+      PYTHONPATH: tests/isolated_database_guard:.:tests
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: |
+          python -m pip install -r requirements.txt pytest pytest-asyncio
+          npm install --prefix .support-test-deps --no-save @electric-sql/pglite@0.5.11 jsdom@26.1.0
+      - run: |
+          python -m pytest -q tests/test_tenant_tiktok_ad_stats.py tests/test_tenant_web_routes.py
+          node tests/test_tenant_tiktok_ad_stats_ui.cjs

@@ -65,6 +65,7 @@ from tenant_ai_learning_mcp import routes as learning_mcp_routes
 from tenant_ai_business_analytics_api import (handler as business_analytics_handler,
     analyst_handler as business_analyst_handler, preferences_handler as business_analyst_preferences_handler)
 from tenant_ai_business_analytics_voice import handler as business_analytics_voice_handler
+from tenant_tiktok_ad_stats import handler as tiktok_ad_stats_handler
 from tenant_notification_center_api import handler as notification_center_handler
 
 Handler = Callable[[web.Request], Awaitable[web.StreamResponse]]
@@ -295,6 +296,7 @@ def ai_agent_routes(context: TenantWebContext, prefix: str = '/api/platform/ai/'
         ('analytics/tools', business_analytics_handler(member, origin, logger), ('POST',)),
         ('analytics/ask', business_analyst_handler(member, origin, logger), ('POST',)),
         ('analytics/settings', business_analyst_preferences_handler(member, origin, logger), ('GET', 'PATCH')),
+        ('analytics/ads', tiktok_ad_stats_handler(member, origin, logger), ('GET', 'POST')),
         ('analytics/voice/preflight', business_analytics_voice_handler(member, origin, logger, 'preflight'), ('POST',)),
         ('analytics/voice/ws', business_analytics_voice_handler(member, origin, logger, 'ws'), ('GET',)),
         ('dialogs/copilot-voice/preflight', operator_voice_handler(member, origin, logger, 'preflight'), ('POST',)),

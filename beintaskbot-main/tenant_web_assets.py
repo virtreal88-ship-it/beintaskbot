@@ -126,6 +126,7 @@ ASSETS = (
     ('/assets/tenant-ai-tools.js', 'tenant-ai-tools.js', 'no-cache, max-age=0, must-revalidate'),
     ('/assets/tenant-ai-business-analyst.js', 'tenant-ai-business-analyst.js', 'no-cache, max-age=0, must-revalidate'),
     ('/assets/tenant-ai-analytics.js', 'tenant-ai-analytics.js', 'no-cache, max-age=0, must-revalidate'),
+    ('/assets/tenant-tiktok-ads.js', 'tenant-tiktok-ads.js', 'no-cache, max-age=0, must-revalidate'),
     ('/assets/tenant-ai-dashboard.css', 'tenant-ai-dashboard.css', 'no-cache, max-age=0, must-revalidate'),
     ('/assets/tenant-ai-business-analyst.css', 'tenant-ai-business-analyst.css', 'no-cache, max-age=0, must-revalidate'),
     ('/assets/tenant-ai-teams.js', 'tenant-ai-teams.js', 'no-cache, max-age=0, must-revalidate'),
