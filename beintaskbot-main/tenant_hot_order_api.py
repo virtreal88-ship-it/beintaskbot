@@ -28,7 +28,18 @@ def handler(context: HotOrderApiContext) -> Callable:
                 return web.json_response(
                     {"success": False, "error": "İcazə yoxdur."}, status=403, headers=headers)
             if request.method == "GET":
+                query = request.rel_url.query
+                if query.get("relation") or "order_id" in query:
+                    if (query.get("expected_tenant_id") != str(profile["tenant_id"])
+                            or query.get("expected_user_id") != str(profile["telegram_id"])):
+                        raise context.hot_order_error("Kabinet dəyişib. Səhifəni yeniləyin.",409)
+                if query.get("relation"):
+                    from tenant_order_deal_links import read_relation
+                    result = await asyncio.to_thread(read_relation, profile, query)
+                    return web.json_response({"success": True, **result}, headers=headers)
                 filters = {"approvals_only": True} if request.rel_url.query.get("approvals") == "1" else {}
+                if "order_id" in query:
+                    filters["order_id"] = query["order_id"]
                 result = await asyncio.to_thread(
                     context.list_orders, profile,
                     limit=int(request.rel_url.query.get("limit", "50")),
@@ -50,6 +61,9 @@ def handler(context: HotOrderApiContext) -> Callable:
             action = data.get("action")
             if action == "create":
                 order = await asyncio.to_thread(context.create_order, profile, data)
+            elif action == "link_deal":
+                from tenant_order_deal_links import link_order
+                order = await asyncio.to_thread(link_order, profile, data)
             elif action in {"claim", "release", "cancel", "delete"}:
                 order = await asyncio.to_thread(
                     context.change_order, profile, order_id=data.get("order_id"), action=action)

@@ -1675,6 +1675,8 @@ body[data-app-ui=kwid] .app-avatar-button{position:relative;border-radius:50%}
     const view=card.layout({host:body,deal:x,sections,stage,isCurrent:current});
     if(Array.isArray(x.feed_events))view.events(x.feed_events);
     window.tenantSupportInbox?.mountDealComposer?.(view,{source:'native',id:String(x.id)},current);
+    window.tenantOrderDealLinks?.mount(body,{source:'native',id:String(x.id)},x,current,
+      ()=>{requestCloseNativeCard(modal);return !modal.classList.contains('show');});
     const inline=mountNativeDealInline(general,x,current,modal,stage,view);
     bindDealDialogue(view,'native',x.id,current,modal);
     if(inline)view.companyHost.hidden=true;
@@ -2823,6 +2825,8 @@ body[data-app-ui=kwid] .app-avatar-button{position:relative;border-radius:50%}
         },
       }:null;
       const view=window.tenantKommoDealCard.mount({host,deal:x,api,isCurrent:active,editCustomer,primed,offlinePlacement,retained,retainedStages,readyPipeline:readyDealPipeline,allowsPipeline:id=>activeDealPipelineAllows('kommo',id)});
+      window.tenantOrderDealLinks?.mount(host,{source:'kommo',id:String(id)},x,current,
+        ()=>{requestCloseKommoDeal();return !$('dealModal').classList.contains('show');});
       if(!retained&&x.native_placement&&!offlinePlacement){
         const label=document.createElement('span');label.dataset.dealHeaderExtra='';
         label.className='sub';
