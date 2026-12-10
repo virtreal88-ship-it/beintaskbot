@@ -112,7 +112,7 @@ def test_owner_reads_both_existing_panes_and_never_polls_old_gateway(width,actio
             await page.get_by_role("button",name="Собеседник TikTok",exact=False).wait_for()
             assert not await page.get_by_text(THREAD,exact=True).count()
             assert not await page.get_by_text(UNKNOWN,exact=True).count()
-            assert not await page.get_by_text("TikTok не разрешил отправку из этого диалога",exact=True).is_visible()
+            assert not await page.get_by_text("Отправка в TikTok недоступна",exact=True).is_visible()
             assert (await page.locator("#operatorResultsCount").text_content()).endswith("2")
             assert await row.get_by_text("Новый",exact=True).is_visible() is bool(actions)
             assert not await page.get_by_role("button",name="Собеседник TikTok",exact=False).locator(
@@ -175,7 +175,7 @@ def test_owner_reads_both_existing_panes_and_never_polls_old_gateway(width,actio
             assert await page.locator('#operatorConversationHeader a').get_attribute('href')=="https://www.tiktok.com/@synthetic_peer"
             assert await inbox.get_by_text('Вложение недоступно').count()==1
             assert await page.get_by_role("link",name="Открыть профиль в TikTok").is_visible()
-            notice=inbox.get_by_text("TikTok не разрешил отправку из этого диалога",exact=True)
+            notice=inbox.get_by_text("Отправка в TikTok недоступна",exact=True)
             refresh=inbox.get_by_role("button",name="Обновить")
             assert await notice.is_visible() and not await refresh.count()
             for control in (notice,):

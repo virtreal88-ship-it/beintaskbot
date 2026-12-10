@@ -37,7 +37,7 @@
   const imageWords=()=>imageLabels[window.tenantI18n?.language]||imageLabels.ru;
   const pilotWords=()=>pilotLabels[window.tenantI18n?.language]||pilotLabels.ru;
   const directWords = {
-    ru:['TikTok не разрешил отправку из этого диалога','Новый','В работе','Завершён','Не требует ответа'],
+    ru:['Отправка в TikTok недоступна','Новый','В работе','Завершён','Не требует ответа'],
     az:['TikTok bu dialoqdan göndərməyə icazə vermədi','Yeni','İcradadır','Tamamlanıb','Cavab tələb etmir'],
     en:['TikTok sending is unavailable for this conversation','New','In progress','Closed','No reply needed'],
   };
@@ -47,8 +47,8 @@
     [data-zernio-direct] .operator-history-tools{flex-wrap:wrap;min-width:0;padding:4px 10px}
     [data-zernio-direct] .zernio-direct-notice{flex:1 1 100%;min-width:0;white-space:normal;overflow-wrap:anywhere;margin:0}
     [data-zernio-direct] .zernio-direct-notice[hidden]{display:none}
-    [data-zernio-direct] [data-zernio-compose-footer]{flex:0 0 auto;min-width:0}
-    [data-zernio-direct] [data-zernio-compose-footer]>[role=status]{margin:0;padding:4px 10px;white-space:normal}
+    [data-zernio-direct] [data-zernio-compose-footer]{flex:0 0 auto;min-width:0;width:100%;max-width:100%;box-sizing:border-box}
+    [data-zernio-direct] [data-zernio-compose-footer]>[role=status]{margin:0;padding:4px 10px;width:100%;max-width:100%;box-sizing:border-box;white-space:normal;overflow-wrap:anywhere}
     [data-zernio-direct] [data-zernio-compose-footer]>[role=status][hidden]{display:none}
     @media(max-width:900px){
       [data-zernio-direct] .operator-history-tools button{min-height:44px;max-width:100%;white-space:normal}
