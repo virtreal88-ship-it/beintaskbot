@@ -29,6 +29,23 @@ def handler(member,origin,logger):
             allowed={'expected_tenant_id','expected_user_id','route','action','kind','id','parent_document',
                      'fields','request_id','expected_route_revision','offset','limit'}
             if set(data)-allowed:raise TenantLinearError('invalid_request_fields',400)
+            if data.get('action') in ('zernio_list','zernio_create_deal'):
+                from tenant_external_dialog_route import route_key
+                route=route_key(data.get('route'))
+                if route['provider']!='tiktok':
+                    raise TenantLinearError('unsupported_external_provider',400)
+                action='list' if data['action']=='zernio_list' else 'create'
+                allowed={'route','action','expected_tenant_id','expected_user_id','expected_route_revision'}
+                if action=='create':
+                    allowed.update(('request_id','fields'))
+                if set(data)-allowed or not isinstance(data.get('expected_route_revision'),str):
+                    raise TenantLinearError('invalid_document_request',400)
+                origin={**route,'kind':'dialog','source_revision':data['expected_route_revision']}
+                command={'action':action,'expected_route_revision':origin['source_revision']}
+                if action=='create':
+                    command.update(kind='deal',request_id=data.get('request_id'),fields=data.get('fields'))
+                result=await session_io.run(operate,profile,origin,command,zernio=True)
+                return web.json_response({'success':True,'result':_jsonable(result)},headers={'Cache-Control':'no-store'})
             if data.get('action') in ('phone','set_phone'):
                 proof=await verify(profile,data.get('route'),phone_evidence=True)
             else:

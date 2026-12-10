@@ -34,6 +34,31 @@ def create(f,kind,fields,**extra):
     return documents.operate(PROFILE,proof,data),data
 
 
+def test_zernio_deal_keeps_origin_without_creating_contact(external, monkeypatch):
+    db, proof = external
+    import tenant_zernio_task_origin
+    proof = {**proof, 'confirmed_phone': ''}
+    def authorize(cur, profile, origin, *, write=False):
+        if origin['source_revision'] != proof['source_revision']:
+            raise TenantLinearError('task_origin_unavailable', 404)
+        return proof
+    monkeypatch.setattr(tenant_zernio_task_origin, 'authorize', authorize)
+    before = db.execute('SELECT id FROM saas_crm_native_contacts ORDER BY id')
+    command = {'action':'create','kind':'deal','request_id':str(uuid.uuid4()),
+               'expected_route_revision':proof['source_revision'],
+               'fields':{'title':'Zernio deal','pipeline_id':'external','stage_id':'new'}}
+    created = documents.operate(PROFILE, proof, command, zernio=True)
+    replay = documents.operate(PROFILE, proof, command, zernio=True)
+    assert replay['id'] == created['id'] and not replay['created']
+    assert db.execute('SELECT id FROM saas_crm_native_contacts ORDER BY id') == before
+    row = db.execute('SELECT contact_id,dialog_phone FROM saas_crm_native_deals WHERE id=%s', (created['id'],))[0]
+    assert row == {'contact_id':None,'dialog_phone':''}
+    result = documents.operate(PROFILE, proof, {'action':'list'}, zernio=True)
+    assert [str(row['id']) for row in result['documents']['deals']] == [created['id']]
+    with pytest.raises(TenantLinearError, match='task_origin_unavailable'):
+        documents.operate(PROFILE, {**proof,'source_revision':'f'*64}, command, zernio=True)
+
+
 def test_all_document_types_inherit_exact_route_without_connect_or_ai(external):
     db,proof=external
     before=db.execute('SELECT * FROM saas_crm_messages ORDER BY id');db.commit()

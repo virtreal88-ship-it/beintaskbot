@@ -37,9 +37,9 @@
   const imageWords=()=>imageLabels[window.tenantI18n?.language]||imageLabels.ru;
   const pilotWords=()=>pilotLabels[window.tenantI18n?.language]||pilotLabels.ru;
   const directWords = {
-    ru:['Отправка из CRM пока недоступна','Новый','В работе','Завершён','Не требует ответа'],
-    az:['CRM-dən göndəriş hələ mümkün deyil','Yeni','İcradadır','Tamamlanıb','Cavab tələb etmir'],
-    en:['Sending from CRM is not available yet','New','In progress','Closed','No reply needed'],
+    ru:['TikTok не разрешил отправку из этого диалога','Новый','В работе','Завершён','Не требует ответа'],
+    az:['TikTok bu dialoqdan göndərməyə icazə vermədi','Yeni','İcradadır','Tamamlanıb','Cavab tələb etmir'],
+    en:['TikTok sending is unavailable for this conversation','New','In progress','Closed','No reply needed'],
   };
   const directStyle=document.createElement('style');
   directStyle.textContent=`
@@ -47,6 +47,9 @@
     [data-zernio-direct] .operator-history-tools{flex-wrap:wrap;min-width:0;padding:4px 10px}
     [data-zernio-direct] .zernio-direct-notice{flex:1 1 100%;min-width:0;white-space:normal;overflow-wrap:anywhere;margin:0}
     [data-zernio-direct] .zernio-direct-notice[hidden]{display:none}
+    [data-zernio-direct] [data-zernio-compose-footer]{flex:0 0 auto;min-width:0}
+    [data-zernio-direct] [data-zernio-compose-footer]>[role=status]{margin:0;padding:4px 10px;white-space:normal}
+    [data-zernio-direct] [data-zernio-compose-footer]>[role=status][hidden]{display:none}
     @media(max-width:900px){
       [data-zernio-direct] .operator-history-tools button{min-height:44px;max-width:100%;white-space:normal}
     }
@@ -285,6 +288,13 @@
       ctx.loading=false;draw(ctx);scheduleList(ctx);
     }
   }
+  function openDialogPanel(panel) {
+    if(panel.open)return;
+    panel.showModal();
+    const release=window.tenantOperator.registerDialogLayer?.(()=>panel.close());
+    if(release)panel.addEventListener('close',release,{once:true});
+  }
+
   function open(ctx, row, exactRoute=false, navigation={}) {
     if (!still(ctx)) return false;
     if(chat?.ctx===ctx&&chat.row.thread===row.thread&&chat.row.journal_source_revision===row.journal_source_revision)return true;
@@ -326,35 +336,75 @@
     const workStatus=el('span','','operator-ai-context');
     workStatus.setAttribute('role','status'); workStatus.hidden=true;
     workBar.append(workButton);
-    tools.append(status,workBadge,workStatus,taskButton,taskStatus,pilotButton,earlier); scroll.append(log); main.append(workBar,tools,scroll); body.append(main); shell.append(body); content.replaceChildren(shell);
+    tools.append(workBadge,taskButton,taskStatus,pilotButton,earlier);
+    scroll.append(log);
+    const footer=el('div');
+    footer.dataset.zernioComposeFooter='';
+    footer.append(workBar,status,workStatus);
+    main.append(tools,scroll,footer);
+    body.append(main); shell.append(body); content.replaceChildren(shell);
     id('operatorWorkspace').dataset.selected='true'; id('operatorDialogs').dataset.conversationOpen='true';
-    const contact=el('details','','zernio-contact'); contact.hidden=true;
+    const contact=el('dialog','','operator-client-panel zernio-contact');
+    const avatar=header.querySelector('.operator-header-avatar');
+    const contactButton=button('',()=>{if(view.contactState)openDialogPanel(contact);},'operator-icon-button');
+    const contactLabel=contactWords()[0];
+    contactButton.title=contactButton.ariaLabel=contactLabel;
+    contactButton.disabled=true;
+    if(avatar){avatar.replaceWith(contactButton);contactButton.append(avatar);}
+    const contactTitle=el('h2',contactLabel);
+    const contactClose=button('×',()=>contact.close(),'outline');
+    contactClose.ariaLabel=words()[0];
+    const contactHeader=el('header','','operator-client-panel-header');
+    contactHeader.append(contactTitle,contactClose);
+    contact.append(contactHeader);
+    contact.setAttribute('aria-label',contactLabel);
     contact.dataset.zernioContact='';
     const company=el('details','','zernio-contact');company.hidden=true;
     company.dataset.zernioCompany='';
     const companyLabel=({ru:'Компания',az:'Şirkət',en:'Company'})[window.tenantI18n?.language]||'Компания';
     const companySummary=el('summary',companyLabel), companyBody=el('div');
     company.append(companySummary,companyBody);
-    main.prepend(contact,company);
+    const panelHost=el('div');
+    panelHost.innerHTML=window.tenantOperator.companyPanelButton(companyLabel);
+    const panelButton=panelHost.firstElementChild;
+    panelButton.hidden=true;
+    header.append(panelButton);
+    const sidebar=el('dialog','','operator-client-panel');
+    sidebar.id='operatorCompanyPanel';
+    sidebar.setAttribute('aria-label',companyLabel);
+    sidebar.innerHTML=window.tenantOperator.companyPanelFrame(companyLabel);
+    sidebar.querySelector('#operatorCompanyPanelClose').onclick=()=>sidebar.close();
+    const dealButton=button('',()=>void createDeal(view));
+    dealButton.hidden=true;
+    dealButton.dataset.zernioDealCreate='';
+    const documents=el('div','','operator-client-panel-row');
+    documents.dataset.zernioDocuments='';
+    const documentStatus=el('p','','operator-ai-context');
+    documentStatus.setAttribute('role','status');
+    sidebar.querySelector('#operatorClientCompanyHost').append(company,taskButton,taskStatus,dealButton,documents,documentStatus);
+    panelButton.onclick=()=>{
+      if(panelButton.hidden||sidebar.open)return;
+      openDialogPanel(sidebar);
+      panelButton.setAttribute('aria-expanded','true');
+      company.open=!company.hidden;
+      void refreshDocuments(view);
+    };
+    sidebar.addEventListener('close',()=>{
+      panelButton.setAttribute('aria-expanded','false');
+      company.open=false;
+    });
+    shell.append(contact,sidebar);
     const reply=el('form','','operator-composer'); reply.hidden=true;
     reply.dataset.zernioReply='';
-    main.append(reply);
+    footer.append(reply);
     const draftKey=JSON.stringify([ctx.key,row.thread,row.journal_source_revision]);
     const view=chat={ctx,row,route,exactRoute,peer,header,profile,shell,log,scroll:log,status,earlier,workBar,workButton,workBadge,workStatus,pilotButton,
-      reply,contact,company,companyLabel,companySummary,companyBody,taskButton,taskStatus,draftKey,abort:new AbortController(),nodes:new Map(),messages:[],localReplies:new Map()};
-    for(const panel of [contact,company]){
-      let leaveLayer;
-      panel.addEventListener('toggle',()=>{
-        if(chat!==view)return;
-        if(panel.open){
-          leaveLayer=window.tenantOperator.registerDialogLayer?.(()=>{panel.open=false;});
-          if(panel===company)paintCompany(view);
-        }else{
-          leaveLayer?.();leaveLayer=null;
-          if(panel===company)view.companyHandle?.clear();
-        }
-      });
-    }
+      reply,contact,contactButton,sidebar,panelButton,dealButton,documents,documentStatus,company,companyLabel,companySummary,companyBody,taskButton,taskStatus,draftKey,abort:new AbortController(),nodes:new Map(),messages:[],localReplies:new Map()};
+    company.addEventListener('toggle',()=>{
+      if(chat!==view)return;
+      if(company.open)paintCompany(view);
+      else {view.companyHandle?.clear();view.companyHandle=null;}
+    });
     showPeer(view); draw(ctx);
     window.tenantOperator.bindHistoryMessages(log,view.messages,()=>chat===view&&still(ctx));
     void readHistory(view,'latest');
@@ -616,7 +666,8 @@
       return;
     }
     if(!view.replyInput){
-      view.reply.innerHTML=window.tenantOperator.composerContents({nativeTools:false});
+      const draftLabel=({ru:'ИИ-ответ',az:'AI cavabı',en:'AI reply'})[window.tenantI18n?.language]||'AI reply';
+      view.reply.innerHTML=window.tenantOperator.composerContents({nativeTools:false,assistantReason:draftLabel});
       view.draftButton=view.reply.querySelector('[data-external-draft]');
       if(view.draftButton)view.draftButton.addEventListener('click',()=>void requestDraft(view));
       view.replyInput=view.reply.querySelector('textarea');
@@ -667,7 +718,9 @@
       setText(view.imageName,view.replyImage?.name?.slice(0,80)||'');
     }
     if(view.draftButton){
-      view.draftButton.hidden=!view.canDraft;
+      const unavailable=({ru:'ИИ-черновик недоступен для этого диалога',az:'Bu dialoq üçün AI qaralaması əlçatan deyil',en:'AI drafting is unavailable for this conversation'})[window.tenantI18n?.language]||'AI drafting is unavailable for this conversation';
+      const label=view.draftButton.getAttribute('aria-label');
+      view.draftButton.title=view.canDraft?label:unavailable;
       view.draftButton.disabled=!view.canDraft||!!(view.mutating||view.pending||view.drafting)||!!(view.replyInput.value.trim()||view.replyImage);
     }
     view.replySend.disabled=!!(view.mutating||view.pending||view.reply.hidden||!(view.replyInput.value.trim()||view.replyImage)
@@ -748,15 +801,16 @@
     const data=page?.contact;
     const valid=Number.isSafeInteger(data?.revision)&&data.revision>=0
       &&(data.phone===null||(typeof data.phone==='string'&&/^\+[1-9][0-9]{5,14}$/.test(data.phone)));
-    view.contact.hidden=!valid;
+    view.contactButton.disabled=!valid;
+    if(!valid&&view.contact.open)view.contact.close();
     if(!valid) {
       view.contactState=null;
-      if(view.phoneInput){view.phoneInput.value='';view.contact.open=false;view.phoneStatus.textContent='';}
+      if(view.phoneInput){view.phoneInput.value='';view.phoneStatus.textContent='';}
       return;
     }
     if(!view.phoneInput) {
-      const summary=el('summary',contactWords()[0]);
-      const form=el('form');
+      const summary=el('div',contactWords()[0]);
+      const form=el('form','','operator-client-panel-row');
       const input=el('input'); input.type='tel';input.autocomplete='off';input.maxLength=40;
       input.setAttribute('aria-label',contactWords()[0]);
       const save=el('button',contactWords()[1],'outline');save.type='submit';
@@ -778,7 +832,7 @@
     setText(view.phoneSummary,contactWords()[0]+(data.phone?' · '+data.phone:''));
   }
   async function saveContact(view) {
-    if(chat!==view||!still(view.ctx)||view.savingContact||view.mutating||view.contact.hidden
+    if(chat!==view||!still(view.ctx)||view.savingContact||view.mutating||!view.contact.open
       ||!view.contactState?.workRevision||document.hidden||Date.now()>=(view.grantedUntil||0))return;
     const {ctx,contactState}=view, value=view.phoneInput.value.trim();
     const payload={expected_tenant_id:ctx.member.tenant_id,expected_user_id:String(ctx.member.telegram_id),
@@ -807,7 +861,7 @@
       showContact(view,{contact:result.contact,work:{state:'accepted',revision:contactState.workRevision}});
       setText(view.phoneStatus,contactWords()[2]);
     }catch{
-      if(chat===view&&!view.contact.hidden)setText(view.phoneStatus,contactWords()[3]);
+      if(chat===view&&view.contact.open)setText(view.phoneStatus,contactWords()[3]);
     }finally{
       view.savingContact=false;
       if(chat===view&&still(ctx))void readHistory(view,view.tail?'after':'latest');
@@ -847,24 +901,100 @@
       &&/^[a-f0-9]{64}$/.test(rev||'')&&window.tenantTaskBridge?.canCreate?.()===true
       &&typeof window.tenantTaskFlow?.createFromDialog==='function';
     view.taskButton.hidden=!view.taskOffered;
+    view.dealOffered=page?.work?.state==='accepted'&&page.work_actions?.includes('close')===true
+      &&/^[a-f0-9]{64}$/.test(rev||'')&&window.tenantDealCreate?.canCreate?.()===true;
+    view.dealButton.hidden=!view.dealOffered;
+    setText(view.dealButton,window.tenantDealCreate?.label?.()||'Create deal');
+    view.panelButton.hidden=view.company.hidden&&!view.taskOffered&&!view.dealOffered
+      &&!(page&&/^[a-f0-9]{64}$/.test(rev||''));
+    if(!page){view.documents.replaceChildren();setText(view.documentStatus,'');}
+    if(view.panelButton.hidden&&view.sidebar.open)view.sidebar.close();
     view.taskButton.disabled=!!(view.taskOpening||view.mutating);
     setText(view.taskButton,window.tenantTaskBridge?.label?.()||taskCopy()[0]);
     if(!view.taskOffered){view.taskStatus.hidden=true;setText(view.taskStatus,'');}
   }
+  const documentsCurrent=view=>chat===view&&still(view.ctx)&&view.shell.isConnected
+    &&!document.hidden&&Date.now()<(view.grantedUntil||0);
+
+  async function documentRequest(view,action,extra={}) {
+    const route={provider:'tiktok',channel_id:view.ctx.source,
+      conversation_id:view.row.thread,lead_id:0};
+    const response=await fetch('/api/platform/dialog-documents',{
+      method:'POST',credentials:'same-origin',cache:'no-store',signal:view.abort.signal,
+      headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({action,route,expected_route_revision:view.row.journal_source_revision,
+        expected_tenant_id:view.ctx.member.tenant_id,expected_user_id:String(view.ctx.member.telegram_id),...extra})
+    });
+    const data=await response.json();
+    if(!response.ok||data.success!==true||!data.result)throw new Error(data.error||'document_service_unavailable');
+    return data.result;
+  }
+
+  async function refreshDocuments(view) {
+    if(!documentsCurrent(view)||!view.sidebar.open)return;
+    const request=Symbol();
+    view.documentsRequest=request;
+    const current=()=>documentsCurrent(view)&&view.sidebar.open&&view.documentsRequest===request;
+    try{
+      const result=await documentRequest(view,'zernio_list');
+      if(!current())return;
+      if(result.route_revision!==view.row.journal_source_revision)throw new Error('external_route_changed');
+      view.documents.replaceChildren();
+      for(const kind of ['tasks','deals']){
+        for(const record of result.documents?.[kind]||[]){
+          const title=record.title||record.text||record.label||record.id;
+          view.documents.append(el('span',title));
+        }
+      }
+      setText(view.documentStatus,'');
+    }catch{
+      if(!current())return;
+      view.documents.replaceChildren();
+      const labels={ru:'Связанные задачи и сделки недоступны',az:'Əlaqəli tapşırıq və sövdələşmələr əlçatan deyil',en:'Linked tasks and deals are unavailable'};
+      setText(view.documentStatus,labels[window.tenantI18n?.language]||labels.en);
+    }
+  }
+
+  async function createDeal(view) {
+    if(!documentsCurrent(view)||!view.dealOffered||view.mutating)return;
+    // The shared form opens above the conversation. Close this native modal
+    // first so the form is not behind its modal top layer.
+    view.sidebar.close();
+    await window.tenantDealCreate.open({
+      dialogPhone:'',
+      createRelated:async(kind,request_id,fields)=>{
+        if(kind!=='deal'||!documentsCurrent(view)||!view.dealOffered)throw new Error('external_route_changed');
+        const deal=await documentRequest(view,'zernio_create_deal',{request_id,fields});
+        return deal;
+      },
+      onSaved:()=>{
+        if(documentsCurrent(view)&&!view.panelButton.hidden)view.panelButton.click();
+      }
+    });
+  }
+
   async function createTask(view) {
     const live=()=>chat===view&&still(view.ctx)&&view.shell.isConnected&&!document.hidden
       &&view.taskOffered&&!view.mutating&&Date.now()<(view.grantedUntil||0)
       &&window.tenantTaskBridge?.canCreate?.()===true;
     if(!live()||view.taskOpening)return;
     view.taskOpening=view.taskButton.disabled=true;view.taskStatus.hidden=true;
+    view.sidebar.close();
     const origin={kind:'dialog',provider:'tiktok',channel_id:view.ctx.source,
       conversation_id:view.row.thread,source_revision:view.row.journal_source_revision};
     try{
       if(!await window.tenantTaskFlow.createFromDialog(live,origin,()=>{
-        if(live()){setText(view.taskStatus,taskCopy()[2]);view.taskStatus.hidden=false;}
+        if(live()){
+          setText(view.taskStatus,taskCopy()[2]);view.taskStatus.hidden=false;
+          if(!view.sidebar.open)view.panelButton.click();
+          else void refreshDocuments(view);
+        }
       }))throw new Error('Task form unavailable');
     }catch{
-      if(live()){setText(view.taskStatus,taskCopy()[1]);view.taskStatus.hidden=false;}
+      if(live()){
+        setText(view.taskStatus,taskCopy()[1]);view.taskStatus.hidden=false;
+        if(!view.sidebar.open)view.panelButton.click();
+      }
     }finally{
       view.taskOpening=false;
       if(chat===view)view.taskButton.disabled=!!view.mutating;
@@ -877,7 +1007,6 @@
     setText(view.workStatus,''); view.workStatus.hidden=true;
     view.peer=null; showPeer(view);
     view.log.replaceChildren(); view.nodes.clear(); view.messages.length=0; view.checked=false; view.next=null; view.tail=null; view.earlier.hidden=true;
-    window.tenantOperator?.updateVisibleHistoryDay?.(view.log,view.earlier.parentElement,view.scroll);
     view.status.textContent=words()[6]; view.status.hidden=false;
   }
   async function readHistory(view, direction) {
@@ -933,7 +1062,6 @@
           }
         }
         window.tenantOperator.syncMessageDays(view.log);
-        window.tenantOperator.updateVisibleHistoryDay?.(view.log,view.earlier.parentElement,view.scroll);
       }
       if(older)view.scroll.scrollTop=prevTop+view.scroll.scrollHeight-prevHeight;
       else if(pinned||!prevHeight)view.scroll.scrollTop=view.scroll.scrollHeight;
@@ -951,7 +1079,8 @@
       showWork(view,page); showPilot(view,page); showReply(view,page); showReview(view,page.manual_reply?.review);
       showContact(view,page); showCompany(view,page); showTaskAction(view,page);
       const replyOffered=view.replyRevision!==null;
-      setText(view.status,replyOffered?'':direct()[0]); view.status.hidden=replyOffered;
+      setText(view.status,replyOffered?'':direct()[0]);
+      view.status.hidden=replyOffered;
       if(view.workConflict){
         view.workConflict=false;
         const current=page.work?.state;
