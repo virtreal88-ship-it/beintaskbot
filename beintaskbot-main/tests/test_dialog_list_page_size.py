@@ -28,7 +28,7 @@ def routes(result):
             for row in result['dialogs']]
 
 
-def test_ten_row_pages_preserve_order_counts_group_fold_and_enrichment(operator_db, monkeypatch):
+def test_twenty_then_ten_row_pages_preserve_order_counts_group_fold_and_enrichment(operator_db, monkeypatch):
     add_rows(operator_db,64)
     operator_db.execute("""INSERT INTO saas_connect_channels(tenant_id,connect_channel_id,name)
       VALUES(%s::uuid,%s::uuid,'Second source')""",(A,CB))
@@ -57,10 +57,10 @@ def test_ten_row_pages_preserve_order_counts_group_fold_and_enrichment(operator_
             return _original(cur,tenant,cards,*args,**kwargs)
         monkeypatch.setattr(module,name,capture)
 
-    first=dialogs.listing(PROFILE,page_size=10)
-    assert first['dialogs']==legacy['dialogs'][:10]
-    assert first['next_offset']==10
-    assert all(counts==[10] for counts in enriched.values()), enriched
+    first=dialogs.listing(PROFILE,page_size=20)
+    assert first['dialogs']==legacy['dialogs'][:20]
+    assert first['next_offset']==20
+    assert all(counts==[20] for counts in enriched.values()), enriched
     for field in ('total_count','channels','agents','unread_count','attention_count'):
         assert first[field]==legacy[field], field
 
@@ -152,7 +152,7 @@ def test_colleague_page_size_keeps_target_readonly_scope_and_source_revocation(e
     assert revoked['dialogs']==[] and revoked['total_count']==0 and revoked['next_offset'] is None
 
 
-@pytest.mark.parametrize('page_size',[None,'1','10','50','','0','-1','51','500','1.0','01','true'])
+@pytest.mark.parametrize('page_size',[None,'1','10','20','50','','0','-1','51','500','1.0','01','true'])
 def test_api_page_size_contract_and_legacy_default(monkeypatch,page_size):
     read=Mock(return_value={'dialogs':[],'next_offset':None})
     monkeypatch.setattr(api,'listing',read)
@@ -160,7 +160,7 @@ def test_api_page_size_contract_and_legacy_default(monkeypatch,page_size):
     request=make_mocked_request('GET','/api/platform/ai/dialogs'+
                                ('' if page_size is None else '?page_size='+page_size))
     response=asyncio.run(api.handler(lambda _:PROFILE,'https://crm.test',Mock(),'dialogs')(request))
-    valid=page_size in (None,'1','10','50')
+    valid=page_size in (None,'1','10','20','50')
     assert response.status==(200 if valid else 400)
     if valid:
         assert read.call_count==1

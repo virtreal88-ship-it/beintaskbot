@@ -7,12 +7,12 @@ const tenant='00000000-0000-4000-8000-000000000101',channel='00000000-0000-4000-
 const profile={member:{tenant_id:tenant,telegram_id:33,role:'owner',active:true,permissions:['dialogs']},
   capabilities:{modules:{dialogs:true},dialog_company_binding:true}};
 const savedFilters={channel:'connect:'+channel,agent:'unassigned',state:'manual',lifecycle:'all'};
-const dialogs=Array.from({length:25},(_,index)=>({provider:'connect',channel_id:channel,channel_name:'Saved source',
+const dialogs=Array.from({length:35},(_,index)=>({provider:'connect',channel_id:channel,channel_name:'Saved source',
   lead_id:1000+index,conversation_id:`99410000${String(index).padStart(3,'0')}@s.whatsapp.net`,
   customer_kind:'contact',customer_name:`Synthetic customer ${String(index+1).padStart(2,'0')}`,
   state:'human',display_state:'manual',can_send:false,available_actions:[],avatar_status:'unavailable',
   last_message_text:'Synthetic preview retained while another page loads.',last_message_type:'text',
-  last_message_at:new Date(Date.UTC(2026,11,9,8,25-index)).toISOString()}));
+  last_message_at:new Date(Date.UTC(2026,11,9,8,35-index)).toISOString()}));
 function deferred(){let resolve;const promise=new Promise(done=>{resolve=done;});return {promise,resolve};}
 function startedRequest(gate,label){
   let timer;
@@ -76,15 +76,15 @@ const afterPaint=page=>page.evaluate(()=>new Promise(resolve=>requestAnimationFr
       assert.equal(await notice.textContent(),'');
       assert.equal(await rows.count(),0,'pending response has not disclosed a fabricated list');
 
-      responses[0].resolve();await rows.nth(9).waitFor();await afterPaint(page);
-      assert.equal(await rows.count(),10);
+      responses[0].resolve();await rows.nth(19).waitFor();await afterPaint(page);
+      assert.equal(await rows.count(),20);
       assert.equal(await progress.isVisible(),false);
       assert.equal(await more.isVisible(),true);
-      assert.match(await count.textContent(),/25/);
+      assert.match(await count.textContent(),/35/);
       await page.waitForTimeout(250);
       assert.equal(calls.length,1,'the first page does not automatically load the remaining dialogs');
       await page.evaluate(()=>{window.pagingNodes=[...document.querySelectorAll('#operatorRows > [data-open-operator]')];});
-      const stableFirstTen=()=>page.evaluate(()=>window.pagingNodes.every((node,index)=>
+      const stableFirstTwenty=()=>page.evaluate(()=>window.pagingNodes.every((node,index)=>
         node.isConnected&&node===document.querySelectorAll('#operatorRows > [data-open-operator]')[index]));
       const rememberPosition=()=>page.evaluate(()=>{
         const nodes=[...document.querySelectorAll('#operatorRows > [data-open-operator]')];
@@ -109,31 +109,31 @@ const afterPaint=page=>page.evaluate(()=>new Promise(resolve=>requestAnimationFr
       const firstPosition=await rememberPosition();
       assert(firstPosition.range>0&&firstPosition.scroll>0,
         `the pagination scenario exercises a scrolled list (${width}px: ${JSON.stringify(firstPosition)})`);
-      assert.equal(await rows.count(),10);
-      assert(await stableFirstTen(),'loading More leaves the first ten cards mounted');
-      assert.equal(await progress.isVisible(),false,'appending a page does not show the cold-start progress');
-      responses[1].resolve();await rows.nth(19).waitFor();await afterPaint(page);
       assert.equal(await rows.count(),20);
-      assert(await stableFirstTen(),'More appends ten cards without recreating the first ten');
+      assert(await stableFirstTwenty(),'loading More leaves the first twenty cards mounted');
+      assert.equal(await progress.isVisible(),false,'appending a page does not show the cold-start progress');
+      responses[1].resolve();await rows.nth(29).waitFor();await afterPaint(page);
+      assert.equal(await rows.count(),30);
+      assert(await stableFirstTwenty(),'More appends ten cards without recreating the first twenty');
       await checkPosition();
       await page.waitForTimeout(250);
       assert.equal(calls.length,2,'the final page still requires another More click');
       assert.equal(await more.isVisible(),true);
 
       await more.click();await startedRequest(started[2],'third page');await afterPaint(page);await rememberPosition();
-      responses[2].resolve();await rows.nth(24).waitFor();await afterPaint(page);
-      assert.equal(await rows.count(),25);
-      assert(await stableFirstTen(),'the final short page also preserves the original ten cards');
+      responses[2].resolve();await rows.nth(34).waitFor();await afterPaint(page);
+      assert.equal(await rows.count(),35);
+      assert(await stableFirstTwenty(),'the final short page also preserves the original ten cards');
       await checkPosition();
       assert.equal(await more.isVisible(),false,'More disappears only when the server has no next offset');
       await page.waitForTimeout(250);
-      assert.deepEqual(calls.map(query=>Number(query.offset)),[0,10,20]);
+      assert.deepEqual(calls.map(query=>Number(query.offset)),[0,20,30]);
+      assert.deepEqual(calls.map(query=>query.page_size),['20','10','10']);
       for(const query of calls){
-        assert.equal(query.page_size,'10');
         for(const [key,value] of Object.entries(savedFilters))assert.equal(query[key],value,`saved ${key} persists on every page`);
       }
       const text=await list.textContent();
-      for(let index=1;index<=25;index++)
+      for(let index=1;index<=35;index++)
         assert.equal(text.split(`Synthetic customer ${String(index).padStart(2,'0')}`).length-1,1,'every dialog appears once');
       assert.equal(await notice.textContent(),'');
       assert.deepEqual(writes,[]);assert.deepEqual(errors,[]);
@@ -141,6 +141,6 @@ const afterPaint=page=>page.evaluate(()=>new Promise(resolve=>requestAnimationFr
       prefs.resolve();responses.forEach(response=>response.resolve());await page.close();
     }
   }
-  console.log('PASS: saved filters, neutral cold progress, 10→20→25 on More, retained DOM/focus/scroll; mobile/desktop');
+  console.log('PASS: saved filters, neutral cold progress, 20→30→35 on More, retained DOM/focus/scroll; mobile/desktop');
   }finally{await browser.close();}
 })().catch(error=>{console.error(error);process.exitCode=1;});
