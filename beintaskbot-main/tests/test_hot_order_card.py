@@ -1,9 +1,12 @@
+import json
 from uuid import uuid4
 
 import pytest
 
 import tenant_hot_order_card as card
 import tenant_hot_orders as orders
+from tenant_crm_relation_identity import current_binding
+from tenant_kommo_board_provenance import digest
 from tenant_scoped_access_store import read_access_profile
 from test_order_deal_links import command, deal_workspace
 from test_tenant_support_inbox import A, B, CA, PROFILE, database, db
@@ -25,10 +28,15 @@ def test_card_uses_real_references_and_separate_price(deal_workspace, db, monkey
     monkeypatch.setattr(card,'_connect',lambda:db)
     owner,customer,outsider=records(db)
     deal=deal_workspace[0]
-    db.execute("UPDATE saas_crm_native_deals SET budget='259.10' WHERE tenant_id=%s AND id=%s",(A,deal['id']))
+    db.execute("UPDATE saas_crm_native_deals SET budget='259.10',contact_id=%s WHERE tenant_id=%s AND id=%s",
+               (customer['contact_id'],A,deal['id']))
     db.commit()
-    inherited=orders.create_order(owner,command(deal=deal,customer=customer))
+    inherited=orders.create_order(owner,command(deal=deal))
     assert inherited['price']=='259.10'
+    assert inherited['client_name']=='CRM client'
+    with db.cursor() as cur:
+        cur.execute('SELECT contact_id::text,company_id::text FROM saas_hot_orders WHERE id=%s',(inherited['id'],))
+        assert cur.fetchone()==customer
     db.execute("UPDATE saas_crm_native_deals SET budget='300' WHERE tenant_id=%s AND id=%s",(A,deal['id']))
     db.commit()
     assert card.detail(PROFILE,inherited['id'])['order']['price']=='259.10'
@@ -72,3 +80,33 @@ def test_edit_legacy_order_checks_version_and_rights(deal_workspace, db, monkeyp
     with pytest.raises(orders.TenantHotOrderError) as denied:
         card.update(PROFILE,{**payload,'expected_updated_at':first['updated_at']})
     assert denied.value.status==403
+
+
+def test_kommo_inherits_only_verified_current_mappings(deal_workspace, db):
+    owner, customer, _ = records(db)
+    deal = {'source':'kommo','id':'1234'}
+    raw = {'_embedded':{'contacts':[{'id':11},{'id':12,'is_main':True}],'companies':[{'id':13}]}}
+    db.execute("""INSERT INTO saas_tenant_integrations(tenant_id,provider,status,account_domain,connected_at)
+        VALUES(%s,'kommo_manual','connected','orders.kommo.com',now())""", (A,))
+    db.execute("INSERT INTO saas_crm_deals(tenant_id,kommo_lead_id,name,raw) VALUES(%s,1234,'Kommo deal',%s::jsonb)",
+               (A,json.dumps(raw)))
+    with db.cursor() as cur:
+        binding = current_binding(cur,A)
+    db.execute("""INSERT INTO saas_crm_board_provenance
+        (tenant_id,resource,external_id,account_id,connection_generation,raw_digest,source_revision)
+        VALUES(%s,'leads',1234,%s,%s,%s,'revision')""",(A,binding.account_id,binding.connection_generation,digest(raw)))
+    for kind,external_id in (('contact','12'),('company','13')):
+        db.execute("""INSERT INTO saas_crm_relation_identities
+            (tenant_id,provider,account_id,connection_generation,entity_type,internal_id,external_id,provenance,evidence_id)
+            VALUES(%s,'kommo',%s,%s,%s,%s,%s,'imported','fixture')""",
+            (A,binding.account_id,binding.connection_generation,kind,customer[kind+'_id'],external_id))
+    db.commit()
+    saved = orders.create_order(owner,command(deal=deal,customer={}))
+    assert saved['client_name']=='CRM client'
+    with db.cursor() as cur:
+        cur.execute('SELECT contact_id::text,company_id::text FROM saas_hot_orders WHERE id=%s',(saved['id'],))
+        assert cur.fetchone()==customer
+    db.execute("UPDATE saas_crm_board_provenance SET connection_generation='older' WHERE tenant_id=%s",(A,))
+    db.commit()
+    with pytest.raises(orders.TenantHotOrderError):
+        orders.create_order(owner,command(deal=deal,customer={}))
