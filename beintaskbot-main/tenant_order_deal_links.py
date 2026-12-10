@@ -121,7 +121,7 @@ def read_relation(profile, query):
             if query['relation'] != 'deal':
                 raise TenantHotOrderError('Sorğu düzgün deyil.')
             deal = reference({'source':query.get('source'), 'id':query.get('deal_id')})
-            _, writable = require_deal(cur, fresh, deal)
+            deal_row, writable = require_deal(cur, fresh, deal)
             services = [item['id'] for item in policy.services() if policy.matches_service(item['id'])]
             cur.execute("""SELECT o.id, o.client_name, o.status, o.created_at, o.description
                 FROM saas_hot_orders o JOIN saas_hot_order_deal_links l
@@ -145,5 +145,9 @@ def read_relation(profile, query):
                     ORDER BY o.created_at DESC,o.id DESC LIMIT 30""",
                     (tenant,policy.policy.privileged,actor,search,search,search,search))
                 candidates = [dict(row,id=str(row['id']),created_at=row['created_at'].isoformat()) for row in cur.fetchall()]
+            from tenant_hot_order_card import deal_budget, deal_customer
+            customer = deal_customer(cur,fresh,deal_row)
             return {'orders': orders, 'candidates': candidates, 'can_link': writable,
+                    'contact':customer.get('contact'),'company':customer.get('company'),
+                    'budget':deal_budget(deal_row),
                     'can_create': writable and policy.allowed('create')}

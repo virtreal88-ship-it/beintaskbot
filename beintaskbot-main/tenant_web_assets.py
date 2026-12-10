@@ -145,6 +145,7 @@ ASSETS = (
     ('/assets/tenant-members-ui.css', 'tenant-members-ui.css', 'no-cache, max-age=0, must-revalidate'),
     ('/assets/tenant-hot-order-settings.js', 'tenant-hot-order-settings.js', 'no-store'),
     ('/assets/tenant-hot-orders.js', 'tenant-hot-orders.js', 'no-store'),
+    ('/assets/tenant-hot-order-card.js', 'tenant-hot-order-card.js', 'no-store'),
     ('/assets/tenant-hot-order-completion.js', 'tenant-hot-order-completion.js', 'no-cache'),
     ('/assets/tenant-crm-sync.js', 'tenant-crm-sync.js', 'no-store'),
     ('/assets/tenant-deal-bulk.js', 'tenant-deal-bulk.js', 'no-store'),
