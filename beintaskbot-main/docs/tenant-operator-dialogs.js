@@ -91,7 +91,9 @@
   const filterIds=['operatorChannel','operatorAgent','operatorState','operatorLifecycle'],filterKeys=['channel','agent','state','lifecycle'];
   const filterCopy=key=>({scope:{ru:'Диалоги',az:'Dialoqlar',en:'Conversations'},loadFailed:{ru:'Не удалось загрузить сохранённые фильтры.',az:'Saxlanmış filtrlər yüklənmədi.',en:'Saved filters could not be loaded.'},saving:{ru:'Сохраняем…',az:'Saxlanılır…',en:'Saving…'},saved:{ru:'Сохранено',az:'Saxlanıldı',en:'Saved'},saveFailed:{ru:'Не удалось сохранить фильтры. Выбор действует только сейчас.',az:'Filtrlər saxlanmadı. Seçim yalnız indi tətbiq olunur.',en:'Filters could not be saved. This selection applies only now.'}}[key]?.[i18n.language]||'');
   const dialogueSources=['connect','tiktok','instagram','operator_widget','kommo'];
-  let selectedSources=[];
+  let selectedSources=[],listedDialogueSources=new Set();
+  const isDialogueChannel=value=>/^connect:[^:*]+$/.test(value);
+  const providerOf=value=>String(value).split(':')[0];
   const sourceAllows=source=>!selectedSources.length||selectedSources.includes(source);
   const sourceFilterQuery=()=>selectedSources.length?{sources:selectedSources.join(',')}:{};
   const filterSnapshot=()=>({...Object.fromEntries(filterIds.map((id,i)=>[filterKeys[i],$(id)?.value||(i===3?'all':'')])),sources:[...selectedSources]});
@@ -109,7 +111,9 @@
     $('operatorSourceTrigger').disabled=!!filterPreferencesFlight;
     group.querySelector('[data-source-filter=""]+span').textContent=all;
     const channel=$('operatorChannel');
-    const known=new Set([...channel.options].map(option=>option.value.split(':')[0]));
+    const known=new Set(listedDialogueSources);
+    if(capabilities.tiktok_zernio_read?.dialogs&&capabilities.tiktok_zernio_read.source_id)known.add('tiktok');
+    if(capabilities.instagram_inbox)known.add('instagram');
     for(const source of dialogueSources){
       const control=group.querySelector('[data-source-filter="'+source+'"]');
       control.nextElementSibling.textContent=names[source];
@@ -147,8 +151,11 @@
     if($('operatorSourceFilter'))$('operatorSourceFilter').disabled=true;
     if($('operatorSourceTrigger'))$('operatorSourceTrigger').disabled=true;
     const flight=(async()=>{try{const saved=(await rawApi(endpoint+'dialogs/preferences',{signal:controller.signal})).result;if(version!==epoch)return;
-      filterIds.forEach((id,i)=>{const node=$(id),value=saved?.[filterKeys[i]]||(i===3?'all':'');if(!node)return;if(value&&![...node.options].some(option=>option.value===value)&&i<2)node.add(new Option(value,value));node.value=value;});
+      const savedChannel=saved?.channel||'',legacySource=!isDialogueChannel(savedChannel)&&savedChannel.includes(':')?providerOf(savedChannel):'';
       selectedSources=Array.isArray(saved?.sources)?dialogueSources.filter(source=>saved.sources.includes(source)):[];
+      // Old presets used the channel field for source-only choices.
+      if(!selectedSources.length&&dialogueSources.includes(legacySource))selectedSources=[legacySource];
+      filterIds.forEach((id,i)=>{const node=$(id),value=i===0?(isDialogueChannel(savedChannel)?savedChannel:''):saved?.[filterKeys[i]]||(i===3?'all':'');if(!node)return;if(value&&![...node.options].some(option=>option.value===value)&&i<2)node.add(new Option(value,value));node.value=value;});
       filterPreferencesLoaded=true;rememberOwnerOverviewMode();updateFilterIndicator();renderSourceBar();
     }catch(error){if(version===epoch){filterPreferencesLoaded=true;if($('operatorFilterSaveStatus'))$('operatorFilterSaveStatus').textContent=filterCopy('loadFailed');}}
     finally{clearTimeout(timeout);if(version===epoch){filterPreferencesFlight=null;filterIds.forEach(id=>{if($(id))$(id).disabled=false;});renderSourceBar();}}})();filterPreferencesFlight=flight;return flight;
@@ -2283,21 +2290,6 @@
     document.addEventListener(event,()=>{if(commentsSession)closeComments();});
   document.addEventListener('tenant-chat-open',()=>{if(commentsSession)closeComments();});
 
-  const sourceBarText=key=>({
-    all:{ru:'Все',az:'Hamısı',en:'All'},
-    whatsapp:{ru:'WhatsApp',az:'WhatsApp',en:'WhatsApp'},
-    more:{ru:'Другие источники',az:'Digər mənbələr',en:'More sources'}
-  }[key]?.[i18n.language]||key);
-  function sourceOrder(value,name){
-    if(!value)return 0;
-    if(value==='connect:*')return 1;
-    const ownTikTok=capabilities.tiktok_zernio_read?.source_id;
-    if(ownTikTok&&value==='tiktok:'+ownTikTok)return 2;
-    if(value.startsWith('tiktok:')||/tiktok/i.test(name))return 3;
-    if(/instagram/i.test(name))return 4;
-    if(value.startsWith('operator_widget:')||/chat|чат|çat/i.test(name))return 5;
-    return 6;
-  }
   let inboxMode='chats',commentsSession=null;
   const inboxModes=['chats','tiktok','instagram'];
   const commentSourceAvailable=name=>hasRight('dialogs')&&Boolean(name==='tiktok'
@@ -2465,24 +2457,20 @@
     for(const id of ['operatorCommentPublications','operatorPublicationConversation'])$(id).hidden=inboxMode==='chats';
   }
   function setOptions(id,items,placeholder){
-    const select=$(id),value=select.value,selected=select.selectedOptions[0]?.textContent;
+    const select=$(id),channelFilter=id==='operatorChannel',selected=select.selectedOptions[0]?.textContent;
+    const value=channelFilter&&!isDialogueChannel(select.value)?'':select.value;
     const entries=[['',t(placeholder)]];
-    if(id==='operatorChannel'&&items.some(item=>String(item.id).startsWith('connect:')))entries.push(['connect:*',sourceBarText('whatsapp')]);
+    if(channelFilter)listedDialogueSources=new Set(items.map(item=>providerOf(item.id)));
     if(id==='operatorAgent')entries.push(['unassigned',t('noAgent')]);
     for(const item of items){
-      entries.push([String(item.id),String(item.name||item.id)]);
+      if(!channelFilter||isDialogueChannel(item.id))entries.push([String(item.id),String(item.name||item.id)]);
     }
-    const zernio=capabilities.tiktok_zernio_read;
-    const tiktokChatSource=zernio?.dialogs&&zernio.source_id;
-    if(id==='operatorChannel'&&tiktokChatSource&&!entries.some(([id])=>id==='tiktok:'+tiktokChatSource))
-      entries.push(['tiktok:'+tiktokChatSource,'TikTok']);
-    if(id==='operatorChannel'&&capabilities.instagram_inbox)entries.push(['instagram:'+capabilities.instagram_inbox,'Instagram']);
     if(value&&!entries.some(([id])=>id===value))entries.push([value,selected||value]);
-    if(id==='operatorChannel')entries.sort((a,b)=>sourceOrder(...a)-sourceOrder(...b));
-    if(select.options.length===entries.length&&entries.every(([id,text],i)=>select.options[i].value===id&&select.options[i].textContent===text))return;
-    select.replaceChildren(...entries.map(([id,text])=>new Option(text,id)));
-    select.value=value;
-    if(id==='operatorChannel')renderSourceBar();
+    if(select.options.length!==entries.length||!entries.every(([id,text],i)=>select.options[i].value===id&&select.options[i].textContent===text)){
+      select.replaceChildren(...entries.map(([id,text])=>new Option(text,id)));
+      select.value=value;
+    }
+    if(channelFilter)renderSourceBar();
   }
   let lastUnreadCount=null,readRefreshAfterListFlight=false,tikTokUnread=0,instagramUnread=0;
   let nativeListCount=0,zernioListCount=0,zernioListHasMore=false,instagramListCount=0,instagramListHasMore=false;
@@ -2513,9 +2501,7 @@
   }
   function paintDialogueListCount(){
     const label=$('operatorResultsCount');if(!label)return;
-    const zernio=capabilities.tiktok_zernio_read;
-    const directOnly=zernio?.dialogs&&$('operatorChannel')?.value==='tiktok:'+zernio.source_id;
-    const count=(directOnly?0:nativeListCount)+(sourceAllows('tiktok')?zernioListCount:0)+(sourceAllows('instagram')?instagramListCount:0);
+    const count=nativeListCount+(sourceAllows('tiktok')?zernioListCount:0)+(sourceAllows('instagram')?instagramListCount:0);
     const more=(sourceAllows('tiktok')&&zernioListHasMore)||(sourceAllows('instagram')&&instagramListHasMore);
     const text=t('dialogResultCount').replace('{count}',String(count)+(more?'+':''));
     if(label.textContent!==text)label.textContent=text;
@@ -3251,16 +3237,16 @@
   }
 
   function syncNativeDialogSources(){
-    const tikTokChannel=$('operatorChannel')?.value;
+    const channel=$('operatorChannel')?.value;
     const workScope=ownerWorkFilter();
     const instagram=capabilities.instagram_inbox;
     window.tenantInstagramDialogs?.mount(member,instagram && sourceAllows('instagram') && !embeddedConversation && !colleagueId() && (!workScope || workScope==='own-work')
-      && (!tikTokChannel || tikTokChannel==='instagram:'+instagram)
+      && !channel
       && !$('operatorAgent')?.value && !$('operatorState')?.value ? instagram : null,
       searchValue($('operatorSearch')).trim(),queueMode(),workScope==='own-work',!embeddedConversation&&!colleagueId()&&instagram);
     const zernio=capabilities.tiktok_zernio_read;
     window.tenantZernioTrial?.mount(member,zernio?.dialogs&&sourceAllows('tiktok')&&!embeddedConversation&&!colleagueId()&&!workScope
-      && (!tikTokChannel||tikTokChannel==='tiktok:'+zernio.source_id)
+      && !channel
       && !$('operatorAgent')?.value&&!$('operatorState')?.value&&queueMode()==='all'?zernio.source_id:null,
       searchValue($('operatorSearch')).trim(),{staff:zernio?.staff_read===true});
   }
