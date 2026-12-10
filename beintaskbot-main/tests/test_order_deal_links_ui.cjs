@@ -2,7 +2,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const {JSDOM} = require('../.support-test-deps/node_modules/jsdom');
 
-const dom = new JSDOM(`<button data-view="hot_orders">Orders</button><div id="card"></div>
+const dom = new JSDOM(`<button data-view="hot_orders">Orders</button><div id="card"><div data-deal-tab-actions></div></div>
   <main id="view-hot_orders">${['Count','Create','Refresh','Notice','List','Prev','Next','Page']
     .map(key=>`<button id="hotOrder${key}"></button>`).join('')}</main>`,
   {url:'https://crm.example/app',runScripts:'outside-only'});
@@ -36,27 +36,38 @@ window.fetch=async (url,opts={})=>{
     return reply({order:recent});
   }
   if(query.get('relation')==='deal')return reply({orders:linked,candidates:query.has('search')?[existing]:[],
-    can_link:true,can_create:true});
+    can_link:true,can_create:true,budget:'70.00',contact:{id:'attached-client',label:'Client'}});
   if(query.get('relation')==='order')return reply({deal});
+  if(query.get('relation')==='detail')return reply({order:recent,deal,has_deal:true});
+  if(!query.has('order_id'))return reply({orders:[],total:0});
   assert.equal(query.get('order_id'),recent.id);
   assert.equal(query.get('expected_user_id'),'11');
   return reply({orders:[recent],total:1});
 };
-window.eval(fs.readFileSync(require.resolve('../docs/tenant-hot-orders.js'),'utf8'));
+for(const script of ['tenant-hot-order-card.js','tenant-hot-orders.js']){
+  window.eval(fs.readFileSync(require.resolve('../docs/'+script),'utf8'));
+}
 const flush=()=>new Promise(resolve=>setImmediate(resolve));
 (async()=>{
   await flush();
   window.tenantOrderDealLinks.mount(field('card'),deal,{contact_name:'Client',contact_phone:'+12025550146'},
     ()=>true,()=>true);
   await flush();
+  const toolbar=field('card').querySelector('[data-deal-tab-actions]');
+  assert.deepEqual([...toolbar.querySelectorAll('button')].map(button=>button.textContent),['Создать заказ','Привязать существующий заказ']);
+  assert.doesNotMatch(field('card').textContent,/Связанных заказов пока нет/);
+  assert.equal(field('card').querySelector('h3'),null);
   tap('Создать заказ');
-  assert.equal(field('hotClient').value,'Client');
-  assert.equal(field('hotPhone').value,'+12025550146');
-  field('hotDescription').value='Synthetic order';
-  const submit=()=>field('hotOrderForm').dispatchEvent(new window.Event('submit',{cancelable:true}));
+  const card=field('hotOrderCard');
+  assert.match(card.textContent,/Client/);
+  assert.equal(card.querySelector('[name=phone]').value,'+12025550146');
+  assert.equal(card.querySelector('[name=order_price]').value,'70.00');
+  card.querySelector('[name=description]').value='Synthetic order';
+  const submit=()=>field('hotOrderEdit').dispatchEvent(new window.Event('submit',{cancelable:true}));
   submit();await flush();submit();await flush();
   assert.deepEqual(sent[0], sent[1]);
   assert.deepEqual(sent[0].deal,deal);
+  assert.deepEqual(sent[0].customer,{contact_id:'attached-client'});
   tap('Привязать существующий заказ');await flush();
   const select=field('card').querySelector('select');
   assert.equal(select.value,'');

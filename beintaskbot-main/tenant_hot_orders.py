@@ -105,13 +105,11 @@ def create_order(profile: dict, data: dict) -> dict:
             customer = {}
             if linked_customer:
                 from tenant_hot_order_card import resolve_customer
-                customer = resolve_customer(cur, fresh, payload['customer'], required=bool(payload['customer']) or not deal)
+                customer = resolve_customer(cur, fresh, payload['customer'], required=bool(payload['customer']))
             order_price=payload.get('price_minor')
             if deal:
                 from tenant_hot_order_card import add_missing_customer, deal_budget, deal_customer, price_minor
                 add_missing_customer(customer,deal_customer(cur,fresh,deal_row))
-                if linked_customer and not customer:
-                    raise TenantHotOrderError('Müştəri və ya şirkət seçin.')
                 if 'price' not in data:
                     order_price=price_minor(deal_budget(deal_row))
             cur.execute('''INSERT INTO saas_hot_orders
@@ -119,7 +117,8 @@ def create_order(profile: dict, data: dict) -> dict:
                  reward_minor,created_by,price_minor,contact_id,company_id)
                 VALUES (%s::uuid,%s::uuid,%s::uuid,%s,'open',%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)
                 ON CONFLICT (tenant_id,created_by,request_id) DO NOTHING RETURNING *''',
-                (tenant, order_id, request_id, fingerprint, payload['service_id'], customer.get('label',payload['client_name']),
+                (tenant, order_id, request_id, fingerprint, payload['service_id'],
+                 customer.get('label') or payload['client_name'] or f'Sifariş #{order_id[:8]}',
                  payload['description'], payload['phone'], payload['address'], payload['priority'],
                  service_reward(policy.settings, payload['service_id']), user,order_price,
                  customer.get('contact_id'),customer.get('company_id')))

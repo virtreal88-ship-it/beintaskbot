@@ -108,5 +108,10 @@ def test_kommo_inherits_only_verified_current_mappings(deal_workspace, db):
         assert cur.fetchone()==customer
     db.execute("UPDATE saas_crm_board_provenance SET connection_generation='older' WHERE tenant_id=%s",(A,))
     db.commit()
-    with pytest.raises(orders.TenantHotOrderError):
-        orders.create_order(owner,command(deal=deal,customer={}))
+    unlinked = orders.create_order(owner,command(deal=deal,customer={},client_name=''))
+    standalone = orders.create_order(owner,command(customer={},client_name=''))
+    for order in (unlinked,standalone):
+        assert order['client_name'].startswith('Sifariş #')
+        with db.cursor() as cur:
+            cur.execute('SELECT contact_id,company_id FROM saas_hot_orders WHERE id=%s',(order['id'],))
+            assert cur.fetchone()=={'contact_id':None,'company_id':None}
