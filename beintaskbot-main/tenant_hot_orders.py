@@ -34,7 +34,10 @@ def authorize(profile: dict) -> HotOrderPolicy:
 
 def public_row(row: dict, policy: HotOrderPolicy | None = None) -> dict:
     result = {key: (value.isoformat() if hasattr(value, 'isoformat') else str(value) if isinstance(value, uuid.UUID) else value)
-            for key, value in row.items() if key not in {'fingerprint', 'request_id','archived_at'}}
+            for key, value in row.items() if key not in {'fingerprint','request_id','archived_at',
+                'price_minor','contact_id','company_id','edit_request_id','edit_fingerprint'}}
+    if row.get('price_minor') is not None:
+        result['price'] = format(Decimal(row['price_minor'])/100, '.2f')
     if policy:
         result['actions'] = {'claim':policy.can_claim(row), 'cancel':policy.can_edit(row),
             'complete':policy.can_complete(row),'approve':policy.can_review(row),'reject':policy.can_review(row),
@@ -61,7 +64,8 @@ def create_order(profile: dict, data: dict) -> dict:
     if not policy.allowed('create'):
         raise TenantHotOrderError('Sifariş yaratmaq üçün icazəniz yoxdur.', 403)
     payload = {}
-    for key, maximum, required in [('service_id',80,True),('client_name',120,True),('description',8000,True),
+    linked_customer = 'customer' in data
+    for key, maximum, required in [('service_id',80,True),('client_name',120,not linked_customer),('description',8000,True),
                                    ('phone',80,False),('address',500,False)]:
         value = data.get(key, '')
         if not isinstance(value, str) or len(value.strip()) > maximum or (required and not value.strip()):
@@ -72,6 +76,11 @@ def create_order(profile: dict, data: dict) -> dict:
     deal = reference(data['deal']) if 'deal' in data else None
     if deal:
         payload['deal'] = deal
+    if linked_customer or 'price' in data:
+        from tenant_hot_order_card import customer_ref, price_minor
+        payload['price_minor'] = price_minor(data.get('price'))
+        if linked_customer:
+            payload['customer'] = customer_ref(data['customer'])
     if payload['priority'] not in ('normal', 'urgent'):
         raise TenantHotOrderError('Prioritet düzgün deyil.')
     if payload['service_id'] not in {row['id'] for row in policy.services()}:
@@ -82,23 +91,34 @@ def create_order(profile: dict, data: dict) -> dict:
     with _connect() as conn:
         ensure_hot_order_schema(conn)
         with conn.cursor() as cur:
-            if deal:
+            if deal or linked_customer or 'price_minor' in payload:
                 from tenant_order_deal_links import current, require_deal
                 fresh, policy = current(cur, profile)
                 if not policy.allowed('create'):
                     raise TenantHotOrderError('Sifariş yaratmaq üçün icazəniz yoxdur.',403)
-                _, writable = require_deal(cur, fresh, deal, update=True)
-                if not writable:
-                    raise TenantHotOrderError('İcazə yoxdur.',403)
+                if deal:
+                    deal_row, writable = require_deal(cur, fresh, deal, update=True)
+                    if not writable:
+                        raise TenantHotOrderError('İcazə yoxdur.',403)
                 if payload['service_id'] not in {item['id'] for item in policy.services()}:
                     raise TenantHotOrderError('Aktiv xidmət seçin.')
+            customer = {}
+            if linked_customer:
+                from tenant_hot_order_card import resolve_customer
+                customer = resolve_customer(cur, fresh, payload['customer'], required=True)
+            order_price=payload.get('price_minor')
+            if deal and 'price' not in data:
+                from tenant_hot_order_card import deal_budget, price_minor
+                order_price=price_minor(deal_budget(deal_row))
             cur.execute('''INSERT INTO saas_hot_orders
-                (tenant_id,id,request_id,fingerprint,status,service_id,client_name,description,phone,address,priority,reward_minor,created_by)
-                VALUES (%s::uuid,%s::uuid,%s::uuid,%s,'open',%s,%s,%s,%s,%s,%s,%s,%s)
+                (tenant_id,id,request_id,fingerprint,status,service_id,client_name,description,phone,address,priority,
+                 reward_minor,created_by,price_minor,contact_id,company_id)
+                VALUES (%s::uuid,%s::uuid,%s::uuid,%s,'open',%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)
                 ON CONFLICT (tenant_id,created_by,request_id) DO NOTHING RETURNING *''',
-                (tenant, order_id, request_id, fingerprint, payload['service_id'], payload['client_name'],
+                (tenant, order_id, request_id, fingerprint, payload['service_id'], customer.get('label',payload['client_name']),
                  payload['description'], payload['phone'], payload['address'], payload['priority'],
-                 service_reward(policy.settings, payload['service_id']), user))
+                 service_reward(policy.settings, payload['service_id']), user,order_price,
+                 customer.get('contact_id'),customer.get('company_id')))
             row = cur.fetchone()
             if row:
                 if deal:

@@ -25,7 +25,7 @@ if (document.body.dataset.appUi === 'kwid') {
   body.dataset.sidebar=preference('tenant-app-sidebar','expanded')==='collapsed'?'collapsed':'expanded'
   const t=key=>window.tenantI18n?.t(key)||key
   const language=()=>window.tenantI18n?.language||document.documentElement.lang||'az'
-  const crmLabels={ru:{tasks:'Задачи',customers:'Контакты',companies:'Компании',deals:'Сделки',hot_orders:'Заказы',instructions:'Инструкции'},az:{tasks:'Tapşırıqlar',customers:'Əlaqələr',companies:'Şirkətlər',deals:'Sövdələşmələr',hot_orders:'Sifarişlər',instructions:'Təlimatlar'},en:{tasks:'Tasks',customers:'Contacts',companies:'Companies',deals:'Deals',hot_orders:'Orders',instructions:'Instructions'}}
+  const crmLabels={ru:{tasks:'Задачи',customers:'Клиенты',companies:'Компании',deals:'Сделки',hot_orders:'Заказы',instructions:'Инструкции'},az:{tasks:'Tapşırıqlar',customers:'Müştərilər',companies:'Şirkətlər',deals:'Sövdələşmələr',hot_orders:'Sifarişlər',instructions:'Təlimatlar'},en:{tasks:'Tasks',customers:'Customers',companies:'Companies',deals:'Deals',hot_orders:'Orders',instructions:'Instructions'}}
   const aiLabels={ru:{ai_administrator:'Обучение AI',ai_agents:'AI-агенты',ai_dashboard:'AI-панель',ai_analytics:'AI-аналитика',knowledge_center:'Центр знаний',support_cases:'Кейсы',ai_testing:'Тестирование AI'},az:{ai_administrator:'AI təlimi',ai_agents:'AI agentlər',ai_dashboard:'AI paneli',ai_analytics:'AI analitikası',knowledge_center:'Bilik mərkəzi',support_cases:'Keyslər',ai_testing:'AI sınağı'},en:{ai_administrator:'AI Learning',ai_agents:'AI agents',ai_dashboard:'AI Dashboard',ai_analytics:'AI Analytics',knowledge_center:'Knowledge Center',support_cases:'Cases',ai_testing:'AI testing'}}
   const employeeLabels={ru:'Сотрудники и доступ',az:'Əməkdaşlar və giriş',en:'Employees and access'}
   const reportLabel=()=>({ru:'Отчёты',az:'Hesabatlar',en:'Reports'}[language()]||'Reports');
@@ -67,7 +67,7 @@ if (document.body.dataset.appUi === 'kwid') {
   document.addEventListener('keydown',event=>{if(event.key==='Escape'){closeUserMenu();mobileMenu(false)}})
   applyTheme()
 
-  const groups=[{id:'operator',label:t('operatorWorkspace'),pages:['dialogs','support']},{id:'crm',label:'CRM',pages:['tasks','deals','customers','companies','hot_orders']},{id:'ai',label:'AI',pages:['ai_agents','ai_administrator','knowledge_center','support_cases','ai_testing']},{id:'management',label:'İdarəetmə',pages:['approvals','linear','news','finance']},{id:'company',label:'Şirkət',pages:['employees','integrations','settings','profile']},{id:'reports',label:reportLabel(),pages:['night_report','ai_analytics','ai_dashboard']}]
+  const groups=[{id:'operator',label:t('operatorWorkspace'),pages:['dialogs','support']},{id:'crm',label:'CRM',pages:['tasks','deals','hot_orders','customers','companies']},{id:'ai',label:'AI',pages:['ai_agents','ai_administrator','knowledge_center','support_cases','ai_testing']},{id:'management',label:'İdarəetmə',pages:['approvals','linear','news','finance']},{id:'company',label:'Şirkət',pages:['employees','integrations','settings','profile']},{id:'reports',label:reportLabel(),pages:['night_report','ai_analytics','ai_dashboard']}]
   const containers=new Map()
   for(const group of groups){
     const section=document.createElement('div');section.className='app-nav-group';section.dataset.group=group.id

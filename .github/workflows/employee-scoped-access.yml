@@ -68,6 +68,7 @@ jobs:
           tests/test_scoped_access_foundation_postgres.py
           tests/test_instagram_work.py
           tests/test_order_deal_links.py
+          tests/test_hot_order_card.py
           tests/test_instagram_work_postgres.py
           tests/test_employee_scope_settings_postgres.py
           tests/test_employee_creation_scopes.py
@@ -230,6 +231,7 @@ jobs:
           node tests/test_ai_scoped_documents_ui.cjs
           node tests/test_tenant_ai_agent_connect_scope_ui.cjs
           node tests/test_order_deal_links_ui.cjs
+          node tests/test_hot_order_card_ui.cjs
       - name: Chromium employee matrix, tasks and CRM
         if: ${{ !cancelled() }}
         run: |

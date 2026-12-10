@@ -61,5 +61,11 @@ def ensure_hot_order_schema(conn) -> None:
             )""")
             cur.execute("""CREATE INDEX IF NOT EXISTS saas_hot_order_deal_lookup
                 ON saas_hot_order_deal_links(tenant_id,source,deal_id,order_id)""")
+            cur.execute("""ALTER TABLE saas_hot_orders
+                ADD COLUMN IF NOT EXISTS price_minor BIGINT CHECK (price_minor BETWEEN 0 AND 99999999999999),
+                ADD COLUMN IF NOT EXISTS contact_id UUID,
+                ADD COLUMN IF NOT EXISTS company_id UUID,
+                ADD COLUMN IF NOT EXISTS edit_request_id UUID,
+                ADD COLUMN IF NOT EXISTS edit_fingerprint TEXT""")
         conn.commit()
         _ready = True

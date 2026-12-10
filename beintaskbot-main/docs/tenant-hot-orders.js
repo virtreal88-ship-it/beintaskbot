@@ -11,7 +11,7 @@
     en:{label:'Delete',confirm:'Delete this order from the list? Order history and recorded payments will be kept.',error:'Order deletion could not be confirmed.'}
   }[window.tenantI18n?.language||'az']);
   let linkOpened=false;
-  let dealContext=null, focusedOrder='', navigationPending=false;
+  let dealContext=null, focusedOrder='', navigationPending=false, attachments=null;
   const dealCopy=()=>({
     ru:['Заказы','Создать заказ','Привязать существующий заказ','Найти по клиенту или номеру заказа','Связать','Открыть заказ','Открыть сделку','Все заказы','Связанных заказов пока нет','Сначала завершите предыдущую отправку заказа','Выберите заказ','Найти'],
     az:['Sifarişlər','Sifariş yarat','Mövcud sifarişi bağla','Müştəri və ya sifariş nömrəsi ilə axtar','Bağla','Sifarişi aç','Sövdələşməni aç','Bütün sifarişlər','Bağlı sifariş yoxdur','Əvvəlki sifariş göndərişini tamamlayın','Sifarişi seçin','Axtar'],
@@ -58,6 +58,7 @@
     ['hotClient','hotPhone','hotAddress','hotPriority','hotDescription'].forEach(id=>$(id).disabled=on);
     $('hotService').disabled=on || missingService();
     $('hotSubmit').disabled=busy || missingService();
+    attachments?.setLocked(on);
   }
   function pages() {
     $('hotOrderPrev').disabled=loading || busy || offset===0;
@@ -68,11 +69,17 @@
   function date(value) {const d=new Date(value);return Number.isNaN(d.getTime()) ? '—' : d.toLocaleString('az-AZ',{day:'2-digit',month:'2-digit',year:'numeric',hour:'2-digit',minute:'2-digit'});}
   function render() {
     const action=(row,type,label)=>row.actions?.[type] ? `<button class="outline ${['cancel','delete'].includes(type) ? 'danger' : ''}" data-hot-action="${type}" data-hot-id="${esc(row.id)}" ${busy ? 'disabled' : ''}>${label}</button>` : '';
-    const reward=row=>`<span class="badge">Xidmət haqqı: ${esc(row.reward_amount || '0.00')} AZN${row.reward_entry_id ? ' · Balansa yazılıb' : ''}</span>`;
+    const reward=row=>window.tenantHotOrderCard?'':`<span class="badge">Xidmət haqqı: ${esc(row.reward_amount || '0.00')} AZN${row.reward_entry_id ? ' · Balansa yazılıb' : ''}</span>`;
     $('hotOrderList').innerHTML=rows.map(row=>`<article class="hot-card"><header><h2>${esc(row.client_name)}</h2><span class="badge">${esc(labels[row.status] || row.status)}</span></header><div class="hot-actions"><span class="badge">${esc(row.service_name || row.service_id)}</span>${reward(row)}${row.priority==='urgent' ? '<span class="badge hot-urgent">Təcili</span>' : ''}</div><p class="hot-text">${esc(row.description)}</p>${row.result_text?`<p class="hot-text"><strong>Nəticə:</strong> ${esc(row.result_text)}</p>`:''}${row.review_reason?`<p class="hot-text"><strong>Düzəliş səbəbi:</strong> ${esc(row.review_reason)}</p>`:''}<div class="hot-details">${row.phone ? `<span>Telefon: ${esc(row.phone)}</span>` : ''}${row.address ? `<span>Ünvan: ${esc(row.address)}</span>` : ''}<span>Yaradılıb: ${esc(date(row.created_at))}</span>${row.claimed_by ? `<span>İcraçı: ${String(row.claimed_by)===String(profile.telegram_id) ? 'Mən' : 'Əməkdaş #'+esc(row.claimed_by)}</span>` : ''}</div><div class="hot-actions">${action(row,'claim','Qəbul et')}${action(row,'release','Geri qaytar')}${action(row,'cancel','Ləğv et')}${action(row,'complete','Tamamla')}${action(row,'approve','Təsdiq et')}${action(row,'reject','Düzəlişə qaytar')}${action(row,'delete',deletionCopy().label)}</div></article>`).join('') || '<div class="panel empty">Sifariş yoxdur.</div>';
     rows.forEach((row,index)=>{
+      const card=$('hotOrderList').children?.[index];
+      const orderUI=window.tenantHotOrderCard;
+      if(card && orderUI) {
+        const heading=card.querySelector('h2');
+        heading.replaceChildren(dealButton(row.client_name,()=>openCard(row.id)));
+        if(row.price!==undefined)card.querySelector('.hot-details').prepend(orderUI.priceLine(row.price));
+      }
       if(!row.has_deal) return;
-      const card=$('hotOrderList').children[index];
       const button=dealButton(dealCopy()[6],async()=>{
         const version=epoch;
         try {
@@ -112,6 +119,16 @@
     if(loading || busy) navigationPending=true;
     nav.click();
     if(!loading && !busy) void load(0);
+    if(id && window.tenantHotOrderCard) void openCard(id);
+  }
+  function openCard(id) {
+    const version=epoch;
+    return window.tenantHotOrderCard.open(id,{
+      fields:contextFields(),current:()=>version===epoch, changed:()=>{
+        lastRead=0;
+        if(view.classList.contains('active'))void load(offset);
+      }
+    });
   }
   function close() {if(!busy) modal.classList.remove('show');}
   function open(fromDeal=null) {
@@ -133,7 +150,7 @@
     $('hotServiceHint').textContent=profile.role==='owner' ? copy.owner : copy.staff;
     $('hotServiceSettings').hidden=profile.role!=='owner';
     $('hotServiceSettings').textContent=copy.settings;
-    $('hotService').innerHTML=activeServices.map(service=>`<option value="${esc(service.id)}">${esc(service.name)} · ${esc(service.reward_amount ?? '0.00')} AZN</option>`).join('');
+    $('hotService').innerHTML=activeServices.map(service=>`<option value="${esc(service.id)}">${esc(service.name)}</option>`).join('');
     if(missingService()) $('hotService').innerHTML=`<option value="">${esc(copy.empty)}</option>`;
     if(pending) {
       if(!activeServices.some(service=>service.id===pending.service_id)) $('hotService').insertAdjacentHTML('beforeend',`<option value="${esc(pending.service_id)}">Əvvəlki xidmət</option>`);
@@ -141,6 +158,22 @@
     } else if(context) {
       $('hotClient').value=context.client.slice(0,120);
       $('hotPhone').value=context.phone.slice(0,80);
+    }
+    attachments?.root.remove();
+    const viewIdentity=epoch;
+    attachments=window.tenantHotOrderCard?.createFields({
+      fields:contextFields(),current:()=>modal.classList.contains('show') && viewIdentity===epoch,
+      initial:pending ? {deal:pending.deal,price:pending.price,
+        contact:pending.customer?.contact_id?{id:pending.customer.contact_id,label:pending.client_name}:null,
+        company:pending.customer?.company_id?{id:pending.customer.company_id,label:pending.client_name}:null} :
+        {deal:context?.ref,contact:context?.contact,company:context?.company,price:context?.price},
+      locked:!!pending,dealLocked:!!context
+    });
+    if(attachments){
+      const client=$('hotClient');
+      client.required=false;
+      client.closest('label').hidden=true;
+      client.closest('label').after(attachments.root);
     }
     lock(!!pending);$('hotSubmit').textContent=pending ? 'Eyni sorğunu yoxla' : 'Yarat';notice('hotCreateNotice',pending ? 'Əvvəlki sorğunun nəticəsini yoxlayın. Yeni sifariş yaratmayın.' : '');modal.classList.add('show');resize();
   }
@@ -150,7 +183,15 @@
       pending={request_id:crypto.randomUUID(),action:'create',expected_tenant_id:profile.tenant_id,expected_user_id:profile.telegram_id,
         service_id:$('hotService').value,client_name:$('hotClient').value.trim(),phone:$('hotPhone').value.trim(),address:$('hotAddress').value.trim(),description:$('hotDescription').value.trim(),priority:$('hotPriority').value};
       if(dealContext) pending.deal=dealContext.ref;
-      if(!pending.service_id || !pending.client_name || !pending.description) {pending=null;notice('hotCreateNotice','Müştəri, xidmət və mətn sahələrini doldurun.');return;}
+      if(attachments) {
+        const values=attachments.read();
+        if(!Object.keys(values.customer).length) {pending=null;notice('hotCreateNotice',attachments.requiredMessage);return;}
+        pending.client_name=values.label;
+        pending.customer=values.customer;
+        if(values.price)pending.price=values.price;
+        if(values.deal)pending.deal=values.deal;
+      }
+      if(!pending.service_id || (!pending.client_name && !attachments) || !pending.description) {pending=null;notice('hotCreateNotice','Müştəri, xidmət və mətn sahələrini doldurun.');return;}
     }
     const version=epoch, savedKey=key(profile), payload=pending;
     try {sessionStorage.setItem(savedKey,JSON.stringify(payload));} catch {notice('hotCreateNotice','Sorğunu təhlükəsiz saxlamaq alınmadı. Brauzer yaddaşını aktiv edin.');return;}
@@ -230,6 +271,7 @@
         }
         if(!result.orders.length)items.append(document.createTextNode(copy[8]));
         if(result.can_create)items.append(dealButton(copy[1],()=>open({ref,status,refresh,closeCard,
+          contact:result.contact,company:result.company,price:result.budget,
           client:String(deal.client_name||deal.client_name_override||deal.contact_name||deal.title||deal.name||''),
           phone:String(deal.client_phone_override||deal.contact_phone||deal.dialog_phone||deal.phone||'')})));
         if(result.can_link)items.append(dealButton(copy[2],()=>picker()));
