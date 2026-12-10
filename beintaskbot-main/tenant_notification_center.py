@@ -20,7 +20,7 @@ def _access(cur, profile):
         actor = int(profile.get('telegram_id'))
     except (TypeError, ValueError):
         raise TenantLinearError('Нет доступа.', 403) from None
-    cur.execute('''SELECT m.*,t.status AS tenant_status,t.modules,t.onboarding
+    cur.execute('''SELECT m.*,t.status AS tenant_status,t.modules,t.onboarding,t.notification_rules
       FROM saas_tenant_members m JOIN saas_tenants t ON t.id=m.tenant_id
       WHERE m.tenant_id=%s::uuid AND m.telegram_id=%s FOR SHARE OF m,t''', (tenant, actor))
     member = cur.fetchone()
@@ -77,10 +77,32 @@ def _eligible(cur, tenant, actor, policy):
       to_regclass('saas_approval_notification_events') IS NOT NULL AS approval_events,
       to_regclass('saas_instagram_notice_cursor') IS NOT NULL AND to_regclass('saas_instagram_dialog_work') IS NOT NULL
         AND to_regclass('saas_crm_notice_events') IS NOT NULL AS instagram_notices,
-      to_regclass('saas_task_commands') IS NOT NULL AS approval_commands""")
+      to_regclass('saas_task_commands') IS NOT NULL AS approval_commands,
+      to_regclass('saas_linear_notice_events') IS NOT NULL AND
+        to_regclass('saas_linear_snapshots') IS NOT NULL AS linear_notices""")
     ready = cur.fetchone() or {}
     from tenant_instagram_notices import bell_guard
     instagram_guard,instagram_args=bell_guard(policy,ready.get('instagram_notices'))
+    from tenant_notifications import notification_channels
+    linear_guard, linear_args = 'FALSE', []
+    if (ready.get('linear_notices') and policy.profile.get('tenant_status')=='active'
+            and 'internal' in notification_channels(policy, event='linear_done', tenant_id=tenant)):
+        # The proof of visibility was obtained from this exact snapshot, role
+        # and Linear configuration. Hide stale rows rather than exposing old scope.
+        linear_guard = """split_part(p.event_key,':',3)=%s AND EXISTS (
+          SELECT 1 FROM saas_linear_notice_events le
+          JOIN saas_linear_snapshots ls USING(tenant_id,issue_id)
+          JOIN saas_tenant_integrations li ON li.tenant_id=le.tenant_id AND li.provider='linear'
+          WHERE le.tenant_id=p.tenant_id AND le.id=CASE WHEN
+            split_part(p.event_key,':',2) ~ '^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$'
+            THEN split_part(p.event_key,':',2)::uuid END
+          AND le.event='linear_done' AND ls.source_version=le.source_version AND li.status='connected'
+          AND li.metadata->'settings'->'workflow'->'enabled'='true'::jsonb
+          AND li.metadata->'settings'->'workflow'->'sync_enabled'='true'::jsonb
+          AND ls.source_scope=floor(extract(epoch from li.updated_at)*1000000)::bigint::text||':'||
+            (li.metadata->'settings'->>'team_id')
+        )"""
+        linear_args = [policy.profile['role']]
     consult_joins = ''
     consult_columns = 'NULL::text AS reply_id,NULL::text AS consultation_id,NULL::text AS source_channel,NULL::text AS source_conversation,NULL::bigint AS source_lead,NULL::text AS case_id'
     consult_guard = 'FALSE'
@@ -238,14 +260,16 @@ def _eligible(cur, tenant, actor, policy):
       SELECT p.* FROM classified p
       WHERE split_part(p.event_key,':',1) NOT IN ('dialog_consultation','ai_consultation','internal_consultation')
         AND (CASE WHEN split_part(p.event_key,':',1)='instagram_incoming'
-        THEN (''' + instagram_guard + ''') WHEN p.is_reply THEN p.reply_allowed ELSE
+        THEN (''' + instagram_guard + ''')
+        WHEN split_part(p.event_key,':',1)='linear_done' THEN (''' + linear_guard + ''')
+        WHEN p.is_reply THEN p.reply_allowed ELSE
         (p.target_url='' OR p.target_url ~ '^/app([?][^#[:cntrl:]]*)?$') AND (''' + module_case + ''')
         AND (p.target_state='case' OR (
         (p.target_view<>'support' OR (''' + ticket_guard + '''))
         AND (p.target_view<>'dialogs' OR (''' + dialog_guard + '''))
         AND (p.target_view NOT IN ('deals','customers') OR (''' + deal_guard + ''')))) END) AND (''' + support_guard + ''')
     ) '''
-    return sql, [*proof_params, tenant, actor, *instagram_args, *deal_args, *support_args]
+    return sql, [*proof_params, tenant, actor, *instagram_args, *linear_args, *deal_args, *support_args]
 
 
 def _cursor(value, status):

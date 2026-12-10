@@ -330,3 +330,67 @@ def test_lifecycle_hides_consultation_bell_content_without_owner_exception(ready
       conversation_id='client',lead_id=41,action='accept',expected_revision=0,request_id=str(uuid.uuid4())))
     assert center.listing(PROFILE)['notifications']==[]
     assert center.listing(PROFILE)['unread_count']==0
+
+def test_linear_done_bell_personal_with_exact_current_scope(ledger, monkeypatch):
+    from tenant_linear_observer_schema import ensure_observer_schema
+    import tenant_linear_observer_schema as schema
+    import tenant_linear_notice_outbox as outbox
+
+    monkeypatch.setattr(schema, '_ready', False)
+    monkeypatch.setattr(schema, '_ensure_schema', lambda _conn: None)
+    monkeypatch.setattr(outbox, '_connect', lambda: ledger)
+    ensure_observer_schema(ledger)
+    event_id, issue_id, status_id = (str(uuid.uuid4()) for _ in range(3))
+    settings = {'team_id': CA, 'done_state_ids': [status_id],
+                'workflow': {'enabled': True, 'sync_enabled': True, 'notification_state_ids': [status_id]},
+                'members': {'33': {'account': 'mine'}, '34': {'account': 'other'}, '35': {'account': 'mine'}}}
+    version = '2026-12-10T18:00:00Z'
+    snapshot = {'team': {'id': CA}, 'state': {'id': status_id}, 'description': 'Account: mine',
+                'title': 'Sensitive test content'}
+    ledger.execute("""UPDATE saas_tenants SET modules='{"linear":true}'::jsonb WHERE id=%s::uuid""", (A,))
+    for actor in (33, 34, 35):
+        ledger.execute('''INSERT INTO saas_tenant_members(tenant_id,telegram_id,role,display_name,permissions)
+          VALUES(%s::uuid,%s,'operator','Synthetic employee','["linear"]'::jsonb)''', (A, actor))
+    prefs = {str(actor): {'notifications': {'linear_done': {'internal': True}}} for actor in (11, 33, 34)}
+    ledger.execute('''INSERT INTO saas_tenant_workflow_policies(tenant_id,policy_key,value,updated_by)
+      VALUES(%s::uuid,'members',%s::jsonb,11)
+      ON CONFLICT(tenant_id,policy_key) DO UPDATE SET value=excluded.value''', (A, json.dumps(prefs)))
+    ledger.execute('''INSERT INTO saas_tenant_integrations(tenant_id, provider, status, metadata)
+      VALUES(%s::uuid,'linear','connected',%s::jsonb)''', (A, json.dumps({'settings': settings})))
+    ledger.execute('''INSERT INTO saas_linear_snapshots(tenant_id,issue_id,source_version,state_id,snapshot,source_scope)
+      SELECT tenant_id,%s::uuid,%s::timestamptz,%s,%s::jsonb,
+        floor(extract(epoch from updated_at)*1000000)::bigint::text||':'||%s
+      FROM saas_tenant_integrations WHERE tenant_id=%s::uuid AND provider='linear' ''',
+      (issue_id, version, status_id, json.dumps(snapshot), CA, A))
+    ledger.execute('''INSERT INTO saas_linear_notice_events(tenant_id,id,issue_id,source_version,event)
+      VALUES(%s::uuid,%s::uuid,%s::uuid,%s::timestamptz,'linear_done') ''', (A,event_id,issue_id,version))
+    ledger.commit()
+
+    assert outbox.expand_events() == 1
+    assert outbox.expand_events() == 0
+    staff = {'tenant_id': A, 'telegram_id': 33}
+    own = center.listing(staff)
+    assert own['unread_count'] == 1
+    item = own['notifications'][0]
+    assert item['target_url'] == '/app?view=linear'
+    assert 'Sensitive test content' not in str(item)
+    assert center.listing(PROFILE)['unread_count'] == 1
+    assert center.listing({'tenant_id': A, 'telegram_id': 34})['unread_count'] == 0
+    assert center.listing({'tenant_id': A, 'telegram_id': 35})['unread_count'] == 0
+    assert center.listing({'tenant_id': B, 'telegram_id': 22})['unread_count'] == 0
+    assert center.mark_read(staff,item['id'])['unread_count'] == 0
+    assert center.listing(PROFILE)['unread_count'] == 1
+    ledger.execute('UPDATE saas_linear_notice_events SET expanded=FALSE,recipient_cursor=0 WHERE tenant_id=%s::uuid', (A,))
+    ledger.commit()
+    assert outbox.expand_events() == 1
+    assert [row['id'] for row in center.listing(staff, 'all')['notifications']] == [item['id']]
+    assert center.listing(staff)['unread_count'] == 0
+
+    ledger.execute("""UPDATE saas_tenant_integrations SET updated_at=updated_at+interval '1 second'
+      WHERE tenant_id=%s::uuid AND provider='linear'""", (A,))
+    ledger.commit()
+    assert not center.listing(staff, 'all')['notifications']
+    assert center.listing(PROFILE)['unread_count'] == 0
+    with pytest.raises(TenantLinearError) as denied:
+        center.mark_read(staff, item['id'])
+    assert denied.value.status == 404
