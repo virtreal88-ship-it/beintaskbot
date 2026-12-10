@@ -105,11 +105,15 @@ def create_order(profile: dict, data: dict) -> dict:
             customer = {}
             if linked_customer:
                 from tenant_hot_order_card import resolve_customer
-                customer = resolve_customer(cur, fresh, payload['customer'], required=True)
+                customer = resolve_customer(cur, fresh, payload['customer'], required=bool(payload['customer']) or not deal)
             order_price=payload.get('price_minor')
-            if deal and 'price' not in data:
-                from tenant_hot_order_card import deal_budget, price_minor
-                order_price=price_minor(deal_budget(deal_row))
+            if deal:
+                from tenant_hot_order_card import add_missing_customer, deal_budget, deal_customer, price_minor
+                add_missing_customer(customer,deal_customer(cur,fresh,deal_row))
+                if linked_customer and not customer:
+                    raise TenantHotOrderError('Müştəri və ya şirkət seçin.')
+                if 'price' not in data:
+                    order_price=price_minor(deal_budget(deal_row))
             cur.execute('''INSERT INTO saas_hot_orders
                 (tenant_id,id,request_id,fingerprint,status,service_id,client_name,description,phone,address,priority,
                  reward_minor,created_by,price_minor,contact_id,company_id)

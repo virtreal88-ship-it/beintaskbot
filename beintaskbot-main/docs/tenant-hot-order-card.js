@@ -1,26 +1,26 @@
 /* Order cards use the CRM directories and the authorized deal-dialog list. */
 (() => {
   const copy=()=>({
-    ru:{order:'Заказ',main:'Основное',contact:'Клиент',company:'Компания',deal:'Сделка',dialog:'Диалоги',
+    ru:{order:'Заказ',main:'Данные заказа',contact:'Клиент',company:'Компания',deal:'Сделка',dialog:'Диалог',complete:'Выполнено',
       price:'Цена заказа',reward:'Вознаграждение исполнителя',description:'Описание',priority:'Приоритет',
       normal:'Обычный',urgent:'Срочный',phone:'Телефон',address:'Адрес',service:'Услуга',status:'Статус',
       open:'Открыт',claimed:'В работе',submitted:'На согласовании',completed:'Завершён',cancelled:'Отменён',
       search:'Найти',attach:'Прикрепить',remove:'Убрать',none:'Нет связанной записи',noDialogs:'Нет доступных диалогов',
-      choose:'Выберите запись',required:'Прикрепите клиента или компанию из CRM.',edit:'Редактировать',
+      choose:'Выберите запись',required:'Прикрепите клиента или компанию из CRM.',
       save:'Сохранить',cancel:'Отмена',close:'Закрыть',loading:'Загрузка…',error:'Не удалось получить данные.'},
-    az:{order:'Sifariş',main:'Əsas',contact:'Müştəri',company:'Şirkət',deal:'Sövdələşmə',dialog:'Dialoqlar',
+    az:{order:'Sifariş',main:'Sifariş məlumatları',contact:'Müştəri',company:'Şirkət',deal:'Sövdələşmə',dialog:'Dialoq',complete:'Tamamlandı',
       price:'Sifarişin qiyməti',reward:'İcraçının mükafatı',description:'Təsvir',priority:'Prioritet',
       normal:'Normal',urgent:'Təcili',phone:'Telefon',address:'Ünvan',service:'Xidmət',status:'Status',
       open:'Açıq',claimed:'İcradadır',submitted:'Təsdiq gözləyir',completed:'Tamamlanıb',cancelled:'Ləğv edilib',
       search:'Axtar',attach:'Bağla',remove:'Ayır',none:'Bağlı qeyd yoxdur',noDialogs:'Əlçatan dialoq yoxdur',
-      choose:'Qeyd seçin',required:'CRM-dən müştəri və ya şirkət seçin.',edit:'Redaktə et',
+      choose:'Qeyd seçin',required:'CRM-dən müştəri və ya şirkət seçin.',
       save:'Saxla',cancel:'Ləğv et',close:'Bağla',loading:'Yüklənir…',error:'Məlumat alınmadı.'},
-    en:{order:'Order',main:'Overview',contact:'Customer',company:'Company',deal:'Deal',dialog:'Conversations',
+    en:{order:'Order',main:'Order details',contact:'Customer',company:'Company',deal:'Deal',dialog:'Conversation',complete:'Complete',
       price:'Order price',reward:'Executor reward',description:'Description',priority:'Priority',
       normal:'Normal',urgent:'Urgent',phone:'Phone',address:'Address',service:'Service',status:'Status',
       open:'Open',claimed:'In progress',submitted:'Pending approval',completed:'Completed',cancelled:'Cancelled',
       search:'Find',attach:'Link',remove:'Remove',none:'No linked record',noDialogs:'No accessible conversations',
-      choose:'Select a record',required:'Link a CRM contact or company.',edit:'Edit',save:'Save',
+      choose:'Select a record',required:'Link a CRM contact or company.',save:'Save',
       cancel:'Cancel',close:'Close',loading:'Loading…',error:'Unable to load data.'}
   })[window.tenantI18n?.language || 'az'];
   const node=(tag,text,className)=>{
@@ -60,28 +60,28 @@
       label:row.title||row.name,detail:index?'Kommo':'BeinOne'
     })):[]);
   }
-  function createFields({fields,current,initial={},locked=false,dealLocked=false,onRelated}) {
+  function createFields({fields,current,initial={},locked=false,dealLocked=false,onRelated,onChange=()=>{}}) {
     const c=copy(),root=node('div',undefined,'task-detail-fields'), selection={...initial}, changed=new Set();
-    const editors=[];
+    const editors={};
     let frozen=locked;
     const price=node('input');
-    price.name='order_price';price.inputMode='decimal';price.maxLength=12;price.placeholder='0.00';
+    price.name='order_price';price.inputMode='decimal';price.maxLength=15;price.placeholder='0.00';
     price.value=initial.price??'';price.disabled=frozen;price.setAttribute('aria-label',c.price+' (AZN)');
     const priceLabel=node('label',undefined,'task-detail-field');
     priceLabel.append(node('b',c.price+' (AZN)'),price);
     root.append(priceLabel);
     for(const kind of ['contact','company','deal']){
-      const area=node('div'), label=c[kind];
+      const area=node('div',undefined,'order-relation'), label=c[kind];
       let sequence=0;
       function render(){
         ++sequence;area.replaceChildren();
         const row=selection[kind];
         if(row) {
           const title=row.label||(kind==='deal'?c.deal+' · '+row.id.slice(0,8):label);
-          area.append(onRelated?button(title,()=>onRelated(kind,row)):node('span',title,'badge'));
+          area.append(onRelated?button(title,()=>onRelated(kind,row),'order-link'):node('span',title));
           if(!frozen&&!(kind==='deal'&&dealLocked))area.append(button(c.remove,()=>{
-            selection[kind]=null;changed.add(kind);render();
-          }));
+            selection[kind]=null;changed.add(kind);render();onChange();
+          },'order-link'));
         } else if(!frozen&&!(kind==='deal'&&dealLocked)){
           area.append(button(c.attach+' · '+label,showPicker));
         } else area.append(node('span',c.none,'sub'));
@@ -95,12 +95,18 @@
         const choose=button(c.attach,()=>{
           if(!current()||!select.value)return;
           selection[kind]=options[Number(select.value)-1];changed.add(kind);render();
-          if(kind==='deal'&&!price.value){
+          onChange();
+          if(kind==='deal'){
             const attached=selection.deal;
             void request(contextURL('/api/platform/hot-orders',fields,{
               relation:'deal',source:attached.source,deal_id:attached.id
             })).then(result=>{
-              if(current()&&selection.deal===attached&&!price.value&&!frozen)price.value=result.budget??'';
+              if(!current()||selection.deal!==attached||frozen)return;
+              if(!price.value)price.value=result.budget??'';
+              for(const key of ['contact','company'])if(result[key]&&!selection[key]&&!changed.has(key)){
+                selection[key]=result[key];changed.add(key);editors[key]();
+              }
+              onChange();
             }).catch(()=>{});
           }
         });
@@ -120,10 +126,10 @@
         select.onchange=()=>{choose.disabled=!select.value;};
         area.replaceChildren(input,find,select,choose,button(c.cancel,render),notice);input.focus();
       }
-      render();editors.push(render);root.append(field(label,area));
+      render();editors[kind]=render;root.append(field(label,area));
     }
-    return {root,requiredMessage:c.required,setLocked(value){
-      frozen=value;price.disabled=value;editors.forEach(render=>render());
+    return {root,priceLabel,requiredMessage:c.required,setLocked(value){
+      frozen=value;price.disabled=value;Object.values(editors).forEach(render=>render());
     },read(){
       const customer={};
       for(const kind of ['contact','company'])if(selection[kind])customer[kind+'_id']=selection[kind].id;
@@ -134,22 +140,46 @@
         label:selection.contact?.label||selection.company?.label||''};
     }};
   }
-  let modal, epoch=0, saving=false;
+  let modal, lifetime, epoch=0, saving=false;
   const style=node('style',`
     #hotOrderCard{z-index:45}
-    #hotOrderCard .crm-modal-card{max-height:90dvh;overflow:auto}
     #hotOrderForm label[hidden]{display:none}
-    #hotOrderCard .task-detail-fields,#hotOrderForm>.task-detail-fields{
+    #hotOrderForm>.task-detail-fields{
       display:grid;grid-template-columns:repeat(auto-fit,minmax(min(210px,100%),1fr));gap:12px;
     }
-    :is(#hotOrderCard,#hotOrderForm) .task-detail-field{display:grid;gap:5px;min-width:0;overflow-wrap:anywhere}
-    :is(#hotOrderCard,#hotOrderForm) .task-detail-field :is(select,input){max-width:100%;min-width:0}
-    :is(#hotOrderCard,#hotOrderForm) .task-detail-field button{margin:3px}
+    #hotOrderCard .crm-modal-card{overflow:hidden}
+    #hotOrderCard .modal-head{align-items:center;flex:none}
+    #hotOrderCard .task-card-heading{display:flex;align-items:center;gap:9px;min-width:0;flex-wrap:wrap}
+    #hotOrderCard .task-card-heading select{width:auto;padding:3px 7px;font:inherit;font-size:13px;font-weight:650}
+    #hotOrderCard .task-card-heading select[data-priority=urgent]{color:var(--danger)}
+    #hotOrderCard .order-panel{min-height:0;overflow:auto}
+    #hotOrderCard .order-panel[hidden],#hotOrderCard .notice:empty{display:none}
+    #hotOrderCard form{margin:0}
+    #hotOrderCard .task-detail-fields{grid-template-columns:repeat(3,minmax(0,1fr));gap:9px 14px}
+    #hotOrderCard .order-core{margin-top:10px}
+    #hotOrderCard .task-detail-field,#hotOrderCard .task-detail-description{display:block;margin:0}
+    #hotOrderCard .task-detail-description{margin-top:12px}
+    #hotOrderCard .task-detail-field b,#hotOrderCard .task-detail-description b{margin-bottom:5px}
+    #hotOrderCard .task-detail-field :is(div,input){min-height:40px;padding:9px 10px}
+    #hotOrderCard .task-detail-field input:disabled{background:var(--paper);opacity:1}
+    #hotOrderCard .task-detail-description textarea{display:block;min-height:62px;height:clamp(62px,15dvh,144px);resize:none}
+    #hotOrderCard .order-relation{display:flex;align-items:center;justify-content:space-between;gap:5px;flex-wrap:wrap}
+    #hotOrderCard .order-relation:has(select){display:grid}
+    #hotOrderCard .order-link{margin:0;padding:0;min-height:20px;border:0;background:none;box-shadow:none;
+      color:var(--app-accent,#007fbd);font:inherit;text-decoration:underline;text-align:start;overflow-wrap:anywhere}
+    #hotOrderCard .order-relation button:not(.order-link){min-height:20px;padding:0 4px}
+    @media(max-width:560px){
+      #hotOrderCard .crm-modal-card{padding:14px}
+      #hotOrderCard .task-detail-fields{gap:7px}
+      #hotOrderCard .task-detail-field :is(div,input){padding:6px;min-height:34px}
+      #hotOrderCard .task-detail-description textarea{height:clamp(60px,10dvh,92px)}
+      #hotOrderCard .task-detail-field b,#hotOrderCard .task-detail-description b{font-size:12px}
+    }
   `);
   document.head.append(style);
   function close(){
     if(saving)return;
-    epoch++;modal?.remove();modal=null;
+    epoch++;lifetime?.abort();modal?.remove();modal=null;
   }
   async function open(id,options){
     if(saving)return;
@@ -158,20 +188,29 @@
     const alive=()=>version===epoch && options.current();
     modal=node('div',undefined,'modal crm-modal task-flow-modal show');
     modal.id='hotOrderCard';
+    lifetime=new AbortController();
     const shell=node('section',undefined,'modal-card crm-modal-card'), head=node('div',undefined,'modal-head');
     shell.setAttribute('role','dialog');shell.setAttribute('aria-modal','true');
     shell.setAttribute('aria-label',c.order);
-    head.append(node('h2',c.order+' #'+id.slice(0,8)),button(c.close,close));
-    const tabs=node('div',undefined,'task-detail-tabs'), panel=node('div'), status=node('p',c.loading,'notice show');
-    tabs.setAttribute('role','tablist');panel.setAttribute('role','tabpanel');status.setAttribute('role','status');
-    shell.append(head,tabs,status,panel);modal.append(shell);document.body.append(modal);
+    const heading=node('div',undefined,'task-card-heading'), actions=node('div',undefined,'crm-header-actions');
+    const priority=node('select'),save=button(c.save,null,'primary'),dismiss=button(c.close,close);
+    priority.setAttribute('aria-label',c.priority);priority.hidden=true;
+    for(const key of ['normal','urgent'])priority.append(new Option(c[key],key));
+    save.type='submit';save.setAttribute('form','hotOrderEdit');save.dataset.crmHeaderSave='';save.hidden=true;
+    dismiss.dataset.crmHeaderClose='';
+    heading.append(node('h2',c.order+' #'+id.slice(0,8)),priority);actions.append(save,dismiss);head.append(heading,actions);
+    const tabs=node('div',undefined,'task-detail-tabs'), main=node('div',undefined,'order-panel'),
+      panel=node('div',undefined,'order-panel'), status=node('p',c.loading,'notice show');
+    tabs.id='hotOrderTabs';tabs.setAttribute('role','tablist');main.setAttribute('role','tabpanel');
+    panel.setAttribute('role','tabpanel');panel.hidden=true;status.setAttribute('role','status');
+    shell.append(head,tabs,status,main,panel);modal.append(shell);document.body.append(modal);
     modal.addEventListener('keydown',event=>{if(event.key==='Escape'){event.preventDefault();close();}});
-    let detail, page='main', pageVersion=0, edit=false, pending;
+    let detail, page='main', pageVersion=0, pending;
     const endpoint='/api/platform/hot-orders';
     function related(kind,row){close();return crmRoute(kind,row);}
     function record(kind){
       const row=detail[kind];
-      return row ? button(row.label,()=>related(kind,row)) : node('span',c.none,'sub');
+      return row ? button(row.label,()=>related(kind,row),'order-link') : node('span',c.none,'sub');
     }
     async function loadDialogs(serial){
       const deal=detail.deal;
@@ -200,78 +239,106 @@
       if(error)panel.append(node('p',error.reason.message));
       else if(!routes.size)panel.append(node('p',c.noDialogs));
     }
-    function render(){
-      const serial=++pageVersion,o=detail.order;
-      tabs.replaceChildren();panel.replaceChildren();status.textContent='';
-      for(const key of ['main','deal','dialog','company']){
-        const tab=button(c[key],()=>{if(edit||saving)return;page=key;render();});
-        tab.setAttribute('role','tab');tab.setAttribute('aria-selected',String(page===key));tab.disabled=edit;tabs.append(tab);
+    function renderTabs(){
+      const serial=++pageVersion;
+      main.hidden=page!=='main';panel.hidden=!main.hidden;
+      tabs.replaceChildren();panel.replaceChildren();
+      const keys=['main','deal','dialog','company'];
+      const selectTab=key=>{
+        if(saving)return;
+        page=key;renderTabs();document.getElementById('hot-order-tab-'+key)?.focus();
+      };
+      for(const [index,key] of keys.entries()){
+        const tab=button(c[key],()=>selectTab(key));
+        tab.id='hot-order-tab-'+key;tab.setAttribute('role','tab');tab.setAttribute('aria-selected',String(page===key));
+        tab.tabIndex=page===key?0:-1;
+        tab.onkeydown=event=>{
+          const next={ArrowLeft:(index+keys.length-1)%keys.length,ArrowRight:(index+1)%keys.length,Home:0,End:keys.length-1};
+          if(Object.hasOwn(next,event.key)){event.preventDefault();selectTab(keys[next[event.key]]);}
+        };
+        tabs.append(tab);
       }
+      (main.hidden?panel:main).setAttribute('aria-labelledby','hot-order-tab-'+page);
       if(page==='dialog'){panel.append(node('p',c.loading));void loadDialogs(serial);return;}
       if(page!=='main'){panel.append(record(page));return;}
-      if(edit){renderEditor(o);return;}
-      const values=node('div',undefined,'task-detail-fields');
-      for(const [label,value] of [[c.status,c[o.status]||o.status],[c.service,o.service_name],
-        [c.price,amount(o.price)],[c.reward,amount(o.reward_amount)],[c.phone,o.phone],[c.address,o.address],[c.priority,c[o.priority]]])
-        values.append(field(label,node('span',value||'—')));
-      for(const kind of ['contact','company','deal'])values.append(field(c[kind],
-        kind==='contact'&&!detail.contact?node('span',o.client_name||c.none):record(kind)));
-      const description=node('p',o.description,'hot-text');
-      panel.append(values,field(c.description,description));
-      if(o.result_text)panel.append(node('p',o.result_text,'hot-text'));
-      if(detail.editable)panel.append(button(c.edit,()=>{edit=true;render();}));
     }
     function renderEditor(order){
-      const form=node('form'), buttons=node('div',undefined,'crm-modal-actions');
-      const relations=createFields({fields,current:alive,initial:{...detail,price:order.price??detail.deal?.budget},dealLocked:detail.has_deal});
-      form.append(relations.root);
-      const values={};
-      for(const key of ['phone','address','description','priority']){
-        const label=node('label',undefined,'task-detail-field');
-        const input=node(key==='description'?'textarea':key==='priority'?'select':'input');
-        if(key==='priority')for(const name of ['normal','urgent'])input.append(new Option(c[name],name));
-        input.value=order[key]||'';input.required=key==='description';
-        if(key==='description')input.maxLength=8000;
-        if(key==='phone')input.maxLength=80;
-        if(key==='address')input.maxLength=500;
-        label.append(node('b',c[key]),input);form.append(label);values[key]=input;
+      const editable=detail.editable,form=node('form'),core=node('div',undefined,'task-detail-fields order-core');
+      form.id='hotOrderEdit';priority.value=order.priority||'normal';priority.hidden=false;priority.disabled=!editable;
+      save.hidden=!editable;save.disabled=true;
+      const relations=createFields({fields,current:alive,initial:{...detail,price:order.price??detail.deal?.budget},
+        locked:!editable,dealLocked:detail.has_deal,onRelated:related,onChange:()=>syncActions()});
+      if(!detail.contact&&order.client_name)relations.root.firstElementChild?.append(node('small',order.client_name,'sub'));
+      const values={priority};
+      const inputField=(key,maxLength,multiline=false)=>{
+        const label=node('label',undefined,multiline?'task-detail-description':'task-detail-field');
+        const input=node(multiline?'textarea':'input');
+        input.value=order[key]||'';input.readOnly=!editable;input.required=multiline;input.maxLength=maxLength;
+        label.append(node('b',c[key]),input);values[key]=input;return label;
+      };
+      const readOnly=(label,value)=>field(label,node('div',value||'—'));
+      core.append(readOnly(c.service,order.service_name||order.service_id),relations.priceLabel,readOnly(c.status,c[order.status]||order.status),
+        inputField('phone',80),inputField('address',500),readOnly(c.reward,amount(order.reward_amount)));
+      form.append(relations.root,core,inputField('description',8000,true));
+      if(order.result_text)form.append(node('p',order.result_text,'hot-text'));
+      let completion;
+      if(order.actions?.complete||order.status==='completed'){
+        const group=node('div',undefined,'task-detail-completion task-detail-completion-native');
+        completion=button(c.complete,()=>document.dispatchEvent(new CustomEvent('tenant-hot-order-command',{
+          detail:{action:'complete',row:order}
+        })));
+        group.append(completion);form.append(group);
       }
-      const save=button(c.save,null,'primary');save.type='submit';
-      const cancel=button(c.cancel,()=>{edit=false;pending=null;render();});
-      buttons.append(cancel,save);form.append(buttons);panel.append(form);
+      main.replaceChildren(form);
+      const readValues=()=>Object.fromEntries(Object.entries(values).map(([key,input])=>[key,input.value]));
+      const snapshot=()=>JSON.stringify([relations.read(),readValues()]);
+      const initial=snapshot();
+      function syncActions(){
+        const dirty=snapshot()!==initial;
+        priority.dataset.priority=priority.value;
+        save.disabled=!editable||saving||(!dirty&&!pending);
+        dismiss.disabled=saving;
+        if(completion)completion.disabled=!order.actions?.complete||dirty||saving;
+      }
+      form.oninput=syncActions;priority.onchange=syncActions;syncActions();
       form.onsubmit=async event=>{
-        event.preventDefault();if(!alive()||saving)return;
+        event.preventDefault();if(!alive()||!editable||save.disabled)return;
         if(!pending){
           const refs=relations.read();
           if(refs.customerChanged&&!Object.keys(refs.customer).length){status.textContent=c.required;return;}
           pending={...fields,action:'update',order_id:id,request_id:crypto.randomUUID(),
             expected_updated_at:order.updated_at,price:refs.price,
-            ...Object.fromEntries(Object.entries(values).map(([key,input])=>[key,input.value]))};
+            ...readValues()};
           if(refs.customerChanged)pending.customer=refs.customer;
           if(refs.dealChanged&&refs.deal)pending.deal=refs.deal;
         }
-        saving=true;save.disabled=cancel.disabled=true;relations.setLocked(true);
+        saving=true;syncActions();save.setAttribute('aria-busy','true');relations.setLocked(true);
         Object.values(values).forEach(input=>input.disabled=true);
         let saved=false;
         try {
-          await request(endpoint,pending);saved=true;pending=null;edit=false;
-          options.changed();await load();
+          await request(endpoint,pending);saved=true;pending=null;
+          options.changed();
         } catch(error) {
           if(alive())status.textContent=error.message;
           if(error.status && error.status<500)pending=null;
         } finally {
-          saving=false;
-          if(alive()&&!saved){save.disabled=cancel.disabled=false;relations.setLocked(!!pending);
-            Object.values(values).forEach(input=>input.disabled=!!pending);}
+          saving=false;save.removeAttribute('aria-busy');
+          if(alive()){
+            if(saved){dismiss.disabled=false;await load();}
+            else{
+              relations.setLocked(!!pending);Object.values(values).forEach(input=>input.disabled=!!pending);syncActions();
+            }
+          }
         }
       };
     }
     async function load(){
       try {
         const next=await request(contextURL(endpoint,fields,{relation:'detail',order_id:id}));
-        if(alive()){detail=next;render();}
+        if(alive()){detail=next;status.textContent='';renderEditor(detail.order);renderTabs();}
       } catch(error){if(alive())status.textContent=error.message;}
     }
+    document.addEventListener('tenant-hot-order-changed',()=>{if(alive()&&!saving)void load();},{signal:lifetime.signal});
     await load();
   }
   for(const event of ['tenant-auth-pending','tenant-auth-invalid'])document.addEventListener(event,()=>{

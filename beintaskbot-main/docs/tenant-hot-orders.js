@@ -42,6 +42,18 @@
   const style=document.createElement('style');
   style.textContent=`#view-hot_orders .top{flex-wrap:wrap}.hot-buttons,.hot-pages,.hot-actions{display:flex;gap:8px;align-items:center;flex-wrap:wrap}.hot-list{display:grid;gap:14px}.hot-card{padding:16px;background:#fff;border:1px solid var(--line);border-radius:15px;min-width:0}.hot-card header{display:flex;gap:10px;justify-content:space-between;align-items:start}.hot-card h2{font-size:18px;margin:0;overflow-wrap:anywhere}.hot-text{white-space:pre-wrap;overflow-wrap:anywhere;margin:12px 0}.hot-details{display:grid;gap:5px;color:var(--muted);font-size:13px;overflow-wrap:anywhere}.hot-pages{justify-content:center;margin-top:16px}.hot-actions{margin-top:14px}.hot-urgent{color:var(--danger);background:#fff1ef}#hotOrderModal{z-index:30}#hotOrderModal .modal-card{max-height:calc(100dvh - 32px);overflow:auto;padding-bottom:max(22px,env(safe-area-inset-bottom))}#hotOrderModal label{display:grid;gap:6px;margin:12px 0}#hotOrderModal input,#hotOrderModal select,#hotOrderModal textarea{width:100%;font:inherit;border:1px solid var(--line);border-radius:9px;padding:10px}#hotOrderModal textarea{resize:none;min-height:100px}#hotOrderModal .hot-footer{position:sticky;bottom:-22px;background:#fff;display:flex;gap:10px;padding:14px 0}#hotOrderModal .spinner,.hot-actions .spinner{display:inline-block}`;
   document.head.append(style);
+  style.textContent+=`
+    #view-hot_orders .hot-list{gap:0}
+    #view-hot_orders .hot-card{background:var(--card);border:0;border-bottom:1px solid var(--line);border-radius:0}
+    #view-hot_orders [data-order-open-surface]{cursor:pointer}
+    #view-hot_orders [data-order-open-surface]:hover{background:var(--paper)}
+    #view-hot_orders .hot-order-title{padding:0;border:0;background:none;box-shadow:none;color:var(--ink);
+      font:inherit;font-weight:700;text-align:start;overflow-wrap:anywhere}
+    #view-hot_orders .hot-order-title:hover{color:var(--brand-deep)}
+    #view-hot_orders .hot-order-title:focus-visible{outline:2px solid var(--brand);outline-offset:4px}
+    #view-hot_orders .hot-details{display:flex;flex-wrap:wrap;gap:8px 16px}
+    #view-hot_orders .hot-actions{margin-top:8px}
+  `;
   style.textContent+='#hotOrderModal[data-from-deal]{z-index:260}.deal-order-links{margin-block:12px}.deal-order-links button{margin:4px}.deal-order-links select{max-width:100%}';
   const modal=document.createElement('div');modal.id='hotOrderModal';modal.className='modal';
   modal.innerHTML=`<form class="modal-card" id="hotOrderForm"><div class="modal-head"><h2>Yeni isti sifariş</h2><button class="close" type="button" id="hotOrderClose" aria-label="Bağla">×</button></div><label><span id="hotServiceLabel">Xidmət</span><select id="hotService" aria-describedby="hotServiceHelp" required></select></label><div id="hotServiceHelp" hidden><p id="hotServiceHint"></p><a id="hotServiceSettings" href="/app?view=profile#workflowPanel" target="_blank" rel="noopener"></a></div><label>Müştəri<input id="hotClient" maxlength="120" required></label><label>Telefon<input id="hotPhone" maxlength="80" type="tel"></label><label>Ünvan<input id="hotAddress" maxlength="500"></label><label>Prioritet<select id="hotPriority"><option value="normal">Normal</option><option value="urgent">Təcili</option></select></label><label>Sifariş<textarea id="hotDescription" maxlength="8000" required></textarea></label><div class="notice" role="status" id="hotCreateNotice"></div><div class="hot-footer"><button class="primary" id="hotSubmit" type="submit">Yarat</button><button class="outline" id="hotCancel" type="button">Bağla</button></div></form>`;
@@ -76,7 +88,10 @@
       const orderUI=window.tenantHotOrderCard;
       if(card && orderUI) {
         const heading=card.querySelector('h2');
-        heading.replaceChildren(dealButton(row.client_name,()=>openCard(row.id)));
+        const title=dealButton(row.client_name,()=>openCard(row.id));
+        title.className='hot-order-title';heading.replaceChildren(title);
+        card.dataset.orderOpenSurface='';
+        card.onclick=event=>{if(!event.target.closest('button,a,input,select,textarea')&&!window.getSelection()?.toString())void openCard(row.id);};
         if(row.price!==undefined)card.querySelector('.hot-details').prepend(orderUI.priceLine(row.price));
       }
       if(!row.has_deal) return;
@@ -185,7 +200,7 @@
       if(dealContext) pending.deal=dealContext.ref;
       if(attachments) {
         const values=attachments.read();
-        if(!Object.keys(values.customer).length) {pending=null;notice('hotCreateNotice',attachments.requiredMessage);return;}
+        if(!Object.keys(values.customer).length&&!values.deal) {pending=null;notice('hotCreateNotice',attachments.requiredMessage);return;}
         pending.client_name=values.label;
         pending.customer=values.customer;
         if(values.price)pending.price=values.price;

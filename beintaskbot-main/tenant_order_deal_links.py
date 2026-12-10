@@ -87,7 +87,7 @@ def link_order(profile, data):
         with conn.cursor() as cur:
             fresh, policy = current(cur, profile)
             tenant, actor = fresh['tenant_id'], fresh['telegram_id']
-            _, writable = require_deal(cur, fresh, deal, update=True)
+            deal_row, writable = require_deal(cur, fresh, deal, update=True)
             if not writable:
                 raise TenantHotOrderError('İcazə yoxdur.', 403)
             row = _order(cur, tenant, ident, lock=True)
@@ -100,6 +100,12 @@ def link_order(profile, data):
                 raise TenantHotOrderError('Sifariş artıq başqa sövdələşməyə bağlıdır.', 409)
             if not existing:
                 insert_link(cur, fresh, ident, deal)
+                from tenant_hot_order_card import deal_customer
+                customer = deal_customer(cur,fresh,deal_row)
+                if customer:
+                    cur.execute("""UPDATE saas_hot_orders SET contact_id=COALESCE(contact_id,%s),
+                        company_id=COALESCE(company_id,%s),updated_at=clock_timestamp()
+                        WHERE tenant_id=%s AND id=%s""", (customer.get('contact_id'),customer.get('company_id'),tenant,ident))
     return {'id': ident, 'deal': deal}
 
 
