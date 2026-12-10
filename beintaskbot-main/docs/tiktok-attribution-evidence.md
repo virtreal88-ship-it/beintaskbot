@@ -40,3 +40,10 @@ Before implementation require an authoritative pair scoped to the verified accou
 For the current BeinSystems rollout, the first CRM order for a verified company is the acquisition conversion. Resolve the existing source dialogue → task/deal → order links using authorized records and a proven ad attribution. Determine the first order across the company's full accessible business history within the tenant, outside the selected report period as needed. Existing customers and subsequent orders are separate. Where first-order eligibility or the source is unproven, report it as unknown rather than assigning it to an ad.
 
 Show canceled orders separately. If the first order was canceled, exclude it from counted acquisitions and keep later orders separate instead of silently substituting one. Report order totals only within a currency, with canceled totals separate. Cost per acquired customer by order is matching ad spend divided by attributed new companies with a non-canceled first order. Show no ratio for zero conversions. Order amounts are CRM order values. Payment and financial payback are deferred, including PR #1438.
+
+
+## Zernio support confirmation
+
+Zernio Support (Ana, reply to "TikTok Business Messaging referral attribution") confirmed that Zernio acknowledges TikTok im_referral_msg but does not process or store it. TikTok advertiser_id, ad_id and the native conversation_id from the referral are absent from all Zernio webhooks and the Inbox API, and historical referrals are unavailable. Zernio's documented Inbox referral features apply to Meta (Instagram, Facebook and WhatsApp). Reconnection or subscription changes cannot expose these TikTok fields.
+
+The current Zernio Direct transport cannot prove ad-level attribution. Keep the journal's unknown state, separate Ads Manager aggregate statistics from CRM orders, and leave per-ad order metrics unavailable until a verified provider relation exists. Zernio directed feature requests to https://requests.zernio.com/.
