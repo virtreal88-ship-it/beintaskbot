@@ -2,6 +2,7 @@ from uuid import uuid4
 
 import pytest
 
+import tenant_finance_schema as finance_schema
 import tenant_hot_orders as orders
 import tenant_hot_order_schema as schema
 import tenant_order_deal_links as links
@@ -14,6 +15,7 @@ def deal_workspace(db, monkeypatch):
     monkeypatch.setattr(orders, '_connect', lambda: db)
     monkeypatch.setattr(links, '_connect', lambda: db)
     monkeypatch.setattr(schema, '_ready', False)
+    monkeypatch.setattr(finance_schema, '_ready', False)
     schema.ensure_hot_order_schema(db)
     for tenant, owner in ((A,11),(B,22)):
         db.execute("""INSERT INTO saas_tenant_workflow_policies(tenant_id,policy_key,value,updated_by)

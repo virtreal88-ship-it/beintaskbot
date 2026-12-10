@@ -57,7 +57,7 @@ def ensure_hot_order_schema(conn) -> None:
                 linked_by BIGINT NOT NULL,
                 linked_at TIMESTAMPTZ NOT NULL DEFAULT now(),
                 PRIMARY KEY (tenant_id,order_id),
-                FOREIGN KEY (tenant_id,order_id) REFERENCES saas_hot_orders(tenant_id,id)
+                FOREIGN KEY (tenant_id,order_id) REFERENCES saas_hot_orders(tenant_id,id) ON DELETE CASCADE
             )""")
             cur.execute("""CREATE INDEX IF NOT EXISTS saas_hot_order_deal_lookup
                 ON saas_hot_order_deal_links(tenant_id,source,deal_id,order_id)""")
