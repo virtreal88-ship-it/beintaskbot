@@ -3,7 +3,7 @@
   const $=id=>document.getElementById(id), view=$('view-hot_orders');
   const nav=document.querySelector('[data-view="hot_orders"]');
   const esc=value=>String(value ?? '').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-  let profile, capabilities={}, scope='', epoch=0, offset=0, total=0, loading=false, busy=false, rows=[], pending=null, lastRead=0;
+  let profile, capabilities={}, scope='', epoch=0, offset=0, total=0, loading=false, busy=false, rows=[], lastRead=0;
   const PAGE=50, labels={open:'Açıq',claimed:'Qəbul edilib',cancelled:'Ləğv edilib',submitted:'Təsdiq gözləyir',completed:'Tamamlanıb'};
   const deletionCopy=()=>({
     ru:{label:'Удалить',confirm:'Удалить заказ из списка? История заказа и начисления сохранятся.',error:'Не удалось подтвердить удаление заказа.'},
@@ -11,12 +11,16 @@
     en:{label:'Delete',confirm:'Delete this order from the list? Order history and recorded payments will be kept.',error:'Order deletion could not be confirmed.'}
   }[window.tenantI18n?.language||'az']);
   let linkOpened=false;
-  let dealContext=null, focusedOrder='', navigationPending=false, attachments=null;
-  const dealCopy=()=>({
-    ru:['Заказы','Создать заказ','Привязать существующий заказ','Найти по клиенту или номеру заказа','Связать','Открыть заказ','Открыть сделку','Все заказы','Связанных заказов пока нет','Сначала завершите предыдущую отправку заказа','Выберите заказ','Найти'],
-    az:['Sifarişlər','Sifariş yarat','Mövcud sifarişi bağla','Müştəri və ya sifariş nömrəsi ilə axtar','Bağla','Sifarişi aç','Sövdələşməni aç','Bütün sifarişlər','Bağlı sifariş yoxdur','Əvvəlki sifariş göndərişini tamamlayın','Sifarişi seçin','Axtar'],
-    en:['Orders','Create order','Link an existing order','Find by customer or order number','Link','Open order','Open deal','All orders','No linked orders yet','Resolve the previous order submission first','Select an order','Search']
-  })[window.tenantI18n?.language] || ['Orders','Create order','Link an existing order','Find by customer or order number','Link','Open order','Open deal','All orders','No linked orders yet','Resolve the previous order submission first','Select an order','Search'];
+  let focusedOrder='', navigationPending=false;
+  const dealLabels={
+    ru:{create:'Создать заказ',link:'Привязать существующий заказ',query:'Найти по клиенту или номеру заказа',bind:'Связать',
+      order:'Открыть заказ',deal:'Открыть сделку',all:'Все заказы',pending:'Сначала завершите предыдущую отправку заказа',choose:'Выберите заказ',search:'Найти'},
+    az:{create:'Sifariş yarat',link:'Mövcud sifarişi bağla',query:'Müştəri və ya sifariş nömrəsi ilə axtar',bind:'Bağla',
+      order:'Sifarişi aç',deal:'Sövdələşməni aç',all:'Bütün sifarişlər',pending:'Əvvəlki sifariş göndərişini tamamlayın',choose:'Sifarişi seçin',search:'Axtar'},
+    en:{create:'Create order',link:'Link an existing order',query:'Find by customer or order number',bind:'Link',
+      order:'Open order',deal:'Open deal',all:'All orders',pending:'Resolve the previous order submission first',choose:'Select an order',search:'Search'}
+  };
+  const dealCopy=()=>dealLabels[window.tenantI18n?.language]||dealLabels.az;
   function contextFields() {
     return {expected_tenant_id:profile.tenant_id,expected_user_id:profile.telegram_id};
   }
@@ -24,12 +28,11 @@
     return api('/api/platform/hot-orders?'+new URLSearchParams({...contextFields(),...fields}));
   }
   const serviceCopy=()=>({
-    ru:{label:'Услуга',empty:'Нет активных услуг',owner:'Добавьте активную услугу в настройках компании, чтобы создать заказ.',staff:'Попросите владельца компании добавить активную услугу для заказов.',settings:'Открыть настройки компании'},
-    az:{label:'Xidmət',empty:'Aktiv xidmət yoxdur',owner:'Sifariş yaratmaq üçün şirkət ayarlarında aktiv xidmət əlavə edin.',staff:'Şirkət sahibindən sifarişlər üçün aktiv xidmət əlavə etməsini xahiş edin.',settings:'Şirkət ayarlarını aç'},
-    en:{label:'Service',empty:'No active services',owner:'Add an active service in company settings to create an order.',staff:'Ask the company owner to add an active order service.',settings:'Open company settings'}
+    ru:{empty:'Нет активных услуг',owner:'Добавьте активную услугу в настройках компании, чтобы создать заказ.',staff:'Попросите владельца компании добавить активную услугу для заказов.',settings:'Открыть настройки компании'},
+    az:{empty:'Aktiv xidmət yoxdur',owner:'Sifariş yaratmaq üçün şirkət ayarlarında aktiv xidmət əlavə edin.',staff:'Şirkət sahibindən sifarişlər üçün aktiv xidmət əlavə etməsini xahiş edin.',settings:'Şirkət ayarlarını aç'},
+    en:{empty:'No active services',owner:'Add an active service in company settings to create an order.',staff:'Ask the company owner to add an active order service.',settings:'Open company settings'}
   })[window.tenantI18n?.language || 'az'];
   const services=()=> (capabilities.hot_orders?.services || []).filter(service=>service.active!==false);
-  const missingService=()=>!pending && services().length===0;
   const key=person=>`crm-hot-order:${person.tenant_id}:${person.telegram_id}`;
   const notice=(id,text)=>{$(id).textContent=text || '';$(id).classList.toggle('show',!!text);};
   async function api(url,data) {
@@ -40,7 +43,7 @@
     return body;
   }
   const style=document.createElement('style');
-  style.textContent=`#view-hot_orders .top{flex-wrap:wrap}.hot-buttons,.hot-pages,.hot-actions{display:flex;gap:8px;align-items:center;flex-wrap:wrap}.hot-list{display:grid;gap:14px}.hot-card{padding:16px;background:#fff;border:1px solid var(--line);border-radius:15px;min-width:0}.hot-card header{display:flex;gap:10px;justify-content:space-between;align-items:start}.hot-card h2{font-size:18px;margin:0;overflow-wrap:anywhere}.hot-text{white-space:pre-wrap;overflow-wrap:anywhere;margin:12px 0}.hot-details{display:grid;gap:5px;color:var(--muted);font-size:13px;overflow-wrap:anywhere}.hot-pages{justify-content:center;margin-top:16px}.hot-actions{margin-top:14px}.hot-urgent{color:var(--danger);background:#fff1ef}#hotOrderModal{z-index:30}#hotOrderModal .modal-card{max-height:calc(100dvh - 32px);overflow:auto;padding-bottom:max(22px,env(safe-area-inset-bottom))}#hotOrderModal label{display:grid;gap:6px;margin:12px 0}#hotOrderModal input,#hotOrderModal select,#hotOrderModal textarea{width:100%;font:inherit;border:1px solid var(--line);border-radius:9px;padding:10px}#hotOrderModal textarea{resize:none;min-height:100px}#hotOrderModal .hot-footer{position:sticky;bottom:-22px;background:#fff;display:flex;gap:10px;padding:14px 0}#hotOrderModal .spinner,.hot-actions .spinner{display:inline-block}`;
+  style.textContent=`#view-hot_orders .top{flex-wrap:wrap}.hot-buttons,.hot-pages,.hot-actions{display:flex;gap:8px;align-items:center;flex-wrap:wrap}.hot-list{display:grid;gap:14px}.hot-card{padding:16px;background:#fff;border:1px solid var(--line);border-radius:15px;min-width:0}.hot-card header{display:flex;gap:10px;justify-content:space-between;align-items:start}.hot-card h2{font-size:18px;margin:0;overflow-wrap:anywhere}.hot-text{white-space:pre-wrap;overflow-wrap:anywhere;margin:12px 0}.hot-details{display:grid;gap:5px;color:var(--muted);font-size:13px;overflow-wrap:anywhere}.hot-pages{justify-content:center;margin-top:16px}.hot-actions{margin-top:14px}.hot-urgent{color:var(--danger);background:#fff1ef}.hot-actions .spinner{display:inline-block}`;
   document.head.append(style);
   style.textContent+=`
     #view-hot_orders .hot-list{gap:0}
@@ -54,24 +57,17 @@
     #view-hot_orders .hot-details{display:flex;flex-wrap:wrap;gap:8px 16px}
     #view-hot_orders .hot-actions{margin-top:8px}
   `;
-  style.textContent+='#hotOrderModal[data-from-deal]{z-index:260}.deal-order-links{margin-block:12px}.deal-order-links button{margin:4px}.deal-order-links select{max-width:100%}';
-  const modal=document.createElement('div');modal.id='hotOrderModal';modal.className='modal';
-  modal.innerHTML=`<form class="modal-card" id="hotOrderForm"><div class="modal-head"><h2>Yeni isti sifariş</h2><button class="close" type="button" id="hotOrderClose" aria-label="Bağla">×</button></div><label><span id="hotServiceLabel">Xidmət</span><select id="hotService" aria-describedby="hotServiceHelp" required></select></label><div id="hotServiceHelp" hidden><p id="hotServiceHint"></p><a id="hotServiceSettings" href="/app?view=profile#workflowPanel" target="_blank" rel="noopener"></a></div><label>Müştəri<input id="hotClient" maxlength="120" required></label><label>Telefon<input id="hotPhone" maxlength="80" type="tel"></label><label>Ünvan<input id="hotAddress" maxlength="500"></label><label>Prioritet<select id="hotPriority"><option value="normal">Normal</option><option value="urgent">Təcili</option></select></label><label>Sifariş<textarea id="hotDescription" maxlength="8000" required></textarea></label><div class="notice" role="status" id="hotCreateNotice"></div><div class="hot-footer"><button class="primary" id="hotSubmit" type="submit">Yarat</button><button class="outline" id="hotCancel" type="button">Bağla</button></div></form>`;
-  document.body.append(modal);
-  $('hotServiceSettings').onclick=event=>{
-    if(typeof window.tenantOpenSettingsSection!=='function')return;
-    event.preventDefault();
-    if(dealContext?.closeCard()===false)return;
-    close();
-    window.tenantOpenSettingsSection('workflow');
-  };
-  function resize() {const field=$('hotDescription');field.style.height='auto';field.style.height=field.scrollHeight+'px';}
-  function lock(on) {
-    ['hotClient','hotPhone','hotAddress','hotPriority','hotDescription'].forEach(id=>$(id).disabled=on);
-    $('hotService').disabled=on || missingService();
-    $('hotSubmit').disabled=busy || missingService();
-    attachments?.setLocked(on);
-  }
+  style.textContent+=`
+    .deal-order-tools{position:relative;display:flex;align-items:center;justify-content:flex-end;flex-wrap:wrap;gap:5px}
+    .deal-order-tools>button{border:0;background:transparent;box-shadow:none;color:var(--brand);padding:5px 8px}
+    .deal-order-tools>button:hover{text-decoration:underline}
+    .deal-order-links:not(:has(button)):not(:has(p:not(:empty))){display:none}
+    .deal-order-links{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin-block:8px}
+    .deal-order-picker{position:absolute;z-index:4;inset:100% 0 auto auto;display:grid;gap:7px;
+      width:min(320px,calc(100vw - 40px));padding:10px;background:var(--card);border:1px solid var(--line);border-radius:9px}
+    .deal-order-picker select{max-width:100%}
+    @media(max-width:700px){.deal-order-tools{gap:2px}.deal-order-tools>button{font-size:12px;padding:3px 4px}}
+  `;
   function pages() {
     $('hotOrderPrev').disabled=loading || busy || offset===0;
     $('hotOrderNext').disabled=loading || busy || offset+PAGE>=total;
@@ -95,7 +91,7 @@
         if(row.price!==undefined)card.querySelector('.hot-details').prepend(orderUI.priceLine(row.price));
       }
       if(!row.has_deal) return;
-      const button=dealButton(dealCopy()[6],async()=>{
+      const button=dealButton(dealCopy().deal,async()=>{
         const version=epoch;
         try {
           const result=await relation({relation:'order',order_id:row.id});
@@ -107,7 +103,7 @@
       });
       card.append(button);
     });
-    if(focusedOrder) $('hotOrderList').prepend(dealButton(dealCopy()[7],()=>showOrder('')));
+    if(focusedOrder) $('hotOrderList').prepend(dealButton(dealCopy().all,()=>showOrder('')));
     pages();
   }
   async function load(target=0) {
@@ -145,85 +141,45 @@
       }
     });
   }
-  function close() {if(!busy) modal.classList.remove('show');}
   function open(fromDeal=null) {
     const context=fromDeal?.ref ? fromDeal : null;
-    if(busy || !capabilities.hot_orders?.can_create) return;
-    if(modal.classList.contains('show')) return;
-    $('hotOrderForm').reset();pending=null;
-    try {pending=JSON.parse(sessionStorage.getItem(key(profile)) || 'null');} catch {}
-    if(context && pending && (pending.deal?.source!==context.ref.source || pending.deal?.id!==context.ref.id)){
-      context.status.textContent=dealCopy()[9];return;
+    if(busy||!capabilities.hot_orders?.can_create)return;
+    let pending;
+    const savedKey=key(profile),version=epoch;
+    try {pending=JSON.parse(sessionStorage.getItem(savedKey) || 'null');} catch {}
+    if(context&&pending&&(pending.deal?.source!==context.ref.source||pending.deal?.id!==context.ref.id)){
+      context.status.textContent=dealCopy().pending;return;
     }
-    dealContext=context;
-    if(context)modal.dataset.fromDeal='';
-    else delete modal.dataset.fromDeal;
     const copy=serviceCopy();
-    const activeServices=services();
-    $('hotServiceLabel').textContent=copy.label;
-    $('hotServiceHelp').hidden=!missingService();
-    $('hotServiceHint').textContent=profile.role==='owner' ? copy.owner : copy.staff;
-    $('hotServiceSettings').hidden=profile.role!=='owner';
-    $('hotServiceSettings').textContent=copy.settings;
-    $('hotService').innerHTML=activeServices.map(service=>`<option value="${esc(service.id)}">${esc(service.name)}</option>`).join('');
-    if(missingService()) $('hotService').innerHTML=`<option value="">${esc(copy.empty)}</option>`;
-    if(pending) {
-      if(!activeServices.some(service=>service.id===pending.service_id)) $('hotService').insertAdjacentHTML('beforeend',`<option value="${esc(pending.service_id)}">Əvvəlki xidmət</option>`);
-      for(const [id,field] of Object.entries({hotService:'service_id',hotClient:'client_name',hotPhone:'phone',hotAddress:'address',hotDescription:'description',hotPriority:'priority'})) $(id).value=pending[field];
-    } else if(context) {
-      $('hotClient').value=context.client.slice(0,120);
-      $('hotPhone').value=context.phone.slice(0,80);
-    }
-    attachments?.root.remove();
-    const viewIdentity=epoch;
-    attachments=window.tenantHotOrderCard?.createFields({
-      fields:contextFields(),current:()=>modal.classList.contains('show') && viewIdentity===epoch,
-      initial:pending ? {deal:pending.deal,price:pending.price,
-        contact:pending.customer?.contact_id?{id:pending.customer.contact_id,label:pending.client_name}:null,
-        company:pending.customer?.company_id?{id:pending.customer.company_id,label:pending.client_name}:null} :
-        {deal:context?.ref,contact:context?.contact,company:context?.company,price:context?.price},
-      locked:!!pending,dealLocked:!!context
-    });
-    if(attachments){
-      const client=$('hotClient');
-      client.required=false;
-      client.closest('label').hidden=true;
-      client.closest('label').after(attachments.root);
-    }
-    lock(!!pending);$('hotSubmit').textContent=pending ? 'Eyni sorğunu yoxla' : 'Yarat';notice('hotCreateNotice',pending ? 'Əvvəlki sorğunun nəticəsini yoxlayın. Yeni sifariş yaratmayın.' : '');modal.classList.add('show');resize();
-  }
-  $('hotOrderForm').onsubmit=async event=>{
-    event.preventDefault();if(busy || !capabilities.hot_orders?.can_create || missingService()) return;
-    if(!pending) {
-      pending={request_id:crypto.randomUUID(),action:'create',expected_tenant_id:profile.tenant_id,expected_user_id:profile.telegram_id,
-        service_id:$('hotService').value,client_name:$('hotClient').value.trim(),phone:$('hotPhone').value.trim(),address:$('hotAddress').value.trim(),description:$('hotDescription').value.trim(),priority:$('hotPriority').value};
-      if(dealContext) pending.deal=dealContext.ref;
-      if(attachments) {
-        const values=attachments.read();
-        if(!Object.keys(values.customer).length&&!values.deal) {pending=null;notice('hotCreateNotice',attachments.requiredMessage);return;}
-        pending.client_name=values.label;
-        pending.customer=values.customer;
-        if(values.price)pending.price=values.price;
-        if(values.deal)pending.deal=values.deal;
+    const initial=pending?{
+      order:{status:'open',...pending},deal:pending.deal,
+      contact:pending.customer?.contact_id?{id:pending.customer.contact_id,label:pending.client_name}:null,
+      company:pending.customer?.company_id?{id:pending.customer.company_id,label:pending.client_name}:null
+    }:{order:{status:'open',phone:context?.phone.slice(0,80),price:context?.price},deal:context?.ref,
+       contact:context?.contact,company:context?.company};
+    return window.tenantHotOrderCard?.open(null,{
+      fields:contextFields(),current:()=>epoch===version,changed:()=>{
+        context?.refresh();lastRead=0;
+        if(view.classList.contains('active'))void load(0);
+      },
+      creation:{initial,pending,fromDeal:!!context,services:services(),closeDeal:context?.closeCard,
+        serviceHelp:{empty:copy.empty,hint:profile.role==='owner'?copy.owner:copy.staff,
+          settings:profile.role==='owner'?copy.settings:''},
+        async submit(payload){
+          try {sessionStorage.setItem(savedKey,JSON.stringify(payload));}
+          catch {throw Object.assign(Error('Sorğunu təhlükəsiz saxlamaq alınmadı. Brauzer yaddaşını aktiv edin.'),{status:400});}
+          busy=true;
+          try {
+            const result=await api('/api/platform/hot-orders',payload);
+            sessionStorage.removeItem(savedKey);return result;
+          }catch(error){
+            if(error.status&&error.status<500)sessionStorage.removeItem(savedKey);
+            throw error;
+          }finally{if(version===epoch)busy=false;}
+        }
       }
-      if(!pending.service_id || (!pending.client_name && !attachments) || !pending.description) {pending=null;notice('hotCreateNotice','Müştəri, xidmət və mətn sahələrini doldurun.');return;}
-    }
-    const version=epoch, savedKey=key(profile), payload=pending;
-    try {sessionStorage.setItem(savedKey,JSON.stringify(payload));} catch {notice('hotCreateNotice','Sorğunu təhlükəsiz saxlamaq alınmadı. Brauzer yaddaşını aktiv edin.');return;}
-    busy=true;lock(true);$('hotSubmit').innerHTML='<i class="spinner"></i>Yaradılır…';
-    try {
-      await api('/api/platform/hot-orders',payload);sessionStorage.removeItem(savedKey);
-      if(version!==epoch) return;
-      const context=dealContext;
-      pending=null;busy=false;close();dealContext=null;
-      context?.refresh();
-      if(view.classList.contains('active'))await load(0);
-    } catch(error) {
-      if(version!==epoch) return;
-      notice('hotCreateNotice',error.message);
-      if(error.status && error.status<500) {sessionStorage.removeItem(savedKey);pending=null;lock(false);}
-    } finally {if(version===epoch) {busy=false;lock(!!pending);$('hotSubmit').textContent=pending ? 'Eyni sorğunu yoxla' : 'Yarat';}}
-  };
+    });
+  }
   $('hotOrderList').onclick=async event=>{
     const button=event.target.closest('[data-hot-action]');if(!button || busy || loading) return;
     const action=button.dataset.hotAction;
@@ -240,8 +196,7 @@
   function apply(data) {
     const nextScope=JSON.stringify([data.member.tenant_id,data.member.telegram_id,data.member.role,data.member.active,data.member.permissions,data.capabilities?.modules?.hot_orders,data.capabilities?.hot_orders]);
     if(nextScope!==scope) {
-      scope=nextScope;epoch++;rows=[];offset=total=lastRead=0;loading=busy=false;pending=null;dealContext=null;focusedOrder='';navigationPending=false;modal.classList.remove('show');
-      $('hotOrderForm').reset();$('hotService').innerHTML='';lock(false);notice('hotCreateNotice','');
+      scope=nextScope;epoch++;rows=[];offset=total=lastRead=0;loading=busy=false;focusedOrder='';navigationPending=false;
       $('hotOrderList').innerHTML='';$('hotOrderRefresh').disabled=false;$('hotOrderRefresh').classList.remove('loading');notice('hotOrderNotice','');
     }
     profile=data.member;capabilities=data.capabilities || {};
@@ -250,7 +205,7 @@
     if(!linkOpened && capabilities.modules?.hot_orders && new URLSearchParams(window.location?.search || '').get('view')==='hot_orders') {linkOpened=true;nav.click();}
     if(view.classList.contains('active'))revisit();
   }
-  $('hotOrderCreate').onclick=open;$('hotOrderClose').onclick=close;$('hotCancel').onclick=close;$('hotDescription').oninput=resize;
+  $('hotOrderCreate').onclick=()=>open();
   // Backdrop clicks never discard a draft. Close only through explicit buttons.
   $('hotOrderRefresh').onclick=()=>load(0);$('hotOrderPrev').onclick=()=>load(Math.max(0,offset-PAGE));$('hotOrderNext').onclick=()=>load(offset+PAGE);
   const revisit=()=>{if(!lastRead||Date.now()-lastRead>=30000)return load(offset);};
@@ -267,11 +222,13 @@
   }
   window.tenantOrderDealLinks={mount(container,ref,deal,current,closeCard){
     if(!profile?.tenant_id || !capabilities.modules?.hot_orders || !container) return;
+    const actionHost=container.querySelector('[data-deal-tab-actions]');
+    if(!actionHost)return;
     const version=epoch, copy=dealCopy(), root=document.createElement('section');
-    const heading=document.createElement('h3'), items=document.createElement('div'), status=document.createElement('p');
-    heading.textContent=copy[0];status.setAttribute('role','status');root.className='deal-order-links';
-    root.append(heading,items,status);container.prepend(root);
-    const valid=()=>version===epoch && root.isConnected && current();
+    const tools=document.createElement('div'),items=document.createElement('div'),status=document.createElement('p');
+    tools.className='deal-order-tools';status.setAttribute('role','status');root.className='deal-order-links';
+    root.append(items,status);(container.querySelector('.deal-feed-actions')||container).prepend(root);actionHost.append(tools);
+    const valid=()=>version===epoch && tools.isConnected && current();
     const fields={relation:'deal',source:ref.source,deal_id:ref.id};
     let revision=0;
     async function refresh(){
@@ -279,25 +236,32 @@
       try {
         const result=await relation(fields);
         if(!valid() || request!==revision)return;
-        items.replaceChildren();status.textContent='';
+        items.replaceChildren();tools.replaceChildren();status.textContent='';
         for(const order of result.orders) {
-          const label=[copy[5],order.id.slice(0,8),order.client_name,labels[order.status]||order.status].join(' · ');
+          const label=[copy.order,order.id.slice(0,8),order.client_name,labels[order.status]||order.status].filter(Boolean).join(' · ');
           items.append(dealButton(label,()=>{if(closeCard()!==false)showOrder(order.id);}));
         }
-        if(!result.orders.length)items.append(document.createTextNode(copy[8]));
-        if(result.can_create)items.append(dealButton(copy[1],()=>open({ref,status,refresh,closeCard,
+        if(result.can_create)tools.append(dealButton(copy.create,()=>open({ref:{...ref,label:deal.title||deal.name},status,refresh,closeCard,
           contact:result.contact,company:result.company,price:result.budget,
-          client:String(deal.client_name||deal.client_name_override||deal.contact_name||deal.title||deal.name||''),
           phone:String(deal.client_phone_override||deal.contact_phone||deal.dialog_phone||deal.phone||'')})));
-        if(result.can_link)items.append(dealButton(copy[2],()=>picker()));
+        if(result.can_link){
+          const link=dealButton(copy.link,()=>{
+            const openPanel=tools.querySelector('.deal-order-picker');
+            if(openPanel){openPanel.remove();link.setAttribute('aria-expanded','false');}
+            else picker(link);
+          });
+          link.setAttribute('aria-expanded','false');tools.append(link);
+        }
       } catch(error) {if(valid() && request===revision)status.textContent=error.message;}
     }
-    function picker(){
+    function picker(trigger){
       const panel=document.createElement('div'), input=document.createElement('input'), select=document.createElement('select');
-      input.type='search';input.maxLength=120;input.placeholder=copy[3];input.setAttribute('aria-label',copy[3]);
-      select.setAttribute('aria-label',copy[10]);
+      panel.className='deal-order-picker';
+      panel.onkeydown=event=>{if(event.key==='Escape'){event.stopPropagation();panel.remove();trigger.setAttribute('aria-expanded','false');trigger.focus();}};
+      input.type='search';input.maxLength=120;input.placeholder=copy.query;input.setAttribute('aria-label',copy.query);
+      select.setAttribute('aria-label',copy.choose);
       let sequence=0, submitting=false;
-      const save=dealButton(copy[4],async()=>{
+      const save=dealButton(copy.bind,async()=>{
         if(!valid() || submitting || !select.value)return;
         submitting=true;save.disabled=true;search.disabled=true;select.disabled=true;
         try {
@@ -306,19 +270,19 @@
         } catch(error) {if(valid())status.textContent=error.message;}
         finally {submitting=false;search.disabled=false;select.disabled=false;save.disabled=!select.value;}
       });
-      const search=dealButton(copy[11],async()=>{
+      const search=dealButton(copy.search,async()=>{
         const request=++sequence;save.disabled=true;select.replaceChildren();
         try {
           const result=await relation({...fields,search:input.value});
           if(!valid() || !panel.isConnected || request!==sequence)return;
-          select.append(new Option(copy[10],''));
+          select.append(new Option(copy.choose,''));
           for(const item of result.candidates)select.append(new Option(
             [item.id.slice(0,8),item.client_name,item.created_at.slice(0,10),labels[item.status]||item.status,
              item.description.slice(0,80)].join(' · '),item.id));
         } catch(error) {if(valid() && panel.isConnected && request===sequence)status.textContent=error.message;}
       });
       select.onchange=()=>{save.disabled=!select.value;};save.disabled=true;
-      panel.append(input,search,select,save);items.replaceChildren(panel);search.click();
+      panel.append(input,search,select,save);tools.append(panel);trigger.setAttribute('aria-expanded','true');input.focus();search.click();
     }
     void refresh();
   }};
