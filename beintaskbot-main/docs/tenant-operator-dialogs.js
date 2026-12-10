@@ -2397,7 +2397,11 @@
   let nativeListCount=0,zernioListCount=0,zernioListHasMore=false;
   let displayedListScope='',completeListScope='',listConcealed=false,listRetryTimer=null,listRestoreDepth=null;
   const listSelection=()=>JSON.stringify([identity(member),filterSnapshot(),searchValue($('operatorSearch')).trim(),ownerWorkFilter(),colleagueId(),ownerOverviewMode()]);
-  const listReadScope=key=>key.replace(/([?&]offset=)[^&]*/,(_,prefix)=>prefix+'0');
+  const listFirstPageSize=20,listMorePageSize=10;
+  // Page size and offset are transport details, not part of the authorized list scope.
+  const listPageKey=(key,offset,size)=>key.replace(/([?&]offset=)[^&]*/,(_,prefix)=>prefix+offset)
+    .replace(/([?&]page_size=)[^&]*/,(_,prefix)=>prefix+size);
+  const listReadScope=key=>listPageKey(key,0,listFirstPageSize);
   const listReadNotice=retrying=>({
     ru:retrying?'Связь прервалась. Повторяем загрузку диалогов…':'Не удалось обновить диалоги. Повторите попытку.',
     az:retrying?'Bağlantı kəsildi. Dialoqlar yenidən yüklənir…':'Dialoqları yeniləmək alınmadı. Yenidən cəhd edin.',
@@ -2456,9 +2460,10 @@
     const workOptions=work==='own-work'?{own_work:'1'}:work?{work_operator_id:work}:{paired_history:'1'};
     const search=searchValue($('operatorSearch')).trim(),overview=ownerOverviewMode()||Boolean(search)||Boolean(work);
     const observed=colleagueId();
+    const pageSize=append?listMorePageSize:listFirstPageSize;
     const key=observed?'dialogs?'+new URLSearchParams({search,channel:$('operatorChannel').value,lifecycle:queueMode(),
-      offset:append?nextOffset||0:0,page_size:'10',observed_operator_id:observed,expected_tenant_id:member.tenant_id,expected_user_id:member.telegram_id}):
-      'dialogs?'+new URLSearchParams({search,channel:$('operatorChannel').value,agent:$('operatorAgent').value,state:$('operatorState').value,lifecycle:queueMode(),offset:append?nextOffset||0:0,page_size:'10',...workOptions,defer_busy_groups:'1',...(!work&&queueMode()==='all'?{mixed_history_card:'1'}:{}),...(ownerOverviewMode()?{owner_overview:'1'}:{}),...(search?{search_overview:'1'}:{}),...(overview?{expected_tenant_id:member.tenant_id,expected_user_id:member.telegram_id}:{})});
+      offset:append?nextOffset||0:0,page_size:pageSize,observed_operator_id:observed,expected_tenant_id:member.tenant_id,expected_user_id:member.telegram_id}):
+      'dialogs?'+new URLSearchParams({search,channel:$('operatorChannel').value,agent:$('operatorAgent').value,state:$('operatorState').value,lifecycle:queueMode(),offset:append?nextOffset||0:0,page_size:pageSize,...workOptions,defer_busy_groups:'1',...(!work&&queueMode()==='all'?{mixed_history_card:'1'}:{}),...(ownerOverviewMode()?{owner_overview:'1'}:{}),...(search?{search_overview:'1'}:{}),...(overview?{expected_tenant_id:member.tenant_id,expected_user_id:member.telegram_id}:{})});
     // A later page cannot reauthorize the concealed head (or another filter).
     if(append&&(listConcealed||displayedListScope!==listReadScope(key)))return refresh(false,false,{...options,keepPages:true});
     if(listFlight?.key===key)return listFlight.promise;
@@ -2496,7 +2501,7 @@
       }
       while(!groupsPending&&!deferRestore&&result.next_offset!=null&&result.next_offset<loadedCount){
         const offset=result.next_offset;
-        const page=await api(key.replace(/([?&]offset=)0(?=&|$)/,(_,prefix)=>prefix+offset));
+        const page=await api(listPageKey(key,offset,listMorePageSize));
         if(version!==epoch||revision!==listRevision)return;
         if(page.groups_pending){retryBusyGroups=!options.busyGroupsRetried;notice(t('dialogGroupsPending'));return page;}
         const combined=result.dialogs.concat(page.dialogs);

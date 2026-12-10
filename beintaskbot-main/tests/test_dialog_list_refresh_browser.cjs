@@ -18,7 +18,7 @@ const group={...direct,lead_id:42,conversation_id:'120363400000777@g.us',custome
     const errors=[];page.on('pageerror',error=>errors.push(error.message));
     let mode='fail-once',reads=0,nextOffset=null,freshCustomer='',pagedRestore=false;
     let pendingOlder=false,holdOlder=false,olderStarted,releaseOlder;const offsets=[];
-    const olderRows=Array.from({length:98},(_,index)=>({...direct,lead_id:100+index,
+    const olderRows=Array.from({length:28},(_,index)=>({...direct,lead_id:100+index,
       conversation_id:`synthetic-${index}@s.whatsapp.net`,customer_name:`Synthetic older ${index}`}));
     await page.route('**/*',async route=>{
       const request=route.request(),url=new URL(request.url());
@@ -34,11 +34,11 @@ const group={...direct,lead_id:42,conversation_id:'120363400000777@g.us',custome
         const filtered=Boolean(url.searchParams.get('search'));
         const partial=mode==='partial';
         const freshDirect={...direct,customer_name:freshCustomer||direct.customer_name};
-        const offset=offsets.at(-1),pageRows=[group,freshDirect,...olderRows].slice(offset,offset+50);
+        const offset=offsets.at(-1),size=Number(url.searchParams.get('page_size')),pageRows=[group,freshDirect,...olderRows].slice(offset,offset+size);
         const groupsPending=partial||pendingOlder&&offset>0;
         if(holdOlder&&offset>0){holdOlder=false;await new Promise(resolve=>{releaseOlder=resolve;olderStarted();});}
         result={dialogs:filtered||partial?[freshDirect]:pagedRestore?pageRows:[group,freshDirect],channels:[{id:'connect:'+channel,name:'WhatsApp'}],agents:[],
-          total_count:filtered?1:partial?463:464,next_offset:filtered||partial?null:pagedRestore?(offset<100?offset+50:null):nextOffset,...(groupsPending?{groups_pending:true}:{})};
+          total_count:filtered?1:partial?463:464,next_offset:filtered||partial?null:pagedRestore?(offset+size<30?offset+size:null):nextOffset,...(groupsPending?{groups_pending:true}:{})};
         return route.fulfill({json:{success:true,result,cache_page:{field:'dialogs',
           hashes:result.dialogs.map(row=>crypto.createHash('sha256').update(JSON.stringify(row)).digest('hex')),
           context:'synthetic-list',reuse_context:false,online_only:true}}});
@@ -82,7 +82,7 @@ const group={...direct,lead_id:42,conversation_id:'120363400000777@g.us',custome
     await page.waitForTimeout(3500);
     assert.equal(reads,beforeFailure+3,'a failing read gets at most two immediate retries');
     assert(await retained());
-    mode='complete';nextOffset=50;
+    mode='complete';nextOffset=20;
     await page.evaluate(()=>window.tenantOperator.refresh(false,false,{listOnly:true}));
     assert.equal(await page.locator('#operatorMore').isVisible(),true);
     // Hidden/offline content is retained in memory only. It cannot reappear until a successful list read.
@@ -134,18 +134,18 @@ const group={...direct,lead_id:42,conversation_id:'120363400000777@g.us',custome
     // Publishing the partial head must not lose the requested old page depth.
     pagedRestore=true;
     await page.evaluate(()=>window.tenantOperator.refresh(false,false,{listOnly:true}));
-    assert.equal(await rows.count(),50,'initial loading does not restore pages the user has not requested');
+    assert.equal(await rows.count(),20,'initial loading does not restore pages the user has not requested');
     await page.evaluate(()=>window.tenantOperator.refresh(true,false,{listOnly:true}));
-    assert.equal(await rows.count(),100);
+    assert.equal(await rows.count(),30);
     await page.evaluate(()=>document.dispatchEvent(new CustomEvent('tenant-dialog-read-window-ended',{detail:{reason:'offline'}})));
     mode='partial';const beforePagedResume=reads;
     await page.evaluate(()=>window.tenantOperator.refresh(true,false,{listOnly:true}));
     assert.equal(offsets.at(-1),0);assert.equal(reads,beforePagedResume+1,'show the authorized partial head before reading old pages');
     assert.equal(await list.isVisible(),true);assert.equal(await rows.count(),1);
     assert.doesNotMatch(await list.textContent(),/Synthetic group|Synthetic older/);
-    mode='complete';await page.waitForFunction(()=>document.querySelectorAll('#operatorRows > [data-open-operator]').length===100);
-    assert.deepEqual(offsets.slice(-2),[0,50],'the complete retry restores the prior depth from freshly authorized pages');
-    assert.equal(reads,beforePagedResume+3);assert.match(await list.textContent(),/Synthetic older 97/);
+    mode='complete';await page.waitForFunction(()=>document.querySelectorAll('#operatorRows > [data-open-operator]').length===30);
+    assert.deepEqual(offsets.slice(-2),[0,20],'the complete retry restores the prior depth from freshly authorized pages');
+    assert.equal(reads,beforePagedResume+3);assert.match(await list.textContent(),/Synthetic older 27/);
     // A complete head is also shown before a slow or incomplete older page.
     await page.evaluate(()=>document.dispatchEvent(new CustomEvent('tenant-dialog-read-window-ended',{detail:{reason:'offline'}})));
     pendingOlder=true;holdOlder=true;
@@ -157,14 +157,14 @@ const group={...direct,lead_id:42,conversation_id:'120363400000777@g.us',custome
     await page.evaluate(()=>{window.deferredListRead=window.tenantOperator.refresh(true,false,{listOnly:true});});
     await heldOlder;
     assert.equal(await list.isVisible(),true,'a complete fresh head never waits for the old depth');
-    assert.equal(await rows.count(),50);assert.doesNotMatch(await list.textContent(),/Synthetic older 97/);
+    assert.equal(await rows.count(),20);assert.doesNotMatch(await list.textContent(),/Synthetic older 27/);
     releaseOlder();
     await page.evaluate(()=>window.deferredListRead);
     await page.waitForFunction(()=>document.querySelector('#operatorRows').getAttribute('aria-busy')==='false');
-    assert.equal(await list.isVisible(),true);assert.equal(await rows.count(),50,'an incomplete older page leaves the fresh head visible');
+    assert.equal(await list.isVisible(),true);assert.equal(await rows.count(),20,'an incomplete older page leaves the fresh head visible');
     pendingOlder=false;
-    await page.waitForFunction(()=>document.querySelectorAll('#operatorRows > [data-open-operator]').length===100);
-    assert.deepEqual(offsets.slice(-5),[0,0,50,0,50]);
+    await page.waitForFunction(()=>document.querySelectorAll('#operatorRows > [data-open-operator]').length===30);
+    assert.deepEqual(offsets.slice(-5),[0,0,20,0,20]);
     assert.equal(reads,beforeDeferredRestore+5,'only the already requested depth is restored after the held page');
     pagedRestore=false;
     // A failed new filter cannot keep showing rows/count from the old query.
