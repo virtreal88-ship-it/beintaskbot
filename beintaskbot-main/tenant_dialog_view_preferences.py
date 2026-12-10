@@ -6,6 +6,8 @@ from tenant_linear_policy import TenantLinearError
 from tenant_operator_dialogs import projection, runtime_flag, _scoped_ai_documents, ensure_schema
 from tenant_connect_transport import _schema as ensure_connect_schema
 
+from tenant_dialog_source_filter import validate_dialog_sources
+
 DEFAULTS = {'channel': '', 'agent': '', 'state': '', 'lifecycle': 'all'}
 STATES = {'', 'automatic', 'manual', 'review', 'needs_assignment', 'attention', 'no_agent'}
 LIFECYCLES = {'all', 'active', 'completed'}
@@ -13,9 +15,9 @@ _AGENT = re.compile(r'(?:unassigned|[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-f
 
 
 def validate(value):
-    if not isinstance(value, dict) or set(value) != set(DEFAULTS):
+    if not isinstance(value, dict) or set(value)-{'sources'} != set(DEFAULTS):
         raise TenantLinearError('Некорректные фильтры диалогов.', 400)
-    if any(not isinstance(v, str) for v in value.values()):
+    if any(not isinstance(value[key], str) for key in DEFAULTS):
         raise TenantLinearError('Некорректные фильтры диалогов.', 400)
     channel = value['channel']
     if (len(channel) > 250 or any(ord(c) < 32 for c in channel)
@@ -23,7 +25,10 @@ def validate(value):
             or (value['agent'] and not _AGENT.fullmatch(value['agent']))
             or value['state'] not in STATES or value['lifecycle'] not in LIFECYCLES):
         raise TenantLinearError('Некорректные фильтры диалогов.', 400)
-    return dict(value)
+    result = dict(value)
+    if 'sources' in value:
+        result['sources'] = validate_dialog_sources(value['sources'])
+    return result
 
 
 def _available(cur, tenant, policy, value):
@@ -77,6 +82,12 @@ def preferences(profile, value=None):
                 except TenantLinearError:
                     value = dict(DEFAULTS)
                 return _available(cur, tenant, policy, value)
+            if 'sources' not in value and isinstance(saved, dict) and 'sources' in saved:
+                # Older tabs can update their own filters without resetting the selection.
+                try:
+                    value['sources'] = validate_dialog_sources(saved['sources'])
+                except TenantLinearError:
+                    pass
             value = _available(cur, tenant, policy, value)
             _save_member_preference(cur, tenant, actor, 'dialog_view', value)
         conn.commit()

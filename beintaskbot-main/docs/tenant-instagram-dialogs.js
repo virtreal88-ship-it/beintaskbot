@@ -81,6 +81,7 @@
     context=null;
     host.replaceChildren();host.remove();
     window.tenantOperator?.setInstagramCommentUnread?.(null);
+    window.tenantOperator?.setInstagramListCount?.(0,false);
     window.tenantOperator?.setInstagramUnread?.(0);
     if(wasOpen)window.tenantOperator?.closeDialog(false,true,true);
   }
@@ -131,6 +132,7 @@
     }
     const parent=byId('operatorRows');
     if(host.parentNode!==parent)parent.append(host);
+    op?.setInstagramListCount?.(visible.size,!ctx.hideList&&!ctx.loaded&&visible.size>0);
     if(host.childElementCount){
       [...parent.querySelectorAll('button.operator-row')].sort((a,b)=>(Date.parse(b.dataset.listMessageAt)||0)-(Date.parse(a.dataset.listMessageAt)||0))
         .forEach((node,index)=>node.style.order=index);

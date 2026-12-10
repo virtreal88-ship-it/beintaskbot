@@ -150,6 +150,30 @@ const server = http.createServer((req, res) => {
       for (const theme of ['light', 'dark']) {
         await page.emulateMedia({ colorScheme: theme });
         await page.evaluate(theme => { document.documentElement.dataset.appTheme = theme; }, theme);
+        const fills = await page.evaluate(theme => {
+          const root = document.documentElement;
+          const previousTheme = root.getAttribute('data-theme');
+          root.setAttribute('data-theme', theme);
+          const filter = document.querySelector('#operatorFiltersToggle');
+          const reference = document.createElement('div');
+          reference.className = 'operator-composer';
+          document.querySelector('#operatorWorkspace').append(reference);
+          const color = el => getComputedStyle(el).backgroundColor;
+          const result = { composer: color(reference), search: color(document.querySelector('#operatorSearch')), filter: color(filter) };
+          const expanded = filter.getAttribute('aria-expanded');
+          filter.setAttribute('aria-expanded', 'true');
+          result.openFilter = color(filter);
+          if (expanded === null) filter.removeAttribute('aria-expanded');
+          else filter.setAttribute('aria-expanded', expanded);
+          if (previousTheme === null) root.removeAttribute('data-theme');
+          else root.setAttribute('data-theme', previousTheme);
+          reference.remove();
+          return result;
+        }, theme);
+        assert.notEqual(fills.composer, 'rgba(0, 0, 0, 0)', 'composer panel has a visible fill');
+        assert.equal(fills.search, fills.composer, 'search fill matches the message field');
+        assert.equal(fills.filter, fills.composer, 'closed filter fill matches the message field');
+        assert.notEqual(fills.openFilter, fills.filter, 'open filter retains the active tint');
         const geometry = () => page.evaluate(() => {
           const list = document.querySelector('#operatorRows'), pane = list.closest('.operator-list-pane');
           const style = getComputedStyle(list), rect = list.getBoundingClientRect();

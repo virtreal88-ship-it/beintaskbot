@@ -15,7 +15,9 @@ PROFILE = {'tenant_id': A, 'telegram_id': 17, 'active': True}
     {**store.DEFAULTS,'agent':True}, {**store.DEFAULTS,'agent':'17'},
     {**store.DEFAULTS,'state':'unknown'}, {**store.DEFAULTS,'lifecycle':'closed'},
     {**store.DEFAULTS,'channel':'connect:'+'x'*250}, {**store.DEFAULTS,'channel':'connect:\nsecret'},
-    {**store.DEFAULTS,'channel':'other:test'}])
+    {**store.DEFAULTS,'channel':'other:test'},
+    {**store.DEFAULTS,'sources':'connect'}, {**store.DEFAULTS,'sources':['bogus']},
+    {**store.DEFAULTS,'sources':[None]}, {**store.DEFAULTS,'sources':['connect']*6}])
 def test_invalid_payload(bad):
     with pytest.raises(TenantLinearError): store.validate(bad)
 
@@ -55,6 +57,12 @@ def test_atomic_roundtrip_preserves_other_members_tenants_and_permissions(monkey
         value={**store.DEFAULTS,'channel':'connect:'+A,'agent':AGENT,'state':'manual','lifecycle':'completed'}
         assert store.preferences(PROFILE,value)==value
         assert store.preferences(PROFILE)==value
+        selected={**value,'sources':['tiktok','connect','tiktok']}
+        expected={**value,'sources':['connect','tiktok']}
+        assert store.preferences(PROFILE,selected)==expected
+        assert store.preferences(PROFILE)==expected
+        assert store.preferences(PROFILE,value)==expected  # older client
+        value=expected
         actual=database.query('SELECT value FROM saas_tenant_workflow_policies WHERE tenant_id=%s::uuid',(A,))[0]['value']
         assert actual=={**initial,'17':{**initial['17'],'dialog_view':value}}
         assert store.preferences({**PROFILE,'telegram_id':18})==store.DEFAULTS
