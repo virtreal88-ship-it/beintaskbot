@@ -23,6 +23,13 @@
   function relation(fields) {
     return api('/api/platform/hot-orders?'+new URLSearchParams({...contextFields(),...fields}));
   }
+  const serviceCopy=()=>({
+    ru:{label:'Услуга',empty:'Нет активных услуг',owner:'Добавьте активную услугу в настройках компании, чтобы создать заказ.',staff:'Попросите владельца компании добавить активную услугу для заказов.',settings:'Открыть настройки компании'},
+    az:{label:'Xidmət',empty:'Aktiv xidmət yoxdur',owner:'Sifariş yaratmaq üçün şirkət ayarlarında aktiv xidmət əlavə edin.',staff:'Şirkət sahibindən sifarişlər üçün aktiv xidmət əlavə etməsini xahiş edin.',settings:'Şirkət ayarlarını aç'},
+    en:{label:'Service',empty:'No active services',owner:'Add an active service in company settings to create an order.',staff:'Ask the company owner to add an active order service.',settings:'Open company settings'}
+  })[window.tenantI18n?.language || 'az'];
+  const services=()=> (capabilities.hot_orders?.services || []).filter(service=>service.active!==false);
+  const missingService=()=>!pending && services().length===0;
   const key=person=>`crm-hot-order:${person.tenant_id}:${person.telegram_id}`;
   const notice=(id,text)=>{$(id).textContent=text || '';$(id).classList.toggle('show',!!text);};
   async function api(url,data) {
@@ -37,10 +44,14 @@
   document.head.append(style);
   style.textContent+='#hotOrderModal[data-from-deal]{z-index:260}.deal-order-links{margin-block:12px}.deal-order-links button{margin:4px}.deal-order-links select{max-width:100%}';
   const modal=document.createElement('div');modal.id='hotOrderModal';modal.className='modal';
-  modal.innerHTML=`<form class="modal-card" id="hotOrderForm"><div class="modal-head"><h2>Yeni isti sifariş</h2><button class="close" type="button" id="hotOrderClose" aria-label="Bağla">×</button></div><label>Xidmət<select id="hotService" required></select></label><label>Müştəri<input id="hotClient" maxlength="120" required></label><label>Telefon<input id="hotPhone" maxlength="80" type="tel"></label><label>Ünvan<input id="hotAddress" maxlength="500"></label><label>Prioritet<select id="hotPriority"><option value="normal">Normal</option><option value="urgent">Təcili</option></select></label><label>Sifariş<textarea id="hotDescription" maxlength="8000" required></textarea></label><div class="notice" role="status" id="hotCreateNotice"></div><div class="hot-footer"><button class="primary" id="hotSubmit" type="submit">Yarat</button><button class="outline" id="hotCancel" type="button">Bağla</button></div></form>`;
+  modal.innerHTML=`<form class="modal-card" id="hotOrderForm"><div class="modal-head"><h2>Yeni isti sifariş</h2><button class="close" type="button" id="hotOrderClose" aria-label="Bağla">×</button></div><label><span id="hotServiceLabel">Xidmət</span><select id="hotService" aria-describedby="hotServiceHelp" required></select></label><div id="hotServiceHelp" hidden><p id="hotServiceHint"></p><a id="hotServiceSettings" href="/app?view=profile#workflowPanel" target="_blank" rel="noopener"></a></div><label>Müştəri<input id="hotClient" maxlength="120" required></label><label>Telefon<input id="hotPhone" maxlength="80" type="tel"></label><label>Ünvan<input id="hotAddress" maxlength="500"></label><label>Prioritet<select id="hotPriority"><option value="normal">Normal</option><option value="urgent">Təcili</option></select></label><label>Sifariş<textarea id="hotDescription" maxlength="8000" required></textarea></label><div class="notice" role="status" id="hotCreateNotice"></div><div class="hot-footer"><button class="primary" id="hotSubmit" type="submit">Yarat</button><button class="outline" id="hotCancel" type="button">Bağla</button></div></form>`;
   document.body.append(modal);
   function resize() {const field=$('hotDescription');field.style.height='auto';field.style.height=field.scrollHeight+'px';}
-  function lock(on) {['hotService','hotClient','hotPhone','hotAddress','hotPriority','hotDescription'].forEach(id=>$(id).disabled=on);$('hotSubmit').disabled=busy;}
+  function lock(on) {
+    ['hotClient','hotPhone','hotAddress','hotPriority','hotDescription'].forEach(id=>$(id).disabled=on);
+    $('hotService').disabled=on || missingService();
+    $('hotSubmit').disabled=busy || missingService();
+  }
   function pages() {
     $('hotOrderPrev').disabled=loading || busy || offset===0;
     $('hotOrderNext').disabled=loading || busy || offset+PAGE>=total;
@@ -108,9 +119,17 @@
     dealContext=context;
     if(context)modal.dataset.fromDeal='';
     else delete modal.dataset.fromDeal;
-    $('hotService').innerHTML=(capabilities.hot_orders?.services || []).map(service=>`<option value="${esc(service.id)}">${esc(service.name)} · ${esc(service.reward_amount ?? '0.00')} AZN</option>`).join('');
+    const copy=serviceCopy();
+    const activeServices=services();
+    $('hotServiceLabel').textContent=copy.label;
+    $('hotServiceHelp').hidden=!missingService();
+    $('hotServiceHint').textContent=profile.role==='owner' ? copy.owner : copy.staff;
+    $('hotServiceSettings').hidden=profile.role!=='owner';
+    $('hotServiceSettings').textContent=copy.settings;
+    $('hotService').innerHTML=activeServices.map(service=>`<option value="${esc(service.id)}">${esc(service.name)} · ${esc(service.reward_amount ?? '0.00')} AZN</option>`).join('');
+    if(missingService()) $('hotService').innerHTML=`<option value="">${esc(copy.empty)}</option>`;
     if(pending) {
-      if(!(capabilities.hot_orders.services || []).some(service=>service.id===pending.service_id)) $('hotService').insertAdjacentHTML('beforeend',`<option value="${esc(pending.service_id)}">Əvvəlki xidmət</option>`);
+      if(!activeServices.some(service=>service.id===pending.service_id)) $('hotService').insertAdjacentHTML('beforeend',`<option value="${esc(pending.service_id)}">Əvvəlki xidmət</option>`);
       for(const [id,field] of Object.entries({hotService:'service_id',hotClient:'client_name',hotPhone:'phone',hotAddress:'address',hotDescription:'description',hotPriority:'priority'})) $(id).value=pending[field];
     } else if(context) {
       $('hotClient').value=context.client.slice(0,120);
@@ -119,7 +138,7 @@
     lock(!!pending);$('hotSubmit').textContent=pending ? 'Eyni sorğunu yoxla' : 'Yarat';notice('hotCreateNotice',pending ? 'Əvvəlki sorğunun nəticəsini yoxlayın. Yeni sifariş yaratmayın.' : '');modal.classList.add('show');resize();
   }
   $('hotOrderForm').onsubmit=async event=>{
-    event.preventDefault();if(busy || !capabilities.hot_orders?.can_create) return;
+    event.preventDefault();if(busy || !capabilities.hot_orders?.can_create || missingService()) return;
     if(!pending) {
       pending={request_id:crypto.randomUUID(),action:'create',expected_tenant_id:profile.tenant_id,expected_user_id:profile.telegram_id,
         service_id:$('hotService').value,client_name:$('hotClient').value.trim(),phone:$('hotPhone').value.trim(),address:$('hotAddress').value.trim(),description:$('hotDescription').value.trim(),priority:$('hotPriority').value};
