@@ -25,6 +25,15 @@ TABLE = 'saas_tiktok_ad_daily_stats'
 ID = re.compile(r'[0-9]{1,30}')
 DECIMAL = re.compile(r'[0-9]{1,12}(?:\.[0-9]{1,6})?')
 INTEGER = re.compile(r'[0-9]{1,12}')
+ALIASES = {
+    'Date': ('By Day',),
+    'Ad account ID': ('Advertiser ID',),
+    'Spend': ('Total cost',),
+    'Conversations (TikTok direct message)': ('Conversations (TikTok direct message)*',),
+}
+OPTIONAL_FIELDS = frozenset({
+    'Ad account ID', 'Creative type', 'Currency', 'Conversations (TikTok direct message)',
+})
 
 
 def _invalid(message='Некорректный рекламный отчёт.'):
@@ -60,35 +69,94 @@ def _label(value, limit, allow_empty=False):
     return value
 
 
-def read_report(report):
-    """Read a normalized, unbroken daily export. Preserve provider IDs as text."""
+def _report_reader(report):
+    for delimiter in (',', ';', '\t'):
+        reader = csv.reader(StringIO(report.lstrip('\ufeff'), newline=''), delimiter=delimiter, strict=True)
+        try:
+            columns = [value.strip().casefold() for value in next(reader, [])]
+        except csv.Error:
+            continue
+        if len(columns) > 1 and any(name in {'date', 'by day'} for name in columns):
+            return reader, columns, delimiter
+    raise _invalid('Не удалось распознать столбцы CSV.')
+
+
+def _column_positions(columns):
+    positions = []
+    for field in REPORT_FIELDS:
+        accepted = {name.casefold() for name in (field, *ALIASES.get(field, ()))}
+        matches = [index for index, name in enumerate(columns) if name in accepted]
+        if len(matches) > 1 or (not matches and field not in OPTIONAL_FIELDS):
+            raise _invalid('Проверьте столбцы CSV. Нужны данные по дням и объявлениям без дополнительных разбивок.')
+        positions.append(matches[0] if matches else None)
+    return positions
+
+
+def _currency(value):
+    if not isinstance(value, str) or not re.fullmatch(r'[A-Z]{3}', value):
+        raise _invalid('Укажите трёхбуквенный код валюты рекламного кабинета.')
+    return value
+
+
+def _cost(value, currency, delimiter):
+    suffix = re.fullmatch(r'(.+) ([A-Z]{3})', value)
+    if suffix:
+        value, reported_currency = suffix.groups()
+        if reported_currency != currency:
+            raise _invalid('Валюта суммы отличается от валюты рекламного кабинета.')
+    # CSV exports can contain grouped US amounts. With semicolon or tab
+    # separators, also allow an ungrouped decimal comma.
+    if re.fullmatch(r'[0-9]{1,3}(?:,[0-9]{3})+(?:\.[0-9]{1,6})?', value) and (
+        '.' in value or delimiter == ','
+    ):
+        value = value.replace(',', '')
+    elif delimiter != ',' and re.fullmatch(r'[0-9]{1,12},[0-9]{1,2}', value):
+        value = value.replace(',', '.')
+    if not DECIMAL.fullmatch(value):
+        raise _invalid('Проверьте формат суммы расхода.')
+    return Decimal(value)
+
+
+def read_report(report, *, advertiser_id='', currency=''):
+    """Read the daily Ads Manager report and preserve provider IDs as text."""
     if not isinstance(report, str) or not report or len(report.encode('utf-8')) > REPORT_SIZE:
         raise _invalid('Выберите CSV объёмом до 256 КиБ.')
-    reader = csv.reader(StringIO(report.lstrip('\ufeff'), newline=''), strict=True)
+    if not isinstance(advertiser_id, str) or not isinstance(currency, str):
+        raise _invalid()
+    if advertiser_id:
+        _id(advertiser_id)
+    if currency:
+        _currency(currency)
     rows = {}
     try:
-        columns = next(reader, [])
-        if len(columns) != len(set(columns)) or not set(REPORT_FIELDS).issubset(columns):
-            raise _invalid('В отчёте нет обязательных столбцов. Используйте шаблон CSV.')
-        positions = [columns.index(field) for field in REPORT_FIELDS]
+        reader, columns, delimiter = _report_reader(report)
+        positions = _column_positions(columns)
         for line in reader:
-            if not line:
+            if not any(value.strip() for value in line):
                 continue
-            if len(line) != len(columns) or reader.line_num > 501:
+            # A marked grand total has no ad ID; daily rows still need all IDs.
+            if line[0].strip().casefold() in {'total', 'grand total'} and (
+                positions[4] >= len(line) or not line[positions[4]].strip()
+            ):
+                continue
+            if len(line) != len(columns) or len(rows) >= 500:
                 raise _invalid('В CSV допускается до 500 строк с одинаковым набором столбцов.')
-            day, account, campaign, group, ad, name, creative, currency, spend, views, clicks, chats = (
-                line[i].strip() for i in positions
+            day, account, campaign, group, ad, name, creative, code, spend, views, clicks, chats = (
+                line[i].strip() if i is not None else '' for i in positions
             )
-            if not re.fullmatch(r'[A-Z]{3}', currency) or not DECIMAL.fullmatch(spend):
-                raise _invalid('Укажите валюту и расход числом, без символа валюты.')
-            key = (_id(account), _id(ad), _day(day))
-            values = (
-                _id(campaign), _id(group), _label(name, 250), _label(creative, 80, True), currency,
-                Decimal(spend), _count(views), _count(clicks), _count(chats, optional=True),
-            )
+            if (account and advertiser_id and account != advertiser_id) or (
+                code and currency and code != currency
+            ):
+                raise _invalid('Рекламный кабинет или валюта в CSV не соответствуют указанным при импорте.')
+            code = _currency(code or currency)
+            key = (_id(account or advertiser_id), _id(ad), _day(day))
             if key in rows:
                 raise _invalid('Для объявления и даты найдены несколько строк. Уберите дополнительные разбивки.')
-            rows[key] = values
+            rows[key] = (
+                _id(campaign), _id(group), _label(name, 250), _label(creative, 80, True), code,
+                _cost(spend, code, delimiter), _count(views), _count(clicks),
+                _count('' if chats in {'-', '—'} else chats, optional=True),
+            )
     except csv.Error:
         raise _invalid('Некорректный формат CSV.') from None
     if not rows:
@@ -104,6 +172,20 @@ def _observed(value):
     if observed.tzinfo is None or observed > datetime.now(timezone.utc) + timedelta(minutes=5):
         raise _invalid('Укажите фактическое время выгрузки с часовым поясом.')
     return observed
+
+
+def _export_day(observed, report_offset):
+    if report_offset is None:
+        return observed.date()
+    match = re.fullmatch(r'([+-])([0-9]{2}):([0-9]{2})', report_offset) if isinstance(report_offset, str) else None
+    if not match:
+        raise _invalid('Укажите смещение часового пояса рекламного кабинета, например +04:00.')
+    sign, hours, minutes = match.groups()
+    offset_minutes = int(hours) * 60 + int(minutes)
+    if int(minutes) >= 60 or offset_minutes > 14 * 60:
+        raise _invalid('Некорректное смещение часового пояса.')
+    offset = timezone(timedelta(minutes=offset_minutes if sign == '+' else -offset_minutes))
+    return observed.astimezone(offset).date()
 
 
 def ensure_schema(conn):
@@ -211,8 +293,10 @@ def run(profile, payload, importing):
     report = observed = None
     if importing:
         observed = _observed(payload.get('observed_at'))
-        report = read_report(payload.get('report'))
-        if any(day > observed.astimezone(timezone.utc).date() + timedelta(days=1) for _, _, day in report):
+        report = read_report(payload.get('report'), advertiser_id=payload.get('advertiser_id', ''),
+                             currency=payload.get('currency', ''))
+        export_day = _export_day(observed, payload.get('report_offset'))
+        if any(day > export_day for _, _, day in report):
             raise _invalid('Дата статистики позже времени выгрузки.')
     else:
         filters = _filters(payload)
@@ -253,9 +337,11 @@ def handler(member_from_request, canonical_origin, logger=None):
                     raise _invalid() from None
             else:
                 payload = request.query
-            if importing and (not isinstance(payload, dict) or set(payload) != {
-                'report', 'observed_at', 'expected_tenant_id', 'expected_user_id'
-            }):
+            required = {'report', 'observed_at', 'expected_tenant_id', 'expected_user_id'}
+            optional = {'advertiser_id', 'currency', 'report_offset'}
+            if importing and (
+                not isinstance(payload, dict) or not required <= payload.keys() <= required | optional
+            ):
                 raise _invalid()
             _expected(payload, profile)
             result = await asyncio.to_thread(run, profile, payload, importing)

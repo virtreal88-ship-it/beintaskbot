@@ -7,7 +7,7 @@
     ru: {
       title: 'Статистика TikTok Ads', from: 'С даты', to: 'По дату', load: 'Показать',
       account: 'ID кабинета', campaign: 'ID кампании', group: 'ID группы', ad: 'Ad ID',
-      exportTime: 'Время выгрузки отчёта', file: 'Дневной отчёт CSV', template: 'Скачать заголовки CSV',
+      exportTime: 'Время выгрузки на устройстве', reportOffset: 'Смещение кабинета (UTC)', currency: 'Валюта CSV', file: 'Дневной отчёт CSV', template: 'Скачать заголовки CSV',
       import: 'Импортировать', loading: 'Подождите…', failed: 'Не удалось выполнить запрос.',
       empty: 'В этот период статистика не загружена.', truncated: 'Показано 200 строк. Уточните фильтры.',
       note: 'Импортируйте статистику Ads Manager с разбивкой по дням и объявлениям. Сумма — расход на рекламу без налогов и пополнений. Диалоги TikTok являются агрегатами кабинета. Продажи и CAC здесь пока не считаются.',
@@ -17,7 +17,7 @@
     az: {
       title: 'TikTok Ads statistikası', from: 'Başlama tarixi', to: 'Bitmə tarixi', load: 'Göstər',
       account: 'Reklam hesabının ID-si', campaign: 'Kampaniya ID-si', group: 'Qrup ID-si', ad: 'Ad ID',
-      exportTime: 'Hesabatın ixrac vaxtı', file: 'Gündəlik CSV hesabatı', template: 'CSV başlıqlarını endir',
+      exportTime: 'Cihazda hesabatın ixrac vaxtı', reportOffset: 'Reklam hesabının saat fərqi (UTC)', currency: 'CSV valyutası', file: 'Gündəlik CSV hesabatı', template: 'CSV başlıqlarını endir',
       import: 'İdxal et', loading: 'Gözləyin…', failed: 'Sorğunu icra etmək mümkün olmadı.',
       empty: 'Bu dövr üçün statistika yüklənməyib.', truncated: '200 sətir göstərilir. Filtrləri dəqiqləşdirin.',
       note: 'Ads Manager statistikasını gün və reklam üzrə idxal edin. Məbləğ vergi və balans artımlarını əhatə etmir. TikTok dialoqları reklam hesabının ümumi göstəriciləridir. Satışlar və CAC hələ hesablanmır.',
@@ -27,7 +27,7 @@
     en: {
       title: 'TikTok Ads statistics', from: 'Start date', to: 'End date', load: 'Show',
       account: 'Ad account ID', campaign: 'Campaign ID', group: 'Ad group ID', ad: 'Ad ID',
-      exportTime: 'Report export time', file: 'Daily CSV report', template: 'Download CSV headers',
+      exportTime: 'Report export time on this device', reportOffset: 'Ad account offset (UTC)', currency: 'CSV currency', file: 'Daily CSV report', template: 'Download CSV headers',
       import: 'Import', loading: 'Please wait…', failed: 'The request could not be completed.',
       empty: 'No statistics imported for this period.', truncated: 'Showing 200 rows. Narrow the filters.',
       note: 'Import Ads Manager statistics by day and ad. Spend excludes tax and top-ups. TikTok conversations are ad account aggregates. Sales and CAC are not calculated here yet.',
@@ -100,6 +100,14 @@
     const file = field(importForm, w.file, 'file');
     file.accept = '.csv,text/csv';
     const observed = field(importForm, w.exportTime, 'datetime-local');
+    const reportAccount = field(importForm, w.account, 'text', '', false);
+    const currency = field(importForm, w.currency, 'text', '', false);
+    currency.pattern = '[A-Za-z]{3}';
+    currency.inputMode = 'text';
+    currency.placeholder = 'USD';
+    const reportOffset = field(importForm, w.reportOffset, 'text', '+04:00');
+    reportOffset.pattern = '[+\\-][0-9]{2}:[0-9]{2}';
+    reportOffset.inputMode = 'text';
     const submit = node('button', w.import);
     const template = node('a', w.template);
     template.href = 'data:text/csv;charset=utf-8,' + encodeURIComponent(header + '\r\n');
@@ -182,7 +190,8 @@
         if (!current()) return;
         const observed_at = new Date(observed.value).toISOString();
         const data = await request(endpoint, { method: 'POST', headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ ...expected, observed_at, report }) });
+          body: JSON.stringify({ ...expected, observed_at, report, advertiser_id: reportAccount.value,
+            currency: currency.value.toUpperCase(), report_offset: reportOffset.value }) });
         if (current()) {
           importMessage.textContent = w.imported(data.updated, data.rows);
           await refresh(true);

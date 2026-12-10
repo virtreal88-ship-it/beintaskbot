@@ -38,11 +38,10 @@ def test_csv_preserves_long_ids_and_unknown_conversations():
 @pytest.mark.parametrize('report', [
     'Date,Ad ID,Spend\r\n2026-12-10,1884,3',
     csv_report(ad='1.88418512878285E+15'),
-    csv_report(spend='12 USD'),
+    csv_report(spend='12 EUR'),
     csv_report(spend='-1'),
     csv_report(chats='3.5'),
     csv_report(currency='usd'),
-    csv_report(extras=[['Total']]),
 ])
 def test_rejects_inexact_or_aggregate_rows(report):
     with pytest.raises(TenantLinearError):
@@ -107,3 +106,60 @@ def test_filters_bound_range_and_validate_account():
     ]
     with pytest.raises(TenantLinearError):
         stats._filters({'from': '2025-01-01', 'to': '2026-12-31'})
+
+def test_daily_ads_manager_columns_with_explicit_account_currency_and_total():
+    # Header names from TikTok reporting and the displayed Ads Manager metrics.
+    report = (
+        'By Day,Campaign ID,Ad Group ID,Ad ID,Ad Name,Total cost,Impressions,'
+        'Clicks (destination),Conversations (TikTok direct message)*\r\n'
+        f'2026-12-10,123,456,{AD},"ERP, Cloud","1,234.56 USD",126,2,0\r\n'
+        'Total,,,,,"1,234.56 USD",126,2,0\r\n'
+    )
+    row = stats.read_report(report, advertiser_id=ACCOUNT, currency='USD')[ACCOUNT, AD, DAY]
+    assert str(row[5]) == '1234.56'
+    assert row[6:] == (126, 2, 0)
+    with pytest.raises(TenantLinearError, match='Валюта суммы'):
+        stats.read_report(report, advertiser_id=ACCOUNT, currency='AZN')
+    with pytest.raises(TenantLinearError):
+        stats.read_report(report.replace('Clicks (destination)', 'Clicks'), advertiser_id=ACCOUNT, currency='USD')
+
+
+def test_semicolon_local_decimal_and_missing_conversation_column():
+    report = (
+        'By Day;Campaign ID;Ad group ID;Ad ID;Ad name;Total cost;Impressions;Clicks (destination)\n'
+        f'2026-12-10;123;456;{AD};ERP;10,25;100;2\n'
+    )
+    values = stats.read_report(report, advertiser_id=ACCOUNT, currency='AZN')[ACCOUNT, AD, DAY]
+    assert str(values[5]) == '10.25'
+    assert values[-1] is None
+
+
+def test_report_day_stays_in_report_timezone_around_midnight():
+    instant = datetime(2026, 12, 9, 20, 5, tzinfo=timezone.utc)
+    assert stats._export_day(instant, '+04:00') == DAY
+    assert stats._export_day(instant, '-08:00') == date(2026, 12, 9)
+    with pytest.raises(TenantLinearError):
+        stats._export_day(instant, '+14:01')
+    with pytest.raises(TenantLinearError):
+        stats._observed('2026-12-10T00:05')
+
+
+def test_partial_update_leaves_other_dates_and_currencies_separate(db):
+    stats.ensure_schema(db)
+    other_ad, other_day = '1884194697675906', date(2026, 12, 9)
+    with db.cursor() as cur:
+        full = stats.read_report(csv_report(chats='3'))
+        values = full[ACCOUNT, AD, DAY]
+        full[ACCOUNT, AD, other_day] = values
+        full['111', other_ad, DAY] = (*values[:4], 'AZN', *values[5:])
+        assert stats.save_rows(cur, A, 11, full, OBSERVED) == 3
+        partial = stats.read_report(csv_report(spend='1.75', chats=''))
+        assert stats.save_rows(cur, A, 11, partial, OBSERVED.replace(hour=15)) == 1
+        assert stats.save_rows(cur, A, 11, partial, OBSERVED.replace(hour=15)) == 0
+        result = stats.load_rows(cur, A, [other_day, DAY, None, None, None, None])
+        by_currency = {row['currency']: row for row in result['ads']}
+        assert by_currency['USD']['days'] == 2
+        assert by_currency['USD']['spend'] == '7.000000'
+        assert by_currency['USD']['conversations'] is None
+        assert by_currency['AZN']['spend'] == '5.250000'
+        assert by_currency['AZN']['conversations'] == 3
