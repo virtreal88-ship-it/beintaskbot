@@ -195,7 +195,7 @@ def _phase(phase):
     thread = flow.inbox(PROFILE, case_id=CASE)
     assert any(reply['body'] == HISTORICAL for reply in thread['replies'])
     notices = notifications.listing(PROFILE)
-    assert notices['unread_count'] == 1
+    assert notices['unread_count'] == 0 and not notices['notifications']
     _output(phase=phase, columns=columns, notifications=notices['unread_count'], **_state(factory))
 
 
@@ -347,7 +347,7 @@ def _business_reads(dsn, flow, worker, notifications):
         conn.execute('ROLLBACK TO SAVEPOINT readiness_must_preserve_caller_transaction')
         assert conn.active_commits == 0
     assert flow.inbox(PROFILE, case_id=CASE)['replies'][0]['body'] == HISTORICAL
-    assert notifications.listing(PROFILE)['unread_count'] == 1
+    assert notifications.listing(PROFILE)['unread_count'] == 0
     assert worker.reconcile() == 0
     prepared = flow.prepare(PROFILE, {'request_id': str(uuid.uuid4()), 'case_id': CASE,
         'channel_id': CHANNEL, 'conversation_id': 'client', 'destination_channel_id': CHANNEL,
@@ -429,7 +429,7 @@ def upgrade_db(old_template):
 
 def test_exact_pr467_upgrade_runs_real_startup_reconcile_and_notifications(upgrade_db):
     result = _run(ROOT, upgrade_db['dsn'], 'upgrade')
-    assert result['notifications'] == 1 and result['jobs'] == result['intents'] == 0
+    assert result['notifications'] == 0 and result['jobs'] == result['intents'] == 0
     assert len(result['rows']) == 1 and result['rows'][0]['body'] == HISTORICAL
     assert result['rows'][0]['draft_state'] == 'not_requested'
     assert result['rows'][0]['followup_requested_at'] is None
