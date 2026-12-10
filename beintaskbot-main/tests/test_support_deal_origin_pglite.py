@@ -182,3 +182,27 @@ def test_deal_with_selected_client_stays_local_when_kommo_sync_is_configured(db,
     for table in ('saas_crm_scalar_outbox','saas_crm_sync_outbox'):
         assert db.query(f'SELECT 1 FROM {table} WHERE tenant_id=%s::uuid AND internal_id=%s::uuid',(A,deal['id']))==[]
     assert db.query('SELECT 1 FROM saas_crm_scalar_heads WHERE tenant_id=%s::uuid AND internal_id=%s::uuid',(A,deal['id']))
+
+
+def test_existing_database_repairs_missing_deal_origin_without_full_bootstrap(database, monkeypatch):
+    import tenant_ai_agents_schema as schema
+
+    # Approximate the production state left by the pre-deal release.
+    database.execute('ALTER TABLE saas_support_tickets DROP CONSTRAINT support_origin_with_deal_check')
+    database.execute('ALTER TABLE saas_support_tickets DROP COLUMN deal_origin')
+    database.execute('''ALTER TABLE saas_support_tickets ADD CONSTRAINT support_origin_check CHECK(
+      (external_route_id IS NULL AND channel_id IS NOT NULL AND conversation_id IS NOT NULL)
+      OR (external_route_id IS NOT NULL AND channel_id IS NULL AND conversation_id IS NULL))''')
+    database.commit()
+
+    def unexpected_bootstrap(_):
+        raise AssertionError('Unrelated schema bootstrap ran')
+
+    monkeypatch.setattr(schema, '_ensure_platform_schema', unexpected_bootstrap)
+    assert schema._schema_current(database, include_support_deal_origin=False)
+    assert not schema._schema_current(database)
+    schema.ensure_schema(database)
+    assert schema._schema_current(database)
+    assert not database.execute("""SELECT conname FROM pg_constraint
+      WHERE conrelid='saas_support_tickets'::regclass AND conname='support_origin_check'""")
+    database.commit()
