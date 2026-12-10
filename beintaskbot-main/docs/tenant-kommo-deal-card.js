@@ -407,7 +407,7 @@
     @media(min-width:900px){.deal-conversation .deal-support-caption{display:inline}}
     @media(max-width:899px){
       :is(#dealModal,#nativeEntityCard[data-type=deal],#nativeDealModal.deal-create-card).deal-conversation>.modal-card{align-self:start;top:var(--deal-viewport-top,0px)}
-      .deal-card-tabs{padding:0 8px}.deal-card-tabs button{flex:1;min-width:0;min-height:38px;font-size:13px;padding-inline:7px;overflow-wrap:anywhere}
+      .deal-card-tabs{padding:0 8px}.deal-card-tabs button{box-sizing:border-box;flex:1;min-width:0;min-height:38px;font-size:13px;padding-inline:7px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
       .deal-card-tabs [data-deal-pane=data]{display:block}
       .deal-card-columns{display:flex;flex-direction:column;padding:0;gap:0}
       .deal-card-layout :is(.deal-info-panel,.deal-card-main){flex:1;min-height:0;border:0;border-radius:0}
@@ -607,7 +607,7 @@
     const panels={data:info,feed,dialog},names={data:c.data,feed:locale.feed,dialog:dialogueName};
     const mobileOrder=['data','feed','dialog'],desktopOrder=['feed','dialog'];
     const buttons=Object.fromEntries(mobileOrder.map(key=>{
-      const button=document.createElement('button');button.type='button';button.textContent=names[key];button.dataset.dealPane=key;
+      const button=document.createElement('button');button.type='button';button.textContent=names[key];button.title=names[key];button.dataset.dealPane=key;
       button.dataset.dealTab=key;button.id=host.id+'Tab'+key;button.setAttribute('role','tab');button.setAttribute('aria-controls',panels[key].id);
       button.onclick=()=>select(key);tabs.append(button);return [key,button];
     }));
