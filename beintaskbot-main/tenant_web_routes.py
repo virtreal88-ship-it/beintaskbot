@@ -56,7 +56,6 @@ from tenant_employee_work_status_api import handler as employee_work_status_hand
 from tenant_dialog_reply_templates_api import handler as reply_templates_handler
 from tenant_personal_dialog_reminders_api import handler as reminders_handler
 from tenant_operator_voice_api import handler as operator_voice_handler
-from tenant_dialog_consultations_api import handler as dialog_consultations_handler
 from tenant_instruction_library_api import handler as instruction_handler
 from tenant_night_report_api import handler as night_report_handler
 from tenant_agent_reports_api import handler as agent_reports_handler
@@ -324,23 +323,6 @@ def ai_agent_routes(context: TenantWebContext, prefix: str = '/api/platform/ai/'
         ('support-tickets/{ticket_id}/recommendations', support_handler(member, origin, logger, 'ticket_recommendations'), ('GET',)),
         ('support-tickets/{ticket_id}/summary', support_handler(member, origin, logger, 'summary'), ('POST',)),
         ('support-sla-policy', support_handler(member, origin, logger, 'sla_policy'), ('GET', 'PUT')),
-        ('dialog-consultations/developer-marker', dialog_consultations_handler(member, origin, logger, 'developer_marker',message_updates=message_updates), ('POST',)),
-        ('dialog-consultations/destinations', dialog_consultations_handler(member, origin, logger, 'destinations'), ('GET',)),
-        ('dialog-consultations/preview', dialog_consultations_handler(member, origin, logger, 'preview'), ('POST',)),
-        ('dialog-consultations/question-draft', dialog_consultations_handler(member, origin, logger, 'question_draft'), ('POST',)),
-        ('dialog-consultations', dialog_consultations_handler(member, origin, logger, 'prepare'), ('POST',)),
-        ('dialog-consultations/replies', dialog_consultations_handler(member, origin, logger, 'replies'), ('GET',)),
-        ('dialog-consultations/{id}/messages', dialog_consultations_handler(member, origin, logger, 'messages'), ('GET','POST')),
-        ('dialog-consultations/{id}/dispatch', dialog_consultations_handler(member, origin, logger, 'dispatch'), ('POST',)),
-        ('dialog-consultations/{id}/revoke', dialog_consultations_handler(member, origin, logger, 'revoke'), ('POST',)),
-        ('dialog-consultations/{id}/manual-reply', dialog_consultations_handler(member, origin, logger, 'manual_reply'), ('POST',)),
-        ('dialog-consultations/replies/{id}/customer-replies', dialog_consultations_handler(member, origin, logger, 'customer_replies'), ('GET',)),
-        ('dialog-consultations/replies/{id}/action', dialog_consultations_handler(member, origin, logger, 'action'), ('POST',)),
-        ('dialog-consultations/replies/{id}/draft', dialog_consultations_handler(member, origin, logger, 'draft'), ('POST',)),
-        ('internal-consultations', support_handler(member, origin, logger, 'consultation'), ('GET','POST')),
-        ('internal-consultations/groups', support_handler(member, origin, logger, 'consultation_groups'), ('GET',)),
-        ('internal-consultations/{consultation_id}/group', support_handler(member, origin, logger, 'consultation_group'), ('GET','POST')),
-        ('internal-consultations/{consultation_id}/reply', support_handler(member, origin, logger, 'consultation_reply'), ('POST',)),
         ('handoffs', ai_agents_handler(member, origin, logger, 'handoffs'), ('GET',)),
         ('channels', ai_state_handler(member, logger, 'channels'), ('GET',)),
         ('state', ai_state_handler(member, logger), ('GET',)),

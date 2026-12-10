@@ -35,7 +35,7 @@ def notice(db, *, tenant=A, actor=11, event='task:assigned', target='/app?view=t
 
 def test_empty_and_two_notifications_use_the_same_ledger(ledger):
     assert center.listing(PROFILE) == {'notifications': [], 'unread_count': 0, 'next_before': None, 'status': 'unread'}
-    ids = {notice(ledger), notice(ledger, event='ai_consultation:synthetic', target='/app?view=support')}
+    ids = {notice(ledger), notice(ledger, event='task:synthetic', target='/app?view=tasks')}
     result = center.listing(PROFILE)
     assert result['unread_count'] == 2
     assert {n['id'] for n in result['notifications']} == ids
@@ -150,22 +150,19 @@ def test_pagination_keeps_all_notifications_reachable_without_duplicate_rows(led
         center.listing(PROFILE, status='all', before=cursor)
 
 
-def test_handled_unread_consultation_stays_in_menu_and_read_is_personal(ready, monkeypatch):
-    local, data, _ = ready
-    monkeypatch.setattr(center, '_connect', lambda: local)
-    result, _ = prepared(ready)
-    consultations.dispatch(PROFILE, result['id'], data['request_id'])
-    rid = reply(local, result)
-    consultations.action(PROFILE, rid, {'action': 'handled'})
-    inbox = center.listing(PROFILE)
-    assert inbox['unread_count'] == 1 and len(inbox['notifications']) == 1
-    item = inbox['notifications'][0]
-    assert item['reply_id'] == rid and 'consultation_reply_id='+rid in item['target_url']
-    assert center.mark_read(PROFILE, item['id'])['unread_count'] == 0
-    assert consultations.inbox(PROFILE)['unread'] == 0
-    assert consultations.inbox({'tenant_id': A, 'telegram_id': 33})['unread'] == 1
-    assert center.listing(PROFILE)['notifications'] == []
-    assert len(center.listing(PROFILE, 'all')['notifications']) == 1
+def test_retired_developer_consultation_rows_are_hidden_without_deleting_history(ledger):
+    task = notice(ledger)
+    retired = [notice(ledger, event=prefix+':synthetic') for prefix in
+               ('dialog_consultation', 'ai_consultation', 'internal_consultation')]
+    for status in ('unread','all'):
+        result = center.listing(PROFILE, status)
+        assert result['unread_count'] == 1
+        assert [item['id'] for item in result['notifications']] == [task]
+    for item_id in retired:
+        with pytest.raises(TenantLinearError) as denied:
+            center.mark_read(PROFILE, item_id)
+        assert denied.value.status == 404
+    assert ledger.execute('SELECT count(*) AS n FROM saas_tenant_notifications')[0]['n'] == 4
 
 
 def test_unavailable_consultation_source_is_not_counted_or_exposed(ready, monkeypatch):
@@ -178,30 +175,6 @@ def test_unavailable_consultation_source_is_not_counted_or_exposed(ready, monkey
     assert center.listing(PROFILE)['unread_count'] == 0
     assert center.listing(PROFILE, 'all')['notifications'] == []
     assert local.execute('SELECT count(*) AS n FROM saas_tenant_notifications')[0]['n'] == 1
-
-
-def test_case_reply_requires_current_support_right_and_keeps_personal_duplicates_consistent(ready, monkeypatch):
-    local, data, _ = ready
-    monkeypatch.setattr(center, '_connect', lambda: local)
-    result, _ = prepared(ready)
-    consultations.dispatch(PROFILE, result['id'], data['request_id'])
-    rid = reply(local, result)
-    notice(local, event='dialog_consultation:'+rid, target='/app?view=dialogs')
-    assert center.listing(PROFILE)['unread_count'] == 2
-    center.mark_read(PROFILE, center.listing(PROFILE)['notifications'][0]['id'])
-    assert center.listing(PROFILE)['unread_count'] == 0
-    employee_notice = notice(local, actor=33, event='dialog_consultation:'+rid, target='/app?view=dialogs')
-    assert center.listing({'tenant_id': A, 'telegram_id': 33})['unread_count'] == 1
-    import tenant_support_inbox_store as tickets
-    with local.cursor() as cur:
-        ticket = tickets.create_in_transaction(cur, A, CA, 'client', 'Synthetic case', 'case-permission-test')
-    local.execute('UPDATE saas_internal_consultations SET case_id=%s::uuid WHERE tenant_id=%s::uuid AND id=%s::uuid',
-      (ticket['id'], A, result['id'])); local.commit()
-    assert center.listing({'tenant_id': A, 'telegram_id': 33})['unread_count'] == 0
-    with pytest.raises(TenantLinearError) as denied:
-        center.mark_read({'tenant_id': A, 'telegram_id': 33}, employee_notice)
-    assert denied.value.status == 404
-    assert local.execute('SELECT read_at FROM saas_tenant_notifications WHERE id=%s::uuid', (employee_notice,))[0]['read_at'] is None
 
 
 def test_http_boundary_binds_identity_and_only_explicit_read_is_a_write(monkeypatch):
@@ -228,21 +201,16 @@ def test_http_boundary_binds_identity_and_only_explicit_read_is_a_write(monkeypa
     asyncio.run(scenario())
 
 
-def test_case_notification_retains_original_and_exact_context_for_presentation(case_ready, monkeypatch):
+def test_retired_case_reply_preserves_original_history(case_ready, monkeypatch):
     local, data, _ = case_ready
     monkeypatch.setattr(center, '_connect', lambda: local)
     request = consultations.prepare(PROFILE, data, 'https://crm.test')
     consultations.dispatch(PROFILE, request['id'], data['request_id'])
     original = 'CASE:' + request['id'] + ' Replace the printer cable.'
     rid = reply(local, request, text=original)
-    item = center.listing(PROFILE)['notifications'][0]
-    assert item['consultation_id'] == request['id']
-    assert item['case_id'] == data['case_id']
-    assert item['reply_id'] == rid
-    assert item['body'] == original
-    assert 'support_ticket_id=' + data['case_id'] in item['target_url']
+    assert center.listing(PROFILE, 'all')['notifications'] == []
+    assert center.listing(PROFILE)['unread_count'] == 0
     assert local.execute('SELECT body FROM saas_dialog_consultation_replies WHERE id=%s::uuid', (rid,))[0]['body'] == original
-    assert center.listing(PROFILE)['unread_count'] == 1
 
 
 # The production approval event key omits actor_id. Require one exact source.
@@ -349,6 +317,7 @@ def test_lifecycle_hides_consultation_bell_content_without_owner_exception(ready
     result,_=prepared(ready)
     consultations.dispatch(PROFILE,result['id'],data['request_id'])
     reply(local,result)
+    notice(local,event='dialog:exact',target='/app?'+urlencode({'view':'dialogs','lead_id':'41','channel_id':CA,'conversation_id':'client'}))
     assert center.listing(PROFILE)['unread_count']==1
     with local.cursor() as cur:
         lifecycle.migrate(cur)
@@ -359,6 +328,5 @@ def test_lifecycle_hides_consultation_bell_content_without_owner_exception(ready
     monkeypatch.setattr(tenant_platform,'_connect',lambda:local)
     lifecycle.mutate({'tenant_id':A,'telegram_id':33},dict(provider='connect',channel_id=CA,
       conversation_id='client',lead_id=41,action='accept',expected_revision=0,request_id=str(uuid.uuid4())))
-    notice(local,event='dialog:exact',target='/app?'+urlencode({'view':'dialogs','lead_id':'41','channel_id':CA,'conversation_id':'client'}))
     assert center.listing(PROFILE)['notifications']==[]
     assert center.listing(PROFILE)['unread_count']==0

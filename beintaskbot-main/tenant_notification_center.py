@@ -235,7 +235,9 @@ def _eligible(cur, tenant, actor, policy):
         WHEN event_key ~ '^(ai_handoff|new_lead):' THEN 'deals'
         ELSE 'account' END AS module FROM personal
     ), eligible AS NOT MATERIALIZED (
-      SELECT p.* FROM classified p WHERE (CASE WHEN split_part(p.event_key,':',1)='instagram_incoming'
+      SELECT p.* FROM classified p
+      WHERE split_part(p.event_key,':',1) NOT IN ('dialog_consultation','ai_consultation','internal_consultation')
+        AND (CASE WHEN split_part(p.event_key,':',1)='instagram_incoming'
         THEN (''' + instagram_guard + ''') WHEN p.is_reply THEN p.reply_allowed ELSE
         (p.target_url='' OR p.target_url ~ '^/app([?][^#[:cntrl:]]*)?$') AND (''' + module_case + ''')
         AND (p.target_state='case' OR (
