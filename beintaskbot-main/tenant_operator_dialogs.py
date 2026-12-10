@@ -1318,7 +1318,7 @@ def listing(profile,search='',channel='',agent='',state='',offset=0,*,all_rows=F
             owner_overview=False,search_overview=False,allow_mixed_history_card=False,observed_operator_id=None,
             include_message_revision=False,defer_busy_groups=False,own_work=False,work_operator_id=None,page_size=50,sources=()):
     from tenant_dialog_source_filter import validate_dialog_sources
-    sources=frozenset(validate_dialog_sources(sources))
+    source_filter=frozenset(validate_dialog_sources(sources))
     if lifecycle not in {'active','all','completed'}: raise TenantLinearError('Некорректный режим диалогов.',400)
     if state not in {'','automatic','manual','review','needs_assignment','attention','no_agent'}: raise TenantLinearError('Некорректный статус.')
     if type(page_size) is not int or not 1<=page_size<=50:
@@ -1347,7 +1347,7 @@ def listing(profile,search='',channel='',agent='',state='',offset=0,*,all_rows=F
                 if (all_rows or completion_preview or include_read_cursors or combine_history
                         or owner_overview or search_overview or agent or state):
                     raise TenantLinearError('Некорректный режим просмотра.',400)
-                return _colleague_listing(cur,tenant,policy,observed_operator_id,search,str(channel or '')[:250],lifecycle,offset,page_size,sources)
+                return _colleague_listing(cur,tenant,policy,observed_operator_id,search,str(channel or '')[:250],lifecycle,offset,page_size,source_filter)
             revisions={}
             if include_message_revision:
                 from tenant_dialog_message_revision import visible_revision
@@ -1663,8 +1663,8 @@ def listing(profile,search='',channel='',agent='',state='',offset=0,*,all_rows=F
             if channel:
                 rows=[r for r in rows if (r.get('provider')=='connect' if channel=='connect:*' else
                       str(r.get('provider') or '')+':'+str(r.get('channel_id') or '')==str(channel)[:250])]
-            if sources:
-                rows=[r for r in rows if r.get('provider') in sources]
+            if source_filter:
+                rows=[r for r in rows if r.get('provider') in source_filter]
             if agent or state:
                 # Agent metadata is intentionally redacted on passive rows.
                 # Do not misclassify those dialogs as unassigned or infer

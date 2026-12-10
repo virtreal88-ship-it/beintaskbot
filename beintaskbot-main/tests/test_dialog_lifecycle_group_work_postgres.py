@@ -142,13 +142,14 @@ def test_busy_group_does_not_block_dialog_list_or_bypass_source_access(collabora
                 lock_dialog(cur, A, 'connect', CA, GROUP)
                 blocked = await client.get('/dialogs', params=query)
                 assert blocked.status == 503
-                response = await client.get('/dialogs', params={**query, 'defer_busy_groups': '1'})
-                assert response.status == 200
-                partial = (await response.json())['result']
-                assert partial['groups_pending'] is True and partial['next_offset'] is None
-                assert GROUP not in json.dumps(partial)
-                assert {'client', other_group} <= {row['conversation_id'] for row in partial['dialogs']}
-                assert all(source['id'] != 'connect:'+CB for source in partial['channels'])
+                for selection in ({}, {'sources': 'connect,tiktok'}):
+                    response = await client.get('/dialogs', params={**query, **selection, 'defer_busy_groups': '1'})
+                    assert response.status == 200
+                    partial = (await response.json())['result']
+                    assert partial['groups_pending'] is True and partial['next_offset'] is None
+                    assert GROUP not in json.dumps(partial)
+                    assert {'client', other_group} <= {row['conversation_id'] for row in partial['dialogs']}
+                    assert all(source['id'] != 'connect:'+CB for source in partial['channels'])
             response = await client.get('/dialogs', params={**query, 'defer_busy_groups': '1'})
             assert response.status == 200
             complete = (await response.json())['result']
