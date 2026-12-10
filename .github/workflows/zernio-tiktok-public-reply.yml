@@ -8,6 +8,8 @@ on:
       - beintaskbot-main/tenant_web_routes.py
       - beintaskbot-main/docs/tenant-zernio-trial.js
       - beintaskbot-main/tests/test_tenant_zernio_*.py
+      - beintaskbot-main/tenant_tiktok_attribution_*.py
+      - beintaskbot-main/tests/test_tenant_tiktok_attribution_journal.py
 
 permissions:
   contents: read
@@ -40,3 +42,4 @@ jobs:
           tests/test_tenant_zernio_trial_browser.py
           tests/test_tenant_zernio_parallel_browser.py
           tests/test_tenant_zernio_comments_api.py
+          tests/test_tenant_tiktok_attribution_journal.py
