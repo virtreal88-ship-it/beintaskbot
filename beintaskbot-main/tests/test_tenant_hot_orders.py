@@ -36,7 +36,7 @@ class QueueTests(unittest.TestCase):
         self.cur.fetchone.return_value=self.order
         result=self.service.create_order(self.profile,{**self.data,'tenant_id':'foreign','created_by':999})
         insert=self.cur.execute.call_args_list[0]
-        self.assertEqual(insert.args[1][0],'company-a');self.assertEqual(insert.args[1][-1],20)
+        self.assertEqual(insert.args[1][0],'company-a');self.assertEqual(insert.args[1][-4],20)
         self.assertIn('ON CONFLICT (tenant_id,created_by,request_id) DO NOTHING',insert.args[0])
         self.assertIn('saas_tenant_audit_events',self.cur.execute.call_args_list[1].args[0])
         self.assertIn('saas_hot_order_events',self.cur.execute.call_args.args[0])
