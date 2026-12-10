@@ -5,8 +5,8 @@ const html=fs.readFileSync(path.join(root,'docs/tenant-app.html'),'utf8').replac
 (async()=>{
  const browser=await chromium.launch({executablePath:process.env.CHROMIUM_EXECUTABLE_PATH,headless:true});
  try{
-  for(const width of [1440,390]){
-   const page=await browser.newPage({viewport:{width,height:800}});
+  for(const width of [1440,390,320]){
+   const page=await browser.newPage({viewport:{width,height:width===320?568:800}});
    page.setDefaultTimeout(8000);
    let preference={channel:'',agent:'',state:'',lifecycle:'all'},posts=[],lists=[];
    const tikTokRequests=[];
@@ -80,10 +80,25 @@ const html=fs.readFileSync(path.join(root,'docs/tenant-app.html'),'utf8').replac
    assert(!await filterChannel.isVisible());
    assert.equal(await page.locator(':focus').getAttribute('id'),'operatorFiltersToggle');
    await filterToggle.click();
-   const sourceFilter=page.locator('#operatorSourceFilter');
+   const sourceFilter=page.locator('#operatorSourceFilter'),sourceTrigger=page.locator('#operatorSourceTrigger');
+   assert(!await sourceFilter.isVisible());
+   await sourceTrigger.press('ArrowDown');
+   assert.equal(await sourceTrigger.getAttribute('aria-expanded'),'true');
+   assert.equal(await page.locator(':focus').getAttribute('data-source-filter'),'');
+   await page.keyboard.press('Escape');
+   assert(!await sourceFilter.isVisible());
+   assert(await filterChannel.isVisible());
+   assert.equal(await page.locator(':focus').getAttribute('id'),'operatorSourceTrigger');
+   await sourceTrigger.click();
    const wa=sourceFilter.locator('[data-source-filter="connect"]'),tt=sourceFilter.locator('[data-source-filter="tiktok"]');
    await wa.check();
    await tt.check();
+   assert.equal(await sourceTrigger.locator('span').textContent(),'WhatsApp, TikTok');
+   assert(await sourceFilter.isVisible());
+   await filterChannel.focus();
+   assert(!await sourceFilter.isVisible());
+   assert(await filterChannel.isVisible());
+   await sourceTrigger.click();
    assert.equal(await filterChannel.inputValue(),'connect:a');
    assert(await page.locator('#operatorSourceScopeHint').isVisible());
    const list=page.locator('#operatorRows');
@@ -121,7 +136,7 @@ const html=fs.readFileSync(path.join(root,'docs/tenant-app.html'),'utf8').replac
    assert.equal(await list.getByText('Synthetic TikTok',{exact:true}).count(),1);
    await tikTokMore.click();
    await Promise.race([lateRequested,new Promise((_,reject)=>setTimeout(()=>reject(Error('no late TikTok request')),5000))]);
-   await filterToggle.click();await tt.uncheck();releaseLate();
+   await filterToggle.click();await sourceTrigger.click();await tt.uncheck();releaseLate();
    await page.waitForFunction(()=>document.querySelector('#operatorResultsCount').textContent.includes('21'));
    assert.equal(await list.locator('[data-zernio-trial-rows]').count(),0);
    assert.equal(await list.getByText('Stale TikTok',{exact:true}).count(),0);
@@ -135,7 +150,15 @@ const html=fs.readFileSync(path.join(root,'docs/tenant-app.html'),'utf8').replac
    await scripts();
    await list.getByText('Synthetic TikTok',{exact:true}).waitFor();
    await filterToggle.click();
+   assert(!await sourceFilter.isVisible());
+   assert.equal(await sourceTrigger.locator('span').textContent(),'WhatsApp, TikTok');
+   await sourceTrigger.click();
    assert.equal(await wa.isChecked(),true);assert.equal(await tt.isChecked(),true);
+   await sourceFilter.locator('[data-source-filter=""]').check();
+   assert.equal(await sourceTrigger.locator('span').textContent(),'Bütün mənbələr');
+   assert(!await wa.isChecked()&&!await tt.isChecked());
+   await filterToggle.click();
+   assert(!await sourceFilter.isVisible());
    await page.close();
   }
   console.log('PASS multiple dialogue sources, keyboard, count, stable ordering/paging and preferences on desktop/mobile');
