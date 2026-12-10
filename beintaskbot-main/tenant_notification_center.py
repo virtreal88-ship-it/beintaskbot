@@ -68,11 +68,8 @@ def _eligible(cur, tenant, actor, policy):
         "WHEN '" + module + "' THEN " + ('TRUE' if module_allowed(module) else 'FALSE')
         for module in modules) + " WHEN 'account' THEN TRUE WHEN 'approvals' THEN " + (
         'TRUE' if policy.privileged and any(policy.allows(m) for m in ('tasks', 'deals', 'hot_orders')) else 'FALSE') + ' ELSE FALSE END'
-    cur.execute("""SELECT to_regclass('saas_dialog_consultation_replies') IS NOT NULL AS replies,
-      to_regclass('saas_support_tickets') IS NOT NULL AS tickets,
-      to_regclass('saas_connect_dialog_links') IS NOT NULL AS links,
+    cur.execute("""SELECT to_regclass('saas_support_tickets') IS NOT NULL AS tickets,
       to_regclass('saas_support_events') IS NOT NULL AS events,
-      to_regclass('saas_internal_consultations') IS NOT NULL AS consultations,
       to_regclass('saas_tenant_webhook_events') IS NOT NULL AS webhooks,
       to_regclass('saas_approval_notification_events') IS NOT NULL AS approval_events,
       to_regclass('saas_instagram_notice_cursor') IS NOT NULL AND to_regclass('saas_instagram_dialog_work') IS NOT NULL
@@ -103,24 +100,6 @@ def _eligible(cur, tenant, actor, policy):
             (li.metadata->'settings'->>'team_id')
         )"""
         linear_args = [policy.profile['role']]
-    consult_joins = ''
-    consult_columns = 'NULL::text AS reply_id,NULL::text AS consultation_id,NULL::text AS source_channel,NULL::text AS source_conversation,NULL::bigint AS source_lead,NULL::text AS case_id'
-    consult_guard = 'FALSE'
-    if ready.get('replies'):
-        consult_joins = '''LEFT JOIN saas_dialog_consultation_replies r ON r.tenant_id=n.tenant_id
-          AND r.id::text=CASE WHEN split_part(n.event_key,':',1)='dialog_consultation' THEN split_part(n.event_key,':',2) ELSE '' END
-          LEFT JOIN saas_internal_consultations c ON c.tenant_id=r.tenant_id AND c.id=r.consultation_id
-          LEFT JOIN saas_connect_conversations v ON v.tenant_id=c.tenant_id
-            AND v.connect_channel_id=c.channel_id AND v.conversation_id=c.conversation_id
-          LEFT JOIN saas_connect_channels ch ON ch.tenant_id=v.tenant_id AND ch.connect_channel_id=v.connect_channel_id'''
-        consult_columns = 'r.id::text AS reply_id,c.id::text AS consultation_id,c.channel_id::text AS source_channel,c.conversation_id AS source_conversation,v.lead_id AS source_lead,c.case_id::text AS case_id'
-        consult_guard = ('TRUE' if module_allowed('dialogs') else 'FALSE') + ' AND '+sql_filter(policy,"'connect'",'c.channel_id::text')+''' AND r.id IS NOT NULL AND v.lead_id IS NOT NULL AND ch.active=TRUE'''
-        consult_guard += ' AND (c.case_id IS NULL OR ' + ('TRUE' if module_allowed('support') else 'FALSE') + ')'
-        from tenant_dialog_lifecycle import visibility_sql
-        consult_guard += ' AND '+visibility_sql(cur,policy,"'connect'",'c.channel_id::text','c.conversation_id')
-        if ready.get('links'):
-            consult_guard += ''' AND NOT EXISTS(SELECT 1 FROM saas_connect_dialog_links dl
-              WHERE dl.tenant_id=c.tenant_id AND dl.channel_id=c.channel_id AND dl.source_id=c.conversation_id AND dl.active)'''
     # Recover old links from exact durable event receipts, before applying
     # module visibility. Never infer a case from the latest ticket or a lead
     # number that could belong to either Connect or Kommo.
@@ -146,9 +125,6 @@ def _eligible(cur, tenant, actor, policy):
         approval_join=' LEFT JOIN finished_approval_proofs ap ON ap.notification_event_key=n.event_key'
         approval_column='(ap.notification_event_key IS NOT NULL) AS approval_finished'
     handoff_case='NULL::text'
-    consultation_case='NULL::text'
-    consultation_id='NULL::text'
-    consultation_reason="''::text"
     if ready.get('tickets') and ready.get('events'):
         proof_ctes.append('''handoff_proofs AS MATERIALIZED (
           SELECT DISTINCT 'ai_handoff:'||st.conversation_id||':'||substring(se.event_key from 9) AS notification_event_key,
@@ -168,17 +144,6 @@ def _eligible(cur, tenant, actor, policy):
             AND he.case_id=lower(substring(n.target_url from '[?&]support_ticket_id=([^&#]+)'))'''
         handoff_case="""CASE WHEN COALESCE(substring(n.target_url from '[?&]support_ticket_id=([^&#]+)'),'')=''
           THEN CASE WHEN hu.matches=1 THEN hu.case_id END ELSE he.case_id END"""
-    if ready.get('tickets') and ready.get('consultations'):
-        case_joins+=''' LEFT JOIN saas_internal_consultations ic ON ic.tenant_id=n.tenant_id
-          AND n.event_key='ai_consultation:'||ic.request_key
-          LEFT JOIN saas_support_tickets it ON it.tenant_id=ic.tenant_id AND it.id=ic.case_id
-            AND it.channel_id=ic.channel_id AND it.conversation_id=ic.conversation_id
-          LEFT JOIN saas_connect_conversations iv ON iv.tenant_id=it.tenant_id
-            AND iv.connect_channel_id=it.channel_id AND iv.conversation_id=it.conversation_id
-          LEFT JOIN saas_connect_channels ich ON ich.tenant_id=iv.tenant_id AND ich.connect_channel_id=iv.connect_channel_id'''
-        consultation_case='CASE WHEN ich.connect_channel_id IS NOT NULL THEN it.id::text END'
-        consultation_id='ic.id::text'
-        consultation_reason="COALESCE(NULLIF(ic.evidence->>'reason_code',''),ic.evidence->>'signal','')"
     kommo_proven='FALSE'
     if ready.get('webhooks'):
         proof_ctes.append('''kommo_proofs AS MATERIALIZED (
@@ -190,9 +155,8 @@ def _eligible(cur, tenant, actor, policy):
         case_joins+=''' LEFT JOIN kommo_proofs kp ON kp.notification_event_key=n.event_key
           AND kp.lead_id=substring(n.target_url from '[?&]deal_id=([^&#]+)')'''
         kommo_proven='kp.notification_event_key IS NOT NULL'
-    case_columns='''COALESCE('''+handoff_case+','+consultation_case+''') AS case_target_id,
-        '''+consultation_id+''' AS case_consultation_id,
-        CASE WHEN '''+handoff_case+''' IS NOT NULL THEN n.body ELSE '''+consultation_reason+''' END AS case_reason_code,
+    case_columns=handoff_case+''' AS case_target_id,
+        CASE WHEN '''+handoff_case+''' IS NOT NULL THEN n.body ELSE '' END AS case_reason_code,
         ('''+kommo_proven+''') AS kommo_proven'''
     ticket_guard = "p.target_ticket=''"
     if ready.get('tickets'):
@@ -223,37 +187,31 @@ def _eligible(cur, tenant, actor, policy):
     if policy.action_scope('support','view') is not None:
         from tenant_support_access import predicate
         support_sql, support_args = predicate(policy,alias='scope_ticket')
-        support_guard = ("(p.module<>'support' AND COALESCE(p.case_id,'')='') OR EXISTS("
+        support_guard = ("p.module<>'support' OR EXISTS("
             "SELECT 1 FROM saas_support_tickets scope_ticket WHERE scope_ticket.tenant_id=p.tenant_id "
-            "AND scope_ticket.id::text=COALESCE(NULLIF(p.case_target_id,''),NULLIF(p.case_id,''),NULLIF(p.target_ticket,'')) AND "
-            + support_sql + ")") if ready.get('tickets') else "p.module<>'support' AND COALESCE(p.case_id,'')=''"
+            "AND scope_ticket.id::text=COALESCE(NULLIF(p.case_target_id,''),NULLIF(p.target_ticket,'')) AND "
+            + support_sql + ")") if ready.get('tickets') else "p.module<>'support'"
         if not ready.get('tickets'): support_args=[]
     sql = 'WITH '+(', '.join(proof_ctes)+', ' if proof_ctes else '')+'''personal AS NOT MATERIALIZED (
-      SELECT n.*,''' + consult_columns + ',' + case_columns + ',' + approval_column + ''',
-        split_part(n.event_key,':',1)='dialog_consultation' AS is_reply,
-        (''' + consult_guard + ''') AS reply_allowed,
+      SELECT n.*,''' + case_columns + ',' + approval_column + ''',
         COALESCE(substring(n.target_url from '[?&]view=([^&#]+)'),'') AS target_view,
         COALESCE(substring(n.target_url from '[?&]support_ticket_id=([^&#]+)'),'') AS target_ticket,
         COALESCE(substring(n.target_url from '[?&]lead_id=([^&#]+)'),'') AS target_lead,
         COALESCE(substring(n.target_url from '[?&]channel_id=([^&#]+)'),'') AS target_channel,
         COALESCE(substring(n.target_url from '[?&]conversation_id=([^&#]+)'),'') AS target_conversation,
         COALESCE(substring(n.target_url from '[?&]deal_id=([^&#]+)'),'') AS target_deal
-      FROM saas_tenant_notifications n ''' + consult_joins + case_joins + approval_join + '''
+      FROM saas_tenant_notifications n ''' + case_joins + approval_join + '''
       WHERE n.tenant_id=%s::uuid AND n.telegram_id=%s
     ), classified AS NOT MATERIALIZED (
-      SELECT personal.*,CASE WHEN is_reply THEN 'legacy'
-        WHEN case_target_id IS NOT NULL THEN 'case'
-        WHEN event_key ~ '^(ai_handoff|ai_consultation):' AND NOT kommo_proven THEN 'unavailable'
+      SELECT personal.*,CASE WHEN case_target_id IS NOT NULL THEN 'case'
+        WHEN event_key ~ '^ai_handoff:' AND NOT kommo_proven THEN 'unavailable'
         ELSE 'legacy' END AS target_state,
-        CASE WHEN event_key ~ '^ai_handoff:' THEN 'ai_handoff'
-          WHEN event_key ~ '^ai_consultation:' THEN 'ai_consultation' END AS event_kind,
-        CASE WHEN is_reply THEN 'dialogs'
-        WHEN case_target_id IS NOT NULL THEN 'support'
+        CASE WHEN event_key ~ '^ai_handoff:' THEN 'ai_handoff' END AS event_kind,
+        CASE WHEN case_target_id IS NOT NULL THEN 'support'
         WHEN target_view<>'' THEN target_view
         WHEN event_key ~ '(^|:)task(_|:)' THEN 'tasks'
         WHEN event_key ~ '(^|:)hot_order(_|:)' THEN 'hot_orders'
         WHEN event_key ~ '(^|:)linear(_|:)' THEN 'linear'
-        WHEN event_key ~ '^(ai_consultation|internal_consultation):' THEN 'support'
         WHEN event_key ~ '^(ai_handoff|new_lead):' THEN 'deals'
         ELSE 'account' END AS module FROM personal
     ), eligible AS NOT MATERIALIZED (
@@ -262,7 +220,7 @@ def _eligible(cur, tenant, actor, policy):
         AND (CASE WHEN split_part(p.event_key,':',1)='instagram_incoming'
         THEN (''' + instagram_guard + ''')
         WHEN split_part(p.event_key,':',1)='linear_done' THEN (''' + linear_guard + ''')
-        WHEN p.is_reply THEN p.reply_allowed ELSE
+        ELSE
         (p.target_url='' OR p.target_url ~ '^/app([?][^#[:cntrl:]]*)?$') AND (''' + module_case + ''')
         AND (p.target_state='case' OR (
         (p.target_view<>'support' OR (''' + ticket_guard + '''))
@@ -291,28 +249,17 @@ def _cursor(value, status):
 
 def _public(row):
     value = {key: str(row[key]) if row.get(key) is not None else None
-             for key in ('id', 'event_key', 'created_at', 'read_at', 'reply_id')}
+             for key in ('id', 'event_key', 'created_at', 'read_at')}
     value.update(title=str(row.get('title') or '')[:200], body=str(row.get('body') or '')[:1000],
-                 target_url=str(row.get('target_url') or ''), kind='consultation' if row.get('is_reply') else row.get('module') or 'account',
+                 target_url=str(row.get('target_url') or ''), kind=row.get('module') or 'account',
                  target_state=row.get('target_state') or 'legacy')
     if row.get('risk_update_pending') is True:
         value['risk_update_pending'] = True
     if isinstance(row.get('risk_update'), dict):
         value['risk_update'] = row['risk_update']
-    if row.get('is_reply'):
-        value['consultation_id'] = str(row['consultation_id'])
-        value['case_id'] = str(row['case_id']) if row.get('case_id') else None
-        params = {'view': 'dialogs', 'open_dialog': '1', 'provider': 'connect',
-                  'lead_id': row['source_lead'], 'channel_id': row['source_channel'],
-                  'conversation_id': row['source_conversation'], 'consultation_reply_id': row['reply_id']}
-        if row.get('case_id'):
-            params['support_ticket_id'] = row['case_id']
-        value['target_url'] = '/app?' + urlencode(params)
-    elif value['target_state']=='case':
+    if value['target_state']=='case':
         value.update(case_id=str(row['case_target_id']),event_kind=row['event_kind'],
                      reason_code=str(row.get('case_reason_code') or ''))
-        if row.get('case_consultation_id'):
-            value['consultation_id']=str(row['case_consultation_id'])
         value['target_url']='/app?'+urlencode({'view':'support','support_ticket_id':value['case_id'],
                                              'notification_id':value['id']})
     elif value['target_state']=='unavailable':
@@ -334,7 +281,6 @@ def case_context(cur,profile,notification_id,ticket_id):
         raise TenantLinearError('notification_target_changed',409)
     context={field:item[field] for field in ('case_id','event_key','event_kind','reason_code','created_at','title','body')}
     context['notification_id']=key
-    if item.get('consultation_id'):context['consultation_id']=item['consultation_id']
     return context
 
 
@@ -464,9 +410,9 @@ def mark_read(profile, notification_id, *, opened_case_id=_UNSET,opened_event_ke
             if receipt and (row.get('target_state')!='case' or row.get('case_target_id')!=opened_case_id or row['event_key']!=opened_event_key):
                 raise TenantLinearError('notification_target_changed',409)
             update='''UPDATE saas_tenant_notifications SET read_at=COALESCE(read_at,now())
-              WHERE tenant_id=%s::uuid AND telegram_id=%s AND (id=%s::uuid OR (%s AND event_key=%s))
+              WHERE tenant_id=%s::uuid AND telegram_id=%s AND id=%s::uuid
               '''
-            values=(tenant, actor, key, bool(row.get('reply_id')), row['event_key'])
+            values=(tenant, actor, key)
             if receipt:
                 # Recheck in the mutation statement as well: a stale case
                 # receipt never acknowledges a newly rebound event.
@@ -478,9 +424,6 @@ def mark_read(profile, notification_id, *, opened_case_id=_UNSET,opened_event_ke
             changed=cur.fetchone()
             if not changed:raise TenantLinearError('notification_target_changed',409)
             stamp = changed['read_at']
-            if row.get('reply_id'):
-                cur.execute('''INSERT INTO saas_dialog_consultation_reads(tenant_id,reply_id,actor_id)
-                  VALUES(%s::uuid,%s::uuid,%s) ON CONFLICT DO NOTHING''', (tenant, row['reply_id'], actor))
             cur.execute(sql + 'SELECT count(*) AS unread_count FROM eligible WHERE read_at IS NULL AND NOT approval_finished', tuple(params))
             unread = int(cur.fetchone()['unread_count'])
         conn.commit()
