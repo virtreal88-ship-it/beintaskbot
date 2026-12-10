@@ -1,0 +1,5 @@
+# Operator first payment adapter contract
+
+The existing /user/history integration projects moment, amount, payment_source and optional currency. That projection does not establish company-scoped transaction identity, settled status, links from refunds to their original payment, a renewal classification or complete historical coverage.
+
+The existing Operator adapter must supply these fields before using the evaluator. Bind entries to the verified ERP company in the tenant context and deduplicate on the stable Operator transaction ID within that ledger. Financial amounts use integer minor units in the original currency. Only settled events are admitted. A refund retains the original currency and links to its original settlement. A full refund removes eligibility; a partial refund retains it. Renewals do not establish a first acquisition. Orders are outside this interface. Complete coverage must come from Operator, not from a successful request or a page count. A None result alone does not establish absence of payments. Keep this evaluator disconnected until the API contract is verified on an approved test company.
