@@ -78,7 +78,6 @@ function stageFixture(){
       assert.deepEqual((await writes())[0].linked_deal_stage,{
         deal_id:await page.evaluate(()=>window.taskFlowFixture.deal),
         pipeline_id:'local',stage_id:'two',expected_updated_at:'2026-12-01T00:00:00+00:00'});
-      await stage.selectOption('three');
       const complete=page.locator('#taskFlowCard .task-detail-completion-native [data-task-card-state]');
       const completionLayout=await complete.evaluate(button=>{
         const b=button.getBoundingClientRect(),group=button.parentElement,g=group.getBoundingClientRect();
@@ -90,6 +89,15 @@ function stageFixture(){
       assert(Math.abs(completionLayout.width-completionLayout.groupWidth)<=1);
       assert.equal(completionLayout.topGap,'12px');
       await complete.click();
+      const completionStage=page.locator('#nativeTaskCompletionDialog [data-task-linked-deal-stage] select');
+      assert.equal(await completionStage.inputValue(),'two');
+      await completionStage.selectOption('three');
+      assert.equal((await writes()).length,1);
+      await page.locator('[data-task-cancel-complete]').click();
+      assert.equal(await stage.inputValue(),'two','cancel discards only changes made in the completion popup');
+      await complete.click();
+      assert.equal(await completionStage.inputValue(),'two');
+      await completionStage.selectOption('three');
       await page.locator('[data-native-complete-confirm]').click();
       await page.waitForFunction(()=>window.stageFixture.writes.length===2&&
         document.querySelector('#taskFlowCard [data-task-status]')?.dataset.taskStatus==='completed');
@@ -98,6 +106,12 @@ function stageFixture(){
       await page.locator('#taskFlowCard [data-task-card-state]').click();
       await page.waitForFunction(()=>window.stageFixture.writes.length===3);
       assert.equal((await writes())[2].linked_deal_stage,undefined);
+      await complete.click();
+      assert.equal(await completionStage.inputValue(),'three');
+      await page.locator('[data-native-complete-confirm]').click();
+      await page.waitForFunction(()=>window.stageFixture.writes.length===4&&
+        document.querySelector('#taskFlowCard [data-task-status]')?.dataset.taskStatus==='completed');
+      assert.equal((await writes())[3].linked_deal_stage,undefined,'completing with the current stage does not request a move');
       assert.deepEqual(errors,[]);
       await page.close();
       console.log('PASS current stage, save, completion and reopen at '+width);
