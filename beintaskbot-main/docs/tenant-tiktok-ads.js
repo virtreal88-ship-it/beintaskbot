@@ -8,6 +8,7 @@
       title: 'Статистика TikTok Ads', from: 'С даты', to: 'По дату', load: 'Показать',
       account: 'ID кабинета', campaign: 'ID кампании', group: 'ID группы', ad: 'Ad ID',
       exportTime: 'Время выгрузки на устройстве', reportOffset: 'Смещение кабинета (UTC)', currency: 'Валюта CSV', file: 'Дневной отчёт CSV', template: 'Скачать заголовки CSV',
+      qualification: 'Приёмка оригинального CSV не завершена',
       import: 'Импортировать', loading: 'Подождите…', failed: 'Не удалось выполнить запрос.',
       empty: 'В этот период статистика не загружена.', truncated: 'Показано 200 строк. Уточните фильтры.',
       note: 'Импортируйте статистику Ads Manager с разбивкой по дням и объявлениям. Сумма — расход на рекламу без налогов и пополнений. Диалоги TikTok являются агрегатами кабинета. Продажи и CAC здесь пока не считаются.',
@@ -18,6 +19,7 @@
       title: 'TikTok Ads statistikası', from: 'Başlama tarixi', to: 'Bitmə tarixi', load: 'Göstər',
       account: 'Reklam hesabının ID-si', campaign: 'Kampaniya ID-si', group: 'Qrup ID-si', ad: 'Ad ID',
       exportTime: 'Cihazda hesabatın ixrac vaxtı', reportOffset: 'Reklam hesabının saat fərqi (UTC)', currency: 'CSV valyutası', file: 'Gündəlik CSV hesabatı', template: 'CSV başlıqlarını endir',
+      qualification: 'Orijinal CSV faylının yoxlanması tamamlanmayıb',
       import: 'İdxal et', loading: 'Gözləyin…', failed: 'Sorğunu icra etmək mümkün olmadı.',
       empty: 'Bu dövr üçün statistika yüklənməyib.', truncated: '200 sətir göstərilir. Filtrləri dəqiqləşdirin.',
       note: 'Ads Manager statistikasını gün və reklam üzrə idxal edin. Məbləğ vergi və balans artımlarını əhatə etmir. TikTok dialoqları reklam hesabının ümumi göstəriciləridir. Satışlar və CAC hələ hesablanmır.',
@@ -28,6 +30,7 @@
       title: 'TikTok Ads statistics', from: 'Start date', to: 'End date', load: 'Show',
       account: 'Ad account ID', campaign: 'Campaign ID', group: 'Ad group ID', ad: 'Ad ID',
       exportTime: 'Report export time on this device', reportOffset: 'Ad account offset (UTC)', currency: 'CSV currency', file: 'Daily CSV report', template: 'Download CSV headers',
+      qualification: 'Original CSV validation is incomplete',
       import: 'Import', loading: 'Please wait…', failed: 'The request could not be completed.',
       empty: 'No statistics imported for this period.', truncated: 'Showing 200 rows. Narrow the filters.',
       note: 'Import Ads Manager statistics by day and ad. Spend excludes tax and top-ups. TikTok conversations are ad account aggregates. Sales and CAC are not calculated here yet.',
@@ -123,7 +126,7 @@
     importMessage.setAttribute('role', 'status');
     const result = document.createElement('div');
     result.style.overflowX = 'auto';
-    card.append(filters, message, result, importForm, importMessage);
+    card.append(node('p', w.qualification, 'sub'), filters, message, result, importForm, importMessage);
 
     const current = () => mounted === panel && card.isConnected &&
       String(member?.tenant_id) === expected.expected_tenant_id &&
@@ -186,7 +189,7 @@
       importMessage.textContent = w.loading;
       try {
         if (!file.files[0] || file.files[0].size > 256 * 1024) throw new Error(w.failed);
-        const report = await file.files[0].text();
+        const report = new TextDecoder('utf-8', { fatal: true }).decode(await file.files[0].arrayBuffer());
         if (!current()) return;
         const observed_at = new Date(observed.value).toISOString();
         const data = await request(endpoint, { method: 'POST', headers: { 'Content-Type': 'application/json' },

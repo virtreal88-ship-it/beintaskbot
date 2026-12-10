@@ -80,6 +80,7 @@ def test_replay_correction_and_tenant_isolation(db):
 @pytest.mark.asyncio
 async def test_route_rejects_employee_wrong_tenant_and_cross_origin(monkeypatch):
     calls = []
+    monkeypatch.setenv(stats.ROLLOUT_TENANT_ENV, A)
     monkeypatch.setattr(stats, 'run', lambda *args: calls.append(args) or {'ads': []})
     app = web.Application()
     handler = stats.handler(lambda req: PROFILE | {'role': req.headers.get('Test-Role', 'owner')}, ORIGIN)
@@ -97,6 +98,11 @@ async def test_route_rejects_employee_wrong_tenant_and_cross_origin(monkeypatch)
         resp = await client.get('/ads', params=scope)
         assert resp.status == 200
         assert resp.headers['Cache-Control'] == 'no-store'
+        assert len(calls) == 1
+        monkeypatch.setenv(stats.ROLLOUT_TENANT_ENV, B)
+        assert (await client.get('/ads', params=scope)).status == 404
+        monkeypatch.delenv(stats.ROLLOUT_TENANT_ENV)
+        assert (await client.get('/ads', params=scope)).status == 404
         assert len(calls) == 1
 
 
@@ -176,3 +182,14 @@ def test_custom_report_account_id_column_from_ads_manager():
     assert str(row[5]) == '0.02'
     with pytest.raises(TenantLinearError, match='не соответствуют'):
         stats.read_report(report, advertiser_id='123', currency='USD')
+
+
+def test_requires_matching_report_footer_and_no_extra_dimensions():
+    extra_dimension = csv_report().replace('Date,', 'Placement,Date,', 1).replace(
+        DAY.isoformat(), 'TikTok,' + DAY.isoformat(), 1
+    )
+    with pytest.raises(TenantLinearError, match='разбивок'):
+        stats.read_report(extra_dimension)
+    bad_footer = ['Total of 1 result', '', '', '', '', '', '', 'USD', '5.25', '131', '10', '']
+    with pytest.raises(TenantLinearError, match='Итог CSV'):
+        stats.read_report(csv_report(extras=[bad_footer]))

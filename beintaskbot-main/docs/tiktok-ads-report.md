@@ -19,7 +19,11 @@ Zernio TikTok Ads uses a separate OAuth connection with platform type `tiktokads
 - Use a CRM Event Set only if TikTok confirms support for the selected optimization and market. Zernio's TikTok Offline Events path uses a separate Offline Event Set, permission and approved identity fields. A provider acknowledgement alone is insufficient to mark an event matched. Test with synthetic data in an isolated event set before requesting permission for live signals.
 - Add CAC and ROAS only after qualified company, completed demo and settled first payment have explicit evidence. Keep historical campaign analysis at aggregate level wherever CRM linkage is missing.
 
-The schema is additive. To roll back the application, revert the PR and leave the collected statistics intact. No change to TikTok Direct or the ad account is required.
+## Limited rollout and rollback
+
+Original CSV acceptance is incomplete. The Ads Manager download was blocked, so the test files use known headers and synthetic or transcribed rows. The application labels this limitation in the Ads tab. Compare the first small import with the same Ads Manager day, account time zone, ad IDs and column definitions. The importer rejects unrecognized columns, mixed advertiser/currency files, duplicate ad/day rows and inconsistent spend, impressions or destination-click totals. If a native export differs from the supported template, obtain the source file and reconcile it independently before relying on those numbers.
+
+The API is disabled by default. After approval, set `TIKTOK_ADS_REPORT_TENANT_ID` to the single approved BeinOne tenant UUID, then verify tenant-owner access and refusal for other tenants and employees. To roll back availability, unset the variable and deploy the configuration. Reads and imports stop while stored statistics remain intact. To roll back the application code, revert this PR and leave the additive table intact. A bad row in an accepted file can be corrected from a reconciled export with a later observation time. No change to TikTok Direct or the ad account is required.
 
 ## Contract for the next attribution PR
 

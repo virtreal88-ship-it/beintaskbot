@@ -37,6 +37,7 @@ const read = file => fs.readFileSync(path.resolve(__dirname, '../docs', file), '
   }] } }) });
   await new Promise(resolve => setImmediate(resolve));
   assert.match(panel.textContent, /1884185128782849/);
+  assert.match(panel.textContent, /Приёмка оригинального CSV не завершена/);
   assert.equal(panel.querySelector('img'), null);
   panel.querySelector('form').dispatchEvent(new window.Event('submit', { bubbles: true, cancelable: true }));
   assert.equal(calls.length, 2);

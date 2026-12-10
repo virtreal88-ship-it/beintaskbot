@@ -5,6 +5,7 @@ from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 from io import StringIO
 import logging
+import os
 import re
 
 from aiohttp import web
@@ -22,6 +23,7 @@ REPORT_FIELDS = (
 )
 REPORT_SIZE = 256 * 1024
 TABLE = 'saas_tiktok_ad_daily_stats'
+ROLLOUT_TENANT_ENV = 'TIKTOK_ADS_REPORT_TENANT_ID'
 ID = re.compile(r'[0-9]{1,30}')
 DECIMAL = re.compile(r'[0-9]{1,12}(?:\.[0-9]{1,6})?')
 INTEGER = re.compile(r'[0-9]{1,12}')
@@ -89,6 +91,10 @@ def _column_positions(columns):
         if len(matches) > 1 or (not matches and field not in OPTIONAL_FIELDS):
             raise _invalid('Проверьте столбцы CSV. Нужны данные по дням и объявлениям без дополнительных разбивок.')
         positions.append(matches[0] if matches else None)
+    extra_columns = {'account name', 'ad account name', 'campaign name', 'ad group name'}
+    extra = set(columns) - {columns[index] for index in positions if index is not None}
+    if len(columns) != len(set(columns)) or not extra <= extra_columns:
+        raise _invalid('Используйте шаблон CSV без дополнительных метрик и разбивок.')
     return positions
 
 
@@ -128,22 +134,23 @@ def read_report(report, *, advertiser_id='', currency=''):
     if currency:
         _currency(currency)
     rows = {}
+    footer = None
     try:
         reader, columns, delimiter = _report_reader(report)
         positions = _column_positions(columns)
         for line in reader:
             if not any(value.strip() for value in line):
                 continue
-            # A marked grand total has no ad ID; daily rows still need all IDs.
-            if re.fullmatch(r'(?:grand )?total(?: of *[0-9]+ results?)?', line[0].strip().casefold()) and (
-                positions[4] >= len(line) or not line[positions[4]].strip()
-            ):
-                continue
-            if len(line) != len(columns) or len(rows) >= 500:
-                raise _invalid('В CSV допускается до 500 строк с одинаковым набором столбцов.')
+            if len(line) != len(columns) or footer is not None:
+                raise _invalid('Строки CSV должны иметь одинаковый набор столбцов, а итог идти последним.')
             day, account, campaign, group, ad, name, creative, code, spend, views, clicks, chats = (
                 line[i].strip() if i is not None else '' for i in positions
             )
+            if not ad and re.fullmatch(r'(?:grand )?total(?: of *[0-9]+ results?)?', line[0].strip().casefold()):
+                footer = (spend, views, clicks)
+                continue
+            if len(rows) >= 500:
+                raise _invalid('В CSV допускается до 500 строк статистики.')
             if (account and advertiser_id and account != advertiser_id) or (
                 code and currency and code != currency
             ):
@@ -161,6 +168,15 @@ def read_report(report, *, advertiser_id='', currency=''):
         raise _invalid('Некорректный формат CSV.') from None
     if not rows:
         raise _invalid('В отчёте нет строк статистики.')
+    scopes = {(account, values[4]) for (account, _, _), values in rows.items()}
+    if len(scopes) != 1:
+        raise _invalid('Импортируйте по одному рекламному кабинету и валюте за раз.')
+    if footer is not None:
+        _, code = next(iter(scopes))
+        spend, views, clicks = footer
+        totals = (_cost(spend, code, delimiter), _count(views), _count(clicks))
+        if totals != tuple(sum(values[index] for values in rows.values()) for index in (5, 6, 7)):
+            raise _invalid('Итог CSV не совпадает с суммой строк по расходу, показам или кликам.')
     return rows
 
 
@@ -344,6 +360,9 @@ def handler(member_from_request, canonical_origin, logger=None):
             ):
                 raise _invalid()
             _expected(payload, profile)
+            rollout_tenant = os.environ.get(ROLLOUT_TENANT_ENV, '').strip().lower()
+            if not rollout_tenant or str(profile['tenant_id']).lower() != rollout_tenant:
+                raise TenantLinearError('Ручной импорт рекламы пока отключён для этой компании.', 404)
             result = await asyncio.to_thread(run, profile, payload, importing)
             return web.json_response({'success': True, 'result': result}, headers=response_headers)
         except TenantLinearError as error:
