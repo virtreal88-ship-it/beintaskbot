@@ -40,11 +40,11 @@ def handler(member,origin,logger):
                     allowed.update(('request_id','fields'))
                 if set(data)-allowed or not isinstance(data.get('expected_route_revision'),str):
                     raise TenantLinearError('invalid_document_request',400)
-                origin={**route,'kind':'dialog','source_revision':data['expected_route_revision']}
-                command={'action':action,'expected_route_revision':origin['source_revision']}
+                zernio_origin={**route,'kind':'dialog','source_revision':data['expected_route_revision']}
+                command={'action':action,'expected_route_revision':zernio_origin['source_revision']}
                 if action=='create':
                     command.update(kind='deal',request_id=data.get('request_id'),fields=data.get('fields'))
-                result=await session_io.run(operate,profile,origin,command,zernio=True)
+                result=await session_io.run(operate,profile,zernio_origin,command,zernio=True)
                 return web.json_response({'success':True,'result':_jsonable(result)},headers={'Cache-Control':'no-store'})
             if data.get('action') in ('phone','set_phone'):
                 proof=await verify(profile,data.get('route'),phone_evidence=True)

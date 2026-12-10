@@ -195,6 +195,20 @@ def test_http_checks_origin_context_and_calls_attested_route(external,monkeypatc
             assert (await client.post('/documents',json={**payload,'expected_tenant_id':B},headers={'Origin':'https://crm.test'})).status==409
             response=await client.post('/documents',json=payload,headers={'Origin':'https://crm.test'})
             assert response.status==200,await response.text()
+            import tenant_zernio_task_origin
+            def authorize(cur,profile,origin,*,write=False):
+                assert write and origin['source_revision']==proof['source_revision']
+                return {**proof,'confirmed_phone':''}
+            monkeypatch.setattr(tenant_zernio_task_origin,'authorize',authorize)
+            zernio={**payload,'action':'zernio_create_deal','expected_route_revision':proof['source_revision'],
+                    'request_id':str(uuid.uuid4()),
+                    'fields':{'title':'Direct deal','pipeline_id':'external','stage_id':'new'}}
+            headers={'Origin':'https://crm.test'}
+            response=await client.post('/documents',json=zernio,headers=headers)
+            assert response.status==200,await response.text()
+            assert (await response.json())['result']['created'] is True
+            response=await client.post('/documents',json={**zernio,'contact_id':str(uuid.uuid4())},headers=headers)
+            assert response.status==400
     asyncio.run(run())
 
 
