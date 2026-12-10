@@ -8,7 +8,9 @@ const html=fs.readFileSync(path.join(root,'docs/tenant-app.html'),'utf8').replac
   for(const width of [1440,390,320]){
    const page=await browser.newPage({viewport:{width,height:width===320?568:800}});
    page.setDefaultTimeout(8000);
-   let preference={channel:'',agent:'',state:'',lifecycle:'all'},posts=[],lists=[];
+   const legacyChannel=width===1440?'connect:*':width===390?'tiktok:00000000-0000-0000-0000-000000000123':'instagram:ig';
+   const legacySource=legacyChannel.split(':')[0];
+   let preference={channel:legacyChannel,agent:'',state:'',lifecycle:'all'},posts=[],lists=[];
    const tikTokRequests=[];
    let releaseLate, requestedLate;
    const lateResponse=new Promise(resolve=>{releaseLate=resolve;});
@@ -73,7 +75,15 @@ const html=fs.readFileSync(path.join(root,'docs/tenant-app.html'),'utf8').replac
    assert.equal(await page.locator(':focus').getAttribute('id'),'operatorChannel');
    assert.equal(await filterChannel.locator('..').locator('span').textContent(),'Kanal');
    assert.deepEqual(await filterChannel.locator('option').evaluateAll(options=>options.map(o=>o.value)),
-     ['', 'connect:*', 'tiktok:00000000-0000-0000-0000-000000000123','kommo:tt','kommo:ig','instagram:ig','operator_widget:chat','connect:a','connect:b']);
+     ['', 'connect:a','connect:b']);
+   assert.equal(await filterChannel.inputValue(),'');
+   await page.waitForFunction(expected=>document.querySelector('[data-source-filter="'+expected+'"]')?.checked,legacySource);
+   assert(lists.some(({channel,sources})=>channel===''&&sources.join(',')===legacySource));
+   await page.locator('#operatorSourceTrigger').click();
+   for(const source of ['connect','tiktok','instagram','operator_widget','kommo'])
+     assert(await page.locator('[data-source-filter="'+source+'"]').isVisible());
+   await page.locator('[data-source-filter=""]').check();
+   await filterChannel.focus();
    await filterChannel.selectOption('connect:a');
    await page.waitForFunction(()=>window.savedSource==='connect:a');
    await filterChannel.press('Escape');

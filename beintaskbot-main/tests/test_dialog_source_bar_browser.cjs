@@ -57,7 +57,7 @@ const html=fs.readFileSync(path.join(root,'docs/tenant-app.html'),'utf8').replac
    assert.equal(await page.locator(':focus').getAttribute('id'),'operatorChannel');
    assert.equal(await filterChannel.locator('..').locator('span').textContent(),'Kanal');
    assert.deepEqual(await filterChannel.locator('option').evaluateAll(options=>options.map(o=>o.value)),
-     ['', 'connect:*', 'tiktok:00000000-0000-0000-0000-000000000123','kommo:tt','kommo:ig','instagram:ig','operator_widget:chat','connect:a','connect:b']);
+     ['', 'connect:a','connect:b']);
    await filterChannel.selectOption('connect:a');
    await page.waitForFunction(()=>window.savedSource==='connect:a');
    await filterChannel.press('Escape');
