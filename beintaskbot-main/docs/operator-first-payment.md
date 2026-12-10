@@ -15,6 +15,17 @@ Keep the current response unchanged for existing callers. An authorized request 
 - `next_cursor` opaque cursor or null at the final page. The cursor is scoped to the same authorized company and snapshot.
 - `entries` objects with `transaction_id` (stable scoped string), `status` (pending, settled, failed, canceled), `kind` (initial, renewal, refund), `currency` (ISO 4217 code), `amount_minor` (positive integer), `settled_at` (UTC ISO 8601 or null when unsettled), and `original_transaction_id` (required for a refund, otherwise null).
 
+### Identity, pagination and adjustments
+
+- The existing request account remains the authorization scope. Echo its stable ERP `account_id` in `ledger` alongside the canonical `company_id`. Operator must validate this relationship on every page. When one company can have several ERP accounts, the completeness signal must cover the entire canonical company, or remain false. A display handle, phone or company name is not an ID.
+- For an order-level claim, return an optional immutable `order_id` only when Operator has the allocation. A confirmed company payment without an allocation remains usable at company level. Return an optional `subscription_id` when it explains a renewal.
+- Keep transaction identity stable across pages, retries and status transitions. A chargeback or post-settlement cancellation must be returned as a separate refund/reversal entry with its own ID and original settlement reference. Unsettled charges cannot establish acquisition. Return all qualifying refunds in the same snapshot, even when the original payment lies on another page. Never signal completeness when the original payment cannot be resolved.
+- Return an explicit failure for missing authorization, expired or mismatched cursors, and an unsupported version. Never substitute an unverified empty ledger for one of these cases. Page ordering must be deterministic at the snapshot. Reconcile amounts in the original currency and never reinterpret a renewal as a first acquisition.
+
+### Acceptance
+
+The available BeinOne session showed a company named `test`, but `Texniki dəstək test` had no linked company in Payments. It did not exercise the Operator ledger. No raw Operator response schema was verified. Use an already authorized Operator test account and capture only field names and a sanitized, internally consistent sample. Verify a pending or canceled charge, a settled first charge, a renewal, partial and full reversals, duplicate pages, and a company with a prior payment. Check a company with incomplete coverage and deny a mismatched company/cursor. Compare with Operator's own settled balance or transaction view before connecting the evaluator.
+
 A refund is a separate transaction, not a replacement of the original row. Declare settled status only after funds are confirmed. The evaluator receives only settled entries after all pages have been read. Missing coverage, missing fields, a changed snapshot, an unauthorized company or a conflicting replay suppresses a payment claim. A finance status verifies only its own records. CAC requires separate verified attribution.
 
 Acceptance needs a sanitized actual response from an authorized test company with a settled original, a renewal, a refund and a documented completeness signal. The running BeinOne projection establishes only the display fields moment, amount, payment_source and optional currency. It does not establish what additional keys Operator may currently send upstream.
