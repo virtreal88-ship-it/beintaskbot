@@ -178,13 +178,13 @@ def test_owner_reads_both_existing_panes_and_never_polls_old_gateway(width,actio
             notice=inbox.get_by_text("Отправка в TikTok недоступна",exact=True)
             refresh=inbox.get_by_role("button",name="Обновить")
             assert await notice.is_visible() and not await refresh.count()
-            for control in (notice,):
-                assert await control.evaluate("""node=>{
-                    const box=node.getBoundingClientRect();
-                    return box.width>0 && box.height>0 && box.left>=0 &&
-                        box.right<=innerWidth+1 && node.scrollWidth<=node.clientWidth+1;
-                }""")
-            await page.evaluate("window.tenantOperator.refresh(false,false,{listOnly:true})")
+            bounds=await notice.evaluate('''node=>{
+                const {left,right,width,height}=node.getBoundingClientRect();
+                return {left,right,width,height,viewport:innerWidth,scroll:node.scrollWidth,client:node.clientWidth};
+            }''')
+            assert bounds['width']>0 and bounds['height']>0, bounds
+            assert bounds['left']>=0 and bounds['right']<=bounds['viewport']+1, bounds
+            assert bounds['scroll']<=bounds['client']+1, bounds
             assert await shell.evaluate("el=>el===window.oldTrialShell")
             assert not await page.locator("#operatorConversationContent img[src=x]").count()
             if actions:

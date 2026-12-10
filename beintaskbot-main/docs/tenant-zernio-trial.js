@@ -336,11 +336,11 @@
     const workStatus=el('span','','operator-ai-context');
     workStatus.setAttribute('role','status'); workStatus.hidden=true;
     workBar.append(workButton);
-    tools.append(workBadge,taskButton,taskStatus,pilotButton,earlier);
+    tools.append(status,workBadge,pilotButton,earlier);
     scroll.append(log);
     const footer=el('div');
     footer.dataset.zernioComposeFooter='';
-    footer.append(workBar,status,workStatus);
+    footer.append(workBar,workStatus);
     main.append(tools,scroll,footer);
     body.append(main); shell.append(body); content.replaceChildren(shell);
     id('operatorWorkspace').dataset.selected='true'; id('operatorDialogs').dataset.conversationOpen='true';
