@@ -288,6 +288,8 @@
         const content=el('div');content.id='dialogHelperContent';
         content.append(...[...panel.children].filter(node=>!node.classList.contains('operator-copilot-header')));
         panel.append(content);
+        const header=panel.querySelector('.operator-copilot-header');
+        if(header){const controls=el('div');controls.id='dialogHelperControls';controls.append(header);panel.prepend(controls);}
       }
       return;
     }

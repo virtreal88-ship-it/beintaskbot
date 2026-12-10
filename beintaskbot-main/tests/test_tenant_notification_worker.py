@@ -99,7 +99,7 @@ class WorkerTests(unittest.IsolatedAsyncioTestCase):
         context=SimpleNamespace(bot=self.bot)
         asyncio.run(ns[job.name](context))
         ns['deliver_approval_notifications'].assert_awaited_once_with(self.bot,ns['logger'])
-        ns['deliver_consultation_notifications'].assert_awaited_once_with(self.bot,ns['logger'])
+        ns['deliver_consultation_notifications'].assert_not_awaited()
         ns['deliver_push_notifications'].assert_awaited_once_with('key',{},ns['logger'])
 
 
