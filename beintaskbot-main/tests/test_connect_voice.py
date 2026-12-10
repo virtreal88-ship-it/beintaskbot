@@ -199,28 +199,43 @@ class WorkerVoice(unittest.IsolatedAsyncioTestCase):
         self.prepare_media.assert_not_called();self.generate.assert_not_called()
 
 
-    async def test_text_only_case_followup_rechecks_model_after_expert_context(self):
-        for flag in ('pilot_developer_followup','pilot_customer_case_reply'):
+    async def test_retired_developer_followups_skip_before_loading_history(self):
+        for flag in ('developer_case_followup','pilot_developer_followup'):
             with self.subTest(flag=flag):
-                mid='case-'+flag
-                self.rows=[row(mid=mid,kind='text',text='Need help with the original case')]
-                current={'model':'model'}
-                def configured(*args,**kwargs):return {**CONFIG,'agent_model':current['model']}
-                async def changed(*args,**kwargs):current['model']='changed-after-reservation';return None
-                expert=AsyncMock(side_effect=changed)
-                # This unit harness has no case SQL. Supply the newly consumed
-                # read-only language context; native group/consultation tests
-                # exercise its actual case, source and policy authorization.
-                summary_context={'state':'unavailable','selection':{'language':'az','method':'fallback',
-                    'policy_version':0,'policy_source':'legacy','detector_version':1}}
-                with patch.object(runs,'load_agent_config',side_effect=configured), \
-                     patch.object(worker,'request_expert',expert), \
-                     patch('tenant_consultation_summary.for_job',return_value=summary_context), \
-                     patch('tenant_connect_documents.prepare',new=AsyncMock(return_value={})), \
-                     patch('tenant_connect_videos.prepare',new=AsyncMock(return_value=({},{},{}))):
-                    await self.process({**JOB,'payload':{'message_id':mid,'case_id':RUN,flag:True}})
-                expert.assert_awaited_once()
-                self.generate.assert_not_called();self.send.assert_not_called()
+                self.skip.reset_mock()
+                payload={'message_id':MESSAGE,'case_id':RUN,flag:True}
+                job={**JOB,'payload':payload}
+                with patch.object(adapter,'history') as blocked_history, \
+                     patch.object(worker,'request_expert',new_callable=AsyncMock) as expert:
+                    await self.process(job)
+                    blocked_history.assert_not_called()
+                    expert.assert_not_awaited()
+                self.skip.assert_called_once_with(job,'developer_consultations_retired')
+        self.reserve.assert_not_called()
+        self.generate.assert_not_called()
+        self.send.assert_not_called()
+
+    async def test_text_only_case_followup_rechecks_model_after_expert_context(self):
+        flag='pilot_customer_case_reply'
+        mid='case-'+flag
+        self.rows=[row(mid=mid,kind='text',text='Need help with the original case')]
+        current={'model':'model'}
+        def configured(*args,**kwargs):return {**CONFIG,'agent_model':current['model']}
+        async def changed(*args,**kwargs):current['model']='changed-after-reservation';return None
+        expert=AsyncMock(side_effect=changed)
+        # This unit harness has no case SQL. Supply the newly consumed
+        # read-only language context; native group/consultation tests
+        # exercise its actual case, source and policy authorization.
+        summary_context={'state':'unavailable','selection':{'language':'az','method':'fallback',
+            'policy_version':0,'policy_source':'legacy','detector_version':1}}
+        with patch.object(runs,'load_agent_config',side_effect=configured), \
+             patch.object(worker,'request_expert',expert), \
+             patch('tenant_consultation_summary.for_job',return_value=summary_context), \
+             patch('tenant_connect_documents.prepare',new=AsyncMock(return_value={})), \
+             patch('tenant_connect_videos.prepare',new=AsyncMock(return_value=({},{},{}))):
+            await self.process({**JOB,'payload':{'message_id':mid,'case_id':RUN,flag:True}})
+        expert.assert_awaited_once()
+        self.generate.assert_not_called();self.send.assert_not_called()
 
 
 class VoiceBoundaries(unittest.TestCase):

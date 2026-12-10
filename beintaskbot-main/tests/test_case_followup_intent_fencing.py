@@ -55,14 +55,14 @@ def test_queued_intent_revalidated_before_generation(case_flow,change):
     f['generate'].assert_not_called();f['send'].assert_not_called()
 
 
-def test_mode_cycle_during_generation_blocks_customer_send(case_flow):
+def test_retired_followup_cannot_generate_even_during_mode_cycle(case_flow):
     f=case_flow;seed(f);assert f['reply'](1,'Review tomorrow.')[1]
     def generate(*args,**kwargs):
         mode_cycle(f)
         return 'Synthetic response',{'total_tokens':3}
     f['generate'].side_effect=generate
     assert f['process']()
-    f['generate'].assert_called_once();f['send'].assert_not_called()
+    f['generate'].assert_not_called();f['send'].assert_not_called()
 
 
 def test_final_boundary_independently_rejects_old_ingress(case_flow):
@@ -92,14 +92,12 @@ def test_each_coalesced_binding_requires_same_live_ingress_generation(case_flow)
     # A genuinely fresh reply receives only its own authority, not that of
     # the expired prior turn. The old reply record remains as human evidence.
     assert f['process']()
-    f['generate'].assert_called_once();f['send'].assert_called_once()
-    updates=f['generate'].call_args.kwargs['extra_context']['verified_developer_case_updates']
-    assert [x['source_id'] for x in updates]==['case-reply:'+fresh['developer_reply_message_id']]
+    f['generate'].assert_not_called();f['send'].assert_not_called()
     assert len(f['db'].execute('SELECT id FROM saas_dialog_consultation_replies'))==2
 
 
-def test_unchanged_ingress_still_generates_and_sends_once(case_flow):
+def test_retired_followup_does_not_send_with_fresh_proof(case_flow):
     f=case_flow;seed(f);assert f['reply'](1,'Review tomorrow.')[1]
     assert consultations.case_developer_followup_is_current(A,payload(f))
     assert f['process']()
-    f['generate'].assert_called_once();f['send'].assert_called_once()
+    f['generate'].assert_not_called();f['send'].assert_not_called()

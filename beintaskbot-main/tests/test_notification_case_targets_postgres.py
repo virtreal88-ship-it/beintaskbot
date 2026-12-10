@@ -227,27 +227,9 @@ def test_internal_consultation_emitter_keeps_exact_original_event_reason_and_rec
     first = internal.create_from_ai(f['job'], recipient_id=33, reason=reason, evidence=evidence)
     second = internal.create_from_ai(f['job'], recipient_id=33, reason=reason, evidence=evidence)
     assert first['created'] and not second['created'] and first['id'] == second['id']
-    item = next(n for n in center.listing({'tenant_id': A, 'telegram_id': 33})['notifications']
-                if n.get('event_kind') == 'ai_consultation')
-    assert item['target_state'] == 'case' and item['consultation_id'] == first['id']
-    assert item['case_id'] == f['case_id'] and item['reason_code'] == reason
-    f['db'].execute("UPDATE saas_support_tickets SET reason='A newer mutable case reason' WHERE tenant_id=%s::uuid AND id=%s::uuid", (A, f['case_id']))
-    f['db'].commit()
-    before = _state(f)
-    actual = {**f, 'notification_id': item['id'], 'event_key': item['event_key']}
-    async def scenario():
-        async with TestClient(TestServer(_app())) as http:
-            status, body = await _context(http, actual, actor=33)
-            assert status == 200, body
-            context = body['result']['notification_context']
-            assert context['reason_code'] == reason and context['consultation_id'] == first['id']
-            assert context['event_key'] == item['event_key'] and context['body'] == item['body']
-            status, denied = await _context(http, actual)
-            assert status == 404 and denied['success'] is False
-            status, read = await _read(http, actual, actor=33)
-            assert status == 200 and read['result']['unread_count'] == 1
-    asyncio.run(scenario())
-    assert _state(f) == before
+    assert all(n.get('event_kind') != 'ai_consultation'
+               for n in center.listing({'tenant_id': A, 'telegram_id': 33}, 'all')['notifications'])
+    assert any(str(row['id']) == first['id'] for row in _state(f)['consultations'])
     assert center.listing(PROFILE)['unread_count'] == 1
 
 

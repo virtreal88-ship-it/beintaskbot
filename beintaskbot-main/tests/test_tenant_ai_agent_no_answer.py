@@ -194,9 +194,8 @@ async def test_manual_developer_consultation_handoffs_then_uses_internal_only_re
         def info(self,*args,**kwargs): pass
     job={'tenant_id':'00000000-0000-0000-0000-000000000101','agent_id':'00000000-0000-0000-0000-000000000301','provider':'connect','channel_id':'00000000-0000-0000-0000-000000000201','conversation_id':'client','event_fingerprint':'webhook-1'}
     result=await worker._apply_no_answer_policy(job,{'run_id':None},{'enabled':True,'action':'consult_developer','developer_id':11,'fallback_action':'handoff','max_clarifications':1,'stop_reply':''},'missing_knowledge',{'external_id':'m1'},'Printer is not working',[],[],None,None,Logger())
-    assert result['handled'] and result['consultation']['customer_message_sent'] is False
-    assert [item[0] for item in calls]==['handoff','consultation']
-    assert calls[1][1]['recipient_id']==11 and calls[1][1]['evidence']['source_external_id']=='m1'
+    assert result=={'handled':True}
+    assert calls==[('handoff','ai_no_answer_handoff:missing_knowledge')]
 
 
 @pytest.mark.asyncio
@@ -252,14 +251,8 @@ async def test_initial_consultation_ack_requires_group_receipt(monkeypatch,group
     result=await worker._apply_no_answer_policy(job,{'run_id':'run','conversation_revision':1},policy,
         'unsupported_evidence',{'external_id':'source-1'},'customer report',[],[],None,None,Logger(),
         pilot_group_destination=True)
-    receipt=result['consultation']
-    assert receipt['pilot_group_delivery']['state']==group_state
-    assert ('pilot_customer_ack' in receipt)==(expected_ack is not None)
-    if expected_ack:
-        assert receipt['pilot_customer_ack']['state']==expected_ack
-        assert calls==['handoff','case','group','ack']
-    else:
-        assert calls==['handoff','case','group']
+    assert result=={'handled':True}
+    assert calls==['handoff'], 'retired pilot policy must not create or dispatch a consultation'
 
 
 @pytest.mark.asyncio

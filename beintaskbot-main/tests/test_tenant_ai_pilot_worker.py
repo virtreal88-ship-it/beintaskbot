@@ -5,9 +5,7 @@ import pytest
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize('group_state,expected_finish', [('sent', 'superseded'), ('unknown', 'unknown')])
-async def test_initial_consultation_runs_through_worker_and_requires_delivery_receipts(
-        monkeypatch, group_state, expected_finish):
+async def test_retired_initial_consultation_becomes_an_ordinary_handoff(monkeypatch):
     import tenant_ai_agent_worker as worker
     import tenant_ai_agent_connect as connect
     import tenant_ai_agent_run_store as run_store
@@ -71,7 +69,7 @@ async def test_initial_consultation_runs_through_worker_and_requires_delivery_re
     monkeypatch.setattr(consultations, 'create_from_ai', lambda *_a, **kwargs:
         create_calls.append(kwargs) or events.append('case') or {'id': 'case-1', 'status': 'waiting_specialist'})
     monkeypatch.setattr(group_flow, 'deliver_pilot_consultation_to_group', lambda *_a, **_k:
-        events.append('group') or {'state': group_state})
+        events.append('group') or {'state': 'sent'})
     monkeypatch.setattr(group_flow, 'acknowledge_pilot_consultation_to_customer', lambda *_a, **_k:
         events.append('customer_ack') or {'state': 'sent'})
     finishes = []
@@ -86,10 +84,9 @@ async def test_initial_consultation_runs_through_worker_and_requires_delivery_re
         def warning(self, *_a, **_k): pass
 
     await worker.process_connect_one(job, Logger())
-    assert events == (['handoff', 'case', 'group', 'customer_ack'] if group_state == 'sent'
-        else ['handoff', 'case', 'group'])
-    assert create_calls and create_calls[0]['destination']=='pilot_group' and create_calls[0]['recipient_id'] is None
-    assert finishes == [expected_finish]
+    assert events == ['handoff']
+    assert create_calls == []
+    assert finishes == []
 
 
 def _install_initial_worker_fakes(monkeypatch, *, generated, send_result='sent-1', history_rows=None,
@@ -257,11 +254,8 @@ async def test_automatic_developer_reply_runs_client_continuation_in_worker(monk
         generated.append({'instructions':kwargs.get('instructions'),'extra_context':kwargs.get('extra_context')}) or
         ('Your request is accepted. The developer plans to review it tomorrow.',{'input_tokens':1,'output_tokens':1,'total_tokens':2}))
     await worker.process_connect_one(job,logger)
-    assert len(generated)==1 and len(sends)==1, (finishes,diagnostics)
-    assert 'without promising a resolution date' in generated[0]['instructions']
-    assert generated[0]['extra_context']['verified_developer_case_updates'][0]['message'].endswith('Завтра посмотрю')
-    assert sends[0][0][4]=='Your request is accepted. The developer plans to review it tomorrow.'
-    assert finishes==[]
+    assert generated==[] and sends==[]
+    assert finishes==[('skipped','developer_consultations_retired')]
 
 
 @pytest.mark.asyncio
@@ -284,4 +278,4 @@ async def test_developer_followup_with_incomplete_case_media_never_generates_or_
     monkeypatch.setattr(worker_module,'generate',lambda *_a,**_k:generated.append(True))
     await worker.process_connect_one(job,logger)
     assert generated==[] and sends==[]
-    assert finishes and any('required_media_incomplete' in str(item) for item in finishes)
+    assert finishes==[('skipped','developer_consultations_retired')]

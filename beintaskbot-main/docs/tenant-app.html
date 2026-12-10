@@ -1,8 +1,9 @@
 <!doctype html>
-<html lang="az">
+<html lang="az" data-developer-consultations="retired">
 <head>
   <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
   <meta name="theme-color" content="#102923">
+  <style>html[data-developer-consultations="retired"] [data-retired-consultation-settings]{display:none!important}</style>
   <link rel="manifest" href="/app/manifest.webmanifest">
   <link rel="icon" href="/app/favicon.ico?v=beinone" sizes="any">
   <link rel="apple-touch-icon" href="/app/apple-touch-icon.png?v=beinone">
@@ -551,7 +552,7 @@ main { --crm-table-gutter-savings: clamp(6px, 2vw, 26px); }
 
         <section class="ai-stopping-policy" id="aiStoppingPolicy"><h3 id="aiResponseManagementTitle">Управление ответами</h3><p class="sub" id="aiResponseManagementDescription">Если сотрудник ответил клиенту, AI прекращает обработку диалога согласно действующим правилам остановки.</p>
           <div class="ai-no-answer-policy" aria-labelledby="aiNoAnswerTitle"><h3 id="aiNoAnswerTitle">Если AI не знает ответа</h3><p id="aiNoAnswerHelp" class="sub">Политика включается только при проверяемом недостатке подтверждённых знаний. При пустом поиске AI не будет выдумывать ответ.</p>
-            <fieldset class="ai-scope"><legend>Автоматическая отправка обращения разработчикам</legend><label class="ai-switch-row"><input id="aiCaseAutoDispatch" type="checkbox"><span><b>Отправлять новое AI-обращение основному разработчику</b><small>По умолчанию выключено. Работает только в Automatic Mode после создания нового обращения. Для ручного создания обращения получателя всегда подтверждают отдельно.</small></span></label><label>Основной разработчик<select id="aiCaseDeveloperRecipients" aria-describedby="aiCaseDispatchStatus"></select><small>Диалог или группа с отметкой «Разработчик».</small></label><label>Резервный разработчик (необязательно)<select id="aiCaseDeveloperReserve" aria-describedby="aiCaseDispatchStatus"></select><small>Сохраняется для ручного выбора. Автоматической переадресации нет.</small></label><p class="ai-effective-status" id="aiCaseDispatchStatus" role="status" aria-live="polite">Отправка выключена.</p></fieldset>
+            <fieldset class="ai-scope" data-retired-consultation-settings><legend>Автоматическая отправка обращения разработчикам</legend><label class="ai-switch-row"><input id="aiCaseAutoDispatch" type="checkbox"><span><b>Отправлять новое AI-обращение основному разработчику</b><small>По умолчанию выключено. Работает только в Automatic Mode после создания нового обращения. Для ручного создания обращения получателя всегда подтверждают отдельно.</small></span></label><label>Основной разработчик<select id="aiCaseDeveloperRecipients" aria-describedby="aiCaseDispatchStatus"></select><small>Диалог или группа с отметкой «Разработчик».</small></label><label>Резервный разработчик (необязательно)<select id="aiCaseDeveloperReserve" aria-describedby="aiCaseDispatchStatus"></select><small>Сохраняется для ручного выбора. Автоматической переадресации нет.</small></label><p class="ai-effective-status" id="aiCaseDispatchStatus" role="status" aria-live="polite">Отправка выключена.</p></fieldset>
             <label class="ai-switch-row"><input id="aiNoAnswerEnabled" type="checkbox"><span><b id="aiNoAnswerEnabledLabel">Включить безопасное действие</b><small id="aiNoAnswerEnabledHelp">Выключено для существующих агентов, пока владелец не выберет поведение.</small></span></label>
             <div class="grid"><label><span id="aiNoAnswerActionLabel">Действие</span><select id="aiNoAnswerAction"><option value="stop">Остановиться</option><option value="handoff">Передать сотруднику</option><option value="create_task">Создать обращение сотруднику</option><option value="clarify">Задать уточняющий вопрос</option><option value="call_expert">Вызвать внутреннего Expert</option></select></label><label><span id="aiNoAnswerFallbackLabel">Резервное действие</span><select id="aiNoAnswerFallback"><option value="stop">Остановиться и ожидать сотрудника</option><option value="handoff">Передать сотруднику</option></select></label></div>
             <div class="grid" id="aiNoAnswerClarifyFields"><label><span id="aiNoAnswerLimitLabel">Максимум уточнений</span><select id="aiNoAnswerLimit"><option value="1">1</option><option value="2">2</option><option value="3">3</option></select></label><label><span id="aiNoAnswerStopReplyLabel">Ответ перед остановкой (необязательно)</span><textarea id="aiNoAnswerStopReply" rows="2" maxlength="500" placeholder="Bağışlayın, bu suala dəqiq cavab verə bilmirəm."></textarea></label></div>
@@ -3061,7 +3062,6 @@ body[data-app-ui=kwid] .app-avatar-button{position:relative;border-radius:50%}
 <script src="/assets/tenant-owner-asr-comparison.js"></script>
 <script src="/assets/tenant-saved-only-copilot.js"></script>
 <script src="/assets/tenant-case-chat-media.js"></script>
-<script src="/assets/tenant-support-consultations.js"></script>
 <script src="/assets/tenant-summary-language.js"></script>
 <script src="/assets/tenant-support-inbox.js"></script>
 <script src="/assets/tenant-knowledge-campaigns.js"></script>

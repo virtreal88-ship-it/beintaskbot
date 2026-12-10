@@ -53,7 +53,7 @@ def test_owner_reads_both_existing_panes_and_never_polls_old_gateway(width,actio
                 if path=="/app":
                     html=re.sub(r"<script\b[^>]*>[\s\S]*?</script>","",(docs/"tenant-app.html").read_text())
                     cfg=BOOT.replace("window.tenantProfileSnapshot=profile","Object.assign(profile,"+json.dumps(PROFILE)+");window.tenantProfileSnapshot=profile")
-                    cfg=cfg.replace("window.fetch=async(target,options={})=>{","const original=window.fetch.bind(window);window.fetch=async(target,options={})=>{if(String(target).startsWith('/api/platform/integrations/tiktok/'))return original(target,options);const u=new URL(target,location.href);if(u.pathname.endsWith('/dialogs/preferences'))return {ok:true,json:async()=>({success:true,result:{sources:['tiktok']}})};if(u.pathname.endsWith('/dialogs')&&u.searchParams.get('sources')==='tiktok')return {ok:true,json:async()=>({success:true,result:{dialogs:[],channels:[],agents:[],unread_count:0,total_count:0,next_offset:null}})};")
+                    cfg=cfg.replace("window.fetch=async(target,options={})=>{","const original=window.fetch.bind(window);window.fetch=async(target,options={})=>{if(String(target).startsWith('/api/platform/integrations/tiktok/'))return original(target,options);const u=new URL(target,location.href);if((u.pathname==='/api/platform/dialogs'||u.pathname==='/api/platform/ai/dialogs')&&u.searchParams.get('sources')==='tiktok')return {ok:true,json:async()=>({success:true,result:{dialogs:[],channels:[],agents:[],unread_count:0,total_count:0,next_offset:null}})};")
                     return await route.fulfill(content_type="text/html",body=html.replace("</body>","<script>"+cfg+"</script></body>"))
                 if path==GATEWAY:
                     observed.append(("legacy",req.method,{}))
@@ -100,10 +100,12 @@ def test_owner_reads_both_existing_panes_and_never_polls_old_gateway(width,actio
             for script in ("tenant-operator-i18n.js","tenant-dialog-company.js",
                            "tenant-zernio-trial.js","tenant-operator-dialogs.js"):
                 await page.add_script_tag(path=str(docs/script))
+            # This fixture tests the inbox, not the mobile navigation overlay.
+            await page.wait_for_function("""()=>{const e=document.querySelector('[data-source-filter="tiktok"]');return e&&!e.matches(':disabled');}""")
+            await page.locator('[data-source-filter="tiktok"]').evaluate("""el=>{
+                el.checked=true;el.dispatchEvent(new Event('change',{bubbles:true}));
+            }""")
             await page.evaluate("window.tenantOperator.refresh(false,false,{listOnly:true})")
-            tiktok_source = page.locator('#operatorSourceFilter [data-source-filter="tiktok"]')
-            assert await tiktok_source.is_checked()
-            assert await page.locator("#operatorChannel").input_value() == ""
             row=page.get_by_role("button",name=PEER["display_name"],exact=False)
             await row.wait_for()
             assert not await page.locator("#operatorRows").get_by_role("button",name="Обновить",exact=True).count()
@@ -217,8 +219,8 @@ def test_owner_reads_both_existing_panes_and_never_polls_old_gateway(width,actio
                 assert await page.evaluate("history.length")==before
                 await page.go_back()
                 await shell.wait_for(state="hidden")
-                assert await tiktok_source.is_checked()
-                assert await page.locator("#operatorChannel").input_value() == ""
+                assert await page.locator("#operatorChannel").input_value()==""
+                assert await page.locator('[data-source-filter="tiktok"]').is_checked()
                 await page.go_forward()
                 await shell.wait_for()
                 await page.get_by_text("Synthetic DM <img src=x>",exact=True).first.wait_for()
@@ -432,9 +434,11 @@ def test_staff_work_hints_and_revocation(width,offer):
             for script in ("tenant-operator-i18n.js","tenant-dialog-company.js",
                            "tenant-zernio-trial.js","tenant-operator-dialogs.js"):
                 await page.add_script_tag(path=str(docs/script))
-            await page.locator("#operatorChannel").evaluate("""(el,v)=>{
-                el.value=v;el.dispatchEvent(new Event('change',{bubbles:true}));
-            }""","tiktok:"+SOURCE)
+            # This fixture tests the inbox, not the mobile navigation overlay.
+            await page.wait_for_function("""()=>{const e=document.querySelector('[data-source-filter="tiktok"]');return e&&!e.matches(':disabled');}""")
+            await page.locator('[data-source-filter="tiktok"]').evaluate("""el=>{
+                el.checked=true;el.dispatchEvent(new Event('change',{bubbles:true}));
+            }""")
             await page.evaluate("window.tenantOperator.refresh(false,false,{listOnly:true})")
             row=page.get_by_role("button",name=re.compile("Scoped staff preview"))
             await row.wait_for()
