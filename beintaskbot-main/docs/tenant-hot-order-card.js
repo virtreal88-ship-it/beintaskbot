@@ -167,10 +167,16 @@
     #hotOrderCard .order-relation button:not(.order-link){min-height:20px;padding:0 4px}
     @media(max-width:560px){
       #hotOrderCard .crm-modal-card{padding:14px}
-      #hotOrderCard .task-detail-fields{gap:7px}
+      #hotOrderCard .task-detail-fields{grid-template-columns:repeat(2,minmax(0,1fr));gap:7px}
+      #hotOrderCard .order-relation>button:not(.order-link){width:100%;min-height:42px;white-space:normal;overflow-wrap:normal;word-break:normal}
       #hotOrderCard .task-detail-field :is(div,input,select){padding:6px;min-height:34px}
       #hotOrderCard .task-detail-description textarea{height:clamp(60px,10dvh,92px)}
       #hotOrderCard .task-detail-field b,#hotOrderCard .task-detail-description b{font-size:12px}
+    }
+    @media(max-width:639px){
+      #hotOrderCard #hotOrderTabs:not([hidden]){display:grid;grid-template-columns:repeat(2,minmax(0,1fr));overflow:visible}
+      #hotOrderCard #hotOrderTabs button{box-sizing:border-box;width:100%;min-width:0;min-height:44px;padding:6px 8px;
+        white-space:normal;overflow-wrap:normal;word-break:normal;text-align:center}
     }
   `);
   document.head.append(style);
