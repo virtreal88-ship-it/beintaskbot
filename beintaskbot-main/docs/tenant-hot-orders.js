@@ -46,6 +46,13 @@
   const modal=document.createElement('div');modal.id='hotOrderModal';modal.className='modal';
   modal.innerHTML=`<form class="modal-card" id="hotOrderForm"><div class="modal-head"><h2>Yeni isti sifariş</h2><button class="close" type="button" id="hotOrderClose" aria-label="Bağla">×</button></div><label><span id="hotServiceLabel">Xidmət</span><select id="hotService" aria-describedby="hotServiceHelp" required></select></label><div id="hotServiceHelp" hidden><p id="hotServiceHint"></p><a id="hotServiceSettings" href="/app?view=profile#workflowPanel" target="_blank" rel="noopener"></a></div><label>Müştəri<input id="hotClient" maxlength="120" required></label><label>Telefon<input id="hotPhone" maxlength="80" type="tel"></label><label>Ünvan<input id="hotAddress" maxlength="500"></label><label>Prioritet<select id="hotPriority"><option value="normal">Normal</option><option value="urgent">Təcili</option></select></label><label>Sifariş<textarea id="hotDescription" maxlength="8000" required></textarea></label><div class="notice" role="status" id="hotCreateNotice"></div><div class="hot-footer"><button class="primary" id="hotSubmit" type="submit">Yarat</button><button class="outline" id="hotCancel" type="button">Bağla</button></div></form>`;
   document.body.append(modal);
+  $('hotServiceSettings').onclick=event=>{
+    if(typeof window.tenantOpenSettingsSection!=='function')return;
+    event.preventDefault();
+    if(dealContext?.closeCard()===false)return;
+    close();
+    window.tenantOpenSettingsSection('workflow');
+  };
   function resize() {const field=$('hotDescription');field.style.height='auto';field.style.height=field.scrollHeight+'px';}
   function lock(on) {
     ['hotClient','hotPhone','hotAddress','hotPriority','hotDescription'].forEach(id=>$(id).disabled=on);
@@ -222,7 +229,7 @@
           items.append(dealButton(label,()=>{if(closeCard()!==false)showOrder(order.id);}));
         }
         if(!result.orders.length)items.append(document.createTextNode(copy[8]));
-        if(result.can_create)items.append(dealButton(copy[1],()=>open({ref,status,refresh,
+        if(result.can_create)items.append(dealButton(copy[1],()=>open({ref,status,refresh,closeCard,
           client:String(deal.client_name||deal.client_name_override||deal.contact_name||deal.title||deal.name||''),
           phone:String(deal.client_phone_override||deal.contact_phone||deal.dialog_phone||deal.phone||'')})));
         if(result.can_link)items.append(dealButton(copy[2],()=>picker()));
