@@ -163,3 +163,16 @@ def test_partial_update_leaves_other_dates_and_currencies_separate(db):
         assert by_currency['USD']['conversations'] is None
         assert by_currency['AZN']['spend'] == '5.250000'
         assert by_currency['AZN']['conversations'] == 3
+
+
+def test_custom_report_account_id_column_from_ads_manager():
+    report = (
+        'Account ID,Campaign name,Campaign ID,Ad group name,Ad group ID,'
+        'Ad name,Ad ID,By Day,Spend,Impressions,Clicks (destination)\r\n'
+        f'{ACCOUNT},Campaign,123,Group,456,ERP,{AD},2026-12-10,0.02,26,0\r\n'
+        'Total of2 results,,,,,,,,0.02,26,0\r\n'
+    )
+    row, = stats.read_report(report, currency='USD').values()
+    assert str(row[5]) == '0.02'
+    with pytest.raises(TenantLinearError, match='не соответствуют'):
+        stats.read_report(report, advertiser_id='123', currency='USD')

@@ -27,7 +27,7 @@ DECIMAL = re.compile(r'[0-9]{1,12}(?:\.[0-9]{1,6})?')
 INTEGER = re.compile(r'[0-9]{1,12}')
 ALIASES = {
     'Date': ('By Day',),
-    'Ad account ID': ('Advertiser ID',),
+    'Ad account ID': ('Advertiser ID', 'Account ID'),
     'Spend': ('Total cost',),
     'Conversations (TikTok direct message)': ('Conversations (TikTok direct message)*',),
 }
@@ -135,7 +135,7 @@ def read_report(report, *, advertiser_id='', currency=''):
             if not any(value.strip() for value in line):
                 continue
             # A marked grand total has no ad ID; daily rows still need all IDs.
-            if line[0].strip().casefold() in {'total', 'grand total'} and (
+            if re.fullmatch(r'(?:grand )?total(?: of *[0-9]+ results?)?', line[0].strip().casefold()) and (
                 positions[4] >= len(line) or not line[positions[4]].strip()
             ):
                 continue
