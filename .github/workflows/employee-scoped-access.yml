@@ -229,6 +229,7 @@ jobs:
           node tests/test_tenant_chat_ai_ui.cjs
           node tests/test_ai_scoped_documents_ui.cjs
           node tests/test_tenant_ai_agent_connect_scope_ui.cjs
+          node tests/test_order_deal_links_ui.cjs
       - name: Chromium employee matrix, tasks and CRM
         if: ${{ !cancelled() }}
         run: |

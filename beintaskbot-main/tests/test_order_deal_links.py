@@ -19,8 +19,9 @@ def deal_workspace(db, monkeypatch):
         db.execute("""INSERT INTO saas_tenant_workflow_policies(tenant_id,policy_key,value,updated_by)
             VALUES(%s,'hot_orders','{"services":[{"id":"repair","name":"Repair","active":true}]}',%s)""",
             (tenant, owner))
+    db.execute("""UPDATE saas_tenants SET modules='{"hot_orders":true}' WHERE id=%s""",(A,))
     db.execute("""INSERT INTO saas_tenant_members(tenant_id,telegram_id,role,display_name,permissions)
-        VALUES(%s,33,'manager','Viewer','["deals:view"]')""",(A,))
+        VALUES(%s,33,'manager','Viewer','["hot_orders","deals:view"]')""",(A,))
     db.execute("""INSERT INTO saas_tenant_pipelines(tenant_id,pipeline_id,name) VALUES(%s,'p','Pipeline')""",(A,))
     db.execute("""INSERT INTO saas_tenant_pipeline_stages(tenant_id,pipeline_id,stage_id,name)
         VALUES(%s,'p','s','Stage')""",(A,))
@@ -72,6 +73,7 @@ def test_manual_binding_preserves_existing_order_and_denies_reassignment(deal_wo
     db.commit()
     assert [r['id'] for r in read_deal(PROFILE,deal,search='Customer')['candidates']] == [created['id']]
     viewer = {'tenant_id':A,'telegram_id':33}
+    assert not read_deal(viewer,deal,search='Customer')['can_link']
     with pytest.raises(orders.TenantHotOrderError) as denied:
         links.link_order(viewer,query)
     assert denied.value.status == 403
@@ -83,3 +85,20 @@ def test_manual_binding_preserves_existing_order_and_denies_reassignment(deal_wo
     assert (result['status'],result['result_text'],result['reward_amount']) == ('completed','Done',created['reward_amount'])
     assert not read_deal(PROFILE,deal,search='Customer')['candidates']
     assert len(db.execute("SELECT id FROM saas_tenant_audit_events WHERE action='hot_order_deal_linked'")) == 1
+
+
+def test_kommo_order_uses_tenant_and_deal_visibility(deal_workspace, db):
+    kommo = {'source':'kommo','id':'1234'}
+    db.execute("""INSERT INTO saas_crm_deals(tenant_id,kommo_lead_id,name) VALUES(%s,1234,'Imported deal')""",(A,))
+    db.commit()
+    with db.cursor() as cur:
+        owner = read_access_profile(cur,A,11)
+    created = orders.create_order(owner,command(deal=kommo))
+    order_query = {'relation':'order','order_id':created['id']}
+    assert links.read_relation(PROFILE,order_query)['deal'] == kommo
+    viewer = {'tenant_id':A,'telegram_id':33}
+    db.execute("UPDATE saas_hot_orders SET created_by=33 WHERE tenant_id=%s AND id=%s",(A,created['id']))
+    db.commit()
+    with pytest.raises(orders.TenantHotOrderError) as denied:
+        links.read_relation(viewer,order_query)
+    assert denied.value.status == 404
