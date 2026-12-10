@@ -7,6 +7,8 @@ from datetime import timedelta
 import json
 
 from tenant_ai_agent_schedule import is_open
+from tenant_ai_agent_actions import matching_triggers
+from tenant_ai_agent_crm_actions import phone_candidate
 from tenant_zernio_direct_work import _at
 from tenant_zernio_automatic_admission import MAX_INGRESS_AGE
 
@@ -80,7 +82,29 @@ def authorize(cur, receiver, job, *, now, enabled_since):
     if control and (control["state"]!="active" or control["agent_id"] not in (None,agent["id"])
             or control["resumed_at"] and stamp<=_at(control["resumed_at"])):
         return None, "conversation_ai_paused_or_changed"
+    cur.execute("""SELECT id::text,version,trigger_type,condition,actions,updated_at
+          FROM saas_ai_agent_triggers WHERE tenant_id=%s::uuid AND agent_id=%s::uuid AND enabled
+          ORDER BY id FOR SHARE""",(tenant,agent["id"]))
+    rules=cur.fetchall()
+    if any(rule["trigger_type"] not in {"phrase","phone_received"}
+           or rule["actions"]!=["handoff_after_reply"] or not isinstance(rule["condition"],dict)
+           or rule["condition"].get("semantic") or _at(rule["updated_at"])>stamp for rule in rules):
+        return None,"unsupported_or_changed_reply_rule"
+    # Match the same exact text/phone rules as the other native DM pipeline.
+    # The sole configured action is a local handoff, never a CRM task or deal.
+    handoff=bool(matching_triggers(rules,message["body"],phone=phone_candidate(message["body"])))
+    cur.execute("""SELECT count(*) AS n,
+          count(*) FILTER (WHERE state IN ('queued','leased','dispatching','unknown')) AS unresolved
+        FROM saas_zernio_tiktok_outbox
+        WHERE tenant_id=%s::uuid AND source_id=%s::uuid AND incarnation=%s::uuid AND account_id=%s
+          AND conversation_id=%s AND request_id<>%s::uuid
+          AND state IN ('queued','leased','dispatching','accepted','unknown') AND agent_ref IS NOT NULL""",
+        (tenant,source,incarnation,receiver.account_id,thread,job["request_id"]))
+    previous=cur.fetchone()
+    if previous["unresolved"] or previous["n"]>=int(settings["max_replies_per_chat"]):
+        return None,"conversation_reply_limit_or_unresolved"
     fingerprint=(agent["id"],agent["version"],agent["updated_at"],settings["updated_at"],
-                 work["revision"],(control or {}).get("revision"))
-    return {"settings":settings,"agent":agent,"fingerprint":fingerprint,"instructions":
+                 work["revision"],(control or {}).get("revision"),
+                 tuple((rule["id"],rule["version"],rule["updated_at"]) for rule in rules))
+    return {"settings":settings,"agent":agent,"fingerprint":fingerprint,"handoff":handoff,"instructions":
             "\n".join(str(part or "") for part in (settings["company_instructions"],agent["instructions"],allowed[0].get("instructions")))}, None

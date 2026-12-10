@@ -94,13 +94,29 @@ async def dispatch_lease(scope, request_id, lease_token, *, transaction, load_cu
     perform network IO (including media downloads); it must fail closed on
     missing authoritative facts. Neither callback is provided by this module.
     """
+    return await _dispatch_lease(scope, request_id, lease_token, transaction=transaction,
+        load_current=load_current, client=client,
+        actor_matches=lambda command, _body: command.agent_ref is None and command.agent_version is None)
+
+
+async def dispatch_automatic_lease(scope, request_id, lease_token, *, agent_id, agent_version,
+                                   transaction, load_current, client):
+    # Internal text-only send; the caller must prove a live exact AI job.
+    if not agent_id or type(agent_version) is not int or agent_version <= 0:
+        raise ValueError('invalid automatic identity')
+    return await _dispatch_lease(scope, request_id, lease_token, transaction=transaction,
+        load_current=load_current, client=client,
+        actor_matches=lambda command,body: (command.agent_ref==agent_id
+            and command.agent_version==agent_version and type(body) is dict and body.keys()=={'text'}))
+
+
+async def _dispatch_lease(scope, request_id, lease_token, *, transaction, load_current, client, actor_matches):
     def prepare(cur):
         args = None
 
         def validate(cur, command, body):
             nonlocal args
-            if (client.account_id != command.account or command.agent_ref is not None
-                    or command.agent_version is not None):
+            if client.account_id != command.account or not actor_matches(command,body):
                 return False
             args = _send_arguments(load_current(cur, command, body), command, body, datetime.now(timezone.utc))
             return args is not None

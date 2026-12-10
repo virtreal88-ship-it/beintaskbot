@@ -8,6 +8,7 @@ on:
       - beintaskbot-main/tenant_web_routes.py
       - beintaskbot-main/docs/tenant-zernio-trial.js
       - beintaskbot-main/tests/test_tenant_zernio_*.py
+      - beintaskbot-main/tests/test_zernio_automatic_*.py
 
 permissions:
   contents: read
@@ -40,3 +41,8 @@ jobs:
           tests/test_tenant_zernio_trial_browser.py
           tests/test_tenant_zernio_parallel_browser.py
           tests/test_tenant_zernio_comments_api.py
+          tests/test_tenant_zernio_projection_worker.py
+          tests/test_tenant_zernio_dispatch.py
+          tests/test_zernio_automatic_admission.py
+          tests/test_zernio_automatic_queue.py
+          tests/test_zernio_automatic_worker.py

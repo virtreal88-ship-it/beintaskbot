@@ -68,10 +68,12 @@ def test_exact_agent_settings_and_current_thread_are_required(db):
     import json
     from test_tenant_support_inbox import AGENT
     from tenant_zernio_automatic_authority import authorize
+    from tenant_zernio_outbox import migrate as migrate_outbox
     with db.cursor() as cur:
         epoch, receiver = setup(cur)
         now = datetime.now(timezone.utc)
         since = now - timedelta(seconds=45)
+        migrate_outbox(cur)
         cur.execute("""INSERT INTO saas_ai_agent_settings
             (tenant_id,enabled,auto_send_enabled,operating_mode,updated_at)
             VALUES(%s::uuid,true,true,'active',%s)

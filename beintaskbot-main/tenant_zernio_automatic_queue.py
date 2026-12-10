@@ -21,7 +21,7 @@ def provision(cur):
         state text NOT NULL DEFAULT 'queued'
             CHECK (state IN ('queued','processing','skipped','sent','unknown')),
         lease_token uuid, lease_until timestamptz,
-        created_at timestamptz NOT NULL DEFAULT clock_timestamp(), stop_reason text,
+        created_at timestamptz NOT NULL DEFAULT clock_timestamp(), not_before timestamptz, model_started_at timestamptz, stop_reason text,
         PRIMARY KEY (tenant_id,source_id,incarnation,conversation_id,inbound_id),
         UNIQUE (tenant_id,source_id,request_id),
         FOREIGN KEY (tenant_id,source_id,account_id,conversation_id)
@@ -75,12 +75,12 @@ def claim(cur, receiver, *, now, enabled_since):
         SELECT q.request_id FROM {TABLE} AS q JOIN saas_zernio_tiktok_bindings AS b
           USING(tenant_id,source_id,account_id,incarnation)
         WHERE q.tenant_id=%s::uuid AND q.source_id=%s::uuid AND q.incarnation=%s::uuid AND q.account_id=%s
-          AND q.state='queued' AND q.inbound_at>%s AND b.state='active'
+          AND q.state='queued' AND q.inbound_at>%s AND (q.not_before IS NULL OR q.not_before<=%s) AND b.state='active'
         ORDER BY q.created_at,q.request_id FOR UPDATE OF q SKIP LOCKED LIMIT 1
     ) UPDATE {TABLE} AS q SET state='processing',lease_token=%s::uuid,lease_until=%s
       FROM candidate WHERE q.tenant_id=%s::uuid AND q.source_id=%s::uuid
       AND q.incarnation=%s::uuid AND q.account_id=%s AND q.request_id=candidate.request_id
-      RETURNING q.*""", (*key, cutoff, str(uuid4()), now+timedelta(seconds=PROCESS_LEASE_SECONDS), *key))
+      RETURNING q.*""", (*key, cutoff, now, str(uuid4()), now+timedelta(seconds=PROCESS_LEASE_SECONDS), *key))
     return cur.fetchone()
 
 
@@ -91,4 +91,17 @@ def finish(cur, receiver, request_id, lease, *, state, reason=None):
         WHERE tenant_id=%s::uuid AND source_id=%s::uuid AND incarnation=%s::uuid AND account_id=%s
           AND request_id=%s::uuid AND lease_token=%s::uuid AND state='processing' RETURNING state""",
         (state, reason, *_scope(receiver), request_id, lease))
+    return cur.fetchone() is not None
+
+def ready(cur):
+    cur.execute("SELECT to_regclass(%s) IS NOT NULL AS ready",(TABLE,))
+    return (cur.fetchone() or {}).get("ready") is True
+
+
+def defer(cur,receiver,request_id,lease,until):
+    """Only used before generation when a configured response delay applies."""
+    cur.execute(f"""UPDATE {TABLE} SET state='queued',not_before=%s,lease_token=NULL,lease_until=NULL
+        WHERE tenant_id=%s::uuid AND source_id=%s::uuid AND incarnation=%s::uuid AND account_id=%s
+          AND request_id=%s::uuid AND lease_token=%s::uuid AND state='processing' RETURNING state""",
+        (until,*_scope(receiver),request_id,lease))
     return cur.fetchone() is not None
