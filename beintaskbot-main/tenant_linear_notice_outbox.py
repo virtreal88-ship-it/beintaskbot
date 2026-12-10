@@ -1,4 +1,5 @@
 """Freeze opt-in recipients, then recheck membership, live scope and device binding."""
+from uuid import UUID, uuid5
 from tenant_platform import _connect, _read_tenant_workflow
 from tenant_linear_observer_schema import ensure_observer_schema
 from tenant_linear_context import context
@@ -27,11 +28,25 @@ def eligible(profile: dict, config: dict, row: dict, event: str, channel: str) -
         and channel in notification_channels(TenantPolicy(profile), event=event, tenant_id=profile['tenant_id']))
 
 
+def _record_internal_completion(cur, tenant: str, event: dict, person: dict) -> None:
+    """Personal bell row; deterministic receipt and no issue content in the ledger."""
+    role, recipient = person['role'], person['telegram_id']
+    event_key = f"linear_done:{event['id']}:{role}"
+    receipt = uuid5(UUID(str(event['id'])), f"{tenant}:linear-bell:{recipient}")
+    cur.execute("""INSERT INTO saas_tenant_notifications
+      (id,tenant_id,telegram_id,event_key,title,body,target_url)
+      VALUES(%s,%s::uuid,%s,%s,'Linear: Tapşırıq tamamlandı',
+        'Tamamlanan tapşırıqlar üçün Linear bölməsini açın.','/app?view=linear')
+      ON CONFLICT (id) DO NOTHING""", (receipt, tenant, recipient, event_key))
+
+
 def expand_events() -> int:
     with _connect() as conn:
         ensure_observer_schema(conn)
         with conn.cursor() as cur:
             cur.execute('''SELECT e.*,s.snapshot,s.source_version AS current_version,i.metadata,i.status AS connection_status
+              ,s.source_scope=floor(extract(epoch from i.updated_at)*1000000)::bigint::text||':'||
+                 (i.metadata->'settings'->>'team_id') AS exact_scope
               FROM saas_linear_notice_events e JOIN saas_linear_snapshots s USING(tenant_id,issue_id)
               JOIN saas_tenant_integrations i ON i.tenant_id=e.tenant_id AND i.provider='linear'
               WHERE e.expanded=FALSE ORDER BY e.created_at LIMIT 5 FOR UPDATE OF e SKIP LOCKED''')
@@ -40,6 +55,9 @@ def expand_events() -> int:
                 tenant = str(event['tenant_id']); config = event['metadata'].get('settings', {})
                 candidates = profiles(cur, tenant, event['recipient_cursor']) if event['connection_status'] == 'connected' and event['current_version'] == event['source_version'] else []
                 for person in candidates:
+                    if (event['event']=='linear_done' and event['exact_scope']
+                            and eligible(person, config, event['snapshot'], event['event'], 'internal')):
+                        _record_internal_completion(cur, tenant, event, person)
                     for channel in ('telegram', 'push'):
                         if not eligible(person, config, event['snapshot'], event['event'], channel):
                             continue

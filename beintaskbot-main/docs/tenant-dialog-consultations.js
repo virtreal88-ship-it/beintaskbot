@@ -80,7 +80,8 @@
   const member=()=>window.tenantOperator?.member||snapshot?.member;
   const identity=()=>`${member()?.tenant_id||''}:${member()?.telegram_id||''}`;
   const consultationScope=()=>{const r=window.tenantOperator?.currentDialog;return JSON.stringify([identity(),r?.provider,r?.channel_id,r?.conversation_id,r?.agent_id,r?.agent_mode]);};
-  const permitted=()=>!!member()&&window.tenantOperator?.hasRight('dialogs');
+  const consultationsRetired=document.documentElement.dataset.developerConsultations==='retired';
+  const permitted=()=>!consultationsRetired&&!!member()&&window.tenantOperator?.hasRight('dialogs');
   const canMarkDeveloper=()=>permitted()&&member()?.role==='owner';
   const noDeveloperTargets=()=>canMarkDeveloper()?t('noTargets'):({ru:'Нет доступных разработчиков. Попросите владельца отметить нужный диалог.',az:'Əlçatan tərtibatçı yoxdur. Uyğun dialoqu işarələmək üçün sahibə müraciət edin.',en:'No accessible developers. Ask the owner to mark the relevant conversation.'}[window.tenantI18n?.language]||'No accessible developers.');
   const canReadNotifications=()=>!!member()&&member().active!==false;
@@ -280,6 +281,18 @@
   }
   function mount(){if(typeof document==='undefined')return;const avatar=document.querySelector('.app-avatar-button');if(avatar&&!$('dialogConsultationBell')){bell=button(notificationCopy('title'),()=>{if(menu.hidden)openNotificationMenu();else closeNotificationMenu();});bell.id='dialogConsultationBell';bell.className='app-icon-button';bell.setAttribute('aria-controls','dialogConsultationMenu');bell.setAttribute('aria-expanded','false');menu=el('div');menu.id='dialogConsultationMenu';menu.className='dialog-consultation-menu';menu.setAttribute('role','region');menu.setAttribute('aria-label',notificationCopy('title'));menu.hidden=true;avatar.before(bell);document.body.append(menu);render();}
     document.querySelectorAll('.dialog-consultation-overlay').forEach(node=>{if(node.dataset.consultationScope!==consultationScope())node.remove();});
+    if(consultationsRetired){
+      if(bell)bell.hidden=!canReadNotifications();
+      const panel=$('operatorCopilot');
+      if(panel&&!$('dialogHelperContent')){
+        const content=el('div');content.id='dialogHelperContent';
+        content.append(...[...panel.children].filter(node=>!node.classList.contains('operator-copilot-header')));
+        panel.append(content);
+        const header=panel.querySelector('.operator-copilot-header');
+        if(header){const controls=el('div');controls.id='dialogHelperControls';controls.append(header);panel.prepend(controls);}
+      }
+      return;
+    }
     const route=window.tenantOperator?.currentDialog,markerHost=$('operatorClientDeveloperHost')||$('operatorMenuExtra');
     const canMark=canMarkDeveloper(), markerId=canMark?'dialogDeveloperMarker':'dialogDeveloperMarkerState';
     const scope=identity()+':'+route?.channel_id+':'+route?.conversation_id;

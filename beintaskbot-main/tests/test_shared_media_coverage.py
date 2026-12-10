@@ -375,6 +375,13 @@ def test_text_only_case_seals_after_appended_archived_context(flow,monkeypatch,f
     monkeypatch.setattr(groups,'record_pilot_followup_action',Mock(return_value=True));monkeypatch.setattr(groups,'record_group_turn_action',Mock(return_value=True))
     f['generate'].return_value=(json.dumps({'action':'customer_update','message':'Fixture answer','evidence_quote':'','media_observations':[]}),{'total_tokens':3})
     asyncio.run(worker.process_connect_one(job,Mock()))
+    if flag=='pilot_developer_followup':
+        images.prepare_case.assert_not_awaited()
+        f['generate'].assert_not_called();f['send'].assert_not_called()
+        row=f['db'].execute('SELECT state,error_code FROM saas_ai_agent_jobs WHERE tenant_id=%s::uuid AND event_fingerprint=%s',
+            (A,job['event_fingerprint']))[0]
+        assert row=={'state':'skipped','error_code':'developer_consultations_retired'}
+        return
     f['generate'].assert_called_once();f['send'].assert_called_once()
     assert 'Saved archived fact' in str(f['generate'].call_args.args[3])
 

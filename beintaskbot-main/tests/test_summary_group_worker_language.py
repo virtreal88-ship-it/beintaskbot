@@ -151,64 +151,25 @@ def group_worker(language_db, monkeypatch):
     return f
 
 
-@pytest.mark.parametrize('action', ['group_answer', 'customer_question', 'customer_update'])
-def test_actual_worker_keeps_internal_summary_language_separate_from_customer_reply_language(group_worker, action):
+def test_queued_developer_followup_does_not_generate_or_send_after_retirement(group_worker):
     f = group_worker
     job = runs.claim_next()
     assert job and job['payload']['pilot_developer_followup'] is True
     assert job['_pilot_scope_fenced'] is True
     assert pilot.processing_allowed(job) and connect.allowed(job)
-
-    def generated(_key, model, mode, rows, draft, **kwargs):
-        assert mode == 'reply'
-        assert kwargs['extra_context']['language'] == 'az'
-        selection = kwargs['extra_context']['consultation_summary_language']
-        assert selection['language'] == 'en' and selection['method'] == 'company_fixed'
-        assert selection['policy_version'] == 1
-        assert RU in kwargs['extra_context']['pilot_developer_context']['specialist_reply']
-        assert 'action=group_answer ONLY' in kwargs['instructions'] and 'English' in kwargs['instructions']
-        assert 'customer_question or customer_update preserve the assigned agent reply language' in kwargs['instructions']
-        # Exercise the real wire-level coverage/authority barrier before our
-        # external-provider stub returns the bounded routing decision.
-        wire = provider.request_payload(model, mode, rows, draft, instructions=kwargs['instructions'],
-            extra_context=kwargs['extra_context'], images=kwargs.get('images'))
-        kwargs['before_dispatch'](wire)
-        return json.dumps({'action': action, 'message': REPLIES[action],
-            'evidence_quote': AZ if action == 'group_answer' else ''}, ensure_ascii=False), {'total_tokens': 25}
-
-    f['generate'].side_effect = generated
+    before = f['db'].execute('SELECT * FROM saas_ai_pilot_followups WHERE tenant_id=%s::uuid AND id=%s::uuid',
+        (A, f['followup_id']))
     asyncio.run(worker.process_connect_one(job, LOGGER))
-    f['generate'].assert_called_once()
+    f['generate'].assert_not_called()
     f['automatic_group_send'].assert_not_called()
-    rows = f['db'].execute('SELECT state,error_code FROM saas_ai_agent_jobs WHERE tenant_id=%s::uuid AND event_fingerprint=%s', (A, job['event_fingerprint']))
-    followup = f['db'].execute('SELECT reply_action,awaiting_customer,customer_outbound_message_id FROM saas_ai_pilot_followups WHERE tenant_id=%s::uuid AND id=%s::uuid', (A, f['followup_id']))[0]
-    proposed = f['db'].execute("SELECT entity_id,payload FROM saas_tenant_audit_events WHERE tenant_id=%s::uuid AND action='ai_consultation_summary_proposed'", (A,))
-    assert followup['reply_action'] == action
-    if action == 'group_answer':
-        assert not pilot.pilot_group_handoff_allowed(job)
-        f['customer_send'].assert_not_called()
-        assert rows[0] == {'state': 'unknown', 'error_code': 'pilot_group_send_unconfirmed'}
-        delivery = f['db'].execute("SELECT state,body FROM saas_consultation_group_deliveries WHERE tenant_id=%s::uuid AND created_by=0", (A,))[0]
-        assert delivery['state'] == 'blocked' and REPLIES[action] in delivery['body']
-        assert 'New case information' in delivery['body']
-        assert len(proposed) == 1 and proposed[0]['entity_id'] == f['consultation_id']
-        assert proposed[0]['payload'] == {
-            'case_id': f['case_id'], 'followup_id': f['followup_id'],
-            'event_fingerprint': job['event_fingerprint'], 'state': 'draft',
-            'summary_language': f['generate'].call_args.kwargs['extra_context']['consultation_summary_language'],
-            'summary_text': REPLIES[action]}
-        assert not f['db'].execute("SELECT id FROM saas_tenant_audit_events WHERE tenant_id=%s::uuid AND action='ai_consultation_summary_update'", (A,))
-    else:
-        assert proposed == []
-        assert rows[0] == {'state': 'sent', 'error_code': ''}
-        f['customer_send'].assert_called_once()
-        assert f['customer_send'].call_args.args[0]['conversation_id'] == CUSTOMER
-        assert f['customer_send'].call_args.args[1] == REPLIES[action]
-        assert followup['awaiting_customer'] is True
-        assert followup['customer_outbound_message_id'] == 'synthetic-customer-language-reply'
-    f['provider'].assert_called_once()  # The pre-existing support summary was reused.
+    f['customer_send'].assert_not_called()
+    rows = f['db'].execute('SELECT state,error_code FROM saas_ai_agent_jobs WHERE tenant_id=%s::uuid AND event_fingerprint=%s',
+        (A, job['event_fingerprint']))
+    assert rows == [{'state': 'skipped', 'error_code': 'developer_consultations_retired'}]
+    assert f['db'].execute('SELECT * FROM saas_ai_pilot_followups WHERE tenant_id=%s::uuid AND id=%s::uuid',
+        (A, f['followup_id'])) == before
+    assert not f['db'].execute("SELECT entity_id FROM saas_tenant_audit_events WHERE tenant_id=%s::uuid AND action='ai_consultation_summary_proposed'", (A,))
     assert runs.claim_next() is None
-    f['generate'].assert_called_once()
 
 
 @pytest.mark.parametrize('confirmation', ['missing', 'expired'])

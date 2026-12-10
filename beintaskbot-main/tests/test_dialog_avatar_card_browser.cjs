@@ -42,11 +42,10 @@ const profile={success:true,member:{tenant_id:tenant,telegram_id:33,role:'worker
     return route.fulfill({json:{success:true,result}});
    });
    try{
-    await page.goto('https://crm.test/app?view=dialogs');await selectAppLanguage(page,language);await page.locator('.operator-row').first().click();await page.locator('#dialogDeveloperBadge').waitFor({state:'attached'});
+    await page.goto('https://crm.test/app?view=dialogs');await selectAppLanguage(page,language);await page.locator('.operator-row').first().click();
     const avatar=page.locator('#operatorClientCardOpen'),card=page.locator('#operatorClientCard'),field=page.locator('#operatorConversationNameInput'),menu=page.locator('#operatorMoreActions');
     assert.equal(await page.locator('#operatorEditConversationName').count(),0);assert.equal(await card.isVisible(),false);assert.equal(await menu.locator('.operator-menu-agent').count(),0,'agent details have one home in the avatar card');
-    assert.equal(await page.locator('#operatorClientDeveloperHost #dialogDeveloperMarker').count(),0);assert.equal(await page.locator('#operatorClientDeveloperStatus #dialogDeveloperBadge').count(),1);assert.equal(await page.locator('#operatorDialogTitleSlot #dialogDeveloperBadge').count(),0);
-    assert.equal(await page.locator('#operatorClientDeveloperHost').evaluate(node=>getComputedStyle(node).marginTop),'4px');
+    assert.equal(await page.locator('#operatorClientDeveloperHost #dialogDeveloperMarker').count(),0);assert.equal(await page.locator('#operatorClientDeveloperStatus #dialogDeveloperBadge').count(),0);assert.equal(await page.locator('#operatorDialogTitleSlot #dialogDeveloperBadge').count(),0);
     const bell=page.locator('#dialogConsultationBell');assert.equal(await bell.count(),1,'global bell remains in place');assert.equal(await page.locator('#dialogConsultationMobileBell,#operatorDialogNotificationsHost').count(),0,'no duplicate global bell or new scoped bell is inserted in the dialogue');
     // Measure settled layout, not the 170ms conversation entrance translation.
     await page.locator('.operator-conversation-pane').evaluate(async node=>{await Promise.all(node.getAnimations({subtree:true}).filter(a=>Number.isFinite(a.effect?.getComputedTiming().endTime)).map(a=>a.finished.catch(()=>{})))});

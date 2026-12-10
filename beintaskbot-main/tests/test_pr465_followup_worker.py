@@ -61,7 +61,7 @@ def current_job(f):return f['db'].execute("SELECT state,error_code,event_fingerp
 
 
 @pytest.mark.parametrize('receipt',['complete','partial','missing','stale'])
-def test_actual_developer_worker_reuses_exact_saved_photo_voice_or_blocks(case_flow,monkeypatch,receipt):
+def test_retired_worker_never_reads_case_media_or_sends(case_flow,monkeypatch,receipt):
     f=case_flow;local=f['db']
     monkeypatch.setattr(media,'supports_images',lambda _:True)
     sources=[f['inbound']('voice','')[0],f['inbound']('image','')[0],f['inbound']('text','Please explain the screen and recorded amount')[0]]
@@ -76,52 +76,36 @@ def test_actual_developer_worker_reuses_exact_saved_photo_voice_or_blocks(case_f
     reply,admitted=f['reply'](1,'Accepted. I will review the reported amount tomorrow.')
     assert reply and admitted
     assert f['process']()
-    if receipt=='complete':
-        assert f['generate'].call_count==1,(current_job(f),local.execute('SELECT state,error_code FROM saas_ai_agent_runs'));assert f['send'].call_count==1,(current_job(f),local.execute('SELECT state,error_code FROM saas_ai_agent_runs'))
-        lines=str(f['generate'].call_args.args[3]);assert 'Salam, qiymet nedir?' in lines and 'Visible test observation' in lines
-        assert f['generate'].call_args.kwargs['extra_context']['verified_developer_case_updates'][0]['message'].endswith('tomorrow.')
-        assert current_job(f)['state']=='sent'
-    else:
-        f['generate'].assert_not_called();f['send'].assert_not_called()
-        assert current_job(f)['state'] in {'skipped','superseded'},current_job(f)
+    f['generate'].assert_not_called();f['send'].assert_not_called()
+    assert current_job(f)['state']=='skipped',current_job(f)
+    assert current_job(f)['error_code']=='developer_consultations_retired'
     f['speech'].assert_not_called();f['observation'].assert_not_called();media.download_media.assert_not_called()
     assert local.execute('SELECT status FROM saas_support_tickets WHERE id=%s::uuid',(case,))[0]['status']!='resolved'
 
 
-def test_actual_worker_coalesces_two_recipients_and_later_customer_question(case_flow):
+def test_retired_developer_replies_are_archived_without_triggering_send(case_flow):
     f=case_flow;source=f['inbound']('text','The amount is wrong')[0];assert f['process']()
     f['create_case']([source]);f['send'].reset_mock();f['generate'].reset_mock()
     first,admitted=f['reply'](1,'I accepted this report and will review it tomorrow.');assert admitted
     second,admitted=f['reply'](2,'Please use version 2.1 for the next verification.');assert admitted
-    assert f['process']();assert f['send'].call_count==1
-    updates=f['generate'].call_args.kwargs['extra_context']['verified_developer_case_updates']
-    assert [item['source_id'] for item in updates]==['case-reply:'+first,'case-reply:'+second]
-    assert f['process']() is None
-    assert not f['db'].execute("SELECT fingerprint FROM saas_tenant_webhook_events WHERE event_type='developer_case_reply' AND state IN ('queued','processing')")
-    f['generate'].reset_mock();f['send'].reset_mock()
-    f['inbound']('text','When will the developer review this, and which version should I check?')
-    assert f['process']();assert f['send'].call_count==1
-    updates=f['generate'].call_args.kwargs['extra_context']['verified_developer_case_updates']
-    assert {item['source_id'] for item in updates}=={'case-reply:'+first,'case-reply:'+second}
+    assert f['process']()
+    assert current_job(f)['state']=='skipped'
+    assert current_job(f)['error_code']=='developer_consultations_retired'
+    assert {row['id'] for row in f['db'].execute('SELECT id::text AS id FROM saas_dialog_consultation_replies')}=={first,second}
+    f['send'].assert_not_called();f['generate'].assert_not_called()
 
 
-@pytest.mark.parametrize('new_customer',[False,True])
-def test_second_reply_during_generation_supersedes_without_lost_work(case_flow,new_customer):
+def test_skipped_developer_job_does_not_cancel_a_later_customer_request(case_flow):
     f=case_flow;source=f['inbound']('text','Original report')[0];assert f['process']()
     f['create_case']([source]);f['send'].reset_mock();f['generate'].reset_mock()
-    first,admitted=f['reply'](1,'I will review tomorrow.');assert admitted
-    second=[]
-    def generation(*_args,**_kwargs):
-        if not second:
-            ident,admitted=f['reply'](2,'Please verify version 2.1.');assert admitted;second.append(ident)
-            if new_customer:f['inbound']('text','Which version should I verify tomorrow?')
-        return 'Accepted. Review is planned tomorrow.',{'total_tokens':2}
-    f['generate'].side_effect=generation
-    assert f['process']();f['send'].assert_not_called()
-    assert current_job(f)['state']=='queued'
-    assert f['process']();f['send'].assert_called_once()
-    updates=f['generate'].call_args.kwargs['extra_context']['verified_developer_case_updates']
-    assert {item['source_id'] for item in updates}=={'case-reply:'+first,'case-reply:'+second[0]}
+    assert f['reply'](1,'I will review tomorrow.')[1]
+    assert f['process']()
+    assert current_job(f)['error_code']=='developer_consultations_retired'
+    f['send'].assert_not_called();f['generate'].assert_not_called()
+    f['inbound']('text','How can I check my report?')
+    assert f['process']()
+    f['generate'].assert_called_once()
+    assert current_job(f)['error_code']!='developer_consultations_retired'
 
 
 def test_old_linked_and_unlinked_history_never_admits_paid_backfill(case_flow):
@@ -137,79 +121,42 @@ def test_old_linked_and_unlinked_history_never_admits_paid_backfill(case_flow):
 
 
 @pytest.mark.parametrize('change',['close','reassign','marker','channel','owner'])
-def test_actual_worker_rechecks_authority_after_generation(case_flow,change):
+def test_retirement_does_not_allow_generation_under_any_former_authority(case_flow,change):
     f=case_flow;local=f['db'];source=f['inbound']('text','Original report')[0];assert f['process']()
     case=f['create_case']([source]);f['send'].reset_mock();f['generate'].reset_mock()
     assert f['reply'](1,'We will review tomorrow.')[1]
-    def generate(*_args,**_kwargs):
-        if change=='close':tickets.update(PROFILE,case,{'status':'resolved'})
-        elif change=='reassign':tickets.update(PROFILE,case,{'assigned_developer_channel_id':CA,'assigned_developer_conversation_id':'synthetic-developer-2'})
-        elif change=='marker':consultations.developer_marker(PROFILE,{'channel_id':CA,'conversation_id':'synthetic-developer-1','enabled':False})
-        elif change=='channel':local.execute('UPDATE saas_connect_channels SET active=FALSE WHERE tenant_id=%s::uuid AND connect_channel_id=%s::uuid',(A,CA));local.commit()
-        elif change=='owner':local.execute('UPDATE saas_tenants SET owner_telegram_id=22 WHERE id=%s::uuid',(A,));local.commit()
-        return 'Review is planned tomorrow.',{'total_tokens':2}
-    f['generate'].side_effect=generate
-    assert f['process']();f['generate'].assert_called_once();f['send'].assert_not_called()
+    if change=='close':tickets.update(PROFILE,case,{'status':'resolved'})
+    elif change=='reassign':tickets.update(PROFILE,case,{'assigned_developer_channel_id':CA,'assigned_developer_conversation_id':'synthetic-developer-2'})
+    elif change=='marker':consultations.developer_marker(PROFILE,{'channel_id':CA,'conversation_id':'synthetic-developer-1','enabled':False})
+    elif change=='channel':local.execute('UPDATE saas_connect_channels SET active=FALSE WHERE tenant_id=%s::uuid AND connect_channel_id=%s::uuid',(A,CA));local.commit()
+    elif change=='owner':local.execute('UPDATE saas_tenants SET owner_telegram_id=22 WHERE id=%s::uuid',(A,));local.commit()
+    f['process']()
+    f['generate'].assert_not_called();f['send'].assert_not_called()
 
 
-@pytest.mark.parametrize('change',['close','reassign','marker','channel','owner'])
-def test_postgres_final_send_holds_current_authority_rows_until_receipt(case_flow,monkeypatch,change):
-    import threading
-    import time
-    import psycopg
-    from psycopg.rows import dict_row
+def test_postgres_retirement_consumes_processing_job_without_provider_receipt(case_flow):
     f=case_flow;local=f['db'];source=f['inbound']('text','Original report')[0];assert f['process']()
-    case=f['create_case']([source]);f['send'].reset_mock();f['generate'].reset_mock()
+    f['create_case']([source]);f['send'].reset_mock();f['generate'].reset_mock()
     assert f['reply'](1,'We will review tomorrow.')[1]
-    dsn=local.dsn;started=threading.Event();finished=threading.Event();pids=[];errors=[];threads=[]
-    def factory():return psycopg.connect(dsn,row_factory=dict_row)
-    # Separate physical connections are essential: a reused fixture connection
-    # would make this test incapable of observing real PostgreSQL row locks.
-    monkeypatch.setattr(transport,'_connect',factory)
-    def writer():
-        try:
-            with factory() as connection:
-                pids.append(connection.info.backend_pid);started.set()
-                if change=='close':connection.execute("UPDATE saas_support_tickets SET status='resolved' WHERE tenant_id=%s::uuid AND id=%s::uuid",(A,case))
-                elif change=='reassign':connection.execute("UPDATE saas_support_tickets SET assigned_developer_channel_id=%s::uuid,assigned_developer_conversation_id='synthetic-developer-2' WHERE tenant_id=%s::uuid AND id=%s::uuid",(CA,A,case))
-                elif change=='marker':connection.execute("UPDATE saas_dialog_developer_markers SET enabled=FALSE WHERE tenant_id=%s::uuid AND channel_id=%s::uuid AND conversation_id='synthetic-developer-1'",(A,CA))
-                elif change=='channel':connection.execute('UPDATE saas_connect_channels SET active=FALSE WHERE tenant_id=%s::uuid AND connect_channel_id=%s::uuid',(A,CA))
-                else:connection.execute('UPDATE saas_tenants SET owner_telegram_id=22 WHERE id=%s::uuid',(A,))
-        except Exception as error:errors.append(error)
-        finally:finished.set()
-    def provider_send(*_args):
-        thread=threading.Thread(target=writer);threads.append(thread);thread.start();assert started.wait(5)
-        observed=False;deadline=time.monotonic()+5
-        with factory() as observer:
-            while time.monotonic()<deadline:
-                row=observer.execute('SELECT wait_event_type FROM pg_stat_activity WHERE pid=%s',(pids[0],)).fetchone()
-                if row and row['wait_event_type']=='Lock':observed=True;break
-                observer.commit();time.sleep(.01)
-        assert observed and not finished.is_set(),'authority mutation was not fenced at the final provider boundary'
-        return 'synthetic-accepted-'+str(uuid.uuid4())
-    f['send'].side_effect=provider_send
     assert f['process']()
-    for thread in threads:thread.join(10);assert not thread.is_alive()
-    assert not errors,errors
-    f['send'].assert_called_once();assert finished.is_set()
-    assert current_job(f)['state']=='sent'
+    job=current_job(f);assert job['state']=='skipped' and job['error_code']=='developer_consultations_retired'
+    assert local.execute('SELECT state,error_code FROM saas_tenant_webhook_events WHERE tenant_id=%s::uuid AND fingerprint=%s',(A,job['event_fingerprint']))==[
+        {'state':'skipped','error_code':'developer_consultations_retired'}]
+    f['generate'].assert_not_called();f['send'].assert_not_called()
 
 
-def test_unknown_send_holds_later_developer_intent_without_retry(case_flow):
+def test_skipped_developer_turn_has_no_provider_attempt_on_replay(case_flow):
     f=case_flow;source=f['inbound']('text','Original report')[0];assert f['process']()
     f['create_case']([source]);f['send'].reset_mock();f['generate'].reset_mock()
     assert f['reply'](1,'Accepted for tomorrow.')[1]
-    f['send'].side_effect=TimeoutError('Synthetic ambiguous provider acceptance')
-    assert f['process']();f['send'].assert_called_once();assert current_job(f)['state']=='unknown'
-    second,admitted=f['reply'](2,'New verification detail');assert second and not admitted
-    dispatch.reconcile();dispatch.reconcile()
-    assert current_job(f)['state']=='unknown' and f['process']() is None
-    f['send'].assert_called_once()
-    assert f['db'].execute('SELECT followup_requested_at FROM saas_dialog_consultation_replies WHERE tenant_id=%s::uuid AND id=%s::uuid',(A,second))[0]['followup_requested_at'] is not None
+    assert f['process']()
+    assert current_job(f)['state']=='skipped'
+    assert f['process']() is None
+    f['generate'].assert_not_called();f['send'].assert_not_called()
 
 
 @pytest.mark.parametrize('kind',['new_reply','done','duplicate_done'])
-def test_signed_developer_ingress_and_final_client_send_do_not_invert_dialog_locks(case_flow,monkeypatch,kind):
+def test_signed_developer_ingress_and_retired_worker_do_not_deadlock(case_flow,monkeypatch,kind):
     import asyncio
     import hashlib
     import hmac
@@ -234,17 +181,15 @@ def test_signed_developer_ingress_and_final_client_send_do_not_invert_dialog_loc
     # Synchronization wraps the real authority operations without replacing
     # their SQL. Each participant has its own physical database connection.
     fenced=threading.Event();developer_updated=threading.Event();finished=threading.Event();errors=[]
-    original_lock=transport.lock_dialog;original_upsert=transport._upsert_conversation
-    def lock(cur,tenant,provider,channel,conversation):
-        value=original_lock(cur,tenant,provider,channel,conversation)
-        if conversation=='client' and threading.current_thread().name!='signed-developer':
-            fenced.set();assert developer_updated.wait(10)
-        return value
+    original_skip=ai_worker.skip_job;original_upsert=transport._upsert_conversation
+    def skip(job,reason):
+        fenced.set();assert developer_updated.wait(10)
+        return original_skip(job,reason)
     def upsert(cur,tenant,channel,conversation,metadata):
         value=original_upsert(cur,tenant,channel,conversation,metadata)
         if threading.current_thread().name=='signed-developer':developer_updated.set()
         return value
-    monkeypatch.setattr(transport,'lock_dialog',lock);monkeypatch.setattr(transport,'_upsert_conversation',upsert)
+    monkeypatch.setattr(ai_worker,'skip_job',skip);monkeypatch.setattr(transport,'_upsert_conversation',upsert)
     def webhook():
         try:
             assert fenced.wait(10)
@@ -261,12 +206,12 @@ def test_signed_developer_ingress_and_final_client_send_do_not_invert_dialog_loc
     asyncio.run(ai_worker.process_connect_one(job,logging.getLogger('signed-final-race')))
     thread.join(15);assert not thread.is_alive(),'signed ingress deadlocked against final client send'
     assert finished.is_set() and not errors,errors
-    assert f['send'].call_count<=1
+    f['generate'].assert_not_called();f['send'].assert_not_called()
     # The duplicate receipt never becomes a new /done command or followup.
     if kind=='duplicate_done':assert len(local.execute('SELECT id FROM saas_dialog_consultation_replies'))==1
 
 
-def test_real_save_agent_edit_during_final_window_does_not_invert_agent_dialog_locks(case_flow,monkeypatch):
+def test_settings_edit_during_retirement_does_not_deadlock(case_flow,monkeypatch):
     import asyncio
     import logging
     import threading
@@ -281,15 +226,14 @@ def test_real_save_agent_edit_during_final_window_does_not_invert_agent_dialog_l
     def factory():return psycopg.connect(local.dsn,row_factory=dict_row)
     monkeypatch.setattr(agents,'_connect',factory);monkeypatch.setattr(transport,'_connect',factory)
     fenced=threading.Event();editing=threading.Event();finished=threading.Event();errors=[]
-    real_lock=transport.lock_dialog;real_reconcile=connect.reconcile_tenant_connect_assignments
-    def lock(cur,tenant,provider,channel,conversation):
-        result=real_lock(cur,tenant,provider,channel,conversation)
-        if conversation=='client':fenced.set();assert editing.wait(10)
-        return result
+    original_skip=ai_worker.skip_job;real_reconcile=connect.reconcile_tenant_connect_assignments
+    def skip(job,reason):
+        fenced.set();assert editing.wait(10)
+        return original_skip(job,reason)
     def reconcile(*args,**kwargs):
         if threading.current_thread().name=='settings-save':editing.set()
         return real_reconcile(*args,**kwargs)
-    monkeypatch.setattr(transport,'lock_dialog',lock);monkeypatch.setattr(connect,'reconcile_tenant_connect_assignments',reconcile)
+    monkeypatch.setattr(ai_worker,'skip_job',skip);monkeypatch.setattr(connect,'reconcile_tenant_connect_assignments',reconcile)
     def save():
         try:
             assert fenced.wait(10)
@@ -301,7 +245,7 @@ def test_real_save_agent_edit_during_final_window_does_not_invert_agent_dialog_l
     asyncio.run(ai_worker.process_connect_one(job,logging.getLogger('settings-final-race')))
     thread.join(15);assert not thread.is_alive(),'save_agent deadlocked against the final client fence'
     assert finished.is_set() and not errors,errors
-    f['send'].assert_not_called()
+    f['generate'].assert_not_called();f['send'].assert_not_called()
     assert local.execute('SELECT name FROM saas_ai_agents WHERE tenant_id=%s::uuid AND id=%s::uuid',(A,AGENT))[0]['name']=='Updated while client fence held'
 
 

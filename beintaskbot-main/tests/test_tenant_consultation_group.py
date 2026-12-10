@@ -290,7 +290,7 @@ def test_actual_pilot_handoff_publishes_linked_case_photo_without_eager_download
     assert len(sent)==1 and fetched==[]
 
 
-def test_actual_worker_creates_case_snapshot_then_sends_same_revision_link_once(db,monkeypatch):
+def test_old_pilot_decision_hands_off_without_new_developer_message_or_public_link(db,monkeypatch):
     # Publication fixture supplies synthetic run/lease IDs; actual manifest
     # SQL authorization is covered by test_shared_media_coverage.
     monkeypatch.setattr('tenant_media_coverage.MediaCoverage.validate',lambda *_a,**_k:None)
@@ -350,8 +350,9 @@ def test_actual_worker_creates_case_snapshot_then_sends_same_revision_link_once(
     monkeypatch.setattr(pilot,'manual_live_job',lambda job:job.get('tenant_id')==A)
     monkeypatch.setattr(pilot,'configured_group_scope',lambda:{'tenant_id':A,'channel_id':CA,'conversation_id':GROUP})
     monkeypatch.setattr(pilot,'pilot_group_handoff_allowed',lambda *_a,**_k:True)
-    async def guarded_handoff(*_a,**_k):return True
-    monkeypatch.setattr(worker,'_handoff_current_connect',guarded_handoff)
+    from unittest.mock import AsyncMock
+    handoff=AsyncMock(return_value=True)
+    monkeypatch.setattr(worker,'_handoff_current_connect',handoff)
     def create_consultation(*_a,**_k):
       db.execute('UPDATE saas_internal_consultations SET evidence=%s::jsonb WHERE tenant_id=%s::uuid AND id=%s::uuid',
         (json.dumps({'query':source_text,'source_external_id':source_id,'case_message_ids':[source_id]}),A,consult))
@@ -377,23 +378,12 @@ def test_actual_worker_creates_case_snapshot_then_sends_same_revision_link_once(
       def info(self,*_a,**_k):logs.append((_a,_k))
       def warning(self,*_a,**_k):logs.append((_a,_k))
     asyncio.run(worker.process_connect_one(job,Logger()))
-    assert len(sent)==1 and sent[0]['media'] is None and source_text in sent[0]['body'], (finishes,logs,
-      db.execute('SELECT state,body FROM saas_consultation_group_deliveries WHERE tenant_id=%s::uuid AND consultation_id=%s::uuid',(A,consult)))
-    assert 'case dialoqu' in sent[0]['body'].casefold() and 'https://crm.pro.az/public/case/' in sent[0]['body']
-    assert '[one-time case share URL omitted from logs]' in db.execute(
-      'SELECT body FROM saas_consultation_group_deliveries WHERE tenant_id=%s::uuid AND consultation_id=%s::uuid',(A,consult))[0]['body']
-    link=sent[0]['body'].split('https://crm.pro.az/public/case/',1)[1].split()[0]
-    token=link.split('/',1)[0]
-    assert token not in db.execute('SELECT body FROM saas_consultation_group_deliveries WHERE tenant_id=%s::uuid AND consultation_id=%s::uuid',(A,consult))[0]['body']
-    assert token not in db.execute("SELECT body FROM saas_crm_messages WHERE tenant_id=%s::uuid AND external_id='connect:worker-case-group-message'",(A,))[0]['body']
-    page=public_case.read(token)
-    assert [m['text'] for m in page['public_messages']]==[source_text]
-    assert page['selected_media_ids']==[] and page['snapshot_at']
-    assert db.execute('SELECT COUNT(*) AS n FROM saas_public_case_shares WHERE tenant_id=%s::uuid AND ticket_id=%s::uuid',(A,case))[0]['n']==1
-    assert len(finishes)==1 and finishes[0][0]=='superseded' and acks==['ack']
-    again=flow.deliver_pilot_consultation_to_group(job,consult,'',source_id)
-    assert again['state']=='sent' and len(sent)==1
-    assert db.execute('SELECT COUNT(*) AS n FROM saas_public_case_shares WHERE tenant_id=%s::uuid AND ticket_id=%s::uuid',(A,case))[0]['n']==1
+    handoff.assert_awaited_once()
+    assert handoff.await_args.args[3].startswith('ai_no_answer_handoff:')
+    assert handoff.await_args.kwargs['case_message_ids']==[source_id]
+    assert not sent and not acks and not finishes
+    assert not db.execute('SELECT id FROM saas_public_case_shares WHERE tenant_id=%s::uuid AND ticket_id=%s::uuid',(A,case))
+    assert not db.execute('SELECT request_id FROM saas_consultation_group_deliveries WHERE tenant_id=%s::uuid AND consultation_id=%s::uuid',(A,consult))
 
 
 def test_unknown_case_media_send_is_quarantined_and_never_retried(db,monkeypatch):
@@ -1014,7 +1004,7 @@ def test_agent_group_answer_uses_case_turn_receipt_and_stub_transport(db,monkeyp
     assert db.execute("SELECT state,reason FROM saas_ai_conversation_state WHERE tenant_id=%s::uuid AND channel_id=%s AND conversation_id='client'",(A,CA))[0]=={'state':'human','reason':'ai_developer_consultation:awaiting_specialist'}
 
 
-def test_full_agent_worker_answers_developer_in_group_from_case_fact(db,monkeypatch):
+def test_queued_group_developer_reply_keeps_archived_case_without_sending(db,monkeypatch):
     monkeypatch.setattr('tenant_connect_images._connect',lambda:db)
     monkeypatch.setattr('tenant_episode_media.AutoExecution.check_sources',lambda *_a,**_k:None)
     # Publication fixture supplies synthetic run/lease IDs; actual manifest
@@ -1088,11 +1078,15 @@ def test_full_agent_worker_answers_developer_in_group_from_case_fact(db,monkeypa
       'payload':{'message_id':'customer-issue','pilot_developer_followup':True,'pilot_followup_id':followup,
         'consultation_id':consult,'case_id':case,'developer_reply':'Which amount did the customer report?'}}
     import logging
+    from unittest.mock import Mock
+    skip=Mock()
+    monkeypatch.setattr(worker,'skip_job',skip)
+    before=db.execute('SELECT * FROM saas_ai_pilot_followups WHERE tenant_id=%s::uuid AND id=%s::uuid',(A,followup))
     asyncio.run(worker.process_connect_one(job,logging.getLogger('pilot-integration-test')))
-    assert len(sent)==1 and sent[0][1].startswith('CASE:'+consult)
-    assert '49.9992' in sent[0][1]
+    skip.assert_called_once_with(job,'developer_consultations_retired')
+    assert not sent
+    assert db.execute('SELECT * FROM saas_ai_pilot_followups WHERE tenant_id=%s::uuid AND id=%s::uuid',(A,followup))==before
     assert db.execute('SELECT recipient_id FROM saas_internal_consultations WHERE tenant_id=%s::uuid AND id=%s::uuid',(A,consult))[0]['recipient_id'] is None
-    assert db.execute("SELECT state,reason FROM saas_ai_conversation_state WHERE tenant_id=%s::uuid AND channel_id=%s AND conversation_id='client'",(A,CA))[0]=={'state':'human','reason':'ai_developer_consultation:awaiting_specialist'}
 
 
 def test_ai_handoff_delivery_links_case_media_without_eager_download(db,monkeypatch):

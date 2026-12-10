@@ -77,19 +77,6 @@ AI_API = tuple((method, '/api/platform/ai/' + path) for path, methods in [
     ('dialogs/deal-link', ('POST',)),
     ('dialogs/deal-history', ('GET',)),
     ('dialogs/deal-phone-candidates', ('GET',)),
-    ('dialog-consultations/developer-marker', ('POST',)),
-    ('dialog-consultations/destinations', ('GET',)),
-    ('dialog-consultations/preview', ('POST',)),
-    ('dialog-consultations/question-draft', ('POST',)),
-    ('dialog-consultations', ('POST',)),
-    ('dialog-consultations/replies', ('GET',)),
-    ('dialog-consultations/{id}/messages', ('GET','POST')),
-    ('dialog-consultations/{id}/dispatch', ('POST',)),
-    ('dialog-consultations/{id}/revoke', ('POST',)),
-    ('dialog-consultations/{id}/manual-reply', ('POST',)),
-    ('dialog-consultations/replies/{id}/customer-replies', ('GET',)),
-    ('dialog-consultations/replies/{id}/action', ('POST',)),
-    ('dialog-consultations/replies/{id}/draft', ('POST',)),
     ('dialogs/asr-comparison', ('GET', 'POST')),
     ('analytics/tools', ('POST',)),
     ('analytics/ask', ('POST',)),
@@ -146,8 +133,6 @@ AI_API = tuple((method, '/api/platform/ai/' + path) for path, methods in [
     ('support-tickets/{ticket_id}/recommendations', ('GET',)),
     ('support-tickets/{ticket_id}/summary', ('POST',)),
     ('support-sla-policy', ('GET','PUT')),
-    ('internal-consultations', ('GET','POST')), ('internal-consultations/groups', ('GET',)),
-    ('internal-consultations/{consultation_id}/group', ('GET','POST')), ('internal-consultations/{consultation_id}/reply', ('POST',)),
     ('channels', ('GET',)), ('state', ('GET',)), ('state/technical', ('GET',)),
     ('reliability', ('GET',)), ('handoffs', ('GET',)), ('diagnostics', ('GET',)), ('agents/{agent_id}', ('PATCH','DELETE')),
     ('agents/{agent_id}/delete-preview', ('GET',)),
@@ -196,7 +181,7 @@ FACTORIES = ('dialog_company_handler', 'notification_center_handler', 'instructi
     'customer_voice_handler', 'customer_voice_receipt_handler', 'customer_voice_capability_handler', 'customer_voice_status_handler',
     'customer_voice_manual_confirmation_handler',
     'chat_history_handler', 'chat_attachment_handler', 'chat_review_handler', 'historical_replay_handler',
-    'diagnostics_handler', 'deal_completion_handler', 'ai_agents_handler', 'administrator_handler', 'support_handler', 'knowledge_candidates_handler', 'operator_handler', 'reply_templates_handler', 'operator_voice_handler', 'dialog_consultations_handler', 'owner_asr_comparison_handler', 'dialog_audio_transcription_handler', 'business_analytics_handler', 'agent_reports_handler', 'night_report_handler', 'testing_handler', 'simulation_handler', 'ai_state_handler', 'ai_instructor_handler')
+    'diagnostics_handler', 'deal_completion_handler', 'ai_agents_handler', 'administrator_handler', 'support_handler', 'knowledge_candidates_handler', 'operator_handler', 'reply_templates_handler', 'operator_voice_handler', 'owner_asr_comparison_handler', 'dialog_audio_transcription_handler', 'business_analytics_handler', 'agent_reports_handler', 'night_report_handler', 'testing_handler', 'simulation_handler', 'ai_state_handler', 'ai_instructor_handler')
 FACTORIES += ('business_analyst_handler','business_analyst_preferences_handler','business_analytics_voice_handler')
 FACTORIES += ('reminders_handler','employee_work_status_handler')
 FACTORIES += ('call_recordings_handler','browser_calls_handler','call_sources_handler')
