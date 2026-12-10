@@ -120,6 +120,9 @@
       if(input.checked)next.add(source);else next.delete(source);
       selectedSources=dialogueSources.filter(item=>next.has(item));
     }
+    // A previously selected single channel cannot show a combination of providers.
+    const channel=$('operatorChannel');
+    if(channel?.value&&selectedSources.some(provider=>provider!==channel.value.split(':')[0]))channel.value='';
     paintSourceFilter();
     if(!colleagueId())saveFilterPreferences();else updateFilterIndicator();
     // The current page cannot be reused for the new source predicate.

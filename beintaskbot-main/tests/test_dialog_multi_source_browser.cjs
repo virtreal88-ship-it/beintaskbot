@@ -9,6 +9,10 @@ const html=fs.readFileSync(path.join(root,'docs/tenant-app.html'),'utf8').replac
    const page=await browser.newPage({viewport:{width,height:800}});
    page.setDefaultTimeout(8000);
    let preference={channel:'',agent:'',state:'',lifecycle:'all'},posts=[],lists=[];
+   const tikTokRequests=[];
+   let releaseLate, requestedLate;
+   const lateResponse=new Promise(resolve=>{releaseLate=resolve;});
+   const lateRequested=new Promise(resolve=>{requestedLate=resolve;});
    const profile={member:{tenant_id:'tenant',telegram_id:33,role:'owner',active:true},capabilities:{modules:{dialogs:true},tiktok_zernio_read:{source_id:'00000000-0000-0000-0000-000000000123',dialogs:true,comments:true},instagram_inbox:'ig'}};
    await page.route('**/*',async route=>{
     const request=route.request(),url=new URL(request.url());
@@ -19,23 +23,33 @@ const html=fs.readFileSync(path.join(root,'docs/tenant-app.html'),'utf8').replac
       if(request.method()==='POST'){preference=request.postDataJSON();posts.push(preference);await page.evaluate(value=>{window.savedSource=value;},preference.channel);}
       return ok(preference);
     }
-    if(url.pathname.endsWith('/tiktok/zernio/dialogs'))return route.fulfill({json:{dialogs:[{
-     thread:'tiktok-example',journal_source_revision:'b'.repeat(64),peer:{verified:true,display_name:'Synthetic TikTok'},last_message_at:'2026-06-01T12:00:00Z'
-    }],next_before:null}});
+    if(url.pathname.endsWith('/tiktok/zernio/dialogs')){
+      const before=url.searchParams.get('before');
+      tikTokRequests.push([before,Number(url.searchParams.get('limit'))]);
+      const row=(thread,name,at)=>({thread,journal_source_revision:'b'.repeat(64),peer:{verified:true,display_name:name},last_message_at:at});
+      const top=row('tiktok-example','Synthetic TikTok','2026-06-01T12:00:00Z');
+      if(before==='late-cursor'){requestedLate();await lateResponse;try{return await route.fulfill({json:{dialogs:[row('late','Stale TikTok','2026-06-01T08:00:00Z')],next_before:null}});}catch{return;}}
+      if(before==='tiktok-cursor')return route.fulfill({json:{dialogs:[top,row('tiktok-older','Older TikTok','2026-06-01T10:30:00Z')],next_before:'late-cursor'}});
+      return route.fulfill({json:{dialogs:[top,...Array.from({length:24},(_,i)=>row('tt-'+i,'TikTok extra '+i,'2026-06-01T10:00:00Z'))],next_before:'tiktok-cursor'}});
+    }
     if(url.pathname.endsWith('/dialogs')){
       const sources=(url.searchParams.get('sources')||'').split(',').filter(Boolean);
       const channel=url.searchParams.get('channel');
       const offset=Number(url.searchParams.get('offset')||0);
-      lists.push({sources,channel,offset});
+      const pageSize=Number(url.searchParams.get('page_size'));
+      lists.push({sources,channel,offset,pageSize});
       const wa={provider:'connect',channel_id:'a',channel_name:'Texniki',lead_id:10,conversation_id:'fixture-user',customer_name:'Synthetic WhatsApp',last_message_at:'2026-06-01T11:00:00Z'};
       const kommo={provider:'kommo',channel_id:'tt',channel_name:'Kommo TikTok',lead_id:11,conversation_id:'fixture-kommo',customer_name:'Synthetic Kommo',last_message_at:'2026-06-01T10:00:00Z'};
       const include=row=>(!sources.length||sources.includes(row.provider))&&(!channel||channel===row.provider+':'+row.channel_id||channel==='connect:*'&&row.provider==='connect');
-      const dialogs=offset?[{...wa,lead_id:12,conversation_id:'fixture-older',customer_name:'Older WhatsApp',last_message_at:'2026-06-01T09:00:00Z'}].filter(include):[wa,kommo].filter(include);
-      const more=!offset&&sources.join(',')==='connect,tiktok'&&dialogs.some(row=>row.provider==='connect');
+      const waNext={...wa,lead_id:12,conversation_id:'fixture-older',customer_name:'Older WhatsApp',last_message_at:'2026-06-01T09:00:00Z'};
+      const extras=Array.from({length:19},(_,i)=>({...wa,lead_id:100+i,conversation_id:'wa-extra-'+i,customer_name:'WA extra '+i,last_message_at:'2026-06-01T10:00:00Z'}));
+      const all=[wa,...extras,waNext,kommo].filter(include);
+      const dialogs=all.slice(offset,offset+pageSize);
+      const more=all.length>offset+pageSize;
       return ok({dialogs,agents:[],channels:[
         {id:'connect:a',name:'Texniki'},{id:'connect:b',name:'Other'},
         {id:'kommo:tt',name:'Kommo TikTok'},{id:'kommo:ig',name:'Instagram'},{id:'operator_widget:chat',name:'Chat'}
-      ],total_count:dialogs.length+Number(more||offset>0),unread_count:0,next_offset:more?50:null});
+      ],total_count:all.length,unread_count:0,next_offset:more?offset+pageSize:null});
     }
     return ok({});
    });
@@ -48,7 +62,7 @@ const html=fs.readFileSync(path.join(root,'docs/tenant-app.html'),'utf8').replac
    await scripts();
    const modes=page.locator('#operatorInboxModes button');
    await modes.nth(1).waitFor();
-   assert.deepEqual(await modes.allTextContents(),['Çatlar','Şərhlər']);
+   assert.deepEqual(await modes.allTextContents(),['Çatlar','TikTok şərhləri','Instagram şərhləri']);
    const filterToggle=page.locator('#operatorFiltersToggle');
    const filterChannel=page.locator('#operatorAdvanced #operatorChannel');
    assert.equal(await page.locator('#operatorChannel').count(),1);
@@ -66,21 +80,37 @@ const html=fs.readFileSync(path.join(root,'docs/tenant-app.html'),'utf8').replac
    assert(!await filterChannel.isVisible());
    assert.equal(await page.locator(':focus').getAttribute('id'),'operatorFiltersToggle');
    await filterToggle.click();
-   await filterChannel.selectOption('');
    const sourceFilter=page.locator('#operatorSourceFilter');
    const wa=sourceFilter.locator('[data-source-filter="connect"]'),tt=sourceFilter.locator('[data-source-filter="tiktok"]');
    await wa.check();
    await tt.check();
+   assert.equal(await filterChannel.inputValue(),'');
    await filterToggle.click();
    const list=page.locator('#operatorRows');
    await list.getByText('Synthetic WhatsApp',{exact:true}).waitFor();
    await list.getByText('Synthetic TikTok',{exact:true}).waitFor();
    assert.equal(await list.getByText('Synthetic Kommo',{exact:true}).count(),0);
-   assert.deepEqual(await list.locator('button.operator-row').evaluateAll(rows=>rows.map(row=>[row.textContent,Number(row.style.order)]).sort((a,b)=>a[1]-b[1]).map(row=>row[0].match(/Synthetic (TikTok|WhatsApp)/)?.[1])),['TikTok','WhatsApp']);
-   await page.waitForFunction(()=>document.querySelector('#operatorResultsCount').textContent.includes('3'));
+   assert.deepEqual(await list.locator('button.operator-row').evaluateAll(rows=>rows.filter(row=>/Synthetic (TikTok|WhatsApp)/.test(row.textContent)).map(row=>[row.textContent,Number(row.style.order)]).sort((a,b)=>a[1]-b[1]).map(row=>row[0].match(/Synthetic (TikTok|WhatsApp)/)?.[1])),['TikTok','WhatsApp']);
+   await page.waitForFunction(()=>document.querySelector('#operatorResultsCount').textContent.includes('46+'));
    await page.locator('#operatorMore').click();
    await list.getByText('Older WhatsApp',{exact:true}).waitFor();
-   assert(lists.some(row=>row.offset===50&&row.sources.join(',')==='connect,tiktok'));
+   assert(lists.some(row=>row.offset===0&&row.pageSize===20&&row.sources.join(',')==='connect,tiktok'));
+   assert(lists.some(row=>row.offset===20&&row.pageSize===10&&row.sources.join(',')==='connect,tiktok'));
+   const tikTokMore=list.locator('[data-zernio-trial-rows] button:not(.operator-row)');
+   await tikTokMore.click();
+   await list.getByText('Older TikTok',{exact:true}).waitFor();
+   assert.deepEqual(tikTokRequests.find(([before])=>before==='tiktok-cursor'),['tiktok-cursor',25]);
+   assert.equal(await list.getByText('Synthetic TikTok',{exact:true}).count(),1);
+   await tikTokMore.click();
+   await Promise.race([lateRequested,new Promise((_,reject)=>setTimeout(()=>reject(Error('no late TikTok request')),5000))]);
+   await filterToggle.click();await tt.uncheck();releaseLate();
+   await page.waitForFunction(()=>document.querySelector('#operatorResultsCount').textContent.includes('21'));
+   assert.equal(await list.locator('[data-zernio-trial-rows]').count(),0);
+   assert.equal(await list.getByText('Stale TikTok',{exact:true}).count(),0);
+   await tt.check();await filterToggle.click();
+   await list.getByText('Synthetic TikTok',{exact:true}).waitFor();
+   await page.waitForFunction(()=>document.querySelector('#operatorResultsCount').textContent.includes('46+'));
+   for(let i=0;i<40&&preference.sources?.length!==2;i++)await new Promise(r=>setTimeout(r,50));
    assert.deepEqual(preference.sources,['connect','tiktok']);
    await page.reload();
    await page.evaluate(()=>{const view=document.querySelector('#view-dialogs');view.classList.add('active');view.style.display='block';document.querySelectorAll('aside').forEach(node=>node.style.display='none');document.querySelector('.shell').style.gridTemplateColumns='minmax(0,1fr)';});
