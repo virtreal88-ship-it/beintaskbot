@@ -49,6 +49,10 @@
     [data-zernio-direct] .operator-history-tools{flex-wrap:wrap;min-width:0;padding:4px 10px}
     [data-zernio-direct] .zernio-direct-notice{flex:1 1 100%;min-width:0;white-space:normal;overflow-wrap:anywhere;margin:0}
     [data-zernio-direct] .zernio-direct-notice[hidden]{display:none}
+    [data-zernio-direct] .operator-composer .operator-social-direct-field{border:0;padding:0;background:transparent}
+    [data-zernio-direct] .operator-composer .operator-social-direct-field textarea{min-width:0;resize:none;background:transparent;color:var(--ink);border:0;box-shadow:none}
+    [data-zernio-direct] .operator-composer-actions{display:flex;align-items:center;gap:6px;flex-wrap:nowrap}
+    [data-zernio-direct] .operator-composer-actions button{flex:none}
     [data-zernio-direct] [data-zernio-compose-footer]{flex:0 0 auto;min-width:0;width:100%;max-width:100%;box-sizing:border-box}
     [data-zernio-direct] [data-zernio-compose-footer]>[role=status]{margin:0;padding:4px 10px;width:100%;max-width:100%;box-sizing:border-box;white-space:normal;overflow-wrap:anywhere}
     [data-zernio-direct] [data-zernio-compose-footer]>[role=status][hidden]{display:none}
