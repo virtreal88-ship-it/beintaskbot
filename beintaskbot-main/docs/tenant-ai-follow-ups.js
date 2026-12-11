@@ -139,7 +139,7 @@
     const active=current.simulations.filter(row=>row.state==='active');
     const live=current.repeat_contact;
     const copy=liveCopy();
-    const isBuilder=live?.builder_live===true;
+    const isBuilder=!!builder&&live?.builder_live===true;
     const sentOnly={ru:'Отправлено',az:'Göndərildi',en:'Sent'}[window.tenantI18n?.language||'az'];
     const sendUntil={ru:'Отправить до',az:'Göndəriş üçün son vaxt',en:'Send by'}[window.tenantI18n?.language||'az'];
     const effectWords=({ru:{stage_changed:'Этап изменён',no_unique_or_unchanged_linked_deal:'Этап не изменён: нет одной неизменённой связанной сделки',stage_or_access_unavailable:'Этап недоступен'},az:{stage_changed:'Mərhələ dəyişdirildi',no_unique_or_unchanged_linked_deal:'Mərhələ dəyişdirilmədi: uyğun bağlı sövdələşmə yoxdur',stage_or_access_unavailable:'Mərhələ əlçatan deyil'},en:{stage_changed:'Stage changed',no_unique_or_unchanged_linked_deal:'Stage not changed: no single unchanged linked deal',stage_or_access_unavailable:'Stage unavailable'}})[window.tenantI18n?.language||'az'];
@@ -152,9 +152,9 @@
     <div class="fu-inline"><button class="outline" type="button" data-fu-refresh>${t('refresh')}</button><button class="primary" type="button" ${isBuilder?'data-fub-new':'data-fu-new'}>${t('create')}</button></div></div>
     <p role="status" class="sub" data-fu-status>${esc(error)}</p>
     <div class="fu-workspace"><div>
-      <h4>${t('scenarios')}</h4>${!isBuilder?`<button type="button" class="outline" data-fub-new>${t('create')} · ${t('steps')}</button>`:''}<ul class="fu-list">${current.scenarios.map(row=>`<li class="fu-card"><div class="fu-heading"><div><b>${esc(row.config.name)}</b>
+      <h4>${t('scenarios')}</h4>${builder&&!isBuilder?`<button type="button" class="outline" data-fub-new>${t('create')} · ${t('steps')}</button>`:''}<ul class="fu-list">${current.scenarios.map(row=>`<li class="fu-card"><div class="fu-heading"><div><b>${esc(row.config.name)}</b>
         <span class="fu-chip">${t(row.config.enabled?'on':'off')}</span></div><div class="fu-inline"><button class="outline" data-fu-edit="${esc(row.id)}">${t('edit')}</button>
-        <button class="outline" data-fu-test="${esc(row.id)}">${t('test')}</button></div></div><p>${esc(row.config.schema_version===2 ? row.config.steps.map(s=>s.actions.map(a=>builder.labels()[a.kind]||a.kind).join(', ')).join(' → ') : row.config.condition)}</p></li>`).join('')||`<li class="sub">${t('empty')}</li>`}</ul>
+        <button class="outline" data-fu-test="${esc(row.id)}">${t('test')}</button></div></div><p>${esc(row.config.schema_version===2 ? row.config.steps.map(s=>s.actions.map(a=>builder?.labels()?.[a.kind]||a.kind).join(', ')).join(' → ') : row.config.condition)}</p></li>`).join('')||`<li class="sub">${t('empty')}</li>`}</ul>
       ${editor()}${runForm()}
       ${live?.available?`<h4>${esc(copy.title)}</h4><ol class="fu-history">${live.results.map(row=>`<li><small>${esc(date(row.check_at))}</small> <b>${esc(sources().find(([key])=>key===row.source)?.[1]||row.source)}</b><p>${esc(liveStatus(row))}</p>${row.send_until?`<small>${esc(sendUntil)}: ${esc(date(row.send_until))}</small>`:''}${(row.effects||[]).filter(k=>effectWords[k]).map(k=>`<p>${esc(effectWords[k])}</p>`).join('')}</li>`).join('')||`<li class="sub">${t('empty')}</li>`}</ol>`:''}
     </div><div>
@@ -165,7 +165,7 @@
         <div class="fu-inline"><button class="outline" type="submit">${t('advance')}</button><button class="outline" type="button" data-fu-cancel="${esc(row.id)}">${t('cancel')}</button></div></form>`).join('')||`<p class="sub">${t('empty')}</p>`}</div>
       <h4>${t('history')}</h4><ol class="fu-history">${current.history.map(row=>`<li><small>${esc(date(row.simulated_at))}</small> <b>${esc(row.name)}</b>
         <p>${esc(why(row.detail.state))}${row.detail.kind?' · '+esc(kinds().find(([key])=>key===row.detail.kind)?.[1]):''}${row.detail.reason&&why(row.detail.reason)!==why(row.detail.state)?' · '+esc(why(row.detail.reason)):''}
-        ${row.detail.actions?.map(a=>`<span> · ${esc(builder.labels()[a.kind]||a.kind)}: ${esc(why(a.reason||a.state))}</span>`).join('')||''}
+        ${row.detail.actions?.map(a=>`<span> · ${esc(builder?.labels()?.[a.kind]||a.kind)}: ${esc(why(a.reason||a.state))}</span>`).join('')||''}
         ${row.detail.due_at&&row.detail.state==='wait'?' · '+esc(date(row.detail.due_at)):''}</p></li>`).join('')||`<li class="sub">${t('empty')}</li>`}</ol>
     </div></div>`;
   }
@@ -200,7 +200,7 @@
       const before=epoch;request('agents/options?cached=1').then(v=>{if(before===epoch&&draft?.config.schema_version===2){readDraft();builderOptions=v;render();}}).catch(()=>{});return;}
     if(b.hasAttribute('data-fub-cancel')){draft=null;baseline='';render();root.dispatchEvent(new Event('change',{bubbles:true}));return;}
     if(b.hasAttribute('data-fu-new')){openDraft({id:crypto.randomUUID(),version:0,config:fields()});return;}
-    if(row&&b.dataset.fuEdit){openDraft(row);return;}
+    if(row&&b.dataset.fuEdit){if(row.config.schema_version===2&&!builder){error=t('error');render();return;}openDraft(row);return;}
     if(row&&b.dataset.fuTest){readDraft();simulation=structuredClone(row);simulation.runId=crypto.randomUUID();render();root.querySelector('[data-fu-start] select').focus();return;}
     if(b.dataset.fuCancel){
       const run=result.simulations.find(x=>x.id===b.dataset.fuCancel);
