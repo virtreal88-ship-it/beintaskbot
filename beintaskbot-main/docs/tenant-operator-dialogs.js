@@ -35,7 +35,7 @@
  #operatorAdvanced #operatorSourceFilter input[type=checkbox]{width:16px;height:16px;min-height:0;margin:0;accent-color:var(--brand)}
  #operatorRows:has(:is([data-zernio-trial-rows],[data-instagram-dialog-rows]) button.operator-row) [data-empty-dialog-list]{display:none}#operatorFiltersToggle[data-active=true]{color:var(--brand);border-color:var(--brand)}
   `;document.head.append(filterStyle);
-  const searchLoadingStyle=document.createElement('style');searchLoadingStyle.textContent='#operatorSearchLoading{display:flex;align-items:center;gap:7px;min-height:18px;margin:2px 2px 6px;color:var(--muted);font-size:11px}#operatorSearchLoading[hidden]{display:none!important}.operator-search-spinner{display:inline-block;width:14px;height:14px;box-sizing:border-box;border:2px solid color-mix(in srgb,var(--brand) 25%,var(--line));border-top-color:var(--brand);border-radius:50%;animation:operator-search-spin .7s linear infinite}@keyframes operator-search-spin{to{transform:rotate(360deg)}}@media(prefers-reduced-motion:reduce){.operator-search-spinner{animation:none}}';document.head.append(searchLoadingStyle);
+  const searchLoadingStyle=document.createElement('style');searchLoadingStyle.textContent='#operatorSearchLoading{display:flex;align-items:center;gap:7px;min-height:18px;margin:2px 2px 6px;color:var(--muted);font-size:11px}#operatorSearchLoading[hidden]{display:none!important}#operatorRows[data-native-list-concealed]>:not([data-zernio-trial-rows]):not([data-instagram-dialog-rows]){visibility:hidden;pointer-events:none}.operator-search-spinner{display:inline-block;width:14px;height:14px;box-sizing:border-box;border:2px solid color-mix(in srgb,var(--brand) 25%,var(--line));border-top-color:var(--brand);border-radius:50%;animation:operator-search-spin .7s linear infinite}@keyframes operator-search-spin{to{transform:rotate(360deg)}}@media(prefers-reduced-motion:reduce){.operator-search-spinner{animation:none}}';document.head.append(searchLoadingStyle);
   let filterPopoverCleanup=()=>{},filterPreferencesLoaded=false,filterPreferencesFlight=null,filterSaveQueue=Promise.resolve();
   let embeddedConversation=null;
   const ownerWorkFilter=()=>!embeddedConversation&&member?.role==='owner'?$('operatorColleague')?.value||'':'';
@@ -2486,9 +2486,20 @@
     az:retrying?'Bağlantı kəsildi. Dialoqlar yenidən yüklənir…':'Dialoqları yeniləmək alınmadı. Yenidən cəhd edin.',
     en:retrying?'Connection interrupted. Retrying conversations…':'Conversations could not be refreshed. Please try again.'
   }[i18n.language]||'Conversations could not be refreshed. Please try again.');
+  const externalListSelector='[data-zernio-trial-rows],[data-instagram-dialog-rows]';
+  function visibleExternalList(){
+    return [...($('operatorRows')?.querySelectorAll(':is('+externalListSelector+') button.operator-row')||[])]
+      .some(row=>row.getClientRects().length&&getComputedStyle(row).visibility==='visible');
+  }
   function syncListVisibility(){
     const host=$('operatorRows'),count=$('operatorResultsCount');
-    if(host){host.hidden=listConcealed;host.inert=listConcealed;}
+    if(host){
+      const external=!!host.querySelector(':scope > :is('+externalListSelector+')');
+      // Native read-window expiry cannot hide an independently authorized adapter.
+      host.hidden=listConcealed&&!external;host.inert=listConcealed&&!external;
+      host.toggleAttribute('data-native-list-concealed',listConcealed);
+      for(const child of host.children)if(!child.matches(externalListSelector))child.inert=listConcealed;
+    }
     if(count)count.hidden=listConcealed||!displayedListScope;
     if(listConcealed&&$('operatorMore'))$('operatorMore').hidden=true;
   }
@@ -2508,7 +2519,7 @@
     label.hidden=listConcealed||!displayedListScope;
   }
   function setZernioListCount(count,hasMore){
-    zernioListCount=count;zernioListHasMore=hasMore;paintDialogueListCount();
+    zernioListCount=count;zernioListHasMore=hasMore;syncListVisibility();if(visibleExternalList())setSearchLoading(false);paintDialogueListCount();
   }
   function setInstagramListCount(count,hasMore){instagramListCount=count;instagramListHasMore=hasMore;paintDialogueListCount();}
   function badge(count){const node=$('dialogsAttentionCount');lastUnreadCount=Number(count)||0;const value=lastUnreadCount+tikTokUnread+instagramUnread;if(node){node.textContent=value>99?'99+':String(value);node.hidden=value===0;node.setAttribute('aria-label',({ru:'Непрочитанные сообщения',az:'Oxunmamış mesajlar',en:'Unread messages'})[i18n.language]||'Unread messages')+': '+value;}}
@@ -2551,7 +2562,7 @@
     const scope=listReadScope(key),selection=listSelection();
     if(listRestoreDepth?.scope!==scope)listRestoreDepth=null;
     if(displayedListScope&&displayedListScope!==scope)concealDialogList();
-    setSearchLoading(Boolean(search)||!displayedListScope||listConcealed,search?'searching':'loading');
+    setSearchLoading((Boolean(search)||!displayedListScope||listConcealed)&&!visibleExternalList(),search?'searching':'loading');
     const revision=++listRevision,version=epoch;
     const restoreCount=listRestoreDepth?.count||0;
     const loadedCount=(options.keepPages||restoreCount>0)&&!append&&displayedListScope===scope?Math.max(rows.length,nextOffset||0,restoreCount):0;
@@ -3321,6 +3332,7 @@
     }
     rowPaintObserver?.observe(host,{subtree:true,childList:true,attributes:true,characterData:true});
     if(inDialogsView()&&!document.hidden)syncNativeDialogSources();
+    syncListVisibility();
     if(!colleagueId()){
       hydrateAvatars();
       hydrateRowContacts();
