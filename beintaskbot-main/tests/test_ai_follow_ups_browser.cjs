@@ -131,7 +131,7 @@ function startApi(){
           await page.screenshot({path:path.join(screenshotDir,'follow-ups-mobile-history.png')});
         }
       }
-      await page.locator('[data-fub-cancel]').click();
+      await page.locator('[data-fu-editor-back]').click();
       await page.locator('[data-fu-cancel]').click();
       await page.locator('[data-fu-run]').waitFor({state:'hidden'});
       assert.equal(commands[3].action,'cancel');

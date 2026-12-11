@@ -142,7 +142,7 @@
     if(draft){
       const lang=window.tenantI18n?.language||'az';
       const heading=({ru:'Редактирование',az:'Redaktə',en:'Edit'})[lang];
-      root.innerHTML=`<header class="fu-editor-page-head"><div class="sub">${esc(agent.name)} › ${t('title')} › ${esc(heading)}</div><h2>${esc(heading)} ${esc(draft.config.name||'')}</h2></header><p role="status" class="sub" data-fu-status>${esc(error)}</p>${editor()}${draft.config.schema_version===2?'':`<button class="outline" type="button" data-fub-cancel>${t('cancel')}</button>`}`;
+      root.innerHTML=`<header class="fu-editor-page-head"><button type="button" class="outline" data-fu-editor-back>← ${t('title')}</button><div class="sub">${esc(agent.name)} › ${t('title')} › ${esc(heading)}</div><h2>${esc(heading)} ${esc(draft.config.name||'')}</h2></header><p role="status" class="sub" data-fu-status>${esc(error)}</p>${editor()}${draft.config.schema_version===2?'':`<button class="outline" type="button" data-fub-cancel>${t('cancel')}</button>`}`;
       return;
     }
     const current=result||{scenarios:[],simulations:[],history:[]};
@@ -209,7 +209,7 @@
     if(b.hasAttribute('data-fu-refresh')){readDraft();load();return;}
     if(b.hasAttribute('data-fub-new')){openDraft({id:crypto.randomUUID(),version:0,config:builder.fields()});
       const before=epoch;request('agents/options?cached=1').then(v=>{if(before===epoch&&draft?.config.schema_version===2){readDraft();builderOptions=v;render();}}).catch(()=>{});return;}
-    if(b.hasAttribute('data-fub-cancel')){if(dirty()&&!confirm(({ru:'Оставить несохранённые изменения?',az:'Yadda saxlanılmamış dəyişiklikləri tərk edirsiniz?',en:'Discard unsaved changes?'})[window.tenantI18n?.language||'az']))return;draft=null;baseline='';followupRoute(null);render();root.dispatchEvent(new Event('change',{bubbles:true}));return;}
+    if(b.hasAttribute('data-fub-cancel')||b.hasAttribute('data-fu-editor-back')){if(dirty()&&!confirm(({ru:'Оставить несохранённые изменения?',az:'Yadda saxlanılmamış dəyişiklikləri tərk edirsiniz?',en:'Discard unsaved changes?'})[window.tenantI18n?.language||'az']))return;draft=null;baseline='';followupRoute(null);render();root.dispatchEvent(new Event('change',{bubbles:true}));return;}
     if(b.hasAttribute('data-fu-new')){openDraft({id:crypto.randomUUID(),version:0,config:fields()});return;}
     if(row&&b.dataset.fuEdit){if(row.config.schema_version===2&&!builder){error=t('error');render();return;}openDraft(row);return;}
     if(row&&b.dataset.fuTest){readDraft();simulation=structuredClone(row);simulation.runId=crypto.randomUUID();render();root.querySelector('[data-fu-start] select').focus();return;}
