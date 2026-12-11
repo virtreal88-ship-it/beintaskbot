@@ -189,8 +189,13 @@ function asset(name,before){
         await editor.locator('[data-ai-section-nav="triggers"]').click();
         await page.locator('#aiTriggerCreate').click();
         const triggerTheme={};
-        for(const theme of ['light','dark']){await page.evaluate(value=>document.documentElement.dataset.appTheme=value,theme);triggerTheme[theme]=await page.locator('#aiTriggerEditorDetails').evaluate(el=>getComputedStyle(el).backgroundColor);}
-        assert.notEqual(triggerTheme.light,triggerTheme.dark,'trigger editor follows theme');
+        for(const theme of ['light','dark']){await page.evaluate(value=>document.documentElement.dataset.appTheme=value,theme);triggerTheme[theme]=await page.locator('.ai-trigger-main-card').evaluate(el=>getComputedStyle(el).backgroundColor);}
+        assert.notEqual(triggerTheme.light,triggerTheme.dark,'trigger editor cards follow the active theme');
+        for(const selector of ['.ai-trigger-main-card','[data-trigger-section="fields"]','[data-trigger-section="actions"]','[data-trigger-section="advanced"]','.ai-trigger-editor-footer'])assert.equal(await page.locator(selector).count(),1,`Quill-style trigger editor renders ${selector}`);
+        await page.locator('[data-trigger-sections-toggle="closed"]').click();
+        assert.equal(await page.locator('[data-trigger-section="fields"]').evaluate(el=>el.open),false,'collapse all closes editor sections');
+        await page.locator('[data-trigger-sections-toggle="open"]').click();
+        assert.equal(await page.locator('[data-trigger-section="fields"]').evaluate(el=>el.open),true,'expand all opens editor sections');
         await page.evaluate(()=>document.documentElement.dataset.appTheme='light');
         assert.equal(await page.locator('#aiTriggerType').inputValue(),'semantic');
         await page.locator('#aiTriggerName').fill('Renewal draft');
@@ -270,6 +275,7 @@ function asset(name,before){
         await page.locator('#aiAddTrigger').click();
         assert.equal(triggerWrites,previousWrites,'fixed mode cannot silently pick one of two managers');
         await manager(34).uncheck();
+        assert.equal(await handoffMode.isVisible(),true,'the settings panel is visible while editing a trigger');
         for(const mode of ['fixed','choose','round_robin','least_load']){
           await handoffMode.selectOption(mode);
           if(mode!=='fixed'&&!await manager(34).isChecked())await manager(34).check();
@@ -278,6 +284,7 @@ function asset(name,before){
             page.waitForResponse(response=>response.url().endsWith('/triggers/trigger-fixture')&&response.request().method()==='PATCH'),
             page.locator('#aiAddTrigger').click()
           ]);
+          await page.locator('[data-trigger-edit=trigger-fixture]').waitFor({state:'visible'});
           assert.deepEqual(savedRule.actions,['crm_create_task']);
           assert.deepEqual(savedRule.condition.sales_handoff,{mode,manager_ids:ids});
           assert.equal(savedRule.condition.crm_task_due_hours,6);

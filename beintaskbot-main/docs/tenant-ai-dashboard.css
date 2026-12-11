@@ -212,3 +212,78 @@ html[data-app-theme="dark"] .ai-dashboard-checklist,html[data-app-theme="dark"] 
 .ai-editor-page:has(#aiFollowUps [data-fu-editor]) > .ai-editor-page-head,
 .ai-editor-page:has(.ai-trigger-editing) .ai-editor-section-nav,
 .ai-editor-page:has(#aiFollowUps [data-fu-editor]) .ai-editor-section-nav {display:none!important}
+
+/* Trigger editor follows the separate, card-based rule editor used in Quill. */
+[data-ai-editor-section=triggers].ai-trigger-editing .ai-trigger-editor {padding:0;border:0;background:transparent;overflow:visible}
+.ai-trigger-editor-form {display:grid;gap:18px;min-width:0;color:var(--ink)}
+.ai-trigger-editor-heading {margin:0 0 2px;padding:0 2px 14px;border-bottom:1px solid var(--line)}
+.ai-trigger-editor-heading h2 {margin:8px 0 0;color:var(--ink);font-size:clamp(24px,3vw,34px);line-height:1.2;letter-spacing:-.025em}
+.ai-trigger-editor-heading .sub {color:var(--muted)}
+.ai-trigger-editor-heading [data-trigger-return] {margin:0 0 10px}
+.ai-trigger-editor-form > .sub {margin:0;padding:0 2px;color:var(--muted);line-height:1.5}
+.ai-trigger-card {box-sizing:border-box;min-width:0;margin:0;border:1px solid var(--line);border-radius:14px;background:var(--card);color:var(--ink);box-shadow:0 1px 2px #0000000a;overflow:hidden}
+.ai-trigger-card-heading {display:flex;align-items:center;min-height:52px;padding:14px 30px;border-bottom:1px solid var(--line);font-size:18px;font-weight:650}
+.ai-trigger-card-body {display:grid;gap:18px;min-width:0;padding:22px 30px}
+.ai-trigger-card-summary {position:relative;display:flex;align-items:center;gap:14px;min-height:54px;padding:12px 30px;list-style:none;cursor:pointer;color:var(--ink);font-size:17px;font-weight:650}
+.ai-trigger-card-summary::-webkit-details-marker {display:none}
+.ai-trigger-card-summary::before {content:"⌄";display:inline-block;width:20px;flex:none;color:var(--muted);font-size:19px;line-height:1;transition:transform .15s ease}
+.ai-trigger-card[open] > .ai-trigger-card-summary::before {transform:rotate(180deg)}
+.ai-trigger-card[open] > .ai-trigger-card-summary {border-bottom:1px solid var(--line)}
+.ai-trigger-card-summary:focus-visible {outline:2px solid var(--brand);outline-offset:-3px}
+.ai-trigger-card-summary small {min-width:0;color:var(--muted);font-size:14px;font-weight:400;line-height:1.45}
+.ai-trigger-name-row {display:grid;grid-template-columns:minmax(0,1fr) minmax(140px,190px);align-items:end;gap:22px}
+.ai-trigger-condition-row {display:grid;grid-template-columns:minmax(190px,.65fr) minmax(0,1.35fr);align-items:end;gap:18px}
+.ai-trigger-main-card .ai-trigger-card-body > label {margin:0}
+.ai-trigger-main-card .ai-trigger-enabled {display:grid;justify-items:start;align-content:end;gap:10px;margin:0 0 15px;padding:0 0 5px;font-weight:500}
+.ai-trigger-enabled input[type=checkbox] {appearance:none;position:relative;width:56px;height:30px;margin:0;border:0;border-radius:99px;background:color-mix(in srgb,var(--muted) 30%,var(--card));cursor:pointer;transition:background .15s ease}
+.ai-trigger-enabled input[type=checkbox]::after {content:"";position:absolute;top:3px;left:3px;width:24px;height:24px;border-radius:50%;background:#fff;box-shadow:0 1px 4px #0003;transition:transform .15s ease}
+.ai-trigger-enabled input[type=checkbox]:checked {background:var(--brand)}
+.ai-trigger-enabled input[type=checkbox]:checked::after {transform:translateX(26px)}
+.ai-trigger-enabled input[type=checkbox]:focus-visible {outline:2px solid var(--brand);outline-offset:3px}
+.ai-trigger-main-card #aiSemanticText {min-height:108px;resize:vertical}
+.ai-trigger-card-body .ai-trigger-semantic {gap:16px;margin:0}
+.ai-trigger-card-body .ai-trigger-semantic .grid {gap:14px 18px}
+.ai-trigger-card-body .ai-trigger-semantic textarea {min-height:84px;resize:vertical}
+.ai-trigger-card-body [data-ai-trigger-kommo-only],.ai-trigger-card-body [data-ai-trigger-crm-field],.ai-trigger-card-body [data-ai-trigger-native-only],.ai-trigger-card-body [data-ai-crm-param] {min-width:0}
+.ai-trigger-accordion-tools {display:flex;justify-content:flex-end;gap:8px;margin:0 0 -10px}
+.ai-trigger-accordion-tools button {min-height:36px;padding:6px 12px;color:var(--brand)}
+.ai-trigger-action-picker {padding:0;border:0;background:transparent}
+.ai-trigger-action-picker > summary {display:flex;align-items:center;gap:9px;min-height:42px;margin-bottom:10px;padding:0 2px;color:var(--ink);font-weight:650;cursor:pointer;list-style:none}
+.ai-trigger-action-picker > summary::-webkit-details-marker {display:none}
+.ai-trigger-action-picker > summary::before {content:"›";color:var(--muted);font-size:20px;transition:transform .15s ease}
+.ai-trigger-action-picker[open] > summary::before {transform:rotate(90deg)}
+.ai-trigger-action-picker > label {display:flex;align-items:center;gap:10px;margin:0;padding:11px 13px;border-top:1px solid var(--line);font-weight:450;line-height:1.4}
+.ai-trigger-action-picker > label input {flex:0 0 auto;accent-color:var(--brand)}
+#aiTriggerOrderPanel {margin:0;padding:0;border:0}
+#aiTriggerOrderPanel h4 {margin:0 0 10px;color:var(--ink);font-size:15px}
+.ai-trigger-action-order {display:grid;gap:9px;list-style:none;margin:0 0 18px;padding:0}
+.ai-trigger-order-item {display:grid;grid-template-columns:24px minmax(0,1fr) auto;align-items:center;gap:12px;min-height:54px;padding:10px 14px;border:1px solid var(--line);border-radius:12px;background:var(--card)}
+.ai-trigger-order-item strong {min-width:0;overflow-wrap:anywhere;font-weight:550}
+.ai-trigger-order-grip {color:var(--muted);font-size:19px;text-align:center}
+.ai-trigger-order-controls {display:flex;align-items:center;gap:5px}
+.ai-trigger-order-controls button {min-width:36px;min-height:36px;padding:4px 8px}
+.ai-trigger-order-controls button.danger {color:var(--danger,#c62828)}
+.ai-trigger-order-controls button:disabled {opacity:.45;cursor:default}
+.ai-trigger-advanced-semantic {display:grid;gap:18px;min-width:0}
+.ai-trigger-advanced-semantic[hidden] {display:none!important}
+.ai-trigger-advanced-semantic > p {margin:0;color:var(--muted);line-height:1.5}
+.ai-trigger-advanced-semantic details {margin:0;padding:0;border:1px solid var(--line);border-radius:10px;background:var(--card);overflow:hidden}
+.ai-trigger-advanced-semantic details > summary {padding:13px 15px;cursor:pointer;font-weight:600}
+.ai-trigger-advanced-semantic details[open] > summary {border-bottom:1px solid var(--line)}
+.ai-trigger-advanced-semantic details > .grid {padding:16px}
+.ai-trigger-editor-footer {display:flex;align-items:center;justify-content:flex-start;gap:10px;padding:0 0 2px}
+.ai-trigger-editor-footer button {min-width:116px;min-height:42px}
+.ai-trigger-editor-footer #aiAddTrigger {background:var(--brand);border-color:var(--brand);color:#fff;font-weight:650}
+html[data-app-theme=dark] .ai-trigger-order-item {background:var(--card)}
+@media(max-width:720px){
+ .ai-trigger-card-heading,.ai-trigger-card-summary {padding-inline:17px}
+ .ai-trigger-card-body {padding:17px;gap:15px}
+ .ai-trigger-name-row {grid-template-columns:minmax(0,1fr);gap:8px}
+ .ai-trigger-condition-row {grid-template-columns:minmax(0,1fr);gap:8px}
+ .ai-trigger-main-card .ai-trigger-enabled {display:flex;align-items:center;flex-direction:row;gap:10px;padding:8px 0;margin:0}
+ .ai-trigger-order-item {grid-template-columns:20px minmax(0,1fr);gap:8px;padding:10px}
+ .ai-trigger-order-controls {grid-column:2;justify-content:flex-end}
+ .ai-trigger-accordion-tools {justify-content:flex-start;flex-wrap:wrap}
+ .ai-trigger-editor-footer {position:sticky;bottom:0;z-index:2;margin:0 -2px;padding:12px 2px max(12px,env(safe-area-inset-bottom));background:var(--card);border-top:1px solid var(--line)}
+ .ai-trigger-editor-footer button {flex:1;min-width:0}
+}
