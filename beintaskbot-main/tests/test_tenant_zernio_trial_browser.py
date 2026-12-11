@@ -37,6 +37,10 @@ def test_owner_reads_both_existing_panes_and_never_polls_old_gateway(width,actio
         work_events=[]
         notes=[]
         document_actions=[]
+        delayed_notes={"on":False}
+        notes_waiting=asyncio.Event()
+        release_notes=asyncio.Event()
+        newly_arrived=[]
         art=asyncio.Event()
         preview=""
         unread={}
@@ -48,7 +52,7 @@ def test_owner_reads_both_existing_panes_and_never_polls_old_gateway(width,actio
             page=await browser.new_page(viewport={"width":width,"height":850},is_mobile=width<900,has_touch=width<900)
             page.on("pageerror",lambda error:print("TIKTOK_BROWSER_ERROR",str(error)))
             page.set_default_timeout(8000)
-            if actions=="conflict":
+            if actions:
                 await page.clock.install()
 
             async def route_(route):
@@ -70,6 +74,9 @@ def test_owner_reads_both_existing_panes_and_never_polls_old_gateway(width,actio
                     document_actions.append(payload)
                     assert payload["route"]["provider"]=="tiktok"
                     assert payload["route"]["conversation_id"]==THREAD
+                    if payload["action"]=="zernio_notes" and work["state"]=="accepted" and delayed_notes["on"]:
+                        notes_waiting.set()
+                        await release_notes.wait()
                     if payload["action"]=="zernio_comment":
                         notes.append({"id":"note-1","note":payload["fields"]["note"],
                                       "at":"2026-12-05T13:00:03Z","employee_name":"Operator"})
@@ -107,7 +114,7 @@ def test_owner_reads_both_existing_panes_and_never_polls_old_gateway(width,actio
                             "messages":[{"message":"m1","body":"Synthetic DM <img src=x>","sent_at":"2026-12-05T13:00:00Z",
                                          "sender":"opaque-private-sender-id","attachments":[]},
                                         {"message":"m2","body":"Observed response","sent_at":"2026-12-05T13:00:01Z",
-                                         "outgoing":1,"delivery_state":"read","quoted_id":"m1","attachments":[{"kind":"image"}]}],
+                                         "outgoing":1,"delivery_state":"read","quoted_id":"m1","attachments":[{"kind":"image"}]},*newly_arrived],
                             "read_only":True,"next_before":None,
                             "operator_events":work_events,
                             "ai_activity_events":[{"id":"ai-task-1","kind":"ai_task_created","at":"2026-12-05T13:00:01Z"}],
@@ -258,7 +265,50 @@ def test_owner_reads_both_existing_panes_and_never_polls_old_gateway(width,actio
                     assert document_actions, f"internal notes were not requested: {observed}"
                     await inbox.locator(".zernio-internal-comment textarea").wait_for(state="visible")
                     composer=inbox.locator(".zernio-internal-comment")
-                    await composer.locator("textarea").fill("Internal synthetic note")
+                    editor=composer.locator("textarea")
+                    await editor.fill("Internal synthetic note")
+                    await editor.focus()
+                    await editor.evaluate("""el=>{
+                      el.setSelectionRange(4,8);
+                      const chat=document.querySelector('[data-zernio-direct] [role=log]');
+                      window.stableTikTokFirst=chat.querySelector('article');
+                      window.stableTikTokEvent=chat.querySelector('[data-timeline-event]');
+                      window.stableTikTokEditor=el;
+                      window.tiktokLogChanges=[];
+                      const mode=new MutationObserver(events=>tiktokLogChanges.push(...events));
+                      mode.observe(chat,{childList:true});
+                    }""")
+                    delayed_notes["on"]=True
+                    await page.clock.fast_forward(10100)
+                    await asyncio.wait_for(notes_waiting.wait(),8)
+                    async def focused_note():
+                        return await editor.evaluate("""el=>({
+                          stable:el===window.stableTikTokEditor&&el===document.activeElement
+                            &&el.getClientRects().length>0,
+                          value:el.value,start:el.selectionStart,end:el.selectionEnd
+                        })""")
+                    expected_editor={"stable":True,"value":"Internal synthetic note","start":4,"end":8}
+                    assert await focused_note()==expected_editor
+                    assert await page.evaluate("tiktokLogChanges.length")==0
+                    delayed_notes["on"]=False
+                    async with page.expect_response(lambda res:res.url.endswith('/dialog-documents')
+                        and res.request.post_data_json['action']=='zernio_notes'):
+                        release_notes.set()
+                    await page.wait_for_timeout(120)
+                    assert await focused_note()==expected_editor
+                    assert await page.evaluate("tiktokLogChanges.length")==0
+
+                    newly_arrived.append({"message":"m3","body":"New synthetic DM",
+                                          "sent_at":"2026-12-05T13:00:04Z","attachments":[]})
+                    await page.clock.fast_forward(10100)
+                    await inbox.get_by_text("New synthetic DM",exact=True).wait_for()
+                    assert await focused_note()==expected_editor
+                    assert await page.evaluate("""()=>{
+                      const chat=document.querySelector('[data-zernio-direct] [role=log]');
+                      return stableTikTokFirst===chat.querySelector('article')&&stableTikTokEvent.isConnected
+                        &&!tiktokLogChanges.some(e=>[...e.removedNodes].includes(stableTikTokFirst)
+                          ||[...e.removedNodes].includes(stableTikTokEvent));
+                    }""")
                     await composer.get_by_role("button",name="Добавить",exact=True).click()
                     await inbox.get_by_text("Internal synthetic note",exact=True).wait_for()
                     assert await inbox.locator(".zernio-system-event").get_by_text("Operator · Внутренний комментарий",exact=True).count()==1

@@ -492,7 +492,7 @@
     const draftKey=JSON.stringify([ctx.key,row.thread,row.journal_source_revision]);
     const view=chat={ctx,row,route,exactRoute,peer,header,profile,shell,log,scroll:log,status,earlier,workBar,workButton,workBadge,workStatus,pilotButton,
       reply,contact,contactButton,sidebar,panelButton,dealButton,documents,documentStatus,company,companyLabel,companySummary,companyBody,taskButton,taskStatus,draftKey,abort:new AbortController(),nodes:new Map(),messages:[],localReplies:new Map()};
-    Object.assign(view,{createActions,footer,commentForm,commentInput,commentButton,commentStatus,systemEvents:new Map(),internalComments:new Map()});
+    Object.assign(view,{createActions,footer,commentForm,commentInput,commentButton,commentStatus,systemEvents:new Map(),internalComments:new Map(),timelineNodes:new Map()});
     commentForm.addEventListener('submit',event=>{event.preventDefault();void sendInternalComment(view);});
     company.addEventListener('toggle',()=>{
       if(chat!==view)return;
@@ -587,18 +587,46 @@
     return node;
   }
   function renderTimeline(view) {
-    const oldHeight=view.scroll.scrollHeight,oldTop=view.scroll.scrollTop;
-    const pinned=oldHeight-oldTop-view.scroll.clientHeight<24;
     const entries=[];
+    const eventKeys=new Set();
     for(const message of view.messages){const node=view.nodes.get(message.id);if(node)entries.push({at:message.happened_at,node,id:message.id});}
-    for(const item of view.systemEvents.values())entries.push({at:item.at,node:renderTimelineEvent(item),id:item.id});
-    for(const item of view.internalComments.values())entries.push({at:item.at,node:renderTimelineEvent(item,true),id:'note:'+item.id});
+    const addEvent=(item,internal)=>{
+      const key=(internal?'note:':'event:')+item.id;
+      const fingerprint=JSON.stringify([item.at,item.kind,item.employee_name,internal?item.note:null,window.tenantI18n?.language]);
+      let cached=view.timelineNodes.get(key);
+      if(cached?.fingerprint!==fingerprint){
+        cached={fingerprint,node:renderTimelineEvent(item,internal)};
+        view.timelineNodes.set(key,cached);
+      }
+      eventKeys.add(key);
+      entries.push({at:item.at,node:cached.node,id:internal?key:item.id});
+    };
+    for(const item of view.systemEvents.values())addEvent(item,false);
+    for(const item of view.internalComments.values())addEvent(item,true);
+    for(const key of view.timelineNodes.keys())if(!eventKeys.has(key))view.timelineNodes.delete(key);
     entries.sort((a,b)=>{const diff=Date.parse(a.at)-Date.parse(b.at);return (Number.isFinite(diff)?diff:0)||String(a.id).localeCompare(String(b.id));});
-    const pending=[...view.localReplies.values()].map(item=>item.node);
-    view.log.replaceChildren(...entries.map(item=>item.node),...pending);
+    const desired=[...entries.map(item=>item.node),...[...view.localReplies.values()].map(item=>item.node)];
+    const live=[...view.log.children].filter(node=>!node.hasAttribute('data-message-day'));
+    if(desired.length===live.length&&desired.every((node,index)=>node===live[index])){
+      window.tenantOperator.syncMessageDays(view.log);
+      return;
+    }
+    const oldTop=view.scroll.scrollTop,oldHeight=view.scroll.scrollHeight;
+    const pinned=oldHeight-oldTop-view.scroll.clientHeight<24;
+    const keep=new Set(desired);
+    const top=view.scroll.getBoundingClientRect().top;
+    const anchor=!pinned&&live.find(node=>keep.has(node)&&node.getBoundingClientRect().bottom>top);
+    const offset=anchor?anchor.getBoundingClientRect().top:0;
+    for(const node of live)if(!keep.has(node))node.remove();
+    let cursor=view.log.firstElementChild;
+    for(const node of desired){
+      while(cursor?.hasAttribute('data-message-day'))cursor=cursor.nextElementSibling;
+      if(cursor===node)cursor=cursor.nextElementSibling;
+      else view.log.insertBefore(node,cursor);
+    }
     window.tenantOperator.syncMessageDays(view.log);
     if(pinned)view.scroll.scrollTop=view.scroll.scrollHeight;
-    else view.scroll.scrollTop=oldTop+view.scroll.scrollHeight-oldHeight;
+    else if(anchor)view.scroll.scrollTop+=anchor.getBoundingClientRect().top-offset;
   }
   const sendingLabel=()=>({ru:'Отправляется…',az:'Göndərilir…',en:'Sending…'}[window.tenantI18n?.language]||'Sending…');
   function syncLocalReplies(view) {
@@ -607,7 +635,6 @@
         view.nodes.get(item.providerId).append(item.label);
         item.node.remove();view.localReplies.delete(key);continue;
       }
-      view.log.append(item.node);
     }
   }
   function addLocalReply(view,requestId,text,file){
@@ -619,14 +646,15 @@
     const label=el('small',sendingLabel(),'operator-message-caption');
     label.setAttribute('role','status');item.append(label);
     const pending={node:item,label,providerId:null};
-    view.localReplies.set(requestId,pending);syncLocalReplies(view);
+    view.localReplies.set(requestId,pending);renderTimeline(view);
     view.scroll.scrollTop=view.scroll.scrollHeight;
     return pending;
   }
   function syncWorkPlacement(view) {
     const slot=view.reply.querySelector('.operator-active-lifecycle-actions');
     const inComposer=view.action==='close'&&!view.reply.hidden&&!!slot;
-    (inComposer?slot:view.workBar).append(view.workButton);
+    const host=inComposer?slot:view.workBar;
+    if(view.workButton.parentElement!==host)host.append(view.workButton);
     view.workBar.hidden=!view.action||inComposer;
     view.workBar.style.display=view.workBar.hidden?'none':'';
   }
@@ -642,6 +670,13 @@
                          ||(action==='start'&&work.state==='closed'))){
         view.work=work; view.action=action;
       }
+    }
+    const commentRevision=view.action==='close'?view.work.revision:null;
+    if(view.commentRevision!==commentRevision){
+      view.commentRevision=commentRevision;
+      view.notesRequest=null;
+      view.commentAllowed=false;
+      view.commentForm.hidden=true;
     }
     view.workButton.hidden=!view.action;
     view.workButton.disabled=!!(view.pending||view.mutating);
@@ -1109,19 +1144,20 @@
       body:JSON.stringify({action,route,expected_route_revision:view.row.journal_source_revision,
         expected_tenant_id:view.ctx.member.tenant_id,expected_user_id:String(view.ctx.member.telegram_id),...extra})
     });
-    const data=await response.json();
-    if(!response.ok||data.success!==true||!data.result)throw new Error(data.error||'document_service_unavailable');
+    const data=await response.json().catch(()=>null);
+    if(!response.ok||data?.success!==true||!data.result)
+      throw Object.assign(new Error(data?.error||'document_service_unavailable'),{status:response.status});
     return data.result;
   }
 
-  async function refreshInternalComments(view,page) {
-    const allowed=page?.work?.state==='accepted'&&page.work_actions?.includes('close')===true;
-    view.commentForm.hidden=true;
-    view.commentAllowed=false;
-    if(!documentsCurrent(view))return;
+  async function refreshInternalComments(view) {
+    if(!documentsCurrent(view)||view.notesRequest||view.commentSending)return;
+    const revision=view.commentRevision, request=Symbol();
+    view.notesRequest=request;
+    const current=()=>documentsCurrent(view)&&view.notesRequest===request&&view.commentRevision===revision;
     try{
       const result=await documentRequest(view,'zernio_notes');
-      if(!documentsCurrent(view)||result.route_revision!==view.row.journal_source_revision)return;
+      if(!current()||result.route_revision!==view.row.journal_source_revision)return;
       for(const event of result.system_events||[]){
         if(typeof event?.id==='string'&&typeof event.kind==='string'&&typeof event.at==='string')view.systemEvents.set(event.id,event);
       }
@@ -1129,12 +1165,17 @@
         if(typeof note?.id==='string'&&typeof note.note==='string'&&typeof note.at==='string')
           view.internalComments.set(note.id,note);
       }
-      view.commentAllowed=result.can_comment===true&&allowed;
+      view.commentAllowed=result.can_comment===true&&revision!==null&&revision!==undefined;
       if(view.commentAllowed&&!view.commentForm.isConnected)view.footer.append(view.commentForm);
       view.commentForm.hidden=!view.commentAllowed;
       renderTimeline(view);
-    }catch{
-      if(chat===view){view.commentAllowed=false;view.commentForm.hidden=true;}
+    }catch(error){
+      if(current()&&[401,403,404,409].includes(error.status)){
+        view.commentAllowed=false;
+        view.commentForm.hidden=true;
+      }
+    }finally{
+      if(view.notesRequest===request)view.notesRequest=null;
     }
   }
 
@@ -1142,6 +1183,7 @@
     const note=view.commentInput.value.trim();
     if(!note||note.length>2000||!view.commentAllowed||!documentsCurrent(view)||view.commentSending)return;
     if(view.commentRequestText!==note){view.commentRequestText=note;view.commentRequestId=crypto.randomUUID();}
+    view.notesRequest=null;
     view.commentSending=true;view.commentButton.disabled=true;view.commentStatus.textContent='';
     try{
       const result=await documentRequest(view,'zernio_comment',{
@@ -1245,7 +1287,7 @@
     showWork(view,null); showPilot(view,null); showReply(view,null); showContact(view,null); showCompany(view,null); showTaskAction(view,null);
     setText(view.workStatus,''); view.workStatus.hidden=true;
     view.peer=null; showPeer(view);
-    view.log.replaceChildren(); view.nodes.clear(); view.messages.length=0; view.systemEvents.clear();view.internalComments.clear();
+    view.log.replaceChildren(); view.nodes.clear(); view.messages.length=0; view.systemEvents.clear();view.internalComments.clear();view.timelineNodes.clear();view.notesRequest=null;
     view.commentAllowed=false;view.commentForm.hidden=true;view.checked=false; view.next=null; view.tail=null; view.earlier.hidden=true;
     view.status.textContent=words()[6]; view.status.hidden=false;
   }
@@ -1297,8 +1339,6 @@
       for(const event of [...(page.operator_events||[]),...(page.ai_activity_events||[])]){
         if(typeof event?.id==='string'&&typeof event.kind==='string'&&typeof event.at==='string')view.systemEvents.set(event.id,event);
       }
-      const prevHeight=view.scroll.scrollHeight, prevTop=view.scroll.scrollTop;
-      const pinned=prevHeight-prevTop-view.scroll.clientHeight<24;
       const replaced=view.nodes.size===0;
       const nextPeer=verifiedPeer(page.peer);
       if(JSON.stringify(nextPeer)!==JSON.stringify(view.peer)){
@@ -1310,7 +1350,7 @@
           }
         }
       }
-      const added=document.createDocumentFragment(),fresh=[],known=new Set(view.nodes.keys());
+      const fresh=[],known=new Set(view.nodes.keys());
       for(const message of page.messages){
         if(typeof message.message!=='string'||!message.message||known.has(message.message))continue;
         known.add(message.message); fresh.push(normalizeMessage(message,view));
@@ -1318,9 +1358,8 @@
       if(older)view.messages.unshift(...fresh);else view.messages.push(...fresh);
       for(const message of fresh){
         const article=renderMessage(view,message);
-        view.nodes.set(message.id,article); added.append(article);
+        view.nodes.set(message.id,article);
       }
-      if(older)view.log.prepend(added);else view.log.append(added);
       syncLocalReplies(view);
       // Reveal a jump only once the exact referenced message is loaded.
       // Add only the missing quote node; don't replace existing articles.
@@ -1335,8 +1374,6 @@
         }
       }
       renderTimeline(view);
-      if(older)view.scroll.scrollTop=prevTop+view.scroll.scrollHeight-prevHeight;
-      else if(pinned||!prevHeight)view.scroll.scrollTop=view.scroll.scrollHeight;
       if(!view.checked&&replaced){
         const position=readingPositions.get(view.draftKey),anchor=view.nodes.get(position?.id);
         if(anchor)view.scroll.scrollTop+=anchor.getBoundingClientRect().top-view.scroll.getBoundingClientRect().top-position.offset;
@@ -1350,7 +1387,7 @@
       view.grantedUntil=started+15000;
       showWork(view,page); showPilot(view,page); showReply(view,page); showReview(view,page.manual_reply?.review);
       showContact(view,page); showCompany(view,page); showTaskAction(view,page);
-      void refreshInternalComments(view,page);
+      void refreshInternalComments(view);
       const replyOffered=view.replyRevision!==null;
       setText(view.status,replyOffered?'':direct()[0]);
       view.status.hidden=replyOffered;
