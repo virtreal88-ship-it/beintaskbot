@@ -29,6 +29,10 @@ assert.match(script,/expected_version:Number\(row\.version\)/,'toggle uses optim
 assert.match(script,/confirm\(c\.confirmDelete\)/,'delete is confirmed');
 assert.match(script,/triggerLoadEpoch/,'stale trigger loads are ignored after agent switches');
 assert.match(script,/aria-live="polite"/,'loading feedback is announced accessibly');
+assert.match(script,/installTriggerEditorLayout\(\)/,'trigger settings use the dedicated card-based editor layout');
+assert.match(script,/triggerSectionsToggle='closed'/,'the editor can collapse all settings sections');
+assert.match(script,/data-trigger-remove/,'selected actions can be removed from the ordered sequence');
+assert.match(fs.readFileSync(path.join(root,'docs/tenant-ai-dashboard.css'),'utf8'),/\.ai-trigger-card \{[^}]*background:var\(--card\)/,'trigger cards use theme-aware surfaces');
 assert.ok(script.includes("aiAgentsModalClose')?.addEventListener"),'full-page editor does not require a detached legacy modal close control');
 assert.equal((section.match(/data-knowledge-center-link/g)||[]).length,0,'trigger pane contains no unrelated knowledge links');
 console.log('PASS: trigger manager structure, action coverage, safe Expert names, disabled copies, versioned toggles, confirmed delete, stale-load guard');
