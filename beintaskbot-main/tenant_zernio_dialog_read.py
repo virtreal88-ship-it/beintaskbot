@@ -5,6 +5,7 @@ import json
 from uuid import UUID
 
 from tenant_linear_policy import TenantLinearError
+from tenant_zernio_automatic_history import history_union
 
 
 def _uuid(value):
@@ -156,10 +157,16 @@ def history(cur,profile,source,account,incarnation,thread,*,expected_revision=No
     if before is not None or after is not None:
         params=_cursor(before if latest_first else after,revision)
         clause="AND (sent_at,platform_message_id)"+("<" if latest_first else ">")+"(%s,%s)"
-    cur.execute(f"""SELECT platform_message_id,direction,sent_at,body,sender_id,quote_id,attachments
-         FROM saas_zernio_tiktok_messages WHERE {_SCOPE} AND conversation_id=%s {clause}
+    extra,extra_params,stable=history_union(cur,scope,inc,thread)
+    msg_id="coalesce(reply_key.stable_id,m.platform_message_id)" if stable else "m.platform_message_id"
+    stamp="coalesce(reply_key.stable_at,m.sent_at)" if stable else "m.sent_at"
+    cur.execute(f"""SELECT * FROM (
+         SELECT {msg_id} AS platform_message_id,m.direction,{stamp} AS sent_at,m.body,m.sender_id,m.quote_id,m.attachments
+         FROM saas_zernio_tiktok_messages m {stable} WHERE {_SCOPE} AND conversation_id=%s
+         {extra}
+         ) detail WHERE TRUE {clause}
          ORDER BY sent_at {direction},platform_message_id {direction} LIMIT %s""",
-         (*scope,thread,*params,limit+1))
+         (*((inc,) if stable else ()),*scope,thread,*extra_params,*params,limit+1))
     seen=cur.fetchall()
     more=len(seen)>limit
     rows=seen[:limit]
@@ -272,13 +279,19 @@ def staff_history(cur, profile, receiver, thread, *, expected_revision=None, bef
     direction = "DESC" if latest_first else "ASC"
     if before is not None or after is not None:
         cursor_params = _cursor(before if latest_first else after,revision)
-        clause = "AND (m.sent_at,m.platform_message_id)"+("<" if latest_first else ">")+"(%s,%s)"
+        clause = "AND (sent_at,platform_message_id)"+("<" if latest_first else ">")+"(%s,%s)"
+    extra,extra_params,stable=history_union(cur,subject.route[:3],subject.incarnation,thread)
+    msg_id="coalesce(reply_key.stable_id,m.platform_message_id)" if stable else "m.platform_message_id"
+    stamp="coalesce(reply_key.stable_at,m.sent_at)" if stable else "m.sent_at"
     cur.execute(f"""WITH binding AS ({_STAFF_BINDING})
-        SELECT m.platform_message_id,m.direction,m.sent_at,m.body,m.sender_id,m.quote_id,m.attachments
-        FROM saas_zernio_tiktok_messages m JOIN binding b USING(tenant_id,source_id,account_id)
-        WHERE m.conversation_id=%s AND {_STAFF_MESSAGE_PROOF} {clause}
-        ORDER BY m.sent_at {direction},m.platform_message_id {direction} LIMIT %s""",
-        (*subject.route,thread,*cursor_params,limit+1))
+        SELECT * FROM (
+        SELECT {msg_id} AS platform_message_id,m.direction,{stamp} AS sent_at,m.body,m.sender_id,m.quote_id,m.attachments
+        FROM saas_zernio_tiktok_messages m JOIN binding b USING(tenant_id,source_id,account_id) {stable}
+        WHERE m.conversation_id=%s AND {_STAFF_MESSAGE_PROOF}
+        {extra}
+        ) detail WHERE TRUE {clause}
+        ORDER BY sent_at {direction},platform_message_id {direction} LIMIT %s""",
+        (*subject.route,*((subject.incarnation,) if stable else ()),thread,*extra_params,*cursor_params,limit+1))
     seen = cur.fetchall()
     rows = seen[:limit]
     if latest_first:
