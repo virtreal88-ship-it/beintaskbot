@@ -79,6 +79,23 @@ def _limit(value):
 _SCOPE="tenant_id=%s::uuid AND source_id=%s::uuid AND account_id=%s"
 
 
+def _work_events(cur, scope, incarnation, thread):
+    from tenant_zernio_direct_work import EVENTS
+    cur.execute("SELECT to_regclass(%s) IS NOT NULL AS ready",(EVENTS,))
+    if not cur.fetchone()["ready"]:
+        return []
+    cur.execute(f"""SELECT e.id::text,e.action,e.created_at,m.display_name
+        FROM {EVENTS} e LEFT JOIN saas_tenant_members m
+          ON m.tenant_id=e.tenant_id AND m.telegram_id=e.actor_id
+        WHERE e.tenant_id=%s::uuid AND e.source_id=%s::uuid AND e.account_id=%s
+          AND e.incarnation=%s::uuid AND e.conversation_id=%s
+        ORDER BY e.created_at,e.id LIMIT 60""",(*scope,incarnation,thread))
+    kinds={"accept":"dialog_accept","close":"dialog_close","start":"dialog_start","dismiss":"dialog_dismiss"}
+    return [{"id":"tiktok-work:"+row["id"],"kind":kinds[row["action"]],
+             "at":_time(row["created_at"]),"employee_name":str(row["display_name"] or "").strip()[:120]}
+            for row in cur.fetchall()]
+
+
 def list_dialogs(cur,profile,source,account,incarnation,*,limit=30,before=None,fresh_scope=None):
     """Owner pilot list only until authoritative employee queue visibility is wired."""
     scope,inc,current=_context(cur,profile,source,account,incarnation,fresh_scope=fresh_scope)
@@ -184,7 +201,12 @@ def history(cur,profile,source,account,incarnation,thread,*,expected_revision=No
     def key(row):
         return _key(revision,row["sent_at"],row["platform_message_id"])
     from tenant_zernio_unread import ready as unread_ready
+    from tenant_ai_dialog_activity import tiktok_page as ai_tiktok_page
+    ai_activity=ai_tiktok_page(cur,scope[0],scope[1],thread,inc,
+                               [row["message"] for row in messages])
     return {"thread":thread,"messages":messages,"title":None,"read_only":True,"can_reply":False,
+            "operator_events":_work_events(cur,scope,inc,thread),
+            **ai_activity,
             "read_tracking":unread_ready(cur),
             "journal_source_revision":revision,"earlier_available":latest_first and more,
             "next_before":key(rows[0]) if latest_first and more else None,
@@ -314,7 +336,12 @@ def staff_history(cur, profile, receiver, thread, *, expected_revision=None, bef
     def key(row):
         return _key(revision,row["sent_at"],row["platform_message_id"])
     from tenant_zernio_unread import ready as unread_ready
+    from tenant_ai_dialog_activity import tiktok_page as ai_tiktok_page
+    ai_activity=ai_tiktok_page(cur,subject.route[0],subject.route[1],thread,subject.incarnation,
+                               [row["message"] for row in messages])
     return {"thread":thread,"messages":messages,"title":None,"read_only":True,"can_reply":False,
+            "operator_events":_work_events(cur,subject.route[:3],subject.incarnation,thread),
+            **ai_activity,
             "read_tracking":unread_ready(cur),
             "work_state":work["state"],"journal_source_revision":revision,
             **({"staff_work":True,**work_payload(subject,work)} if offer_work else {"work_actions":[]}),

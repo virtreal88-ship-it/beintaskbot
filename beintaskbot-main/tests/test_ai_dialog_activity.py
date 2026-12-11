@@ -5,7 +5,7 @@ from uuid import uuid4
 
 import pytest
 
-from tenant_ai_dialog_activity import page,record,widget_revision
+from tenant_ai_dialog_activity import page,record,widget_revision,tiktok_page
 from test_internal_ai_tools import A,B,CA,AGENT,workspace,db
 from test_tenant_support_inbox import database
 
@@ -69,6 +69,31 @@ def test_confirmed_task_from_real_trigger_appears_after_apply_only(workspace):
         assert event['kind']=='ai_task_created'
         assert event['id']=='ai-tool:'+op['id']
     assert len(workspace.execute("SELECT 1 FROM saas_crm_native_tasks WHERE tenant_id=%s",(A,)))==1
+
+
+def test_tiktok_activity_requires_a_signed_visible_source_message(workspace,db):
+    from test_tenant_zernio_projection import ACCOUNT,consume,deliver,event,fixture
+    from tenant_zernio_inbox import set_active
+    from tenant_zernio_direct_work import migrate as work_migrate
+    with db.cursor() as cur:
+        incarnation=fixture(cur)
+        set_active(cur,A,CA,incarnation,active=True)
+        cur.execute("UPDATE saas_zernio_tiktok_bindings SET activated_at=now()-interval '10 seconds'")
+        assert deliver(cur,incarnation,event(native='visible-message',external='opaque-provider-id',thread='visible-thread'))=='accepted'
+        consume(cur,incarnation)
+        work_migrate(cur)
+    context={'provider':'tiktok','channel_id':CA,'conversation_id':'visible-thread',
+             'ai_revision':'synthetic-external-proof:2','source':{'id':'visible-message','external':'visible-message'}}
+    ident=str(uuid4())
+    workspace.execute("""INSERT INTO saas_ai_tool_operations
+        (tenant_id,agent_id,id,operation_key,tool_id,actor_id,state,context,arguments,result,expires_at,resolved_at)
+        VALUES(%s,%s,%s,%s,'task.create',11,'applied',%s::jsonb,'{}','{}',now(),now())""",
+        (A,AGENT,ident,ident,json.dumps(context)))
+    with workspace.cursor() as cur:
+        result=tiktok_page(cur,A,CA,'visible-thread',incarnation,['visible-message'])
+        assert [row['kind'] for row in result['ai_activity_events']]==['ai_task_created']
+        assert tiktok_page(cur,A,CA,'visible-thread',incarnation,['not-visible'])['ai_activity_events']==[]
+        assert tiktok_page(cur,A,CB,'visible-thread',incarnation,['visible-message'])['ai_activity_events']==[]
 
 
 def test_legacy_whatsapp_only_records_a_new_successful_write(workspace,monkeypatch):

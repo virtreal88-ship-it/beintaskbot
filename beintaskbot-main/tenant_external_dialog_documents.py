@@ -107,6 +107,46 @@ def _references(cur,tenant,route_id):
     return [(r['kind'],r['id']) for r in cur.fetchall()]
 
 
+def _tiktok_created_events(cur,tenant,actor,proof,route_id):
+    """Project generic creation receipts only for documents readable by this actor."""
+    events=[];seen=set()
+    cur.execute("SELECT to_regclass('saas_crm_native_tasks') IS NOT NULL AS ready")
+    if cur.fetchone()['ready']:
+        cur.execute("""SELECT id::text AS id,created_at FROM saas_crm_native_tasks
+            WHERE tenant_id=%s::uuid AND archived_at IS NULL
+              AND origin->>'kind'='dialog' AND origin->>'provider'='tiktok'
+              AND origin->>'channel_id'=%s AND origin->>'conversation_id'=%s
+              AND origin->>'source_revision'=%s
+            ORDER BY created_at,id LIMIT 40""",
+            (tenant,proof['channel_id'],proof['conversation_id'],proof['source_revision']))
+        for row in cur.fetchall():
+            try:_independent(cur,tenant,actor,'task',row['id'])
+            except (TenantLinearError,CRMAccessError,NativeTaskAccessError) as exc:
+                if exc.status not in (403,404):raise
+                continue
+            seen.add(('task',row['id']))
+            events.append({'id':'crm-task:'+row['id'],'kind':'crm_task_created','at':row['created_at'].isoformat()})
+    cur.execute("""SELECT to_regclass('saas_external_document_requests') IS NOT NULL AS requests,
+                          to_regclass('saas_external_dialog_documents') IS NOT NULL AS documents""")
+    schema=cur.fetchone()
+    if schema['requests'] and schema['documents']:
+        cur.execute("""SELECT r.kind,r.document_id::text AS id,d.created_at
+            FROM saas_external_document_requests r JOIN saas_external_dialog_documents d
+              ON (d.tenant_id,d.route_id,d.kind,d.id)=(r.tenant_id,r.route_id,r.kind,r.document_id)
+            WHERE r.tenant_id=%s::uuid AND r.route_id=%s::uuid AND r.kind=ANY(%s::text[])
+            ORDER BY d.created_at,r.document_id LIMIT 40""",(tenant,route_id,['task','deal']))
+        for row in cur.fetchall():
+            key=(row['kind'],row['id'])
+            if key in seen:continue
+            try:_independent(cur,tenant,actor,*key)
+            except (TenantLinearError,CRMAccessError,NativeTaskAccessError) as exc:
+                if exc.status not in (403,404):raise
+                continue
+            events.append({'id':'crm-'+row['kind']+':'+row['id'],
+                'kind':'crm_'+row['kind']+'_created','at':row['created_at'].isoformat()})
+    return events
+
+
 def _link(cur,tenant,actor,route_id,ref,others=()):
     kind,document_id=ref
     fetch_document(cur,tenant,kind,document_id)
@@ -245,8 +285,10 @@ def operate(profile,proof,data,*,zernio=False):
                     WHERE tenant_id=%s::uuid AND provider=%s AND channel_id=%s AND conversation_id=%s AND lead_id=%s
                     ORDER BY created_at DESC,id DESC LIMIT %s""", (*keys,PAGE_LIMIT))
                 notes=[_event(row) for row in reversed(cur.fetchall())]
+                system_events=_tiktok_created_events(cur,tenant,actor,proof,route_id) if zernio else []
                 conn.commit()
-                return {'notes':notes,'route_revision':proof['source_revision'],'can_comment':source_access(current,'update')}
+                return {'notes':notes,'system_events':system_events,'route_revision':proof['source_revision'],
+                        'can_comment':source_access(current,'update')}
             explicit_refs=_references(cur,tenant,route_id)
             refs=list(explicit_refs)
             match=_confirmed_contact(cur,tenant,actor,proof['confirmed_phone'],route_id)

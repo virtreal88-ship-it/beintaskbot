@@ -184,6 +184,8 @@ def apply_work(cur, subject, thread, *, expected_revision, action, expected_work
     changed = cur.fetchone()
     if not changed:
         raise TenantLinearError("work_revision_changed", 409)
+    from tenant_zernio_direct_work import _record_event
+    _record_event(cur,(*subject.route,_id(thread)),subject.actor,action)
     return {"work": {"state": changed["state"], "revision": changed["revision"]},
             "work_state": changed["state"], "work_actions": work_payload(subject, changed)["work_actions"]}
 

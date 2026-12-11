@@ -182,7 +182,10 @@ def test_contextual_read_does_not_expand_global_or_transitive_rights(external,mo
 
 
 def test_http_checks_origin_context_and_calls_attested_route(external,monkeypatch):
-    _,proof=external
+    db,proof=external
+    from tenant_dialog_internal_comments import provision_schema
+    with db.cursor() as cur:provision_schema(cur)
+    db.commit()
     import tenant_external_dialog_documents_api as api
     profile={**PROFILE,'role':'owner','active':True,'tenant_status':'active'}
     async def verify(p,data):assert data==ROUTE;return proof
@@ -209,6 +212,12 @@ def test_http_checks_origin_context_and_calls_attested_route(external,monkeypatc
             assert (await response.json())['result']['created'] is True
             response=await client.post('/documents',json={**zernio,'contact_id':str(uuid.uuid4())},headers=headers)
             assert response.status==400
+            note={'route':ROUTE,'action':'zernio_comment','expected_tenant_id':A,'expected_user_id':11,
+                  'expected_route_revision':proof['source_revision'],'request_id':str(uuid.uuid4()),
+                  'fields':{'note':'Private API note'}}
+            response=await client.post('/documents',json=note,headers=headers)
+            assert response.status==200,await response.text()
+            assert (await response.json())['result']['notes'][0]['note']=='Private API note'
     asyncio.run(run())
 
 
@@ -257,6 +266,41 @@ def test_notes_and_standalone_task_keep_exact_origin(external):
     task,_=create(external,'task',{'text':'Standalone','responsible_id':11})
     stored=db.execute('SELECT deal_id,origin FROM saas_crm_native_tasks WHERE id=%s::uuid',(task['id'],))[0]
     assert stored['deal_id'] is None and stored['origin']['conversation_id']==ROUTE['conversation_id']
+
+
+def test_zernio_internal_comment_is_private_and_source_bound(external,monkeypatch):
+    from tenant_dialog_internal_comments import provision_schema
+    import tenant_zernio_task_origin
+    db,proof=external
+    with db.cursor() as cur:provision_schema(cur)
+    db.commit()
+    monkeypatch.setattr(tenant_zernio_task_origin,'authorize',lambda cur,profile,origin,write=False:proof)
+    before=db.execute('SELECT id FROM saas_crm_messages ORDER BY id')
+    command={'action':'comment','request_id':str(uuid.uuid4()),'fields':{'note':'TikTok staff only'},
+             'expected_route_revision':proof['source_revision']}
+    result=documents.operate(PROFILE,proof,command,zernio=True)
+    assert result['route_revision']==proof['source_revision']
+    assert result['notes'][0]['note']=='TikTok staff only'
+    assert result['notes'][0]['employee_name']
+    assert documents.operate(PROFILE,proof,{'action':'notes'},zernio=True)['notes']==result['notes']
+    assert db.execute('SELECT id FROM saas_crm_messages ORDER BY id')==before
+    other=routes.attest(ROUTE,{'thread':ROUTE['conversation_id'],'peer':'synthetic-peer','generation':'b'*32})
+    assert documents.operate(PROFILE,other,{'action':'notes'},zernio=True)['notes']==[]
+
+
+def test_tiktok_created_task_and_deal_appear_as_generic_events(external,monkeypatch):
+    import tenant_zernio_task_origin
+    db,proof=external
+    monkeypatch.setattr(tenant_zernio_task_origin,'authorize',lambda cur,profile,origin,write=False:proof)
+    task=documents.operate(PROFILE,proof,{'action':'create','kind':'task','request_id':str(uuid.uuid4()),
+        'expected_route_revision':proof['source_revision'],'fields':{'text':'Synthetic task','responsible_id':11}},zernio=True)
+    deal=documents.operate(PROFILE,proof,{'action':'create','kind':'deal','request_id':str(uuid.uuid4()),
+        'expected_route_revision':proof['source_revision'],
+        'fields':{'title':'Synthetic deal','pipeline_id':'external','stage_id':'new'}},zernio=True)
+    result=documents.operate(PROFILE,proof,{'action':'notes'},zernio=True)
+    assert {event['kind'] for event in result['system_events']}=={'crm_task_created','crm_deal_created'}
+    assert all(set(event)=={'id','kind','at'} for event in result['system_events'])
+    assert task['id'] in repr(result['system_events']) and deal['id'] in repr(result['system_events'])
 
 
 def test_confirmed_contact_requires_unique_full_phone(external):

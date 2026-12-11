@@ -23,6 +23,11 @@
     en:['Phone number','Save','Number saved','Could not save the number. Refresh the dialogue.'],
   };
   const contactWords=()=>contactLabels[window.tenantI18n?.language]||contactLabels.ru;
+  const internalCommentWords=()=>({
+    ru:['Внутренний комментарий','Добавить','Комментарий добавлен','Не удалось добавить комментарий.'],
+    az:['Daxili şərh','Əlavə et','Şərh əlavə edildi','Şərhi əlavə etmək mümkün olmadı.'],
+    en:['Internal comment','Add','Comment added','Could not add the comment.'],
+  }[window.tenantI18n?.language]||['Internal comment','Add','Comment added','Could not add the comment.']);
   const replyLabels={
     ru:['Ответ принят TikTok','Отправка не подтверждена. Повтор пока недоступен.','Ответ не отправлен.'],
     az:['Cavabı TikTok qəbul etdi','Göndəriş təsdiqlənmədi. Təkrar göndərmək hələ mümkün deyil.','Cavab göndərilmədi.'],
@@ -51,7 +56,18 @@
     [data-zernio-direct] .zernio-direct-notice[hidden]{display:none}
     [data-zernio-direct] .operator-composer .operator-social-direct-field{display:grid;grid-template-columns:minmax(0,1fr);border:0;padding:0;background:transparent}
     [data-zernio-direct] .operator-composer .operator-social-direct-field textarea{min-width:0;resize:none;background:transparent;color:var(--ink);border:0;outline:0;box-shadow:none}
-    [data-zernio-direct] .operator-composer .operator-social-direct-field textarea:focus{border:0;outline:0;box-shadow:none}
+    [data-zernio-direct] .operator-composer .operator-social-direct-field textarea:focus,
+    [data-zernio-direct] .operator-composer .operator-social-direct-field textarea:focus-visible{border:0!important;outline:0!important;box-shadow:none!important}
+    [data-zernio-direct] #operatorCompanyPanel .operator-client-panel-header h2,
+    [data-zernio-direct] #operatorCompanyPanel [data-zernio-company] summary{border:0!important;outline:0!important;box-shadow:none!important;background:transparent}
+    [data-zernio-direct] #operatorCompanyPanel [data-zernio-create-actions]{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+    [data-zernio-direct] #operatorCompanyPanel [data-zernio-create-actions] button{margin:0}
+    [data-zernio-direct] .zernio-internal-comment{display:flex;align-items:flex-end;gap:7px;padding:6px 10px;border-top:1px solid var(--line);background:var(--card)}
+    [data-zernio-direct] .zernio-internal-comment[hidden]{display:none}
+    [data-zernio-direct] .zernio-internal-comment textarea{flex:1;min-width:0;min-height:34px;max-height:96px;resize:vertical;border:0!important;outline:0!important;box-shadow:none!important;background:transparent}
+    [data-zernio-direct] .zernio-internal-comment [role=status]{margin:0;font-size:12px;color:var(--muted)}
+    [data-zernio-direct] .zernio-system-event{align-self:center;max-width:92%;margin:5px auto;padding:3px 9px;border-radius:8px;background:color-mix(in srgb,var(--paper) 82%,transparent);color:var(--muted);font-size:12px;text-align:center}
+    [data-zernio-direct] .zernio-system-event [data-internal-comment-body]{display:block;margin-top:3px;color:var(--ink);white-space:pre-wrap;overflow-wrap:anywhere;text-align:start}
     [data-zernio-direct] .operator-composer-actions{display:flex;align-items:center;gap:6px;flex-wrap:nowrap;width:100%}
     [data-zernio-direct] .operator-composer-actions button{flex:none}
     [data-zernio-direct] .operator-composer-actions [data-external-draft]{margin-left:auto}
@@ -367,6 +383,12 @@
     const footer=el('div');
     footer.dataset.zernioComposeFooter='';
     footer.append(workBar,workStatus);
+    const commentForm=el('form','','zernio-internal-comment');commentForm.hidden=true;
+    const commentInput=el('textarea');commentInput.maxLength=2000;commentInput.rows=1;
+    commentInput.setAttribute('aria-label',internalCommentWords()[0]);commentInput.placeholder=internalCommentWords()[0];
+    const commentButton=el('button',internalCommentWords()[1],'outline');commentButton.type='submit';
+    const commentStatus=el('p');commentStatus.setAttribute('role','status');
+    commentForm.append(commentInput,commentButton,commentStatus);footer.append(commentForm);
     main.append(tools,scroll,footer);
     body.append(main); shell.append(body); content.replaceChildren(shell);
     id('operatorWorkspace').dataset.selected='true'; id('operatorDialogs').dataset.conversationOpen='true';
@@ -408,7 +430,9 @@
     documents.dataset.zernioDocuments='';
     const documentStatus=el('p','','operator-ai-context');
     documentStatus.setAttribute('role','status');
-    sidebar.querySelector('#operatorClientCompanyHost').append(company,taskButton,taskStatus,dealButton,documents,documentStatus);
+    const createActions=el('div','','operator-client-panel-row');createActions.dataset.zernioCreateActions='';
+    createActions.append(taskButton,dealButton);
+    sidebar.querySelector('#operatorClientCompanyHost').append(company,createActions,taskStatus,documents,documentStatus);
     panelButton.onclick=()=>{
       if(panelButton.hidden||sidebar.open)return;
       openDialogPanel(sidebar);
@@ -427,6 +451,8 @@
     const draftKey=JSON.stringify([ctx.key,row.thread,row.journal_source_revision]);
     const view=chat={ctx,row,route,exactRoute,peer,header,profile,shell,log,scroll:log,status,earlier,workBar,workButton,workBadge,workStatus,pilotButton,
       reply,contact,contactButton,sidebar,panelButton,dealButton,documents,documentStatus,company,companyLabel,companySummary,companyBody,taskButton,taskStatus,draftKey,abort:new AbortController(),nodes:new Map(),messages:[],localReplies:new Map()};
+    Object.assign(view,{createActions,commentForm,commentInput,commentButton,commentStatus,systemEvents:new Map(),internalComments:new Map()});
+    commentForm.addEventListener('submit',event=>{event.preventDefault();void sendInternalComment(view);});
     company.addEventListener('toggle',()=>{
       if(chat!==view)return;
       if(company.open)paintCompany(view);
@@ -479,6 +505,60 @@
     }
     return item;
   }
+  const systemEventLabels={
+    ru:{dialog_accept:'Диалог принят',dialog_close:'Диалог завершён',dialog_start:'Диалог возобновлён',dialog_dismiss:'Диалог закрыт',
+      ai_task_created:'AI создал задачу',ai_task_assigned:'AI назначил задачу',ai_task_status_changed:'AI изменил статус задачи',
+      ai_case_created:'AI создал обращение',ai_case_assigned:'AI назначил обращение',ai_deal_created:'AI создал сделку',
+      ai_deal_assigned:'AI назначил сделку',ai_deal_moved:'AI переместил сделку',ai_contact_created:'AI создал контакт',
+      ai_company_created:'AI создал компанию',ai_comment_added:'AI добавил внутренний комментарий',ai_phone_saved:'AI сохранил заметку о номере',
+      crm_task_created:'Сотрудник создал задачу',crm_deal_created:'Сотрудник создал сделку',
+      ai_dialog_transferred:'AI передал диалог'},
+    az:{dialog_accept:'Dialoq qəbul edildi',dialog_close:'Dialoq tamamlandı',dialog_start:'Dialoq davam etdirildi',dialog_dismiss:'Dialoq bağlandı',
+      ai_task_created:'AI tapşırıq yaratdı',ai_task_assigned:'AI tapşırıq təyin etdi',ai_task_status_changed:'AI tapşırığın statusunu dəyişdi',
+      ai_case_created:'AI müraciət yaratdı',ai_case_assigned:'AI müraciət təyin etdi',ai_deal_created:'AI sövdələşmə yaratdı',
+      ai_deal_assigned:'AI sövdələşmə təyin etdi',ai_deal_moved:'AI sövdələşməni mərhələyə keçirdi',ai_contact_created:'AI kontakt yaratdı',
+      ai_company_created:'AI şirkət yaratdı',ai_comment_added:'AI daxili şərh əlavə etdi',ai_phone_saved:'AI nömrə haqqında qeyd saxladı',
+      crm_task_created:'Əməkdaş tapşırıq yaratdı',crm_deal_created:'Əməkdaş sövdələşmə yaratdı',
+      ai_dialog_transferred:'AI dialoqu əməkdaşa ötürdü'},
+    en:{dialog_accept:'Dialogue accepted',dialog_close:'Dialogue completed',dialog_start:'Dialogue resumed',dialog_dismiss:'Dialogue closed',
+      ai_task_created:'AI created a task',ai_task_assigned:'AI assigned a task',ai_task_status_changed:'AI changed task status',
+      ai_case_created:'AI created a support case',ai_case_assigned:'AI assigned a support case',ai_deal_created:'AI created a deal',
+      ai_deal_assigned:'AI assigned a deal',ai_deal_moved:'AI moved a deal',ai_contact_created:'AI created a contact',
+      ai_company_created:'AI created a company',ai_comment_added:'AI added an internal comment',ai_phone_saved:'AI saved a phone note',
+      crm_task_created:'Employee created a task',crm_deal_created:'Employee created a deal',
+      ai_dialog_transferred:'AI handed off the dialogue'},
+  };
+  function renderTimelineEvent(item,internal=false) {
+    const node=el('div','','zernio-system-event');
+    node.dataset.timelineEvent=item.id;
+    node.dataset.messageAt=String(item.at||'');
+    const language=window.tenantI18n?.language||'ru';
+    const labels=systemEventLabels[language]||systemEventLabels.ru;
+    const label=internal
+      ?({ru:'Внутренний комментарий',az:'Daxili şərh',en:'Internal comment'}[language]||'Internal comment')
+      :(labels[item.kind]||'Событие');
+    const title=el('span',(item.employee_name?item.employee_name+' · ':'')+label);
+    node.append(title);
+    if(internal){const body=el('span',item.note,'');body.dataset.internalCommentBody='';node.append(body);}
+    const time=el('time');time.dateTime=String(item.at||'');
+    const parsed=new Date(item.at);time.textContent=Number.isNaN(parsed.getTime())?'':parsed.toLocaleTimeString([], {hour:'2-digit',minute:'2-digit'});
+    node.append(time);
+    return node;
+  }
+  function renderTimeline(view) {
+    const oldHeight=view.scroll.scrollHeight,oldTop=view.scroll.scrollTop;
+    const pinned=oldHeight-oldTop-view.scroll.clientHeight<24;
+    const entries=[];
+    for(const message of view.messages){const node=view.nodes.get(message.id);if(node)entries.push({at:message.happened_at,node,id:message.id});}
+    for(const item of view.systemEvents.values())entries.push({at:item.at,node:renderTimelineEvent(item),id:item.id});
+    for(const item of view.internalComments.values())entries.push({at:item.at,node:renderTimelineEvent(item,true),id:'note:'+item.id});
+    entries.sort((a,b)=>{const diff=Date.parse(a.at)-Date.parse(b.at);return (Number.isFinite(diff)?diff:0)||String(a.id).localeCompare(String(b.id));});
+    const pending=[...view.localReplies.values()].map(item=>item.node);
+    view.log.replaceChildren(...entries.map(item=>item.node),...pending);
+    window.tenantOperator.syncMessageDays(view.log);
+    if(pinned)view.scroll.scrollTop=view.scroll.scrollHeight;
+    else view.scroll.scrollTop=oldTop+view.scroll.scrollHeight-oldHeight;
+  }
   const sendingLabel=()=>({ru:'Отправляется…',az:'Göndərilir…',en:'Sending…'}[window.tenantI18n?.language]||'Sending…');
   function syncLocalReplies(view) {
     for(const [key,item] of view.localReplies){
@@ -492,6 +572,7 @@
   function addLocalReply(view,requestId,text,file){
     const item=renderMessage(view,{id:'pending:'+requestId,direction:'outgoing',author_type:'operator',
       author_name:words()[10],happened_at:new Date().toISOString(),body:text||(file?({ru:'Фото',az:'Şəkil',en:'Photo'}[window.tenantI18n?.language]||'Photo'):''),message_type:'text'});
+    item.dataset.messageAt=new Date().toISOString();
     item.querySelector('[data-copy-message]')?.remove();
     item.dataset.zernioLocalReply=requestId;
     const label=el('small',sendingLabel(),'operator-message-caption');
@@ -992,6 +1073,60 @@
     return data.result;
   }
 
+  async function refreshInternalComments(view,page) {
+    const allowed=page?.work?.state==='accepted'&&page.work_actions?.includes('close')===true;
+    view.commentForm.hidden=true;
+    view.commentAllowed=false;
+    if(!documentsCurrent(view))return;
+    try{
+      const result=await documentRequest(view,'zernio_notes');
+      if(!documentsCurrent(view)||result.route_revision!==view.row.journal_source_revision)return;
+      for(const event of result.system_events||[]){
+        if(typeof event?.id==='string'&&typeof event.kind==='string'&&typeof event.at==='string')view.systemEvents.set(event.id,event);
+      }
+      for(const note of result.notes||[]){
+        if(typeof note?.id==='string'&&typeof note.note==='string'&&typeof note.at==='string')
+          view.internalComments.set(note.id,note);
+      }
+      view.commentAllowed=result.can_comment===true&&allowed;
+      view.commentForm.hidden=!view.commentAllowed;
+      renderTimeline(view);
+    }catch{
+      if(chat===view){view.commentAllowed=false;view.commentForm.hidden=true;}
+    }
+  }
+
+  async function sendInternalComment(view) {
+    const note=view.commentInput.value.trim();
+    if(!note||note.length>2000||!view.commentAllowed||!documentsCurrent(view)||view.commentSending)return;
+    if(view.commentRequestText!==note){view.commentRequestText=note;view.commentRequestId=crypto.randomUUID();}
+    view.commentSending=true;view.commentButton.disabled=true;view.commentStatus.textContent='';
+    try{
+      const result=await documentRequest(view,'zernio_comment',{
+        request_id:view.commentRequestId,fields:{note}
+      });
+      if(!documentsCurrent(view)||result.route_revision!==view.row.journal_source_revision
+          ||!Array.isArray(result.notes))throw new Error('external_route_changed');
+      for(const event of result.system_events||[]){
+        if(typeof event?.id==='string'&&typeof event.kind==='string'&&typeof event.at==='string')view.systemEvents.set(event.id,event);
+      }
+      view.internalComments.clear();
+      for(const item of result.notes){
+        if(typeof item?.id==='string'&&typeof item.note==='string'&&typeof item.at==='string')
+          view.internalComments.set(item.id,item);
+      }
+      view.commentInput.value='';
+      view.commentRequestId=null;view.commentRequestText=null;
+      view.commentStatus.textContent=internalCommentWords()[2];
+      renderTimeline(view);view.scroll.scrollTop=view.scroll.scrollHeight;
+    }catch{
+      if(chat===view)view.commentStatus.textContent=internalCommentWords()[3];
+    }finally{
+      view.commentSending=false;
+      if(chat===view)view.commentButton.disabled=false;
+    }
+  }
+
   async function refreshDocuments(view) {
     if(!documentsCurrent(view)||!view.sidebar.open)return;
     const request=Symbol();
@@ -1068,7 +1203,8 @@
     showWork(view,null); showPilot(view,null); showReply(view,null); showContact(view,null); showCompany(view,null); showTaskAction(view,null);
     setText(view.workStatus,''); view.workStatus.hidden=true;
     view.peer=null; showPeer(view);
-    view.log.replaceChildren(); view.nodes.clear(); view.messages.length=0; view.checked=false; view.next=null; view.tail=null; view.earlier.hidden=true;
+    view.log.replaceChildren(); view.nodes.clear(); view.messages.length=0; view.systemEvents.clear();view.internalComments.clear();
+    view.commentAllowed=false;view.commentForm.hidden=true;view.checked=false; view.next=null; view.tail=null; view.earlier.hidden=true;
     view.status.textContent=words()[6]; view.status.hidden=false;
   }
   async function markVisibleRead(view) {
@@ -1113,6 +1249,9 @@
         hideHistory(view); return;
       }
       view.readTracking=page.read_tracking===true;
+      for(const event of [...(page.operator_events||[]),...(page.ai_activity_events||[])]){
+        if(typeof event?.id==='string'&&typeof event.kind==='string'&&typeof event.at==='string')view.systemEvents.set(event.id,event);
+      }
       const prevHeight=view.scroll.scrollHeight, prevTop=view.scroll.scrollTop;
       const pinned=prevHeight-prevTop-view.scroll.clientHeight<24;
       const replaced=view.nodes.size===0;
@@ -1149,8 +1288,8 @@
             if(quote)article.prepend(quote);
           }
         }
-        window.tenantOperator.syncMessageDays(view.log);
       }
+      renderTimeline(view);
       if(older)view.scroll.scrollTop=prevTop+view.scroll.scrollHeight-prevHeight;
       else if(pinned||!prevHeight)view.scroll.scrollTop=view.scroll.scrollHeight;
       if(!view.checked&&replaced){
@@ -1166,6 +1305,7 @@
       view.grantedUntil=started+15000;
       showWork(view,page); showPilot(view,page); showReply(view,page); showReview(view,page.manual_reply?.review);
       showContact(view,page); showCompany(view,page); showTaskAction(view,page);
+      void refreshInternalComments(view,page);
       const replyOffered=view.replyRevision!==null;
       setText(view.status,replyOffered?'':direct()[0]);
       view.status.hidden=replyOffered;

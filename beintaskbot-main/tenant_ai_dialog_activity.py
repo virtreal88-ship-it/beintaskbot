@@ -107,3 +107,40 @@ def page(cur,tenant,provider,channel,conversation,*,revision=None,since=None):
     finally:
         cur.execute('RELEASE SAVEPOINT ai_dialog_activity_read')
     return {'ai_activity_events':events}
+
+
+def tiktok_page(cur,tenant,channel,conversation,incarnation,message_ids):
+    """Read only confirmed AI operations sourced from signed messages in this live incarnation."""
+    ids=list(dict.fromkeys(value for value in message_ids if isinstance(value,str) and value))[:100]
+    if not ids:
+        return {'ai_activity_events':[]}
+    cur.execute("SELECT to_regclass('saas_ai_tool_operations') IS NOT NULL AS ready")
+    if not cur.fetchone()['ready']:
+        return {}
+    from tenant_zernio_dialog_read import _STAFF_MESSAGE_PROOF
+    cur.execute("SAVEPOINT tiktok_ai_activity_read")
+    try:
+        cur.execute(f"""SELECT o.id::text AS id,o.tool_id,o.resolved_at AS at
+            FROM saas_ai_tool_operations o
+            WHERE o.tenant_id=%s::uuid AND o.state='applied' AND o.resolved_at IS NOT NULL
+              AND o.context->>'provider'='tiktok' AND o.context->>'channel_id'=%s
+              AND o.context->>'conversation_id'=%s AND o.tool_id=ANY(%s::text[])
+              AND COALESCE(o.context->'source'->>'external',o.context->'source'->>'id')=ANY(%s::text[])
+              AND EXISTS (SELECT 1 FROM saas_zernio_tiktok_messages m
+                JOIN saas_zernio_tiktok_bindings b
+                  ON (b.tenant_id,b.source_id,b.account_id)=(m.tenant_id,m.source_id,m.account_id)
+                WHERE m.tenant_id=o.tenant_id AND m.source_id=%s::uuid
+                  AND m.conversation_id=o.context->>'conversation_id'
+                  AND b.incarnation=%s::uuid AND b.state='active'
+                  AND o.created_at>=b.activated_at
+                  AND m.platform_message_id=ANY(%s::text[]) AND {_STAFF_MESSAGE_PROOF})
+            ORDER BY o.resolved_at,o.id LIMIT %s""",
+            (tenant,str(channel),conversation,list(TOOLS),ids,str(channel),incarnation,ids,LIMIT))
+        rows=cur.fetchall()
+    except psycopg.Error:
+        cur.execute('ROLLBACK TO SAVEPOINT tiktok_ai_activity_read')
+        return {}
+    finally:
+        cur.execute('RELEASE SAVEPOINT tiktok_ai_activity_read')
+    return {'ai_activity_events':[{'id':'ai-tool:'+row['id'],'kind':TOOLS[row['tool_id']],
+                                   'at':_stamp(row['at'])} for row in rows]}
