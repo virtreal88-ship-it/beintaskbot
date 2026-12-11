@@ -6,6 +6,8 @@ on:
       - .github/workflows/zernio-tiktok-public-reply.yml
       - beintaskbot-main/tenant_zernio_*.py
       - beintaskbot-main/tenant_web_routes.py
+      - beintaskbot-main/tenant_external_dialog_documents*.py
+      - beintaskbot-main/tests/test_external_dialog_documents.py
       - beintaskbot-main/docs/tenant-zernio-trial.js
       - beintaskbot-main/tests/test_tenant_zernio_*.py
       - beintaskbot-main/tests/test_zernio_automatic_*.py
@@ -38,6 +40,9 @@ jobs:
           tests/test_tenant_zernio_public_reply_api.py
           tests/test_tenant_zernio_public_reply_dispatch.py
           tests/test_tenant_zernio_public_reply_browser.py
+          tests/test_external_dialog_documents.py
+          tests/test_tenant_zernio_task_origin.py
+          tests/test_tenant_zernio_task_browser.py
           tests/test_tenant_zernio_trial_browser.py
           tests/test_tenant_zernio_parallel_browser.py
           tests/test_tenant_zernio_comments_api.py

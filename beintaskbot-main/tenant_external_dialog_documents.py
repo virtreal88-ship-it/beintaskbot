@@ -198,7 +198,7 @@ def _whatsapp(cur,tenant,profile,phone):
     return result
 
 
-def operate(profile,proof,data):
+def operate(profile,proof,data,*,zernio=False):
     from tenant_ai_agents_schema import ensure_schema
     with _connect() as conn:
         ensure_schema(conn)
@@ -211,7 +211,12 @@ def operate(profile,proof,data):
                 # before the profile SHARE and route locks, as their standalone entry points do.
                 from tenant_crm_scalar_store import lock_admission
                 lock_admission(cur,ident(profile['tenant_id']),int(profile['telegram_id']))
-            tenant,actor,current=_principal(cur,profile,proof,update=writing)
+            if zernio:
+                from tenant_zernio_task_origin import authorize
+                proof=authorize(cur,profile,proof,write=writing)
+                tenant,actor,current=ident(profile['tenant_id']),int(profile['telegram_id']),profile
+            else:
+                tenant,actor,current=_principal(cur,profile,proof,update=writing)
             if ig and writing and data.get('expected_route_revision')!=proof['source_revision']:
                 raise TenantLinearError('external_route_changed',409)
             route_id=_route(cur,tenant,proof,data.get('expected_route_revision'))
@@ -260,8 +265,16 @@ def operate(profile,proof,data):
                 if type(offset) is not int or offset<0 or type(limit) is not int or not 1<=limit<=25:raise TenantLinearError('invalid_page',400)
                 ordered=sorted(available);page=ordered[offset:offset+limit]
                 for kind,document_id in page:
-                    try:row=fetch_document(cur,tenant,kind,document_id)
-                    except TenantLinearError:continue
+                    try:
+                        if zernio:
+                            if kind not in ('task','deal'):continue
+                            row=_independent(cur,tenant,actor,kind,document_id)
+                        else:
+                            row=fetch_document(cur,tenant,kind,document_id)
+                    except (TenantLinearError,CRMAccessError,NativeTaskAccessError) as exc:
+                        if not zernio and not isinstance(exc,TenantLinearError) or zernio and exc.status not in (403,404):
+                            raise
+                        continue
                     documents[PLURALS[kind]].append(project_document(kind,row))
                 result={'documents':documents,'route_revision':proof['source_revision'],
                   'next_offset':offset+limit if offset+limit<len(ordered) else None,
@@ -343,7 +356,8 @@ def operate(profile,proof,data):
                     row=_create(conn,cur,tenant,actor,current,kind,fields,request_id,route_id,proof)
                     document_id=str(row['id'])
                     _link(cur,tenant,actor,route_id,(kind,document_id),explicit_refs)
-                    _inherit(cur,tenant,kind,document_id,refs,allow_route_links_only=ig)
+                    if not zernio:
+                        _inherit(cur,tenant,kind,document_id,refs,allow_route_links_only=ig)
                     cur.execute('INSERT INTO saas_external_document_requests(tenant_id,actor_id,request_id,route_id,input_hash,kind,document_id) VALUES(%s::uuid,%s,%s::uuid,%s::uuid,%s,%s,%s::uuid)',(tenant,actor,request_id,route_id,digest,kind,document_id))
                     result={'id':document_id,'kind':kind,'created':True,'route_revision':proof['source_revision']}
             else:raise TenantLinearError('invalid_document_action',400)
