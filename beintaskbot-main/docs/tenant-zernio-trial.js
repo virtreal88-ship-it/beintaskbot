@@ -44,6 +44,8 @@
   const directStyle=document.createElement('style');
   directStyle.textContent=`
     [data-zernio-trial-rows]>p,[data-zernio-trial-rows]>button:not(.operator-row){order:10000}
+    [data-zernio-direct] #operatorCompanyPanel[open]{position:fixed;inset:0 0 0 auto;margin:0;width:min(420px,100vw);height:100dvh;max-height:100dvh;border-left:1px solid var(--line);border-radius:0;z-index:1100;box-shadow:-8px 0 30px #0003}
+    [data-zernio-direct] #operatorCompanyPanel::backdrop{background:#13223455}
     [data-zernio-direct] .operator-history-tools{flex-wrap:wrap;min-width:0;padding:4px 10px}
     [data-zernio-direct] .zernio-direct-notice{flex:1 1 100%;min-width:0;white-space:normal;overflow-wrap:anywhere;margin:0}
     [data-zernio-direct] .zernio-direct-notice[hidden]{display:none}
@@ -345,6 +347,7 @@
     body.append(main); shell.append(body); content.replaceChildren(shell);
     id('operatorWorkspace').dataset.selected='true'; id('operatorDialogs').dataset.conversationOpen='true';
     const contact=el('dialog','','operator-client-panel zernio-contact');
+    contact.id='operatorClientCard';
     const avatar=header.querySelector('.operator-header-avatar');
     const contactButton=button('',()=>{if(view.contactState)openDialogPanel(contact);},'operator-icon-button');
     const contactLabel=contactWords()[0];
@@ -815,7 +818,11 @@
       input.setAttribute('aria-label',contactWords()[0]);
       const save=el('button',contactWords()[1],'outline');save.type='submit';
       const status=el('span');status.setAttribute('role','status');
-      form.append(input,save,status);view.contact.append(summary,form);
+      const whatsapp=el('a');
+      whatsapp.target='_blank';whatsapp.rel='noopener noreferrer';whatsapp.hidden=true;
+      whatsapp.textContent=({ru:'Открыть WhatsApp',az:'WhatsApp aç',en:'Open WhatsApp'})[window.tenantI18n?.language]||'Open WhatsApp';
+      form.append(input,save,status);view.contact.append(summary,form,whatsapp);
+      view.whatsappLink=whatsapp;
       Object.assign(view,{phoneSummary:summary,phoneInput:input,phoneSave:save,phoneStatus:status});
       form.addEventListener('submit',ev=>{ev.preventDefault();void saveContact(view);});
     }
@@ -826,6 +833,9 @@
     } else if(view.contactState.workRevision!==page.work.revision){
       view.contactState={revision:view.contactState.revision,workRevision:page.work.revision};
     }
+    view.whatsappLink.hidden=!data.phone;
+    if(data.phone)view.whatsappLink.href='https://wa.me/'+data.phone.slice(1);
+    else view.whatsappLink.removeAttribute('href');
     view.phoneInput.readOnly=!edit||!!view.savingContact;
     view.phoneSave.hidden=!edit;
     view.phoneSave.disabled=!edit||!!view.savingContact;
