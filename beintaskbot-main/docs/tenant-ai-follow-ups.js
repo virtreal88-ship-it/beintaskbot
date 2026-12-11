@@ -17,6 +17,11 @@
   const labels = (table, keyList, key) => (table[window.tenantI18n?.language] || table.az)[keyList.indexOf(key)] || key;
   const t = key => labels(words, keys, key);
   const why = key => labels(reasons,reasonKeys,({scenario_no_longer_relevant:'irrelevant',wait:'not_due',cancelled:'manual_cancel',stop:'stopped'})[key]||key);
+  const liveCopy = () => ({
+    ru:{toggle:'Автоматически отправить один готовый текст через 24 часа тишины и завершить после отправки',title:'Повторный контакт: отправки и пропуски',pending:'Ожидает',sent:'Отправлено, диалог завершён',changed:'Отправлено, диалог изменился и не закрыт',expired:'Окно отправки источника истекло. Диалог не закрыт.',stopped:'Не отправлено, диалог не закрыт',notice:'Работает в назначенных источниках агента, если источник разрешает отправку. Быстрые тесты ниже ничего не отправляют.'},
+    az:{toggle:'24 saat cavab gəlməsə, bir hazır mesajı avtomatik göndər və sonra dialoqu tamamla',title:'Təkrar əlaqə: göndərişlər və ötürülənlər',pending:'Gözləyir',sent:'Göndərildi, dialoq tamamlandı',changed:'Göndərildi, dialoq dəyişdiyi üçün bağlanmadı',expired:'Mənbənin göndərmə müddəti bitib. Dialoq bağlanmadı.',stopped:'Göndərilmədi, dialoq bağlanmadı',notice:'Mənbə icazə verdikdə agentin təyin olunduğu mənbələrdə işləyir. Aşağıdakı sınaqlar mesaj göndərmir.'},
+    en:{toggle:'Send one fixed message after 24 hours of silence and close after sending',title:'Repeat contact: sends and skips',pending:'Waiting',sent:'Sent and closed',changed:'Sent; conversation changed and was not closed',expired:'The source messaging window expired. Conversation was not closed.',stopped:'Not sent; conversation was not closed',notice:'Runs on sources assigned to the agent when the source allows sending. Tests below send nothing.'}
+  })[window.tenantI18n?.language||'az'];
   const esc = value => String(value ?? '').replace(/[&<>"']/g, ch => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'})[ch]);
   const options = (rows,selected) => rows.map(([value,label]) => `<option value="${esc(value)}" ${value===selected?'selected':''}>${esc(label)}</option>`).join('');
   const check = (field, label, value) => `<label class="fu-check"><input type="checkbox" name="${field}" ${value?'checked':''}> ${esc(t(label))}</label>`;
@@ -59,6 +64,7 @@
     const data=new FormData(form), config=draft.config;
     for(const key of ['name','condition'])config[key]=data.get(key);
     for(const key of ['enabled','respect_schedule','stop_on_dialog_change','stop_on_deal_change'])config[key]=data.has(key);
+    if(result?.repeat_contact?.available)config.automatic_on_silence=data.has('automatic_on_silence');
     config.message_limit=Number(data.get('message_limit'));
     config.steps=config.steps.map((_,i)=>{
       const kind=data.get('kind'+i),fields=parameterFields[kind];
@@ -73,7 +79,7 @@
 
   const signature = config => JSON.stringify([
     ...['name','condition','enabled','respect_schedule','stop_on_dialog_change','stop_on_deal_change','message_limit'].map(key=>config[key]),
-    config.steps.map(step=>[step.kind,step.delay,step.unit,step.content,step.parameters])
+    !!config.automatic_on_silence,config.steps.map(step=>[step.kind,step.delay,step.unit,step.content,step.parameters])
   ]);
 
   function dirty(){
@@ -98,6 +104,7 @@
       <label>${t('limit')}<input name="message_limit" type="number" min="0" max="10" required value="${c.message_limit}"></label>
     </div><label>${t('condition')}<textarea name="condition" maxlength="700" rows="2" required>${esc(c.condition)}</textarea></label>
     <div class="fu-inline">${check('enabled','enabled',c.enabled)}${check('respect_schedule','schedule',c.respect_schedule)}</div>
+    ${result?.repeat_contact?.available ? `<label class="fu-check"><input type="checkbox" name="automatic_on_silence" ${c.automatic_on_silence?'checked':''}> ${esc(liveCopy().toggle)}</label>` : ''}
     <details><summary>${t('stop')}</summary>${check('stop_on_dialog_change','dialog',c.stop_on_dialog_change)}${check('stop_on_deal_change','deal',c.stop_on_deal_change)}</details>
     <h4>${t('steps')}</h4>
     <ol class="fu-steps">${c.steps.map((s,i)=>`<li><div class="fu-step-top">
@@ -126,7 +133,12 @@
     }
     const current=result||{scenarios:[],simulations:[],history:[]};
     const active=current.simulations.filter(row=>row.state==='active');
-    root.innerHTML=`<div class="fu-heading"><div><h3>${t('title')}</h3><p class="sub">${t('warning')}</p></div>
+    const live=current.repeat_contact;
+    const copy=liveCopy();
+    const liveStatus=row=>({repeat_sent_and_closed:copy.sent,repeat_sent_dialog_changed:copy.changed,
+      source_window_closed:copy.expired})[row.reason]||
+      (row.state==='active'?copy.pending:(eventKeys.includes(row.reason)?why(row.reason)+' · ':'')+copy.stopped);
+    root.innerHTML=`<div class="fu-heading"><div><h3>${t('title')}</h3><p class="sub">${live?.available?esc(copy.notice):t('warning')}</p></div>
     <div class="fu-inline"><button class="outline" type="button" data-fu-refresh>${t('refresh')}</button><button class="primary" type="button" data-fu-new>${t('create')}</button></div></div>
     <p role="status" class="sub" data-fu-status>${esc(error)}</p>
     <div class="fu-workspace"><div>
@@ -134,6 +146,7 @@
         <span class="fu-chip">${t(row.config.enabled?'on':'off')}</span></div><div class="fu-inline"><button class="outline" data-fu-edit="${esc(row.id)}">${t('edit')}</button>
         <button class="outline" data-fu-test="${esc(row.id)}">${t('test')}</button></div></div><p>${esc(row.config.condition)}</p></li>`).join('')||`<li class="sub">${t('empty')}</li>`}</ul>
       ${editor()}${runForm()}
+      ${live?.available?`<h4>${esc(copy.title)}</h4><ol class="fu-history">${live.results.map(row=>`<li><small>${esc(date(row.check_at))}</small> <b>${esc(sources().find(([key])=>key===row.source)?.[1]||row.source)}</b><p>${esc(liveStatus(row))}</p></li>`).join('')||`<li class="sub">${t('empty')}</li>`}</ol>`:''}
     </div><div>
       <h4>${t('active')}</h4><div class="fu-list">${active.map(row=>`<form class="fu-card" data-fu-run="${esc(row.id)}"><b>${esc(row.name)}</b>
         <p class="sub">${esc(sources().find(([key])=>key===row.context.source)?.[1])} · ${esc(date(row.current_at))}</p>
@@ -160,7 +173,7 @@
       render();
     }catch(e){
       if(before!==epoch)return;
-      error=({'follow_up_changed':{ru:'Сценарий или симуляция изменились. Обновите список.',az:'Ssenari və ya simulyasiya dəyişib. Siyahını yeniləyin.',en:'The scenario or simulation changed. Refresh the list.'}}[e.message]?.[window.tenantI18n?.language])||t('error');
+      error=({'invalid_automatic_follow_up':{ru:'Для автоотправки оставьте один шаг: готовый текст через 24 часа, лимит 1, по рабочему времени.',az:'Avtomatik göndəriş üçün bir addım saxlayın: 24 saat, hazır mətn, limit 1 və iş qrafiki.',en:'Automatic repeat contact requires one fixed message after 24 hours, a limit of 1, and working hours.'},'automatic_follow_up_already_enabled':{ru:'У этого агента уже включён автоматический повторный контакт.',az:'Bu agent üçün avtomatik təkrar əlaqə artıq aktivdir.',en:'This agent already has an active automatic repeat contact.'},'follow_up_changed':{ru:'Сценарий или симуляция изменились. Обновите список.',az:'Ssenari və ya simulyasiya dəyişib. Siyahını yeniləyin.',en:'The scenario or simulation changed. Refresh the list.'}}[e.message]?.[window.tenantI18n?.language])||t('error');
       const host=root.querySelector('[data-fu-status]');
       if(host)host.textContent=error;
     }finally{

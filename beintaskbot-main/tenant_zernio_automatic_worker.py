@@ -115,7 +115,16 @@ async def process_one(*, env, transaction, model, client, now=clock):
             if snapshot["handoff"] and state in {"sent","unknown"}:
                 _human_after_reply(cur,scope,job,snapshot,state)
             return finish(cur,state,reason)
-        await transaction(record)
+        committed=await transaction(record)
+        if committed and state=="sent" and not snapshot["handoff"]:
+            from tenant_ai_repeat_contact_live import enabled as repeat_enabled
+            if repeat_enabled(scope.tenant_id,env):
+                from tenant_zernio_repeat_contact import enroll
+                try:
+                    await transaction(lambda cur:enroll(cur,scope,job,snapshot,now()))
+                except Exception:
+                    import logging
+                    logging.getLogger(__name__).warning("TikTok repeat-contact admission unavailable")
         return state
     except Exception:
         # A model or provider may already have accepted the request. Never
@@ -183,11 +192,25 @@ def install(app, wake, *, env=None, connection=None):
                 log.warning("TikTok Direct automatic history unavailable")
             await asyncio.sleep(30)
 
+    async def repeat_loop():
+        from tenant_zernio_repeat_contact import process_one as repeat
+        while True:
+            try:
+                await repeat(env=env,scope=scope,transaction=transaction,client=client)
+            except asyncio.CancelledError:
+                raise
+            except Exception:
+                log.warning("TikTok repeat-contact cycle unavailable")
+            await asyncio.sleep(15)
+
     async def context(_app):
+        from tenant_ai_repeat_contact_live import enabled as repeat_enabled
         tasks=[
             asyncio.create_task(loop(),name="zernio-tiktok-direct-automatic"),
             asyncio.create_task(history_loop(),name="zernio-tiktok-automatic-history"),
         ]
+        if repeat_enabled(scope.tenant_id,env):
+            tasks.append(asyncio.create_task(repeat_loop(),name="zernio-tiktok-repeat-contact"))
         try:
             yield
         finally:

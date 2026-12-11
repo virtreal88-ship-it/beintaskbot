@@ -47,7 +47,8 @@ def authorize(cur, receiver, job, *, now, enabled_since):
             or not isinstance(message["body"],str) or not message["body"].strip()):
         return None, "newer_or_invalid_message"
     cur.execute("""SELECT s.enabled,s.auto_send_enabled,s.operating_mode,s.emergency_stop,s.updated_at,
-        s.company_instructions,s.max_replies_per_chat,t.status AS tenant_status
+        s.company_instructions,s.max_replies_per_chat,t.status AS tenant_status,
+        (extract(epoch FROM s.updated_at)*1000000)::bigint AS settings_revision_us
         FROM saas_ai_agent_settings s JOIN saas_tenants t ON t.id=s.tenant_id
         WHERE s.tenant_id=%s::uuid FOR SHARE OF s,t""",(tenant,))
     settings=cur.fetchone()
@@ -106,5 +107,5 @@ def authorize(cur, receiver, job, *, now, enabled_since):
     fingerprint=(agent["id"],agent["version"],agent["updated_at"],settings["updated_at"],
                  work["revision"],(control or {}).get("revision"),
                  tuple((rule["id"],rule["version"],rule["updated_at"]) for rule in rules))
-    return {"settings":settings,"agent":agent,"fingerprint":fingerprint,"handoff":handoff,"instructions":
+    return {"settings":settings,"agent":agent,"fingerprint":fingerprint,"control_revision":(control or {}).get("revision"),"handoff":handoff,"instructions":
             "\n".join(str(part or "") for part in (settings["company_instructions"],agent["instructions"],allowed[0].get("instructions")))}, None

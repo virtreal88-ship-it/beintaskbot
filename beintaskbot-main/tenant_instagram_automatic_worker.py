@@ -403,6 +403,17 @@ def _send(active,item,version,digest,text,url,headers,*,reply_then_handoff=False
             _mark_human(cur,active,item,check[1]['id'],
                 'trigger_reply_sent_then_handoff' if status=='sent' else 'instagram_automatic_send_unknown')
         _finish(cur,item,status,(dispatch_trace[-1] if dispatch_trace else 'gateway_dispatch') if status!='sent' else None)
+        if status=='sent' and not reply_then_handoff:
+            from tenant_ai_repeat_contact_live import enabled as repeat_enabled, instagram_window_closed
+            if repeat_enabled(active[0]):
+                try:
+                    from datetime import datetime, timezone
+                    with conn.transaction():  # Don't change the original reply outcome on an audit failure.
+                        instagram_window_closed(cur,active,item,check[1],request,datetime.now(timezone.utc))
+                except Exception:
+                    import logging
+                    logging.getLogger(__name__).warning("Instagram repeat-contact decision unavailable")
+
 
 
 async def deliver():

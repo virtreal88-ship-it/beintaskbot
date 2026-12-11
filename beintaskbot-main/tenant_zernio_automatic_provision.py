@@ -9,6 +9,7 @@ from tenant_zernio_webhook import configured_receiver
 
 def main():
     parser=ArgumentParser(description=__doc__)
+    parser.add_argument("--repeat-close",action="store_true",help="Allow system-owned TikTok closures")
     parser.add_argument("--apply",action="store_true",help="Create the idempotent queue schema")
     args=parser.parse_args()
     receiver=configured_receiver()
@@ -23,6 +24,9 @@ def main():
         if args.apply:
             provision(cur)
             history_provision(cur)
+            if args.repeat_close:
+                from tenant_zernio_direct_work import provision_repeat_close
+                provision_repeat_close(cur)
             conn.commit()
         print("TikTok Direct automatic queue:", "ready" if ready(cur) else "not provisioned")
         print("TikTok Direct automatic history:", "ready" if history_ready(cur) else "not provisioned")

@@ -75,7 +75,11 @@ def _view(cur, tenant, agent, actor):
                     ON (s.tenant_id,s.agent_id,s.id)=(e.tenant_id,e.agent_id,e.simulation_id)
                   WHERE e.tenant_id=%s AND e.agent_id=%s AND s.created_by=%s
                   ORDER BY e.simulated_at DESC,e.version DESC,e.simulation_id LIMIT 100''',(tenant,agent,actor))
-    return {'scenarios':scenarios, 'simulations':simulations, 'history':[_public(row) for row in cur.fetchall()]}
+    history = [_public(row) for row in cur.fetchall()]
+    from tenant_ai_repeat_contact_live import enabled, recent
+    live = [_public(row) for row in recent(cur,tenant,agent)] if enabled(tenant) else []
+    return {'scenarios':scenarios,'simulations':simulations,'history':history,
+            'repeat_contact':{'available':enabled(tenant),'results':live}}
 
 
 def _save(cur, tenant, agent, actor, data):
@@ -84,6 +88,16 @@ def _save(cur, tenant, agent, actor, data):
     if type(version) is not int or version < 0:
         raise TenantLinearError('follow_up_version_required',409)
     config = scenario(data.get('config'))
+    if config.get('automatic_on_silence') and config['enabled']:
+        from tenant_ai_repeat_contact_live import enabled
+        if not enabled(tenant):
+            raise TenantLinearError('automatic_follow_up_unavailable',409)
+        cur.execute("""SELECT 1 FROM saas_ai_follow_up_scenarios
+            WHERE tenant_id=%s AND agent_id=%s AND id<>%s
+            AND config @> '{"enabled":true,"automatic_on_silence":true}' LIMIT 1""",
+            (tenant,agent,key))
+        if cur.fetchone():
+            raise TenantLinearError('automatic_follow_up_already_enabled',409)
     cur.execute('SELECT version,config FROM saas_ai_follow_up_scenarios WHERE tenant_id=%s AND agent_id=%s AND id=%s FOR UPDATE',
                 (tenant,agent,key))
     previous = cur.fetchone()

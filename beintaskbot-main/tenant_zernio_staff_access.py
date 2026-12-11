@@ -125,6 +125,8 @@ def _can_view(cur, subject, row):
     state, claimant = row["state"], row["operator_id"]
     if state == "waiting":
         return claimant is None  # A genuine unclaimed arrival for this assigned source.
+    if state=="closed" and claimant is None:
+        return subject.view_scope=="all"
     if state not in {"accepted", "closed"} or not claimant:
         return False
     if subject.view_scope == "all":
@@ -245,7 +247,7 @@ def list_visibility(subject):
     waiting = "(w.state='waiting' AND w.operator_id IS NULL)"
     claimed = "(w.state IN ('accepted','closed') AND w.operator_id IS NOT NULL)"
     if subject.view_scope == "all":
-        return f"({waiting} OR {claimed})", ()
+        return f"({waiting} OR {claimed} OR (w.state='closed' AND w.operator_id IS NULL))", ()
     if subject.view_scope == "self":
         return f"({waiting} OR ({claimed} AND w.operator_id=%s))", (subject.actor,)
     if subject.view_scope == "department" and subject.department:

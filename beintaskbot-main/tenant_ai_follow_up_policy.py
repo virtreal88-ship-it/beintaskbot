@@ -73,7 +73,7 @@ def _step(value):
 def scenario(value):
     """Validate saved configuration independently of any action adapter."""
     permitted = {'name','enabled','condition','steps','respect_schedule','message_limit',
-                 'stop_on_dialog_change','stop_on_deal_change'}
+                 'stop_on_dialog_change','stop_on_deal_change','automatic_on_silence'}
     if not isinstance(value, dict) or set(value) - permitted:
         raise TenantLinearError('invalid_follow_up_scenario', 400)
     steps = value.get('steps')
@@ -97,8 +97,17 @@ def scenario(value):
         if tool in PREDECESSORS and not standalone and (index==0 or steps[index-1]['kind'] not in PREDECESSORS[tool]):
             error='ai_tool_previous_task_required' if tool.startswith('task.') else 'ai_tool_previous_document_required'
             raise TenantLinearError(error,409)
+    automatic = value.get('automatic_on_silence', False)
+    if type(automatic) is not bool:
+        raise TenantLinearError('invalid_follow_up_flag', 400)
+    if automatic and (len(steps) != 1 or steps[0]['kind'] != 'fixed_message' or limit != 1
+                      or steps[0]['delay'] * _UNITS[steps[0]['unit']] != 86400
+                      or not flags['respect_schedule'] or not flags['stop_on_dialog_change']
+                      or len(steps[0]['content'].encode('utf-8')) > 1000):
+        raise TenantLinearError('invalid_automatic_follow_up', 400)
     return {'name': _text(value.get('name'), 120), 'condition': _text(value.get('condition'), 700),
-            'steps':steps, 'message_limit': limit, **flags}
+            'steps':steps, 'message_limit': limit, **flags,
+            **({'automatic_on_silence': True} if automatic else {})}
 
 
 @dataclass(frozen=True)

@@ -184,3 +184,37 @@ async def browser_server():
 
 if __name__=='__main__':
     asyncio.run(browser_server())
+
+def test_agent_rule_is_scoped_and_instagram_expiry_is_visible(sandbox, monkeypatch):
+    from datetime import datetime, timedelta, timezone
+    from tenant_ai_follow_up_live import provision
+    from tenant_ai_repeat_contact_live import instagram_window_closed
+    from test_tenant_support_inbox import CA
+
+    with sandbox.cursor() as cur:
+        provision(cur)
+    sandbox.commit()
+    key=uid()
+    config=dict(name='One reminder',condition='Customer did not reply',enabled=True,
+        automatic_on_silence=True,steps=[dict(kind='fixed_message',delay=24,unit='hours',content='Salam.')])
+
+    async def flow(call):
+        request=dict(action='save',id=key,expected_version=0,config=config)
+        assert await call(request,code=409)=='automatic_follow_up_unavailable'
+        monkeypatch.setenv('AI_REPEAT_CONTACT_LIVE_ENABLED','1')
+        monkeypatch.setenv('AI_REPEAT_CONTACT_TENANT',A)
+        saved=await call(request)
+        assert saved['scenarios'][0]['config']['automatic_on_silence'] is True
+        assert await call({**request,'id':uid()},code=409)=='automatic_follow_up_already_enabled'
+        now=datetime.now(timezone.utc)
+        incoming=now-timedelta(minutes=5)
+        with sandbox.cursor() as cur:
+            args=((A,CA,uid()),dict(ts_us=int(incoming.timestamp()*1_000_000),
+                         thread='synthetic-instagram',source_revision=uid()),dict(id=AGENT),uid(),now)
+            assert instagram_window_closed(cur,*args)
+            assert instagram_window_closed(cur,*args) is None
+        sandbox.commit()
+        status=(await call())['repeat_contact']['results']
+        assert [(row['source'],row['state'],row['reason']) for row in status]==[
+            ('instagram','stopped','source_window_closed')]
+    asyncio.run(request_flow(PROFILE,flow))

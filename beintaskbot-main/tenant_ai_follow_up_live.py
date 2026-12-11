@@ -320,7 +320,9 @@ def _due(remote):
         if not cur.fetchone()['ready']:
             return []
         cur.execute("""SELECT tenant_id::text,agent_id,id,context,actor_id FROM saas_ai_follow_up_live
-          WHERE state='active' AND check_at<=now() AND ((context->>'provider') IN ('tiktok','instagram'))=%s
+          WHERE state='active' AND check_at<=now()
+            AND NOT (context @> '{"repeat_contact":true}')
+            AND ((context->>'provider') IN ('tiktok','instagram'))=%s
           ORDER BY check_at,id LIMIT 10""",(remote,))
         return list(cur.fetchall())
 
