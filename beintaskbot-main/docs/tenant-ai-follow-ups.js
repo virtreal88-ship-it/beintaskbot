@@ -17,6 +17,11 @@
   const labels = (table, keyList, key) => (table[window.tenantI18n?.language] || table.az)[keyList.indexOf(key)] || key;
   const t = key => labels(words, keys, key);
   const why = key => labels(reasons,reasonKeys,({scenario_no_longer_relevant:'irrelevant',wait:'not_due',cancelled:'manual_cancel',stop:'stopped'})[key]||key);
+  const liveCopy = () => ({
+    ru:{toggle:'Автоматически отправить один готовый текст через 24 часа тишины и завершить после отправки',title:'Повторный контакт: отправки и пропуски',pending:'Ожидает',sent:'Отправлено, диалог завершён',changed:'Отправлено, диалог изменился и не закрыт',expired:'Окно отправки источника истекло. Диалог не закрыт.',stopped:'Не отправлено, диалог не закрыт',notice:'Работает в назначенных источниках агента, если источник разрешает отправку. Быстрые тесты ниже ничего не отправляют.'},
+    az:{toggle:'24 saat cavab gəlməsə, bir hazır mesajı avtomatik göndər və sonra dialoqu tamamla',title:'Təkrar əlaqə: göndərişlər və ötürülənlər',pending:'Gözləyir',sent:'Göndərildi, dialoq tamamlandı',changed:'Göndərildi, dialoq dəyişdiyi üçün bağlanmadı',expired:'Mənbənin göndərmə müddəti bitib. Dialoq bağlanmadı.',stopped:'Göndərilmədi, dialoq bağlanmadı',notice:'Mənbə icazə verdikdə agentin təyin olunduğu mənbələrdə işləyir. Aşağıdakı sınaqlar mesaj göndərmir.'},
+    en:{toggle:'Send one fixed message after 24 hours of silence and close after sending',title:'Repeat contact: sends and skips',pending:'Waiting',sent:'Sent and closed',changed:'Sent; conversation changed and was not closed',expired:'The source messaging window expired. Conversation was not closed.',stopped:'Not sent; conversation was not closed',notice:'Runs on sources assigned to the agent when the source allows sending. Tests below send nothing.'}
+  })[window.tenantI18n?.language||'az'];
   const esc = value => String(value ?? '').replace(/[&<>"']/g, ch => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'})[ch]);
   const options = (rows,selected) => rows.map(([value,label]) => `<option value="${esc(value)}" ${value===selected?'selected':''}>${esc(label)}</option>`).join('');
   const check = (field, label, value) => `<label class="fu-check"><input type="checkbox" name="${field}" ${value?'checked':''}> ${esc(t(label))}</label>`;
@@ -24,6 +29,8 @@
   const sources = () => [['beintaskbot',t('native')],['whatsapp','WhatsApp'],['tiktok','TikTok'],['instagram','Instagram'],['widget','Widget'],['kommo','Kommo']];
   const blank = () => ({kind:'fixed_message',delay:1,unit:'hours',content:''});
   const fields = () => ({name:'',condition:'',enabled:false,respect_schedule:true,message_limit:1,stop_on_dialog_change:true,stop_on_deal_change:true,steps:[blank()]});
+  const builder=window.tenantFollowUpBuilder, expanded=new Map();
+  let builderOptions;
   let agent, request, epoch=0, busy=false, result, draft, simulation, baseline='', error='';
   const date = value => new Date(value).toLocaleString(document.documentElement.lang || 'az');
 
@@ -56,9 +63,11 @@
   function readDraft() {
     const form=root.querySelector('[data-fu-editor]');
     if (!draft || !form) return;
+    if(draft.config.schema_version===2){draft.config=builder.read(form,draft.config,expanded);return;}
     const data=new FormData(form), config=draft.config;
     for(const key of ['name','condition'])config[key]=data.get(key);
     for(const key of ['enabled','respect_schedule','stop_on_dialog_change','stop_on_deal_change'])config[key]=data.has(key);
+    if(result?.repeat_contact?.available)config.automatic_on_silence=data.has('automatic_on_silence');
     config.message_limit=Number(data.get('message_limit'));
     config.steps=config.steps.map((_,i)=>{
       const kind=data.get('kind'+i),fields=parameterFields[kind];
@@ -71,9 +80,9 @@
     });
   }
 
-  const signature = config => JSON.stringify([
+  const signature = config => config.schema_version===2 ? JSON.stringify(config) : JSON.stringify([
     ...['name','condition','enabled','respect_schedule','stop_on_dialog_change','stop_on_deal_change','message_limit'].map(key=>config[key]),
-    config.steps.map(step=>[step.kind,step.delay,step.unit,step.content,step.parameters])
+    !!config.automatic_on_silence,config.steps.map(step=>[step.kind,step.delay,step.unit,step.content,step.parameters])
   ]);
 
   function dirty(){
@@ -82,7 +91,7 @@
     return signature(draft.config)!==baseline;
   }
   function openDraft(value){
-    draft=structuredClone(value);
+    draft=structuredClone(value);expanded.clear();
     baseline=signature(draft.config);
     simulation=null;
     render();
@@ -93,11 +102,13 @@
   function editor() {
     if(!draft)return '';
     const c=draft.config;
+    if(c.schema_version===2)return builder.render(c,expanded,builderOptions,result?.repeat_contact?.builder_live===true);
     return `<form class="fu-card fu-editor" data-fu-editor><div class="fu-grid">
       <label>${t('name')}<input name="name" maxlength="120" required value="${esc(c.name)}"></label>
       <label>${t('limit')}<input name="message_limit" type="number" min="0" max="10" required value="${c.message_limit}"></label>
     </div><label>${t('condition')}<textarea name="condition" maxlength="700" rows="2" required>${esc(c.condition)}</textarea></label>
     <div class="fu-inline">${check('enabled','enabled',c.enabled)}${check('respect_schedule','schedule',c.respect_schedule)}</div>
+    ${result?.repeat_contact?.available ? `<label class="fu-check"><input type="checkbox" name="automatic_on_silence" ${c.automatic_on_silence?'checked':''}> ${esc(liveCopy().toggle)}</label>` : ''}
     <details><summary>${t('stop')}</summary>${check('stop_on_dialog_change','dialog',c.stop_on_dialog_change)}${check('stop_on_deal_change','deal',c.stop_on_deal_change)}</details>
     <h4>${t('steps')}</h4>
     <ol class="fu-steps">${c.steps.map((s,i)=>`<li><div class="fu-step-top">
@@ -113,7 +124,7 @@
 
   function runForm() {
     return !simulation?'':`<form data-fu-start class="fu-card"><h4>${t('testTitle')} · ${esc(simulation.config.name)}</h4>
-    <p>${esc(simulation.config.condition)}</p>
+    <p>${esc(simulation.config.condition||t('warning'))}</p>
     <label>${t('source')}<select name="source">${options(sources(),'beintaskbot')}</select></label>
     <div class="fu-inline">${check('has_deal','hasDeal',false)}${check('condition_matches','match',true)}</div>
     <button class="outline" type="submit">${t('start')}</button></form>`;
@@ -126,14 +137,26 @@
     }
     const current=result||{scenarios:[],simulations:[],history:[]};
     const active=current.simulations.filter(row=>row.state==='active');
-    root.innerHTML=`<div class="fu-heading"><div><h3>${t('title')}</h3><p class="sub">${t('warning')}</p></div>
-    <div class="fu-inline"><button class="outline" type="button" data-fu-refresh>${t('refresh')}</button><button class="primary" type="button" data-fu-new>${t('create')}</button></div></div>
+    const live=current.repeat_contact;
+    const copy=liveCopy();
+    const isBuilder=live?.builder_live===true;
+    const sentOnly={ru:'Отправлено',az:'Göndərildi',en:'Sent'}[window.tenantI18n?.language||'az'];
+    const sendUntil={ru:'Отправить до',az:'Göndəriş üçün son vaxt',en:'Send by'}[window.tenantI18n?.language||'az'];
+    const effectWords=({ru:{stage_changed:'Этап изменён',no_unique_or_unchanged_linked_deal:'Этап не изменён: нет одной неизменённой связанной сделки',stage_or_access_unavailable:'Этап недоступен'},az:{stage_changed:'Mərhələ dəyişdirildi',no_unique_or_unchanged_linked_deal:'Mərhələ dəyişdirilmədi: uyğun bağlı sövdələşmə yoxdur',stage_or_access_unavailable:'Mərhələ əlçatan deyil'},en:{stage_changed:'Stage changed',no_unique_or_unchanged_linked_deal:'Stage not changed: no single unchanged linked deal',stage_or_access_unavailable:'Stage unavailable'}})[window.tenantI18n?.language||'az'];
+    const notAvailable={ru:'Источник пока не поддерживает такую отправку',az:'Mənbə hələ bu göndərişi dəstəkləmir',en:'This source does not currently support this send'}[window.tenantI18n?.language||'az'];
+    const liveStatus=row=>({source_send_unverified:notAvailable,repeat_sent:sentOnly,repeat_sent_rule_changed:sentOnly,
+      repeat_sent_and_closed:copy.sent,repeat_sent_dialog_changed:copy.changed,
+      source_window_closed:copy.expired})[row.reason]||
+      (row.state==='active'?copy.pending:(eventKeys.includes(row.reason)?why(row.reason)+' · ':'')+copy.stopped);
+    root.innerHTML=`<div class="fu-heading"><div><h3>${t('title')}</h3><p class="sub">${live?.available?esc(copy.notice):t('warning')}</p></div>
+    <div class="fu-inline"><button class="outline" type="button" data-fu-refresh>${t('refresh')}</button><button class="primary" type="button" ${isBuilder?'data-fub-new':'data-fu-new'}>${t('create')}</button></div></div>
     <p role="status" class="sub" data-fu-status>${esc(error)}</p>
     <div class="fu-workspace"><div>
-      <h4>${t('scenarios')}</h4><ul class="fu-list">${current.scenarios.map(row=>`<li class="fu-card"><div class="fu-heading"><div><b>${esc(row.config.name)}</b>
+      <h4>${t('scenarios')}</h4>${!isBuilder?`<button type="button" class="outline" data-fub-new>${t('create')} · ${t('steps')}</button>`:''}<ul class="fu-list">${current.scenarios.map(row=>`<li class="fu-card"><div class="fu-heading"><div><b>${esc(row.config.name)}</b>
         <span class="fu-chip">${t(row.config.enabled?'on':'off')}</span></div><div class="fu-inline"><button class="outline" data-fu-edit="${esc(row.id)}">${t('edit')}</button>
-        <button class="outline" data-fu-test="${esc(row.id)}">${t('test')}</button></div></div><p>${esc(row.config.condition)}</p></li>`).join('')||`<li class="sub">${t('empty')}</li>`}</ul>
+        <button class="outline" data-fu-test="${esc(row.id)}">${t('test')}</button></div></div><p>${esc(row.config.schema_version===2 ? row.config.steps.map(s=>s.actions.map(a=>builder.labels()[a.kind]||a.kind).join(', ')).join(' → ') : row.config.condition)}</p></li>`).join('')||`<li class="sub">${t('empty')}</li>`}</ul>
       ${editor()}${runForm()}
+      ${live?.available?`<h4>${esc(copy.title)}</h4><ol class="fu-history">${live.results.map(row=>`<li><small>${esc(date(row.check_at))}</small> <b>${esc(sources().find(([key])=>key===row.source)?.[1]||row.source)}</b><p>${esc(liveStatus(row))}</p>${row.send_until?`<small>${esc(sendUntil)}: ${esc(date(row.send_until))}</small>`:''}${(row.effects||[]).filter(k=>effectWords[k]).map(k=>`<p>${esc(effectWords[k])}</p>`).join('')}</li>`).join('')||`<li class="sub">${t('empty')}</li>`}</ol>`:''}
     </div><div>
       <h4>${t('active')}</h4><div class="fu-list">${active.map(row=>`<form class="fu-card" data-fu-run="${esc(row.id)}"><b>${esc(row.name)}</b>
         <p class="sub">${esc(sources().find(([key])=>key===row.context.source)?.[1])} · ${esc(date(row.current_at))}</p>
@@ -142,6 +165,7 @@
         <div class="fu-inline"><button class="outline" type="submit">${t('advance')}</button><button class="outline" type="button" data-fu-cancel="${esc(row.id)}">${t('cancel')}</button></div></form>`).join('')||`<p class="sub">${t('empty')}</p>`}</div>
       <h4>${t('history')}</h4><ol class="fu-history">${current.history.map(row=>`<li><small>${esc(date(row.simulated_at))}</small> <b>${esc(row.name)}</b>
         <p>${esc(why(row.detail.state))}${row.detail.kind?' · '+esc(kinds().find(([key])=>key===row.detail.kind)?.[1]):''}${row.detail.reason&&why(row.detail.reason)!==why(row.detail.state)?' · '+esc(why(row.detail.reason)):''}
+        ${row.detail.actions?.map(a=>`<span> · ${esc(builder.labels()[a.kind]||a.kind)}: ${esc(why(a.reason||a.state))}</span>`).join('')||''}
         ${row.detail.due_at&&row.detail.state==='wait'?' · '+esc(date(row.detail.due_at)):''}</p></li>`).join('')||`<li class="sub">${t('empty')}</li>`}</ol>
     </div></div>`;
   }
@@ -160,7 +184,7 @@
       render();
     }catch(e){
       if(before!==epoch)return;
-      error=({'follow_up_changed':{ru:'Сценарий или симуляция изменились. Обновите список.',az:'Ssenari və ya simulyasiya dəyişib. Siyahını yeniləyin.',en:'The scenario or simulation changed. Refresh the list.'}}[e.message]?.[window.tenantI18n?.language])||t('error');
+      error=({'follow_up_builder_live_unavailable':{ru:'Для запуска добавьте готовое сообщение первым действием каждого шага и проверьте лимит сообщений.',az:'Başlatmaq üçün hər addımın ilk əməliyyatı hazır mesaj olmalı və mesaj limiti kifayət etməlidir.',en:'Each live step must start with a fixed message, and the message limit must allow all steps.'},'follow_up_close_requires_last_step':{ru:'Завершение диалога ставьте в последнем шаге.',az:'Dialoqu tamamlamağı son addıma qoyun.',en:'Close the conversation in the last step.'},'invalid_follow_up_action_order':{ru:'Сначала сообщение, затем смена этапа или завершение.',az:'Əvvəl mesaj, sonra mərhələ dəyişikliyi və ya tamamlama.',en:'Put the message before stage change or closure.'},'invalid_automatic_follow_up':{ru:'Для автоотправки оставьте один шаг: готовый текст через 24 часа, лимит 1, по рабочему времени.',az:'Avtomatik göndəriş üçün bir addım saxlayın: 24 saat, hazır mətn, limit 1 və iş qrafiki.',en:'Automatic repeat contact requires one fixed message after 24 hours, a limit of 1, and working hours.'},'automatic_follow_up_already_enabled':{ru:'У этого агента уже включён автоматический повторный контакт.',az:'Bu agent üçün avtomatik təkrar əlaqə artıq aktivdir.',en:'This agent already has an active automatic repeat contact.'},'follow_up_changed':{ru:'Сценарий или симуляция изменились. Обновите список.',az:'Ssenari və ya simulyasiya dəyişib. Siyahını yeniləyin.',en:'The scenario or simulation changed. Refresh the list.'}}[e.message]?.[window.tenantI18n?.language])||t('error');
       const host=root.querySelector('[data-fu-status]');
       if(host)host.textContent=error;
     }finally{
@@ -172,6 +196,9 @@
     const b=e.target.closest('button');if(!b||busy)return;
     const row=result?.scenarios.find(x=>x.id===(b.dataset.fuEdit||b.dataset.fuTest));
     if(b.hasAttribute('data-fu-refresh')){readDraft();load();return;}
+    if(b.hasAttribute('data-fub-new')){openDraft({id:crypto.randomUUID(),version:0,config:builder.fields()});
+      const before=epoch;request('agents/options?cached=1').then(v=>{if(before===epoch&&draft?.config.schema_version===2){readDraft();builderOptions=v;render();}}).catch(()=>{});return;}
+    if(b.hasAttribute('data-fub-cancel')){draft=null;baseline='';render();root.dispatchEvent(new Event('change',{bubbles:true}));return;}
     if(b.hasAttribute('data-fu-new')){openDraft({id:crypto.randomUUID(),version:0,config:fields()});return;}
     if(row&&b.dataset.fuEdit){openDraft(row);return;}
     if(row&&b.dataset.fuTest){readDraft();simulation=structuredClone(row);simulation.runId=crypto.randomUUID();render();root.querySelector('[data-fu-start] select').focus();return;}
@@ -182,6 +209,7 @@
     }
     if(!draft)return;
     readDraft();
+    if(draft.config.schema_version===2){if(builder.modify(b,draft.config,expanded)){render();root.dispatchEvent(new Event('change',{bubbles:true}));}return;}
     const steps=draft.config.steps;
     if(b.hasAttribute('data-fu-add')&&steps.length<10)steps.push(blank());
     else if(b.dataset.fuRemove!==undefined&&steps.length>1)steps.splice(Number(b.dataset.fuRemove),1);
@@ -194,7 +222,12 @@
   });
 
   root.addEventListener('change',e=>{
-    const field=e.target,match=/^kind(\d+)$/.exec(field.name||'');
+    const field=e.target;
+    if(draft?.config.schema_version===2){if(!busy&&/^fub-(kind|unit|delay)-/.test(field.name||'')){
+      const name=field.name;readDraft();render();root.querySelector('[name="'+name+'"]')?.focus();}
+      return;
+    }
+    const match=/^kind(\d+)$/.exec(field.name||'');
     if(!draft||busy||!match)return;
     const index=Number(match[1]),before=draft.config.steps[index]?.kind;
     if(!parameterFields[before]&&!parameterFields[field.value])return;
@@ -228,7 +261,7 @@
   document.addEventListener('tenant-profile',event=>{
     const member=event.detail?.member, current=member&&[member.tenant_id,member.telegram_id].join(':');
     if(identity!==current){
-      identity=current;epoch++;busy=false;agent=request=result=draft=simulation=null;error='';root.replaceChildren();
+      identity=current;epoch++;busy=false;builderOptions=null;agent=request=result=draft=simulation=null;error='';root.replaceChildren();
     }
   });
   document.getElementById('aiFollowUpsTabLabel').textContent=t('title');
@@ -238,7 +271,7 @@
     readDraft();
     const preserve=agent?.id===selected?.id;
     epoch++;busy=false;agent=selected?.id?selected:null;request=api;error='';
-    if(!preserve)result=draft=simulation=null;
+    if(!preserve){builderOptions=null;result=draft=simulation=null;}
     render();
     if(agent?.role==='primary')load();
   }};

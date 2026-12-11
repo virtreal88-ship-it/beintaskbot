@@ -69,6 +69,7 @@ def _task_scenarios(cur,tenant,agent,actor,grants,provider):
     from tenant_ai_crm_adapters import PERMISSIONS
     cur.execute("""SELECT id::text,version,config FROM saas_ai_follow_up_scenarios
         WHERE tenant_id=%s AND agent_id=%s AND config @> '{"enabled":true}'
+        AND NOT (config @> '{"schema_version":2}')
         ORDER BY updated_at DESC,id LIMIT 50""", (tenant,agent))
     rows=cur.fetchall()
     policy=_actor_policy(cur,tenant,actor)
@@ -320,7 +321,9 @@ def _due(remote):
         if not cur.fetchone()['ready']:
             return []
         cur.execute("""SELECT tenant_id::text,agent_id,id,context,actor_id FROM saas_ai_follow_up_live
-          WHERE state='active' AND check_at<=now() AND ((context->>'provider') IN ('tiktok','instagram'))=%s
+          WHERE state='active' AND check_at<=now()
+            AND NOT (context @> '{"repeat_contact":true}')
+            AND ((context->>'provider') IN ('tiktok','instagram'))=%s
           ORDER BY check_at,id LIMIT 10""",(remote,))
         return list(cur.fetchall())
 

@@ -144,3 +144,38 @@ html[data-app-theme="dark"] .ai-dashboard-checklist,html[data-app-theme="dark"] 
 #aiTools .ai-tool-mode select {width:100%;min-width:0}
 #aiTools details {margin-top:12px}
 @media(max-width:520px){#aiTools .ai-tool-mode {grid-template-columns:minmax(0,1fr);gap:4px}}
+#aiFollowUps .fub-form {margin:1rem 0;max-width:760px;display:grid;gap:.8rem;padding:18px;color:#eaf1fb;background:#111b26;border:1px solid #283747;border-radius:12px;box-sizing:border-box;color-scheme:dark;font-family:system-ui,sans-serif}
+#aiFollowUps .fub-form input:not([type=checkbox]),#aiFollowUps .fub-form select,#aiFollowUps .fub-form textarea {background:#152231;color:#eef5ff;border:1px solid #3a4a5b;border-radius:7px;padding:9px;min-height:42px;font:inherit}
+#aiFollowUps .fub-form h4,#aiFollowUps .fub-form h5,#aiFollowUps .fub-form p {margin:0}
+#aiFollowUps .fub-intro p,#aiFollowUps .fub-panel summary span,#aiFollowUps .fub-form .fub-note,#aiFollowUps .fub-action p {color:#b6c5d8;font-size:.87rem}
+#aiFollowUps .fub-panel {margin:0;border:1px solid #304050;border-radius:8px;background:#1a2938;overflow:hidden}
+#aiFollowUps .fub-panel>summary {cursor:pointer;list-style:none;display:grid;grid-template-columns:1rem auto 1fr;align-items:center;gap:.55rem;padding:12px;min-height:22px;text-align:start}
+#aiFollowUps .fub-panel>summary::-webkit-details-marker {display:none}
+#aiFollowUps .fub-panel>summary::before {content:"›";font-size:1.15rem;color:#aabdd4}
+#aiFollowUps .fub-panel[open]>summary::before {transform:rotate(90deg)}
+#aiFollowUps .fub-panel>summary:focus-visible {outline:2px solid #70a6ff;outline-offset:-3px}
+#aiFollowUps .fub-panel>summary span {min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#aiFollowUps .fub-body {display:grid;gap:10px;min-width:0;padding:12px;border-top:1px solid #304050}
+#aiFollowUps .fub-duration,#aiFollowUps .fub-action-head {display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:8px}
+#aiFollowUps .fub-action-head {grid-template-columns:minmax(0,1fr) auto}
+#aiFollowUps .fub-nested {background:#162331}
+#aiFollowUps .fub-action {display:grid;gap:6px;padding:8px;background:#162331;border-radius:7px;border:1px solid #304050}
+#aiFollowUps .fub-form button {background:#253646;color:#ecf4ff;border:1px solid #415268;border-radius:7px;padding:8px 12px;min-height:40px;cursor:pointer}
+#aiFollowUps .fub-form button:disabled {opacity:.5;cursor:default}
+#aiFollowUps .fub-form button.fub-blue {background:#2877e9;border-color:#3c85ef;color:white;font-weight:600}
+#aiFollowUps .fub-form .fub-add-step {justify-self:start}
+#aiFollowUps .fub-form .fub-icon {font-size:1.2rem;padding:4px 12px}
+#aiFollowUps .fub-links,#aiFollowUps .fub-footer,#aiFollowUps .fub-row {display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+#aiFollowUps .fub-row {justify-content:space-between}
+#aiFollowUps .fub-footer {border-top:1px solid #304050;padding-top:12px}
+#aiFollowUps .fub-day {display:grid;grid-template-columns:minmax(90px,1.1fr) minmax(0,1fr) minmax(0,1fr) auto;gap:6px;align-items:center}
+#aiFollowUps .fub-day b {overflow-wrap:anywhere;font-weight:500}
+#aiFollowUps .fub-switch {position:relative;display:block;width:40px;height:28px}
+#aiFollowUps .fub-switch input {position:absolute;inset:0;opacity:0;width:100%;height:100%;cursor:pointer;margin:0;z-index:1}
+#aiFollowUps .fub-switch span {position:absolute;inset:3px 0;background:#526174;border-radius:20px}
+#aiFollowUps .fub-switch span::after {content:"";position:absolute;inset:3px auto 3px 3px;width:16px;border-radius:50%;background:white}
+#aiFollowUps .fub-switch input:checked+span {background:#2877e9}
+#aiFollowUps .fub-switch input:checked+span::after {left:21px}
+#aiFollowUps .fub-switch input:focus-visible+span {outline:2px solid #9bc2ff;outline-offset:2px}
+@media(max-width:460px){#aiFollowUps .fub-form {padding:12px;gap:8px}#aiFollowUps .fub-panel>summary {padding:10px;grid-template-columns:12px minmax(0,1fr)}#aiFollowUps .fub-panel>summary span {grid-column:2}#aiFollowUps .fub-day {grid-template-columns:minmax(86px,1.15fr) minmax(0,1fr) minmax(0,1fr) auto;gap:4px;font-size:.82rem}#aiFollowUps .fub-form input[type=time] {padding:5px;font-size:.83rem}}
+#aiFollowUps:has([data-fub]) .fu-workspace {grid-template-columns:minmax(0,1fr)}

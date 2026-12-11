@@ -7,10 +7,32 @@ import json
 from tenant_zernio_client import APIError, ProtocolError, _date, _id
 
 TABLE = "saas_zernio_tiktok_automatic_history"
-JOIN = """
- JOIN saas_zernio_tiktok_automatic_turns a USING(tenant_id,source_id,incarnation,account_id,request_id)
- JOIN saas_zernio_tiktok_bindings b USING(tenant_id,source_id,incarnation,account_id)
-"""
+def _joins(cur):
+    cur.execute("SELECT to_regclass('saas_ai_follow_up_live') IS NOT NULL AS present")
+    repeat = """
+      UNION ALL
+      SELECT original.inbound_at,'sent',f.conversation_id
+      FROM saas_ai_follow_up_live f JOIN saas_zernio_tiktok_automatic_turns original
+        ON original.tenant_id=f.tenant_id AND original.source_id=f.channel_id
+        AND original.request_id::text=COALESCE(f.context->>'original_request',f.source_id) AND original.conversation_id=f.conversation_id
+      WHERE (f.tenant_id,f.channel_id,f.id,f.agent_id,f.conversation_id)=
+            (o.tenant_id,o.source_id,o.request_id,o.agent_ref,o.conversation_id)
+        AND original.incarnation=o.incarnation AND original.account_id=o.account_id AND original.state='sent'
+        AND f.context @> '{"repeat_contact":true,"adapter":"zernio_direct","attempted":true}'
+        AND f.context->>'source_revision'=o.incarnation::text AND f.context->>'account_id'=o.account_id
+    """ if cur.fetchone()['present'] else ''
+    return f"""
+      JOIN LATERAL (
+        SELECT initial.inbound_at,initial.state,initial.conversation_id
+        FROM saas_zernio_tiktok_automatic_turns initial
+        WHERE (initial.tenant_id,initial.source_id,initial.incarnation,initial.account_id,initial.request_id)=
+              (o.tenant_id,o.source_id,o.incarnation,o.account_id,o.request_id)
+        {repeat}
+      ) a ON TRUE
+      JOIN saas_zernio_tiktok_bindings b ON
+        (b.tenant_id,b.source_id,b.incarnation,b.account_id)=(o.tenant_id,o.source_id,o.incarnation,o.account_id)
+    """
+
 PROOF = """
  o.state='accepted' AND o.agent_ref IS NOT NULL AND o.provider_message_id IS NOT NULL
  AND a.state='sent' AND o.conversation_id=a.conversation_id
@@ -46,9 +68,10 @@ def _scope(receiver):
 def candidates(cur, receiver):
     if not ready(cur):
         return []
+    joins=_joins(cur)
     cur.execute(f"""SELECT o.request_id::text,o.conversation_id,o.provider_message_id,
          o.payload_digest,a.inbound_at,o.created_at
-      FROM saas_zernio_tiktok_outbox o {JOIN}
+      FROM saas_zernio_tiktok_outbox o {joins}
       WHERE o.tenant_id=%s::uuid AND o.source_id=%s::uuid AND o.incarnation=%s::uuid
         AND o.account_id=%s AND o.created_at>now()-interval '24 hours' AND {PROOF} AND {MISSING}
         AND NOT EXISTS (SELECT 1 FROM {TABLE} h WHERE
@@ -88,8 +111,9 @@ def verified_message(page, candidate, account, *, now):
 
 
 def _save(cur, receiver, candidate, message):
+    joins=_joins(cur)
     cur.execute(f"""INSERT INTO {TABLE}(tenant_id,source_id,request_id,sent_at,body,sender_id)
-      SELECT o.tenant_id,o.source_id,o.request_id,%s,%s,%s FROM saas_zernio_tiktok_outbox o {JOIN}
+      SELECT o.tenant_id,o.source_id,o.request_id,%s,%s,%s FROM saas_zernio_tiktok_outbox o {joins}
       WHERE o.tenant_id=%s::uuid AND o.source_id=%s::uuid AND o.incarnation=%s::uuid AND o.account_id=%s
         AND o.request_id=%s::uuid AND o.conversation_id=%s AND o.provider_message_id=%s
         AND o.payload_digest=%s AND {PROOF} AND {MISSING}
@@ -121,10 +145,11 @@ def history_union(cur,scope,incarnation,thread):
     """Only append inside an already-authorized detail query, before paging."""
     if not ready(cur):
         return "",(),""
+    joins=_joins(cur)
     stable = f"""LEFT JOIN LATERAL (
        SELECT o.provider_message_id AS stable_id,h.sent_at AS stable_at
        FROM {TABLE} h JOIN saas_zernio_tiktok_outbox o USING(tenant_id,source_id,request_id)
-       {JOIN}
+       {joins}
        WHERE (o.tenant_id,o.source_id,o.account_id,o.conversation_id)=
              (m.tenant_id,m.source_id,m.account_id,m.conversation_id)
          AND o.incarnation=%s::uuid AND m.direction='outgoing' AND {PROOF}
@@ -134,7 +159,7 @@ def history_union(cur,scope,incarnation,thread):
     return f"""UNION ALL
        SELECT o.provider_message_id,'outgoing',h.sent_at,h.body,h.sender_id,NULL,'[]'::jsonb
        FROM {TABLE} h JOIN saas_zernio_tiktok_outbox o USING(tenant_id,source_id,request_id)
-       {JOIN}
+       {joins}
        WHERE o.tenant_id=%s::uuid AND o.source_id=%s::uuid AND o.account_id=%s AND o.incarnation=%s::uuid
          AND o.conversation_id=%s AND {PROOF} AND {MISSING}
     """,(*scope,incarnation,thread),stable

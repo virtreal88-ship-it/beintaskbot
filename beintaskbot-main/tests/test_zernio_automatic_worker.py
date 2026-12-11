@@ -19,8 +19,12 @@ from types import SimpleNamespace
 from tenant_linear_policy import TenantLinearError
 
 
-@pytest.mark.parametrize("takeover,handoff", [(False,False),(True,False),(False,True)])
-def test_signed_tiktok_arrival_can_send_once_or_stop_after_takeover(db,monkeypatch,takeover,handoff):
+@pytest.mark.parametrize("takeover,handoff,repeat_mode", [(False,False,None),(True,False,None),(False,True,None),(False,False,"accepted"),(False,False,"staff"),(False,False,"incoming"),(False,False,"unknown"),(False,False,"builder_multi"),(False,False,"builder_takeover"),(False,False,"builder_stage")])
+def test_signed_tiktok_arrival_can_send_once_or_stop_after_takeover(db,monkeypatch,takeover,handoff,repeat_mode):
+    if repeat_mode=='builder_stage':
+        from tenant_platform_core import _ensure_schema
+        _ensure_schema(db)
+        db.commit()
     with db.cursor() as cur:
         epoch,scope=setup(cur)
         now=datetime.now(timezone.utc)
@@ -43,6 +47,41 @@ def test_signed_tiktok_arrival_can_send_once_or_stop_after_takeover(db,monkeypat
               VALUES(%s::uuid,%s::uuid,%s::uuid,'phrase','Synthetic handoff',%s::jsonb,
                '["handoff_after_reply"]'::jsonb,true,%s)""",
               (A,uuid4(),AGENT,json.dumps({"phrase":"Synthetic"}),since))
+        if repeat_mode:
+            from tenant_zernio_direct_work import provision_repeat_close
+            provision_repeat_close(cur)
+            from tenant_ai_follow_up_store import provision_schema
+            from tenant_ai_follow_up_live import provision
+            provision_schema(cur)
+            provision(cur)
+            config=dict(enabled=True,automatic_on_silence=True,
+                steps=[dict(kind='fixed_message',delay=24,unit='hours',content='Synthetic reminder')])
+            if repeat_mode.startswith('builder_'):
+                fixed=dict(kind='fixed_message',content='Synthetic reminder')
+                step=dict(delay=24,unit='hours',condition='unanswered',actions=[fixed,dict(kind='dialog.close')])
+                steps=[{**step,'actions':[fixed]},step] if repeat_mode=='builder_multi' else [step]
+                if repeat_mode=='builder_stage':
+                    from tenant_external_dialog_schema import migrate
+                    from tenant_zernio_dialog_read import _rev
+                    migrate(cur)
+                    thread_route=uuid4()
+                    deal_id=uuid4()
+                    cur.execute("INSERT INTO saas_tenant_pipelines (tenant_id,pipeline_id,name) VALUES (%s,'local','Synthetic')",(A,))
+                    cur.execute("INSERT INTO saas_tenant_pipeline_stages (tenant_id,pipeline_id,stage_id,name) VALUES (%s,'local','old','Old'),(%s,'local','next','Next')",(A,A))
+                    cur.execute("""INSERT INTO saas_crm_native_deals (tenant_id,id,title,pipeline_id,stage_id)
+                         VALUES (%s,%s,'Synthetic deal','local','old')""",(A,deal_id))
+                    cur.execute("""INSERT INTO saas_external_dialog_routes
+                         (tenant_id,id,provider,account_id,thread_id,peer_id,source_revision)
+                         VALUES (%s,%s,'tiktok',%s,'one','native-contact',%s)""",
+                         (A,thread_route,CA,_rev((A,CA,scope.account_id),scope.incarnation,'one')))
+                    cur.execute("""INSERT INTO saas_external_dialog_documents
+                         (tenant_id,route_id,kind,id,created_by) VALUES (%s,%s,'deal',%s,11)""",(A,thread_route,deal_id))
+                    steps[0]['actions'].insert(1,dict(kind='deal.move',content='',parameters={'stage_id':'next'}))
+                config=dict(schema_version=2,enabled=True,work_hours=None,message_limit=len(steps),
+                            name='synthetic builder',steps=steps)
+            cur.execute("""INSERT INTO saas_ai_follow_up_scenarios
+              (tenant_id,agent_id,id,config,created_by) VALUES(%s,%s,%s,%s::jsonb,11)""",
+              (A,AGENT,uuid4(),json.dumps(config)))
         outbox.migrate(cur)
         mirror.provision(cur)
         outbox.enable_after_cutover(cur,*scope.scope,legacy_fence_receipt=uuid4(),archive_manifest_digest='a'*64,
@@ -57,6 +96,17 @@ def test_signed_tiktok_arrival_can_send_once_or_stop_after_takeover(db,monkeypat
     monkeypatch.setattr("tenant_zernio_automatic_send.is_permanently_retired",
         lambda _cur, route:route==(*scope.scope,scope.account_id))
     calls=[]
+    env={'AI_REPEAT_CONTACT_LIVE_ENABLED':'1','AI_REPEAT_CONTACT_TENANT':A} if repeat_mode else {}
+    if repeat_mode:
+        import tenant_ai_repeat_contact_live as live_repeat
+        import tenant_ai_repeat_contact_policy as repeat_policy
+        import tenant_zernio_repeat_contact as direct_repeat
+        monkeypatch.setattr(live_repeat,'DELAY',timedelta())
+        monkeypatch.setattr(repeat_policy,'DELAY',timedelta())
+        if repeat_mode.startswith('builder_'):
+            monkeypatch.setattr(live_repeat,'delay_for',lambda *_:timedelta())
+            monkeypatch.setattr(direct_repeat,'delay_for',lambda *_:timedelta())
+        monkeypatch.setattr(direct_repeat,'is_permanently_retired',lambda *_:True)
     monkeypatch.setattr(modeling,"choose_api_credential",lambda *_:("fixture-key","company"))
     reserved=[]
     monkeypatch.setattr(modeling,"reserve",lambda _cur,*args,**kwargs:reserved.append(args) or "fixture-reservation")
@@ -100,8 +150,8 @@ def test_signed_tiktok_arrival_can_send_once_or_stop_after_takeover(db,monkeypat
             calls.append("send")
             return {"success":True,"data":{"conversationId":"one","messageId":"confirmed-native"}}
     async def run():
-        outcome=await worker.process_one(env={},transaction=transaction,model=model,client=Provider())
-        retry=await worker.process_one(env={},transaction=transaction,model=model,client=Provider())
+        outcome=await worker.process_one(env=env,transaction=transaction,model=model,client=Provider())
+        retry=await worker.process_one(env=env,transaction=transaction,model=model,client=Provider())
         return outcome,retry
     assert asyncio.run(run())==("skipped" if takeover else "sent",None)
     assert calls==(["model"] if takeover else ["model","send"])
@@ -110,6 +160,57 @@ def test_signed_tiktok_arrival_can_send_once_or_stop_after_takeover(db,monkeypat
     assert len(reserved)==len(charged)==1
     rows=db.execute("SELECT state FROM saas_ai_conversation_state WHERE tenant_id=%s::uuid AND provider='tiktok'",(A,))
     assert rows==([{"state":"human"}] if handoff else [])
+
+    if repeat_mode:
+        first_at=datetime.now(timezone.utc)-timedelta(milliseconds=50)
+        def receipt(ident,text,when,direction='outgoing'):
+            return {'id':ident,'accountId':scope.account_id,'conversationId':'one','platform':'tiktok',
+                'direction':direction,'message':text,'senderId':'synthetic-business',
+                'sentAt':when.isoformat(timespec='milliseconds'),'attachments':[],'isDeleted':False}
+        provider_replies=[]
+        class RepeatProvider(Provider):
+            async def list_messages(self,thread,*,limit):
+                rows=[receipt('confirmed-native','Synthetic reply',first_at),*provider_replies]
+                if repeat_mode=='incoming':
+                    rows.append(receipt('new-customer','Thanks',datetime.now(timezone.utc),'incoming'))
+                return {'messages':rows}
+            async def send_message(self,thread,*,key,text):
+                assert thread=='one' and key and text=='Synthetic reminder' and not db.transaction
+                calls.append('repeat')
+                if repeat_mode=='unknown':
+                    raise TimeoutError
+                if repeat_mode=='builder_takeover':
+                    db.execute("UPDATE saas_zernio_tiktok_direct_work SET state='accepted',operator_id=11,revision=revision+1")
+                    db.commit()
+                pid='confirmed-repeat-'+str(len(provider_replies))
+                provider_replies.append(receipt(pid,text,datetime.now(timezone.utc)))
+                return {'success':True,'data':{'conversationId':'one','messageId':pid}}
+        if repeat_mode=='staff':
+            db.execute("UPDATE saas_zernio_tiktok_direct_work SET state='accepted',operator_id=11,revision=revision+1")
+            db.commit()
+        async def follow():
+            return [await direct_repeat.process_one(env=env,scope=scope,transaction=transaction,client=RepeatProvider())
+                    for _ in range(3 if repeat_mode=='builder_multi' else 2)]
+        result=asyncio.run(follow())
+        expected={'accepted':['complete',None],'builder_takeover':['complete',None],
+                  'builder_multi':['complete','complete',None],'builder_stage':['complete',None]}.get(repeat_mode,['stopped',None])
+        assert result==expected, db.execute("SELECT reason,context FROM saas_ai_follow_up_live")
+        assert calls.count('repeat')=={'accepted':1,'unknown':1,'builder_multi':2,'builder_takeover':1,'builder_stage':1}.get(repeat_mode,0)
+        assert db.execute("SELECT state FROM saas_zernio_tiktok_direct_work")==[
+            {'state':{'accepted':'closed','staff':'accepted','incoming':'waiting','unknown':'waiting',
+                      'builder_multi':'closed','builder_takeover':'accepted','builder_stage':'closed'}[repeat_mode]}]
+        if repeat_mode=='builder_stage':
+            assert db.execute("SELECT stage_id FROM saas_crm_native_deals WHERE id=%s",(deal_id,))==[{'stage_id':'next'}]
+            assert db.execute("SELECT context->'effects' AS effects FROM saas_ai_follow_up_live")==[
+                {'effects':['message_sent','stage_changed','dialog_closed']}]
+        if repeat_mode in {'accepted','builder_multi','builder_stage'}:
+            class RepeatReadback(RepeatProvider):
+                async def list_messages(self,thread,*,limit):
+                    return {'messages':[receipt('confirmed-native','Synthetic reply',first_at),
+                        *provider_replies]}
+            asyncio.run(mirror.reconcile(scope,RepeatReadback(),transaction))
+            assert len(db.execute("SELECT request_id FROM saas_zernio_tiktok_automatic_history"))==(3 if repeat_mode=='builder_multi' else 2)
+        return
 
     if takeover:
         return
