@@ -28,27 +28,42 @@ def ready(cur):
     return cur.fetchone()['ready']
 
 
-def counts(cur,scope,actor,threads):
-    if not threads or not ready(cur):return {}
+def _unread(cur,scope,actor,threads):
+    if not threads:return {}
     from tenant_zernio_dialog_read import _STAFF_MESSAGE_PROOF
     tenant,source,account,incarnation=scope
-    cur.execute(f'''SELECT m.conversation_id,count(*)::int AS unread_count
+    has_cursor=ready(cur)
+    cursor_join=f'''LEFT JOIN {TABLE} r ON (r.tenant_id,r.source_id,r.account_id,r.incarnation,r.conversation_id,r.actor)=
+        (m.tenant_id,m.source_id,m.account_id,b.incarnation,m.conversation_id,%s)''' if has_cursor else ''
+    cursor_condition='AND (r.actor IS NULL OR (m.first_observed_at,m.platform_message_id)>(r.observed_at,r.message_id))' if has_cursor else ''
+    cur.execute(f'''SELECT DISTINCT ON (m.conversation_id) m.conversation_id,
+      count(*) OVER (PARTITION BY m.conversation_id)::int AS unread_count,
+      m.platform_message_id AS unread_message_id,m.first_observed_at AS unread_message_at
       FROM saas_zernio_tiktok_messages m JOIN saas_zernio_tiktok_bindings b
         USING(tenant_id,source_id,account_id)
-      LEFT JOIN {TABLE} r ON (r.tenant_id,r.source_id,r.account_id,r.incarnation,r.conversation_id,r.actor)=
-        (m.tenant_id,m.source_id,m.account_id,b.incarnation,m.conversation_id,%s)
+      {cursor_join}
       WHERE (m.tenant_id,m.source_id,m.account_id,b.incarnation)=(%s::uuid,%s::uuid,%s,%s::uuid)
         AND b.state='active' AND m.conversation_id=ANY(%s::text[]) AND m.direction='incoming'
         AND {_STAFF_MESSAGE_PROOF}
-        AND (r.actor IS NULL OR (m.first_observed_at,m.platform_message_id)>(r.observed_at,r.message_id))
-      GROUP BY m.conversation_id''',(actor,tenant,source,account,incarnation,threads))
-    return {row['conversation_id']:row['unread_count'] for row in cur.fetchall()}
+        {cursor_condition}
+      ORDER BY m.conversation_id,m.first_observed_at DESC,m.platform_message_id DESC''',
+      (*((actor,) if has_cursor else ()),tenant,source,account,incarnation,threads))
+    return {row['conversation_id']:row for row in cur.fetchall()}
+
+
+def counts(cur,scope,actor,threads):
+    return {thread:row['unread_count'] for thread,row in _unread(cur,scope,actor,threads).items()}
 
 
 def enrich(cur,scope,actor,page):
     rows=page.get('dialogs',[])
-    unread=counts(cur,scope,actor,[row['thread'] for row in rows])
-    for row in rows:row['unread_count']=unread.get(row['thread'],0)
+    unread=_unread(cur,scope,actor,[row['thread'] for row in rows])
+    for row in rows:
+        item=unread.get(row['thread'])
+        row['unread_count']=item['unread_count'] if item else 0
+        if item:
+            row.update(unread_message_id=item['unread_message_id'],
+                       unread_message_at=item['unread_message_at'].isoformat())
     return page
 
 

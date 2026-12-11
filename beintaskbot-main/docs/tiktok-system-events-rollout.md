@@ -17,7 +17,8 @@ rechecks this state and permissions on every write.
 
 1. Apply `migrations/zernio_tiktok_direct_work_events.sql` after the TikTok
    signed conversation projection schema is present and before enabling the
-   application code. The migration is additive and idempotent.
+   application code. The migration is additive and idempotent. It also provisions
+   per-employee read cursors on installations created before unread tracking.
 2. Deploy the application commit. If the new event table is not yet present,
    accept/close transitions continue to work and only their timeline entries
    are omitted until the migration is applied.

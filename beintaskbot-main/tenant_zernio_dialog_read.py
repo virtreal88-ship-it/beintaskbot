@@ -96,7 +96,11 @@ def _work_events(cur, scope, incarnation, thread):
             for row in cur.fetchall()]
 
 
-def list_dialogs(cur,profile,source,account,incarnation,*,limit=30,before=None,fresh_scope=None):
+def _queue_states(queue):
+    return {"active": ["accepted"], "completed": ["closed","dismissed"]}.get(queue)
+
+
+def list_dialogs(cur,profile,source,account,incarnation,*,limit=30,before=None,fresh_scope=None,queue=None):
     """Owner pilot list only until authoritative employee queue visibility is wired."""
     scope,inc,current=_context(cur,profile,source,account,incarnation,fresh_scope=fresh_scope)
     if current["role"]!="owner":
@@ -108,7 +112,16 @@ def list_dialogs(cur,profile,source,account,incarnation,*,limit=30,before=None,f
         stamp,ident=_cursor(before,_rev(scope,inc,None))
         clause="AND (last_message_at,conversation_id)<(%s,%s)"
         params=(stamp,ident)
-    cur.execute(f"""SELECT conversation_id,last_message_at FROM saas_zernio_tiktok_conversations
+    if states:=_queue_states(queue):
+        from tenant_zernio_direct_work import TABLE, ready
+        if not ready(cur):
+            return {"dialogs":[],"next_before":None,"shadow":True,"archive":False,"history_complete":False}
+        clause+=f""" AND EXISTS(SELECT 1 FROM {TABLE} w WHERE
+            (w.tenant_id,w.source_id,w.account_id,w.conversation_id)=
+            (c.tenant_id,c.source_id,c.account_id,c.conversation_id)
+            AND w.incarnation=%s::uuid AND w.state=ANY(%s::text[]))"""
+        params+=(inc,states)
+    cur.execute(f"""SELECT conversation_id,last_message_at FROM saas_zernio_tiktok_conversations c
        WHERE {_SCOPE} {clause} ORDER BY last_message_at DESC,conversation_id DESC LIMIT %s""",
        (*scope,*params,limit+1))
     seen=cur.fetchall()
@@ -250,13 +263,16 @@ def _staff(cur, profile, receiver):
     return subject
 
 
-def staff_list_dialogs(cur, profile, receiver, *, limit=30, before=None):
+def staff_list_dialogs(cur, profile, receiver, *, limit=30, before=None, queue=None):
     """Texts, status and ordering come only from the current eligible queue."""
     from tenant_zernio_staff_access import list_visibility
     subject = _staff(cur, profile, receiver)
     limit = _limit(limit)
     revision = _rev(subject.route[:3], subject.incarnation, ["staff-read-queue", subject.actor])
     visibility, visibility_params = list_visibility(subject)
+    if states:=_queue_states(queue):
+        visibility=f"({visibility}) AND w.state=ANY(%s::text[])"
+        visibility_params=(*visibility_params,states)
     before_params, before_clause = (), ""
     if before is not None:
         before_params = _cursor(before,revision)

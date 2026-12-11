@@ -18,7 +18,12 @@ def test_unread_is_per_employee_and_only_advances_to_displayed_message(setup):
     scope=(*receiver.scope[:2],receiver.account_id,receiver.incarnation)
     with board.cursor() as cur:
         rows=staff_list_dialogs(cur,_auth(31),receiver)['dialogs']
-        assert next(row for row in rows if row['thread']=='new')['unread_count']==1
+        unread=next(row for row in rows if row['thread']=='new')
+        assert unread['unread_count']==1
+        assert unread['unread_message_id']
+        assert unread['unread_message_at']
+        assert [row['thread'] for row in staff_list_dialogs(cur,_auth(31),receiver,queue='active')['dialogs']]==['assigned']
+        assert [row['thread'] for row in staff_list_dialogs(cur,_auth(31),receiver,queue='completed')['dialogs']]==['closed']
         revision=_actor(cur,receiver,31).revision('new')
         first=staff_history(cur,_auth(31),receiver,'new',expected_revision=revision)['messages'][-1]['message']
         assert mark(cur,_auth(31),receiver,'new',revision,first,staff_enabled=True)['unread_count']==0
@@ -34,6 +39,8 @@ def test_unread_is_per_employee_and_only_advances_to_displayed_message(setup):
         consume(cur,receiver.incarnation)
         assert counts(cur,scope,31,['new'])=={}
         assert counts(cur,scope,32,['new'])=={'new':2},'outgoing replies never increment unread'
+        rows=staff_list_dialogs(cur,_auth(32),receiver)['dialogs']
+        assert next(row for row in rows if row['thread']=='new')['unread_message_id']=='later'
 
         for who,target,proof in [(_auth(31),'assigned',revision),(_auth(33),'assigned',_actor(cur,receiver,33).revision('assigned'))]:
             with pytest.raises(TenantLinearError):mark(cur,who,receiver,target,proof,first,staff_enabled=True)

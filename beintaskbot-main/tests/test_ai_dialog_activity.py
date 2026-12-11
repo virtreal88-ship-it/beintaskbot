@@ -6,7 +6,7 @@ from uuid import uuid4
 import pytest
 
 from tenant_ai_dialog_activity import page,record,widget_revision,tiktok_page
-from test_internal_ai_tools import A,B,CA,AGENT,workspace,db
+from test_internal_ai_tools import A,B,CA,CB,AGENT,workspace,db
 from test_tenant_support_inbox import database
 
 if os.environ.get('BEINTASKBOT_TEST_POSTGRES_DSN'):

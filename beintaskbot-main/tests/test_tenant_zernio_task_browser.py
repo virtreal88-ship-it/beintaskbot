@@ -54,6 +54,8 @@ def test_exact_task_origin_is_offered_only_for_accepted_reader(width,role):
                         assert payload['fields']=={'title':'Synthetic TikTok deal','pipeline_id':'p','stage_id':'s'}
                         linked['deals']=[{'id':deal_id,'title':'Synthetic TikTok deal'}]
                         return await route.fulfill(json={'success':True,'result':{'id':deal_id}})
+                    if payload['action']=='zernio_notes':
+                        return await route.fulfill(json={'success':True,'result':{'notes':[],'route_revision':REV}})
                     assert payload['action']=='zernio_list'
                     linked['tasks']=([{'id':'synthetic-task','title':'Synthetic linked task'}]
                                      if await page.evaluate('window.taskCalls.length') else [])

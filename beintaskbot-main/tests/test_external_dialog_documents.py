@@ -274,11 +274,11 @@ def test_zernio_internal_comment_is_private_and_source_bound(external,monkeypatc
     db,proof=external
     with db.cursor() as cur:provision_schema(cur)
     db.commit()
-    monkeypatch.setattr(tenant_zernio_task_origin,'authorize',lambda cur,profile,origin,write=False:proof)
+    monkeypatch.setattr(tenant_zernio_task_origin,'authorize',lambda cur,profile,origin,write=False:origin)
     before=db.execute('SELECT id FROM saas_crm_messages ORDER BY id')
     command={'action':'comment','request_id':str(uuid.uuid4()),'fields':{'note':'TikTok staff only'},
              'expected_route_revision':proof['source_revision']}
-    result=documents.operate(PROFILE,proof,command,zernio=True)
+    result=documents.operate({**PROFILE,'display_name':'Operator'},proof,command,zernio=True)
     assert result['route_revision']==proof['source_revision']
     assert result['notes'][0]['note']=='TikTok staff only'
     assert result['notes'][0]['employee_name']

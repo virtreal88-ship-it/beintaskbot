@@ -179,6 +179,7 @@
     }
     host.replaceChildren(); host.remove();
     window.tenantOperator?.setZernioListCount?.(0,false);
+    window.tenantOperator?.setTikTokUnread?.(0);
     if (opened && id('operatorConversationContent')?.contains(opened.shell))
       window.tenantOperator?.closeDialog(false,true,true);
   }
@@ -264,29 +265,64 @@
   }
   function scheduleList(ctx,delay=listInterval) {
     clearTimeout(ctx.listTimer);
-    if(still(ctx)&&!document.hidden)
+    if(still(ctx))
       ctx.listTimer=setTimeout(()=>void list(ctx,null,true),delay);
   }
   function expireStaffRows(ctx) {
     if(!ctx.staff||!still(ctx)||Date.now()<(ctx.listGrantedUntil||0))return;
     draw(ctx);
   }
+  function publishUnread(ctx) {
+    const total=[...(ctx.unread?.values()||[])].reduce((sum,count)=>sum+count,0);
+    window.tenantOperator?.setTikTokUnread?.(total);
+  }
+  function observeUnread(ctx,rows) {
+    const observed=ctx.incoming||new Map(), unread=new Map();
+    const opened=chat?.ctx===ctx?chat:null;
+    for(const row of rows.values()){
+      const count=Math.max(0,Number(row.unread_count)||0);
+      unread.set(row.thread,count);
+      const message=row.unread_message_id;
+      if(!count||typeof message!=='string'||!message)continue;
+      const previous=observed.get(row.thread);
+      const at=Date.parse(row.unread_message_at||'');
+      if(ctx.incoming && message!==previous && (previous||at>=ctx.alertsStarted)){
+        const viewing=opened?.row.thread===row.thread&&!document.hidden&&document.hasFocus()
+          &&opened.checked&&opened.scroll.getClientRects().length
+          &&opened.scroll.scrollHeight-opened.scroll.clientHeight-opened.scroll.scrollTop<24;
+        window.tenantOperator?.alertTikTokIncoming?.({provider:'tiktok',zernio:true,lead_id:0,
+          channel_id:ctx.source,conversation_id:row.thread,source_revision:row.journal_source_revision},message,viewing);
+      }
+      observed.delete(row.thread);observed.set(row.thread,message);
+    }
+    while(observed.size>250)observed.delete(observed.keys().next().value);
+    ctx.incoming=observed;ctx.unread=unread;publishUnread(ctx);
+  }
+  const scopedRows=page=>new Map(page.dialogs
+    .filter(row=>typeof row.thread==='string'&&/^[a-f0-9]{64}$/.test(row.journal_source_revision))
+    .map(row=>[row.thread,row]));
   async function list(ctx,before,background=false) {
-    if(!still(ctx)||ctx.loading||document.hidden)return;
+    if(!still(ctx)||ctx.loading)return;
     if(background&&!host.parentElement?.getClientRects().length){scheduleList(ctx);return;}
     clearTimeout(ctx.listTimer);
     const request=ctx.listRequest=new AbortController();
-    const started=Date.now(), previousProof=ctx.listGrantedUntil||0;
+    const started=Date.now(), previousProof=ctx.listGrantedUntil||0, queue=ctx.queue;
+    ctx.alertsStarted??=started;
     ctx.loading=true;
     try {
-      const page=await get(ctx,'dialogs',{before,limit:25},request.signal);
-      if(!still(ctx)||request.signal.aborted||document.hidden)return;
+      const [page,alerts]=await Promise.all([
+        get(ctx,'dialogs',{before,limit:25,queue},request.signal),
+        !before&&queue?get(ctx,'dialogs',{limit:25},request.signal).catch(()=>null):null
+      ]);
+      if(!still(ctx)||request.signal.aborted)return;
       if(ctx.staff&&(Date.now()-started>=15000||page.shadow!==true)){
         throw Object.assign(new Error('TikTok staff queue proof unavailable'),{status:409});
       }
-      const fresh=new Map(page.dialogs
-        .filter(row=>typeof row.thread==='string'&&/^[a-f0-9]{64}$/.test(row.journal_source_revision))
-        .map(row=>[row.thread,row]));
+      const fresh=scopedRows(page);
+      if(!before){
+        if(!queue)observeUnread(ctx,fresh);
+        else if(alerts&&(!ctx.staff||alerts.shadow===true))observeUnread(ctx,scopedRows(alerts));
+      }
       if(before){
         if(!ctx.staff||previousProof>Date.now()){
           for(const [thread,row] of fresh)ctx.rows.set(thread,row);
@@ -322,12 +358,17 @@
       }
     }catch(err){
       if(!still(ctx)||request.signal.aborted)return;
-      ctx.failed=true;ctx.rows.clear();ctx.next=null;ctx.paged=false;
-      if([401,403,404,409].includes(err.status)&&chat?.ctx===ctx)
-        window.tenantOperator?.closeDialog(false,true,true);
+      const denied=[401,403,404,409].includes(err.status);
+      if(denied||!ctx.rows.size){
+        ctx.failed=true;ctx.rows.clear();ctx.next=null;ctx.paged=false;
+      }
+      if(denied){
+        ctx.unread?.clear();publishUnread(ctx);
+        if(chat?.ctx===ctx)window.tenantOperator?.closeDialog(false,true,true);
+      }
     }finally{
       if(ctx.listRequest===request)ctx.listRequest=null;
-      ctx.loading=false;draw(ctx);scheduleList(ctx);
+      ctx.loading=false;draw(ctx);scheduleList(ctx,ctx.queue===queue?listInterval:0);
     }
   }
   function openDialogPanel(panel) {
@@ -388,7 +429,7 @@
     commentInput.setAttribute('aria-label',internalCommentWords()[0]);commentInput.placeholder=internalCommentWords()[0];
     const commentButton=el('button',internalCommentWords()[1],'outline');commentButton.type='submit';
     const commentStatus=el('p');commentStatus.setAttribute('role','status');
-    commentForm.append(commentInput,commentButton,commentStatus);footer.append(commentForm);
+    commentForm.append(commentInput,commentButton,commentStatus);
     main.append(tools,scroll,footer);
     body.append(main); shell.append(body); content.replaceChildren(shell);
     id('operatorWorkspace').dataset.selected='true'; id('operatorDialogs').dataset.conversationOpen='true';
@@ -451,7 +492,7 @@
     const draftKey=JSON.stringify([ctx.key,row.thread,row.journal_source_revision]);
     const view=chat={ctx,row,route,exactRoute,peer,header,profile,shell,log,scroll:log,status,earlier,workBar,workButton,workBadge,workStatus,pilotButton,
       reply,contact,contactButton,sidebar,panelButton,dealButton,documents,documentStatus,company,companyLabel,companySummary,companyBody,taskButton,taskStatus,draftKey,abort:new AbortController(),nodes:new Map(),messages:[],localReplies:new Map()};
-    Object.assign(view,{createActions,commentForm,commentInput,commentButton,commentStatus,systemEvents:new Map(),internalComments:new Map()});
+    Object.assign(view,{createActions,footer,commentForm,commentInput,commentButton,commentStatus,systemEvents:new Map(),internalComments:new Map()});
     commentForm.addEventListener('submit',event=>{event.preventDefault();void sendInternalComment(view);});
     company.addEventListener('toggle',()=>{
       if(chat!==view)return;
@@ -1089,6 +1130,7 @@
           view.internalComments.set(note.id,note);
       }
       view.commentAllowed=result.can_comment===true&&allowed;
+      if(view.commentAllowed&&!view.commentForm.isConnected)view.footer.append(view.commentForm);
       view.commentForm.hidden=!view.commentAllowed;
       renderTimeline(view);
     }catch{
@@ -1208,7 +1250,7 @@
     view.status.textContent=words()[6]; view.status.hidden=false;
   }
   async function markVisibleRead(view) {
-    if(chat!==view||!still(view.ctx)||!view.readTracking||document.hidden||!view.scroll.getClientRects().length||!view.checked||view.moreAfter||
+    if(chat!==view||!still(view.ctx)||!view.readTracking||document.hidden||!document.hasFocus()||!view.scroll.getClientRects().length||!view.checked||view.moreAfter||
        Date.now()>=(view.grantedUntil||0)||view.scroll.scrollHeight-view.scroll.clientHeight-view.scroll.scrollTop>=24)return;
     const last=[...view.messages].reverse().find(message=>message.direction==='incoming');
     if(!last||view.markedRead===last.id||view.markingRead)return;
@@ -1225,6 +1267,9 @@
       view.markedRead=last.id;
       const row=view.ctx.rows.get(view.row.thread);
       if(row){row.unread_count=result.unread_count;draw(view.ctx);}
+      if(view.ctx.unread?.has(view.row.thread)){
+        view.ctx.unread.set(view.row.thread,result.unread_count);publishUnread(view.ctx);
+      }
     }catch{/* Keep the badge until a server-confirmed read; never retry a send. */}
     finally{
       view.markingRead=false;
@@ -1342,6 +1387,12 @@
     }
     const key=JSON.stringify([member.tenant_id,member.telegram_id,source,staff]);
     if(state?.key!==key){reset();state={member,source,key,staff,rows:new Map(),abort:new AbortController()};}
+    const queue=['active','completed'].includes(options.queue)?options.queue:null;
+    if(state.queue!==queue){
+      state.queue=queue;state.rows.clear();state.next=null;state.paged=false;state.failed=false;
+      state.listRequest?.abort();
+      if(state.started&&!state.loading)scheduleList(state,0);
+    }
     state.search=String(search||'').toLowerCase();
     if(host.parentElement!==id('operatorRows'))id('operatorRows')?.append(host);
     if(!state.started){state.started=true;void list(state,null);} else draw(state);
@@ -1515,15 +1566,11 @@
   }
   for(const event of ['tenant-auth-invalid','tenant-auth-pending'])document.addEventListener(event,reset);
   document.addEventListener('tenant-view', e=>{if(e.detail?.view!=='dialogs')reset();});
+  window.addEventListener('focus',()=>{if(chat)void markVisibleRead(chat);});
   document.addEventListener('visibilitychange',()=>{
-    if(state){
-      clearTimeout(state.listTimer);
-      if(document.hidden)state.listRequest?.abort();
-      else{
-        expireStaffRows(state);
-        if(state.loading)scheduleList(state,state.listRequest?.signal.aborted?0:listInterval);
-        else void list(state,null,true);
-      }
+    if(state&&!document.hidden){
+      expireStaffRows(state);
+      if(!state.loading)void list(state,null,true);
     }
     if(!chat)return;
     if(!document.hidden){

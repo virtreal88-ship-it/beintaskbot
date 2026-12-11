@@ -273,7 +273,7 @@ def operate(profile,proof,data,*,zernio=False):
                 from tenant_tiktok_source import source_access
                 keys=(tenant,proof['provider'],route_id,proof['conversation_id'],0)
                 if action=='comment':
-                    if not source_access(current,'update'):
+                    if not zernio and not source_access(current,'update'):
                         raise TenantLinearError('comment_forbidden',403)
                     if data.get('expected_route_revision')!=proof['source_revision']:
                         raise TenantLinearError('external_route_changed',409)
@@ -288,7 +288,7 @@ def operate(profile,proof,data,*,zernio=False):
                 system_events=_tiktok_created_events(cur,tenant,actor,proof,route_id) if zernio else []
                 conn.commit()
                 return {'notes':notes,'system_events':system_events,'route_revision':proof['source_revision'],
-                        'can_comment':source_access(current,'update')}
+                        'can_comment':zernio or source_access(current,'update')}
             explicit_refs=_references(cur,tenant,route_id)
             refs=list(explicit_refs)
             match=_confirmed_contact(cur,tenant,actor,proof['confirmed_phone'],route_id)
