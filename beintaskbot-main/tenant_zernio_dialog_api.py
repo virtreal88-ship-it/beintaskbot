@@ -70,6 +70,10 @@ def _read(connection,profile,cfg,detail,args,info_enabled,work_enabled=False,con
                             from tenant_zernio_staff_reply import can_reopen, offer
                             if (manual:=offer(cur,profile,cfg,data,owner_reply_env)) is not None:
                                 data.update(manual_reply=manual,can_reply=True)
+                                if owner_reply_env.get('ZERNIO_TIKTOK_STAFF_DRAFT_ENABLED')=='1':
+                                    from tenant_zernio_staff_draft import offer as draft_offer
+                                    data['manual_reply']['draft']=draft_offer(cur,profile,cfg,data,owner_reply_env)
+
                             elif row["state"]=="closed":
                                 subject=principal(cur,profile,cfg.source_id,cfg.account_id,cfg.incarnation,receiver=cfg)
                                 if can_reopen(cur,subject,cfg,data["thread"],row,owner_reply_env):

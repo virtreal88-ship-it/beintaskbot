@@ -126,7 +126,7 @@ def test_only_accepted_semi_automatic_mode_enters_draft_generator(monkeypatch,mo
     conn.cursor.side_effect=lambda:nullcontext(Mock())
     monkeypatch.setattr('tenant_platform._connect',lambda:nullcontext(conn))
     monkeypatch.setattr('tenant_operator_access.access',lambda *a:(tenant,3,None))
-    monkeypatch.setattr(review,'_route_context',lambda *a:(tenant,3,{}, {'mode':mode}))
+    monkeypatch.setattr(review,'_route_context',lambda *a,**k:(tenant,3,{}, {'mode':mode}))
     if not acceptance:
         def deny(*a):
             raise TenantLinearError('ai_dialog_assignment_required',409)
@@ -147,3 +147,22 @@ def test_only_accepted_semi_automatic_mode_enters_draft_generator(monkeypatch,mo
         assert result=={'available':False}
         get_history.assert_not_called()
         model.assert_not_called()
+
+
+@pytest.mark.parametrize('provider',['connect','operator_widget','kommo'])
+@pytest.mark.parametrize('mode',['manual','review','automatic'])
+def test_explicit_draft_is_mode_independent_and_ignores_schedule(monkeypatch,provider,mode):
+    dialog={'provider':provider,'lead_id':31,'channel_id':'source','conversation_id':'chat','can_send':True}
+    monkeypatch.setattr('tenant_operator_dialogs.history',lambda *a,**k:{'dialog':dialog,'messages':[{'body':'Synthetic','direction':'incoming'}]})
+    def context(cur,profile,route,*,respect_schedule):
+        assert respect_schedule is False
+        assert route==(provider,'source','chat',31)
+        return profile['tenant_id'],profile['telegram_id'],{}, {'id':'synthetic','mode':mode}
+    monkeypatch.setattr(review,'_route_context',context)
+    def generate(*args,**kwargs):
+        assert kwargs['review'] is False
+        assert args[6](None)[3]['mode']==mode
+        return {'text':'Editable synthetic draft'}
+    monkeypatch.setattr('tenant_tiktok_ai_draft.generate_for_route',generate)
+    command={**dialog,'action':'reply_draft','request_id':str(uuid4())};command.pop('can_send')
+    assert review.draft({'tenant_id':str(uuid4()),'telegram_id':3},command)['text']=='Editable synthetic draft'

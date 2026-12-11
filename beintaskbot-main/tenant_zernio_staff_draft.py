@@ -8,11 +8,11 @@ from psycopg import Error as PostgresError
 from tenant_ai_agents_api import _expected
 from tenant_linear_policy import TenantLinearError
 from tenant_tiktok_ai_draft import _context, agent_status, generate_for_route
-from tenant_zernio_dialog_read import staff_history
+from tenant_zernio_dialog_read import history as owner_history, staff_history
 from tenant_zernio_direct_send_api import FIELDS, HEADERS
 from tenant_zernio_direct_work_api import _object
 from tenant_zernio_outbox import _id, _positive, _uuid
-from tenant_zernio_staff_reply import _available, _claim, configured_scope
+from tenant_zernio_staff_reply import OWNER_FLAG, _available, _claim, configured_scope
 from worker_crm_capacity import session_io, with_capacity_response
 
 FLAG = "ZERNIO_TIKTOK_STAFF_DRAFT_ENABLED"
@@ -34,7 +34,7 @@ def _agent(cur, profile, scope, thread, revision, work_revision, actor, *, allow
     def authority(check, tenant, current_actor, source):
         return (str(tenant),str(current_actor),source)==(scope.tenant_id,str(actor),scope.source_id) and (
             _selection(check,profile,scope,thread,revision,work_revision,allow_owner=allow_owner)[0]==actor)
-    return _context(cur,profile,scope.source_id,dialog_authority=authority)
+    return _context(cur,profile,scope.source_id,respect_schedule=False,dialog_authority=authority)
 
 
 def offer(cur, profile, scope, page, env):
@@ -43,8 +43,8 @@ def offer(cur, profile, scope, page, env):
         return False
     thread, revision, work_revision = page["thread"], page["journal_source_revision"],manual["work_revision"]
     try:
-        actor,_ = _selection(cur,profile,scope,thread,revision,work_revision)
-        tenant,_,config,agent = _agent(cur,profile,scope,thread,revision,work_revision,actor)
+        actor,_ = _selection(cur,profile,scope,thread,revision,work_revision,allow_owner=env.get(OWNER_FLAG)=="1")
+        tenant,_,config,agent = _agent(cur,profile,scope,thread,revision,work_revision,actor,allow_owner=env.get(OWNER_FLAG)=="1")
         return agent_status(cur,tenant,"tiktok",config,agent)["available"] is True
     except TenantLinearError:
         return False
@@ -63,10 +63,14 @@ def route(*,member,canonical_origin,connection,env=None):
         def current(cur):
             if not _available(cur,scope,env):
                 raise TenantLinearError("dialog_unavailable",404)
-            return _selection(cur,profile,scope,thread,revision,work_revision)
+            return _selection(cur,profile,scope,thread,revision,work_revision,allow_owner=env.get(OWNER_FLAG)=="1")
 
         def history(cur):
-            page = staff_history(cur,profile,scope,thread,expected_revision=revision,limit=16)
+            if profile.get('role')=='owner' and env.get(OWNER_FLAG)=='1':
+                page=owner_history(cur,profile,scope.source_id,scope.account_id,scope.incarnation,thread,
+                                   expected_revision=revision,limit=16,fresh_scope=scope)
+            else:
+                page=staff_history(cur,profile,scope,thread,expected_revision=revision,limit=16)
             return [{"message":row["message"],"body":row["body"],"outgoing":row["outgoing"],
                      "media_kind":"unsupported" if row["attachments"] else None}
                     for row in page["messages"]]
@@ -79,7 +83,7 @@ def route(*,member,canonical_origin,connection,env=None):
         def context(cur):
             if current(cur)!=(actor,latest) or history(cur)!=evidence:
                 raise TenantLinearError("dialog_changed",409)
-            return _agent(cur,profile,scope,thread,revision,work_revision,actor)
+            return _agent(cur,profile,scope,thread,revision,work_revision,actor,allow_owner=env.get(OWNER_FLAG)=="1")
 
         result = generate_for_route(profile,"tiktok",scope.source_id,thread,request_id,evidence,context)
         return result["text"]

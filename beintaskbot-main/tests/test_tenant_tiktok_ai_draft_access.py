@@ -44,6 +44,18 @@ def test_tiktok_draft_binds_agent_source_assignee_and_request(db, monkeypatch):
         assert drafts.generate_draft(profile,source,'thread',request,history)['text']=='Draft to review'
     provider.assert_called_once()
     assert provider.call_args.args[1]=='gpt-6-luna'
+    for mode in ('manual','review','automatic'):
+        db.execute('UPDATE saas_ai_agents SET mode=%s WHERE id=%s',(mode,agent));db.commit()
+        monkeypatch.setattr('tenant_ai_agent_schedule.is_open',lambda _:False)
+        assert drafts.availability(profile,source)['available'] is True
+        assert drafts.generate_draft(profile,source,'thread',str(uuid4()),history)['text']=='Draft to review'
+    media={'messages':[{'message':'attachment-only','body':'do not infer this payload','media_kind':'unsupported','outgoing':False}],
+           'work':{'state':'accepted','operator':'11'}}
+    assert drafts.generate_draft(profile,source,'thread',str(uuid4()),media)['text']=='Draft to review'
+    sent=json.dumps(provider.call_args.args,default=str)
+    assert 'NOT been read or analyzed' in sent
+    assert 'do not infer this payload' not in sent
+    monkeypatch.setattr('tenant_ai_agent_schedule.is_open',lambda _:True)
     db.execute("UPDATE saas_ai_agents SET mode='review',scopes='[{\"provider\":\"all_channels\"}]'::jsonb WHERE id=%s",(agent,))
     db.commit()
     assert drafts.availability(profile,source)['review'] is True

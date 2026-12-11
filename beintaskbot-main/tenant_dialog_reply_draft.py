@@ -160,7 +160,7 @@ def draft(profile, command):
     def current(cur):
         if review and check_acceptance(cur)!=accepted:
             raise TenantLinearError('ai_tool_context_changed',409)
-        value=_route_context(cur,profile,route)
+        value=_route_context(cur,profile,route,respect_schedule=review)
         if review and value[3]['mode']!='review':
             raise TenantLinearError('ai_review_dialog_unavailable',409)
         return value
@@ -246,7 +246,7 @@ async def kommo_draft(profile, command, request):
         current_tenant,_,policy=access(cur,profile,'dialogs','update')
         if current_tenant!=tenant or not policy.can_read_kommo_chat({**deal,'tenant_id':tenant}):
             raise TenantLinearError('ai_permission_required',403)
-        return _route_context(cur,profile,(provider,channel,conversation,lead),kommo_deal=deal)
+        return _route_context(cur,profile,(provider,channel,conversation,lead),kommo_deal=deal,respect_schedule=False)
 
     return await asyncio.to_thread(generate_for_route,profile,provider,channel,conversation,command.get('request_id'),
                                    messages,current,review=review)
