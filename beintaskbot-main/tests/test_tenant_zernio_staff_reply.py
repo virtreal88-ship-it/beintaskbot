@@ -323,9 +323,10 @@ def test_owner_can_reply_and_reopen_only_own_claim_when_explicitly_enabled(setup
 def test_owner_draft_uses_reply_permission_and_ignores_agent_mode(setup,monkeypatch,mode):
     import tenant_zernio_staff_draft as ai
     from tenant_zernio_staff_reply import OWNER_FLAG
+    from tenant_zernio_dialog_api import worker_route as reads, ENDPOINT as READ
     db,initial,_=setup
     env={**config(initial.incarnation),'TIKTOK_PILOT_ENABLED':'0','ZERNIO_TIKTOK_STAFF_WORK_ENABLED':'1',
-         'ZERNIO_TIKTOK_STAFF_READ_ENABLED':'1',FLAG:'1',OWNER_FLAG:'1',ai.FLAG:'1'}
+         'ZERNIO_TIKTOK_STAFF_READ_ENABLED':'1',FLAG:'1',OWNER_FLAG:'1',ai.FLAG:'1','ZERNIO_TIKTOK_DIRECT_API_KEY':'synthetic-test-only-credential'}
     scope=configured_receiver(env)
     profile=_auth(11,role='owner')
     with db.cursor() as cur:
@@ -339,6 +340,7 @@ def test_owner_draft_uses_reply_permission_and_ignores_agent_mode(setup,monkeypa
     monkeypatch.setattr(ai,'_context',context)
     monkeypatch.setattr('tenant_tiktok_ai_draft._credential_ready',lambda *_:True)
     monkeypatch.setattr(ai,'_available',lambda *_:True)
+    monkeypatch.setattr('tenant_zernio_staff_reply._available',lambda *_:True)
     page={'thread':'new','journal_source_revision':revision,'manual_reply':{'work_revision':2}}
     with db.cursor() as cur:
         assert ai.offer(cur,profile,scope,page,env)
@@ -350,9 +352,13 @@ def test_owner_draft_uses_reply_permission_and_ignores_agent_mode(setup,monkeypa
         return {'text':'Synthetic editable draft'}
     monkeypatch.setattr(ai,'generate_for_route',generate)
     async def exercise():
-        app=web.Application();app.router.add_route(*ai.route(member=lambda *_a,**_k:profile,
-            canonical_origin=ORIGIN,connection=lambda:db,env=env))
+        args=dict(member=lambda *_a,**_k:profile,canonical_origin=ORIGIN,connection=lambda:db,env=env)
+        app=web.Application();app.router.add_route(*ai.route(**args));app.router.add_route(*reads(**args))
         async with TestClient(TestServer(app)) as client:
+            page=await client.get(READ,params={'expected_tenant_id':scope.tenant_id,'expected_user_id':'11',
+                'channel_id':scope.source_id,'thread':'new','expected_revision':revision})
+            assert page.status==200
+            assert (await page.json())['manual_reply']['draft'] is True
             response=await client.post(ai.ENDPOINT,headers={'Origin':ORIGIN},json={
                 'expected_tenant_id':scope.tenant_id,'expected_user_id':'11','channel_id':scope.source_id,
                 'thread':'new','expected_source_revision':revision,'expected_work_revision':2,'request_id':str(uuid4())})
