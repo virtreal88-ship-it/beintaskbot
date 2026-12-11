@@ -112,6 +112,14 @@ function startApi(){
       await page.waitForFunction(()=>document.querySelectorAll('.fu-history li').length===2);
       assert.equal(commands[2].minutes,120);
       await page.locator('[data-fu-edit]').click();
+      assert(new URL(page.url()).searchParams.get('ai_followup'));
+      await page.reload();
+      await page.locator('[data-fu-editor]').waitFor({state:'visible'});
+      assert.equal(await page.locator('[data-fu-editor] [name=name]').inputValue(),'Уточнение после консультации');
+      await page.goBack();
+      await page.locator('[data-fu-edit]').waitFor({state:'visible'});
+      await page.goForward();
+      await page.locator('[data-fu-editor]').waitFor({state:'visible'});
       assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
       if(screenshotDir&&locale==='ru'){
         fs.mkdirSync(screenshotDir,{recursive:true});
@@ -123,6 +131,7 @@ function startApi(){
           await page.screenshot({path:path.join(screenshotDir,'follow-ups-mobile-history.png')});
         }
       }
+      await page.locator('[data-fu-editor-back]').click();
       await page.locator('[data-fu-cancel]').click();
       await page.locator('[data-fu-run]').waitFor({state:'hidden'});
       assert.equal(commands[3].action,'cancel');
