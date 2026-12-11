@@ -19,8 +19,8 @@ from test_tenant_zernio_direct_actions import ORIGIN, config
 from test_tenant_zernio_staff_access import _actor, _auth, db, database, setup
 
 
-@pytest.mark.parametrize("outcome,permanent",[("accepted",False),("unknown",False),("not_sent",False),("accepted",True)])
-def test_staff_reply_persists_intent_across_requests(setup,outcome,permanent):
+@pytest.mark.parametrize("outcome,permanent,recovery",[("accepted",False,False),("unknown",False,False),("not_sent",False,False),("accepted",True,False),("accepted",False,True)])
+def test_staff_reply_persists_intent_across_requests(setup,outcome,permanent,recovery):
     db, initial_scope, _=setup
     env={**config(initial_scope.incarnation),"TIKTOK_PILOT_ENABLED":"0","RAILWAY_DEPLOYMENT_ID":str(uuid4()),
          "ZERNIO_TIKTOK_DIRECT_API_KEY":"fixture-zernio-credential","ZERNIO_TIKTOK_STAFF_WORK_ENABLED":"1",
@@ -112,6 +112,28 @@ def test_staff_reply_persists_intent_across_requests(setup,outcome,permanent):
         own=_actor(cur,scope,31)
         other=_actor(cur,scope,32)
         assert apply_work(cur,own,thread,expected_revision=source_rev,action="close",expected_work_revision=2)["work"]["state"]=="closed"
+        if recovery:
+            import tenant_zernio_automatic_history as mirror
+            # Simulate pre-fix accepted replies: payload cleared, no webhook/history.
+            cur.execute("DELETE FROM saas_zernio_tiktok_automatic_history")
+            assert mirror.candidates(cur,scope)
+            cur.execute("SELECT count(*) AS n FROM saas_zernio_tiktok_outbox WHERE body IS NOT NULL")
+            assert cur.fetchone()['n']==0
+            cur.execute("SELECT provider_message_id,created_at FROM saas_zernio_tiktok_outbox WHERE state='accepted'")
+            receipts=list(cur.fetchall())
+            class Readback:
+                account_id=scope.account_id
+                async def list_messages(self,selected,*,limit):
+                    assert selected==thread and limit==30
+                    return {'messages':[dict(id=r['provider_message_id'],accountId=scope.account_id,
+                        conversationId=thread,platform='tiktok',direction='outgoing',isDeleted=False,
+                        attachments=[],message='Synthetic first' if r['provider_message_id']=='1' else 'Synthetic second',
+                        sentAt=r['created_at'].isoformat(),senderId='synthetic-business') for r in receipts]}
+            async def transaction(callback):
+                return callback(cur)
+            asyncio.run(mirror.reconcile(scope,Readback(),transaction))
+            asyncio.run(mirror.reconcile(scope,Readback(),transaction))
+            assert mirror.candidates(cur,scope)==[]
         from tenant_zernio_dialog_read import history as owner_history,staff_history
         owner_page=owner_history(cur,_auth(11),scope.source_id,scope.account_id,scope.incarnation,thread,
                                  expected_revision=source_rev,fresh_scope=scope)
@@ -403,3 +425,23 @@ def test_owner_draft_uses_reply_permission_and_ignores_agent_mode(setup,monkeypa
             assert (await response.json())['text']=='Synthetic editable draft'
     asyncio.run(exercise())
     assert calls==['new']
+
+
+@pytest.mark.parametrize("field,value",[
+    ("accountId","other-account"),("conversationId","other-thread"),("id","other-message"),
+    ("direction","incoming"),("message","Different text"),("isDeleted",True),
+    ("attachments",[{"type":"image"}]),("sentAt","2000-01-01T00:00:00Z"),
+])
+def test_manual_history_recovery_rejects_unproven_provider_text(field,value):
+    from hashlib import sha256
+    from tenant_zernio_automatic_history import verified_message
+    now=datetime.now(timezone.utc)
+    payload=json.dumps({'text':'Synthetic reply'},sort_keys=True,separators=(',',':'),ensure_ascii=False)
+    candidate={'provider_message_id':'receipt-1','conversation_id':'thread-1',
+               'payload_digest':sha256(payload.encode()).hexdigest(),
+               'created_at':now-timedelta(seconds=2),'inbound_at':now-timedelta(seconds=7)}
+    row={'id':'receipt-1','accountId':'synthetic-account','conversationId':'thread-1',
+         'platform':'tiktok','direction':'outgoing','message':'Synthetic reply',
+         'sentAt':now.isoformat(),'senderId':'synthetic-business','attachments':[],'isDeleted':False}
+    assert verified_message({'messages':[row]},candidate,'synthetic-account',now=now)
+    assert verified_message({'messages':[{**row,field:value}]},candidate,'synthetic-account',now=now) is None
