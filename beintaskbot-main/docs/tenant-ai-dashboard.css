@@ -203,3 +203,12 @@ html[data-app-theme="dark"] .ai-dashboard-checklist,html[data-app-theme="dark"] 
 .ai-trigger-table .ai-trigger-switch[aria-checked=true] {background:var(--brand)}
 .ai-trigger-table .ai-trigger-switch span {display:block;width:20px;height:20px;border-radius:50%;background:#fff;box-shadow:0 1px 2px #0003;transition:transform .15s}
 .ai-trigger-table .ai-trigger-switch[aria-checked=true] span {transform:translateX(20px)}
+
+.ai-trigger-editor-heading {margin-bottom:20px}
+.ai-trigger-editor-heading h2 {margin:8px 0 0;color:var(--ink)}
+.ai-trigger-editor-heading [data-trigger-return] {margin-bottom:12px}
+
+.ai-editor-page:has(.ai-trigger-editing) > .ai-editor-page-head,
+.ai-editor-page:has(#aiFollowUps [data-fu-editor]) > .ai-editor-page-head,
+.ai-editor-page:has(.ai-trigger-editing) .ai-editor-section-nav,
+.ai-editor-page:has(#aiFollowUps [data-fu-editor]) .ai-editor-section-nav {display:none!important}
