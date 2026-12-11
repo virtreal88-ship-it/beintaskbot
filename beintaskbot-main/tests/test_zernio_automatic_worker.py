@@ -19,12 +19,15 @@ from types import SimpleNamespace
 from tenant_linear_policy import TenantLinearError
 
 
-@pytest.mark.parametrize("takeover,handoff,repeat_mode", [(False,False,None),(True,False,None),(False,True,None),(False,False,"accepted"),(False,False,"staff"),(False,False,"incoming"),(False,False,"unknown"),(False,False,"builder_multi"),(False,False,"builder_takeover"),(False,False,"builder_stage")])
+@pytest.mark.parametrize("takeover,handoff,repeat_mode", [(False,False,None),(False,False,"continued"),(False,False,"stale_after"),(False,False,"history_unavailable"),(True,False,None),(False,True,None),(False,False,"accepted"),(False,False,"staff"),(False,False,"incoming"),(False,False,"unknown"),(False,False,"builder_multi"),(False,False,"builder_takeover"),(False,False,"builder_stage")])
 def test_signed_tiktok_arrival_can_send_once_or_stop_after_takeover(db,monkeypatch,takeover,handoff,repeat_mode):
     if repeat_mode=='builder_stage':
         from tenant_platform_core import _ensure_schema
         _ensure_schema(db)
         db.commit()
+    context_mode=repeat_mode if repeat_mode in {'continued','stale_after','history_unavailable'} else None
+    if context_mode:
+        repeat_mode=None
     with db.cursor() as cur:
         epoch,scope=setup(cur)
         now=datetime.now(timezone.utc)
@@ -115,6 +118,11 @@ def test_signed_tiktok_arrival_can_send_once_or_stop_after_takeover(db,monkeypat
     def fake_generate(_key,_model,_mode,lines,*_args,**kw):
         assert lines[-1]["text"]=="Synthetic message"
         assert kw["strict_usage"] is True and "virtual assistant" in kw["instructions"]
+        assert "Continue the existing conversation" in kw["instructions"]
+        assert kw["extra_context"]["greeting_context"]["start_index"]==(2 if context_mode=='continued' else 0)
+        if context_mode=='continued':
+            assert lines[:-1]==[{"speaker":"customer","text":"Hello"},
+                               {"speaker":"operator","text":"Do you have a printer?"}]
         calls.append("model")
         return "Synthetic reply",{"input_tokens":20,"output_tokens":6,"total_tokens":26}
     monkeypatch.setattr(modeling,"generate",fake_generate)
@@ -132,7 +140,7 @@ def test_signed_tiktok_arrival_can_send_once_or_stop_after_takeover(db,monkeypat
     async def model(scope_arg,job,snapshot,*,transaction,admit_model):
         assert scope_arg==scope and snapshot["agent"]["id"]==AGENT
         assert await transaction(admit_model) is not None
-        reply=await modeling.model_turn(scope_arg,job,snapshot,transaction=transaction,admit_model=admit_model)
+        reply=await modeling.model_turn(scope_arg,job,snapshot,transaction=transaction,admit_model=admit_model,client=Provider())
         if takeover:
             def claim(cur):
                 cur.execute("""UPDATE saas_zernio_tiktok_direct_work SET state='accepted',operator_id=11
@@ -140,11 +148,33 @@ def test_signed_tiktok_arrival_can_send_once_or_stop_after_takeover(db,monkeypat
             await transaction(claim)
         return reply
 
+    provider_reads=[]
     class Provider:
         account_id=scope.account_id
         async def get_conversation(self,thread):
             assert thread=="one"
             return {"status":"active","participantId":"native-contact"}
+        async def list_messages(self,thread,*,limit):
+            assert thread=="one" and limit==16 and not db.transaction
+            provider_reads.append(thread)
+            if context_mode=='history_unavailable':
+                raise TimeoutError
+            latest = {
+                "id":"external-1","accountId":scope.account_id,"conversationId":"one","platform":"tiktok",
+                "direction":"incoming","senderId":"native-contact","message":"Synthetic message",
+                "sentAt":inbound["message"]["sentAt"],"attachments":[]
+            }
+            when=datetime.fromisoformat(latest["sentAt"])
+            rows=[latest]
+            if context_mode=='continued':
+                rows += [{**latest,"id":"sent-on-native","direction":"outgoing","senderId":"business",
+                          "message":"Do you have a printer?","sentAt":(when-timedelta(seconds=1)).isoformat()},
+                         {**latest,"id":"first-inbound","message":"Hello",
+                          "sentAt":(when-timedelta(seconds=2)).isoformat()}]
+            if context_mode=='stale_after' and len(provider_reads)>1:
+                rows.insert(0,{**latest,"id":"manual-reply","direction":"outgoing","senderId":"business",
+                               "message":"An employee replied","sentAt":(when+timedelta(seconds=1)).isoformat()})
+            return {"messages":rows}
         async def send_message(self,thread,*,key,text):
             assert thread=="one" and key and text=="Synthetic reply" and not db.transaction
             calls.append("send")
@@ -153,11 +183,13 @@ def test_signed_tiktok_arrival_can_send_once_or_stop_after_takeover(db,monkeypat
         outcome=await worker.process_one(env=env,transaction=transaction,model=model,client=Provider())
         retry=await worker.process_one(env=env,transaction=transaction,model=model,client=Provider())
         return outcome,retry
-    assert asyncio.run(run())==("skipped" if takeover else "sent",None)
-    assert calls==(["model"] if takeover else ["model","send"])
+    skipped=takeover or context_mode in {'stale_after','history_unavailable'}
+    assert asyncio.run(run())==("skipped" if skipped else "sent",None)
+    expected=[] if context_mode=='history_unavailable' else (["model"] if skipped else ["model","send"])
+    assert calls==expected
     rows=db.execute("SELECT state,agent_ref::text AS agent FROM saas_zernio_tiktok_outbox")
-    assert rows==([] if takeover else [{"state":"accepted","agent":AGENT}])
-    assert len(reserved)==len(charged)==1
+    assert rows==([] if skipped else [{"state":"accepted","agent":AGENT}])
+    assert len(reserved)==len(charged)==int('model' in expected)
     rows=db.execute("SELECT state FROM saas_ai_conversation_state WHERE tenant_id=%s::uuid AND provider='tiktok'",(A,))
     assert rows==([{"state":"human"}] if handoff else [])
 
@@ -212,7 +244,7 @@ def test_signed_tiktok_arrival_can_send_once_or_stop_after_takeover(db,monkeypat
             assert len(db.execute("SELECT request_id FROM saas_zernio_tiktok_automatic_history"))==(3 if repeat_mode=='builder_multi' else 2)
         return
 
-    if takeover:
+    if skipped:
         return
 
     class Readback:

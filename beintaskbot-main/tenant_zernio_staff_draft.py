@@ -1,4 +1,5 @@
 """Opt-in, employee-initiated draft. No transport or automatic actions."""
+import asyncio
 import json
 import os
 
@@ -8,7 +9,9 @@ from psycopg import Error as PostgresError
 from tenant_ai_agents_api import _expected
 from tenant_linear_policy import TenantLinearError
 from tenant_tiktok_ai_draft import _context, agent_status, generate_for_route
-from tenant_zernio_dialog_read import history as owner_history, staff_history
+from tenant_zernio_direct_fresh_guard import direct_client
+from tenant_zernio_reply_context import combine, local_history, provider_page
+from tenant_zernio_staff_send_pilot import ScopedSession
 from tenant_zernio_direct_send_api import FIELDS, HEADERS
 from tenant_zernio_direct_work_api import _object
 from tenant_zernio_outbox import _id, _positive, _uuid
@@ -65,27 +68,27 @@ def route(*,member,canonical_origin,connection,env=None):
                 raise TenantLinearError("dialog_unavailable",404)
             return _selection(cur,profile,scope,thread,revision,work_revision,allow_owner=env.get(OWNER_FLAG)=="1")
 
-        def history(cur):
-            if profile.get('role')=='owner' and env.get(OWNER_FLAG)=='1':
-                page=owner_history(cur,profile,scope.source_id,scope.account_id,scope.incarnation,thread,
-                                   expected_revision=revision,limit=16,fresh_scope=scope)
-            else:
-                page=staff_history(cur,profile,scope,thread,expected_revision=revision,limit=16)
-            return [{"message":row["message"],"body":row["body"],"outgoing":row["outgoing"],
-                     "media_kind":"unsupported" if row["attachments"] else None}
-                    for row in page["messages"]]
-
         with connection() as conn,conn.cursor() as cur:
             cur.execute("SET LOCAL statement_timeout='5s'")
             actor,latest = current(cur)
-            evidence = history(cur)
+            local = local_history(cur,scope,thread)
+
+        if local is None:
+            raise TenantLinearError("history_unavailable",503)
+        client = direct_client(ScopedSession(),scope,env=env)
+        page = asyncio.run(provider_page(client,scope.account_id,thread))
+        evidence = combine(local,page,scope.account_id,thread,latest,automatic=False)
+        if evidence is None:
+            raise TenantLinearError("dialog_changed" if page is not None else "history_unavailable",
+                                    409 if page is not None else 503)
 
         def context(cur):
-            if current(cur)!=(actor,latest) or history(cur)!=evidence:
+            if current(cur)!=(actor,latest) or local_history(cur,scope,thread)!=local:
                 raise TenantLinearError("dialog_changed",409)
             return _agent(cur,profile,scope,thread,revision,work_revision,actor,allow_owner=env.get(OWNER_FLAG)=="1")
 
-        result = generate_for_route(profile,"tiktok",scope.source_id,thread,request_id,evidence,context)
+        result = generate_for_route(profile,"tiktok",scope.source_id,thread,request_id,evidence,context,
+                                    zernio_continuity=True)
         return result["text"]
 
     @with_capacity_response

@@ -148,7 +148,7 @@ async def reconcile(receiver, client, transaction):
             await transaction(lambda cur:_save(cur,receiver,row,parsed))
 
 
-def history_union(cur,scope,incarnation,thread):
+def history_union(cur,scope,incarnation,thread,*,include_zernio_alias=False):
     """Only append inside an already-authorized detail query, before paging."""
     if not ready(cur):
         return "",(),""
@@ -163,8 +163,9 @@ def history_union(cur,scope,incarnation,thread):
          AND o.provider_message_id IN (m.platform_message_id,m.zernio_message_id)
        ORDER BY o.created_at DESC LIMIT 1
        ) reply_key ON TRUE"""
+    alias = ",o.provider_message_id" if include_zernio_alias else ""
     return f"""UNION ALL
-       SELECT o.provider_message_id,'outgoing',h.sent_at,h.body,h.sender_id,NULL,'[]'::jsonb
+       SELECT o.provider_message_id{alias},'outgoing',h.sent_at,h.body,h.sender_id,NULL,'[]'::jsonb
        FROM {TABLE} h JOIN saas_zernio_tiktok_outbox o USING(tenant_id,source_id,request_id)
        {joins}
        WHERE o.tenant_id=%s::uuid AND o.source_id=%s::uuid AND o.account_id=%s AND o.incarnation=%s::uuid

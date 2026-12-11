@@ -161,13 +161,16 @@ def install(app, wake, *, env=None, connection=None):
                 return callback(cur)
         return await session_io.run(run)
 
+    async def model_with_context(scope,job,snapshot,**kwargs):
+        return await model_turn(scope,job,snapshot,client=client,**kwargs)
+
     async def loop():
         while True:
             wake.clear()
             try:
                 # Cap each batch, leaving time for the web/other workers.
                 for _ in range(4):
-                    state=await process_one(env=env,transaction=transaction,model=model_turn,client=client)
+                    state=await process_one(env=env,transaction=transaction,model=model_with_context,client=client)
                     if state is None:
                         break
                     if state not in {"sent","deferred"}:
