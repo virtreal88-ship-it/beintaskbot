@@ -173,6 +173,10 @@ def feature_routes(context: TenantWebContext) -> list[tuple[str, str, Handler]]:
             zernio_dialogs = zernio_dialog_route(member=member, canonical_origin=origin)
             if zernio_dialogs is not None:
                 routes.append(zernio_dialogs)
+                from tenant_zernio_unread import route as zernio_read_route
+                if (zernio_read := zernio_read_route(member=member,canonical_origin=origin)) is not None:
+                    routes.append(zernio_read)
+
                 from tenant_zernio_direct_work_api import worker_route as zernio_work_route
                 zernio_work = zernio_work_route(member=member, canonical_origin=origin)
                 if zernio_work is not None:

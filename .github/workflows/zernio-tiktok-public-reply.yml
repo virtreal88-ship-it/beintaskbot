@@ -55,3 +55,5 @@ jobs:
           tests/test_tenant_ai_follow_up_store.py
           tests/test_tenant_zernio_dialog_read.py
           tests/test_tenant_zernio_staff_access.py
+          tests/test_tenant_zernio_staff_reply.py
+          tests/test_tenant_zernio_unread.py

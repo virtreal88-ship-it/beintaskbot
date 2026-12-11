@@ -1,4 +1,4 @@
-"""Mirror exact, positively confirmed AI text replies; never sends a message."""
+"""Retain exact, positively confirmed outgoing text replies; never sends a message."""
 import asyncio
 from datetime import datetime, timedelta, timezone
 from hashlib import sha256
@@ -8,6 +8,12 @@ from tenant_zernio_client import APIError, ProtocolError, _date, _id
 
 TABLE = "saas_zernio_tiktok_automatic_history"
 def _joins(cur):
+    cur.execute("SELECT to_regclass('saas_zernio_tiktok_automatic_turns') IS NOT NULL AS present")
+    if not cur.fetchone()['present']:
+        return """LEFT JOIN LATERAL (SELECT NULL::timestamptz AS inbound_at,
+          NULL::text AS state,NULL::text AS conversation_id) a ON TRUE
+          JOIN saas_zernio_tiktok_bindings b ON
+          (b.tenant_id,b.source_id,b.incarnation,b.account_id)=(o.tenant_id,o.source_id,o.incarnation,o.account_id)"""
     cur.execute("SELECT to_regclass('saas_ai_follow_up_live') IS NOT NULL AS present")
     repeat = """
       UNION ALL
@@ -22,7 +28,7 @@ def _joins(cur):
         AND f.context->>'source_revision'=o.incarnation::text AND f.context->>'account_id'=o.account_id
     """ if cur.fetchone()['present'] else ''
     return f"""
-      JOIN LATERAL (
+      LEFT JOIN LATERAL (
         SELECT initial.inbound_at,initial.state,initial.conversation_id
         FROM saas_zernio_tiktok_automatic_turns initial
         WHERE (initial.tenant_id,initial.source_id,initial.incarnation,initial.account_id,initial.request_id)=
@@ -34,10 +40,11 @@ def _joins(cur):
     """
 
 PROOF = """
- o.state='accepted' AND o.agent_ref IS NOT NULL AND o.provider_message_id IS NOT NULL
- AND a.state='sent' AND o.conversation_id=a.conversation_id
+ o.state='accepted' AND o.provider_message_id IS NOT NULL
  AND o.provider_conversation_id=o.conversation_id AND b.state='active'
- AND a.inbound_at>=b.activated_at
+ AND ((o.agent_ref IS NOT NULL AND a.state='sent' AND o.conversation_id=a.conversation_id
+       AND a.inbound_at>=b.activated_at)
+      OR (o.agent_ref IS NULL AND o.actor>0 AND o.created_at>=b.activated_at))
 """
 MISSING = """
  NOT EXISTS (SELECT 1 FROM saas_zernio_tiktok_messages m
@@ -73,7 +80,7 @@ def candidates(cur, receiver):
          o.payload_digest,a.inbound_at,o.created_at
       FROM saas_zernio_tiktok_outbox o {joins}
       WHERE o.tenant_id=%s::uuid AND o.source_id=%s::uuid AND o.incarnation=%s::uuid
-        AND o.account_id=%s AND o.created_at>now()-interval '24 hours' AND {PROOF} AND {MISSING}
+        AND o.account_id=%s AND o.agent_ref IS NOT NULL AND o.created_at>now()-interval '24 hours' AND {PROOF} AND {MISSING}
         AND NOT EXISTS (SELECT 1 FROM {TABLE} h WHERE
         (h.tenant_id,h.source_id,h.request_id)=(o.tenant_id,o.source_id,o.request_id))
       ORDER BY o.created_at DESC LIMIT 8""",_scope(receiver))

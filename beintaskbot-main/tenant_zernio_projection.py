@@ -68,6 +68,9 @@ def migrate(cur):
     cur.execute("""CREATE INDEX IF NOT EXISTS zernio_tiktok_shadow_comment_time
           ON saas_zernio_tiktok_comments(tenant_id,source_id,account_id,platform_post_id,created_at,platform_comment_id)""")
 
+    from tenant_zernio_unread import provision
+    provision(cur)
+
 
 _SCOPE = "tenant_id=%s::uuid AND source_id=%s::uuid AND account_id=%s"
 

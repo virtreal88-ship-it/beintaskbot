@@ -112,6 +112,26 @@ def test_staff_reply_persists_intent_across_requests(setup,outcome,permanent):
         own=_actor(cur,scope,31)
         other=_actor(cur,scope,32)
         assert apply_work(cur,own,thread,expected_revision=source_rev,action="close",expected_work_revision=2)["work"]["state"]=="closed"
+        from tenant_zernio_dialog_read import history as owner_history,staff_history
+        owner_page=owner_history(cur,_auth(11),scope.source_id,scope.account_id,scope.incarnation,thread,
+                                 expected_revision=source_rev,fresh_scope=scope)
+        staff_page=staff_history(cur,_auth(31),scope,thread,expected_revision=source_rev)
+        for history_page in (owner_page,staff_page):
+            sent=[row for row in history_page['messages'] if row['outgoing']]
+            if outcome=='accepted':
+                assert [(row['message'],row['body']) for row in sent]==[('1','Synthetic first'),('2','Synthetic second')]
+            elif outcome=='not_sent':
+                assert [(row['message'],row['body']) for row in sent]==[('2','Synthetic second')]
+            else:
+                assert sent==[]
+        if outcome=='accepted':
+            from test_tenant_zernio_projection import event,deliver,consume
+            echo=event('message.sent',seq=101,native='native-second-echo',external='2',thread=thread)
+            echo['message'].update(text='Synthetic second',attachments=[])
+            assert deliver(cur,scope.incarnation,echo)=='accepted'
+            consume(cur,scope.incarnation)
+            echoed=staff_history(cur,_auth(31),scope,thread,expected_revision=source_rev)
+            assert [(row['message'],row['body']) for row in echoed['messages'] if row['outgoing']]==[('1','Synthetic first'),('2','Synthetic second')]
         reopen=lambda c,a,t,w:can_reopen(c,a,scope,t,w,env)
         from tenant_linear_policy import TenantLinearError
         with pytest.raises(TenantLinearError):
