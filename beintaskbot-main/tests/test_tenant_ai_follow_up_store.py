@@ -218,3 +218,26 @@ def test_agent_rule_is_scoped_and_instagram_expiry_is_visible(sandbox, monkeypat
         assert [(row['source'],row['state'],row['reason']) for row in status]==[
             ('instagram','stopped','source_window_closed')]
     asyncio.run(request_flow(PROFILE,flow))
+
+def test_builder_uses_same_store_and_provider_window_without_side_effects(sandbox, monkeypatch):
+    async def flow(call):
+        key,sim=uid(),uid()
+        message=dict(kind='fixed_message',content='Synthetic')
+        config=dict(schema_version=2,enabled=False,name='Synthetic grouped',message_limit=1,work_hours=None,
+            steps=[dict(delay=24,unit='hours',condition='unanswered',
+                        actions=[message,dict(kind='dialog.close')])])
+        save=dict(action='save',id=key,expected_version=0,config=config)
+        await call(save)
+        monkeypatch.setenv('AI_REPEAT_CONTACT_LIVE_ENABLED','1')
+        monkeypatch.setenv('AI_REPEAT_CONTACT_TENANT',A)
+        saved=await call({**save,'expected_version':1,'config':{**config,'enabled':True}})
+        assert saved['scenarios'][0]['config']['steps'][0]['actions']==config['steps'][0]['actions']
+        await call(dict(action='start',id=sim,scenario_id=key,expected_version=2,
+                        source='instagram',has_deal=True,matches=True))
+        result=await call(dict(action='advance',id=sim,request_id=uid(),expected_version=1,
+                               minutes=1440,event='none'))
+        assert result['simulations'][0]['messages_sent']==0
+        assert result['history'][0]['detail']['actions']==[
+          dict(kind='fixed_message',state='skipped',reason='source_window_closed'),
+          dict(kind='dialog.close',state='skipped',reason='source_window_closed')]
+    asyncio.run(request_flow(PROFILE,flow))

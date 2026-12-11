@@ -4,7 +4,7 @@ from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from tenant_ai_agent_schedule import next_open
-from tenant_ai_follow_up_policy import _UNITS, _step
+from tenant_ai_follow_up_policy import _UNITS, _step, _text
 from tenant_linear_policy import TenantLinearError
 
 _SEND = ('fixed_message', 'generated_message')
@@ -93,7 +93,7 @@ def check(step, facts, *, now, previous_confirmed_at, schedule=None, send_until=
             return Verdict('stop',reason)
     due=max(now,previous_confirmed_at+timedelta(seconds=step['delay']*_UNITS[step['unit']]))
     if schedule is not None:
-        if not schedule['windows']:
+        if 'windows' in schedule and not schedule['windows']:
             return Verdict('stop','no_working_hours')
         due=next_open(schedule,now=due) or due
     if any(a['kind'] in _SEND for a in step['actions']):
@@ -103,3 +103,53 @@ def check(step, facts, *, now, previous_confirmed_at, schedule=None, send_until=
         if send_until is not None and due+timedelta(seconds=15)>=send_until:
             return Verdict('skip','source_window_closed',due)
     return Verdict('wait' if now<due else 'ready','',due)
+
+def normalize_builder(raw):
+    if not isinstance(raw,dict) or set(raw)!={'schema_version','enabled','name','steps','work_hours','message_limit'}:
+        raise _invalid('invalid_follow_up_builder')
+    if (type(raw['schema_version']) is not int or raw['schema_version']!=2
+            or type(raw['enabled']) is not bool or type(raw['message_limit']) is not int
+            or not 1<=raw['message_limit']<=10 or not isinstance(raw['steps'],list)
+            or not 1<=len(raw['steps'])<=10):
+        raise _invalid('invalid_follow_up_builder')
+    hours=raw['work_hours']
+    if hours is not None:
+        if not isinstance(hours,dict) or set(hours)!={'timezone','days'}:
+            raise _invalid('invalid_follow_up_schedule')
+        weekly_schedule(hours['timezone'],hours['days'])
+    steps=[normalize_step(step) for step in raw['steps']]
+    if any(any(a['kind']=='dialog.close' for a in step['actions']) for step in steps[:-1]):
+        raise _invalid('follow_up_close_requires_last_step')
+    return {**raw,'name':_text(raw['name'],120),'steps':steps}
+
+
+def simulate_group(config, index, sent, facts, *, now, anchor, source, has_deal, last_customer_at=None, schedule_default=None):
+    step=config['steps'][index]
+    work=config['work_hours']
+    schedule=schedule_default if work is None else weekly_schedule(work['timezone'],work['days'])
+    # Simulation uses the selected template source, not customer or provider data.
+    limits={'instagram':24,'tiktok':48}
+    stop=(last_customer_at or anchor)+timedelta(hours=limits[source]) if source in limits else None
+    decision=check(step,facts,now=now,previous_confirmed_at=anchor,schedule=schedule,
+                   send_until=stop,source_verified=True)
+    actions=[]
+    did_send=False
+    if decision.state in ('ready','skip'):
+        has_message=any(a['kind'] in _SEND for a in step['actions'])
+        for action in step['actions']:
+            kind=action['kind']
+            reason=''
+            if decision.state=='skip':
+                reason=decision.reason
+            elif kind in _SEND:
+                if sent>=config['message_limit']:
+                    reason='message_limit'
+                else:
+                    did_send=True
+            elif kind in _STAGE_OR_CLOSE and has_message and not did_send:
+                reason='waiting_for_send_receipt'
+            elif kind=='deal.move' and not has_deal:
+                reason='no_unique_linked_deal'
+            actions.append({'kind':kind,'state':'skipped' if reason else 'simulated',
+                            **({'reason':reason} if reason else {})})
+    return decision,actions,did_send

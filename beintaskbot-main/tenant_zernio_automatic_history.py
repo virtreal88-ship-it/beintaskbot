@@ -14,7 +14,7 @@ def _joins(cur):
       SELECT original.inbound_at,'sent',f.conversation_id
       FROM saas_ai_follow_up_live f JOIN saas_zernio_tiktok_automatic_turns original
         ON original.tenant_id=f.tenant_id AND original.source_id=f.channel_id
-        AND original.request_id::text=f.source_id AND original.conversation_id=f.conversation_id
+        AND original.request_id::text=COALESCE(f.context->>'original_request',f.source_id) AND original.conversation_id=f.conversation_id
       WHERE (f.tenant_id,f.channel_id,f.id,f.agent_id,f.conversation_id)=
             (o.tenant_id,o.source_id,o.request_id,o.agent_ref,o.conversation_id)
         AND original.incarnation=o.incarnation AND original.account_id=o.account_id AND original.state='sent'

@@ -15,7 +15,7 @@ def _clock(value):
 
 
 def decide_repeat(*, confirmed_reply_at, last_customer_at, now, facts, schedule,
-                  adapter_verified, send_until=None, already_attempted=False):
+                  adapter_verified, send_until=None, already_attempted=False, delay=None):
     """Use the confirmed auto reply for the delay and the inbound for expiry.
 
     The adapter supplies only its verified deadline for the original route.
@@ -42,7 +42,7 @@ def decide_repeat(*, confirmed_reply_at, last_customer_at, now, facts, schedule,
         return Decision('skip', 'source_send_unverified')
     if send_until is not None and (not _clock(send_until) or send_until <= last_customer_at):
         return Decision('skip', 'source_send_unverified')
-    due = max(confirmed_reply_at + DELAY, now)
+    due = max(confirmed_reply_at + (DELAY if delay is None else delay), now)
     due = next_open(schedule, now=due) or due
     if send_until is not None and due + MIN_SEND_MARGIN >= send_until:
         return Decision('skip', 'source_window_closed', due_at=due)

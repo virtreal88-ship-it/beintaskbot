@@ -69,6 +69,7 @@ def _task_scenarios(cur,tenant,agent,actor,grants,provider):
     from tenant_ai_crm_adapters import PERMISSIONS
     cur.execute("""SELECT id::text,version,config FROM saas_ai_follow_up_scenarios
         WHERE tenant_id=%s AND agent_id=%s AND config @> '{"enabled":true}'
+        AND NOT (config @> '{"schema_version":2}')
         ORDER BY updated_at DESC,id LIMIT 50""", (tenant,agent))
     rows=cur.fetchall()
     policy=_actor_policy(cur,tenant,actor)

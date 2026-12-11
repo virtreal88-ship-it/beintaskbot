@@ -79,7 +79,7 @@ def _view(cur, tenant, agent, actor):
     from tenant_ai_repeat_contact_live import enabled, recent
     live = [_public(row) for row in recent(cur,tenant,agent)] if enabled(tenant) else []
     return {'scenarios':scenarios,'simulations':simulations,'history':history,
-            'repeat_contact':{'available':enabled(tenant),'results':live}}
+            'repeat_contact':{'available':enabled(tenant),'builder_live':enabled(tenant),'results':live}}
 
 
 def _save(cur, tenant, agent, actor, data):
@@ -87,14 +87,27 @@ def _save(cur, tenant, agent, actor, data):
     version = data.get('expected_version')
     if type(version) is not int or version < 0:
         raise TenantLinearError('follow_up_version_required',409)
-    config = scenario(data.get('config'))
-    if config.get('automatic_on_silence') and config['enabled']:
+    raw=data.get('config')
+    if isinstance(raw,dict) and raw.get('schema_version')==2:
+        from tenant_ai_follow_up_groups import normalize_builder
+        config=normalize_builder(raw)
+        if config['enabled']:
+            from tenant_ai_repeat_contact_live import builder_live_available
+            if not builder_live_available(tenant,config):
+                raise TenantLinearError('follow_up_builder_live_unavailable',409)
+    else:
+        config=scenario(raw)
+    if config['enabled'] and (config.get('automatic_on_silence') or config.get('schema_version')==2):
         from tenant_ai_repeat_contact_live import enabled
         if not enabled(tenant):
             raise TenantLinearError('automatic_follow_up_unavailable',409)
+        cur.execute("SELECT 1 FROM saas_tenants WHERE id=%s AND status='active' AND owner_telegram_id=%s FOR SHARE",
+                    (tenant,actor))
+        if not cur.fetchone():
+            raise TenantLinearError('automatic_follow_up_owner_required',403)
         cur.execute("""SELECT 1 FROM saas_ai_follow_up_scenarios
-            WHERE tenant_id=%s AND agent_id=%s AND id<>%s
-            AND config @> '{"enabled":true,"automatic_on_silence":true}' LIMIT 1""",
+            WHERE tenant_id=%s AND agent_id=%s AND id<>%s AND config @> '{"enabled":true}'
+            AND (config @> '{"automatic_on_silence":true}' OR config @> '{"schema_version":2}') LIMIT 1""",
             (tenant,agent,key))
         if cur.fetchone():
             raise TenantLinearError('automatic_follow_up_already_enabled',409)
@@ -168,6 +181,8 @@ def _start(cur,tenant,agent,actor,schedule,data):
     if cur.fetchone()['total'] >= 40:
         raise TenantLinearError('follow_up_capacity',409)
     at = datetime.now(timezone.utc).replace(second=0,microsecond=0)
+    if saved['config'].get('schema_version')==2:
+        context['last_customer_at']=(at-timedelta(minutes=5)).isoformat()
     cur.execute('''INSERT INTO saas_ai_follow_up_simulations
                   (tenant_id,agent_id,id,scenario_id,created_by,context,config,schedule,state,current_at,last_step_at)
                   VALUES(%s,%s,%s,%s,%s,%s::jsonb,%s::jsonb,%s::jsonb,%s,%s,%s)''',
@@ -209,20 +224,43 @@ def _update(cur,tenant,agent,actor,data):
         fact_keys = ('customer_replied','staff_replied','customer_opted_out','dialog_changed','deal_changed')
         facts = FollowUpFacts(event!='ai_disabled',event!='permission_revoked',event!='irrelevant',
                              **{key: event==key and (key!='deal_changed' or run['context']['has_deal']) for key in fact_keys})
-        progress = FollowUpProgress(UUID(str(run['id'])),step,last_step,sent)
-        decision = decide(config,progress,facts,run['schedule'],now=at)
-        detail = {k: v.isoformat() if isinstance(v,datetime) else v for k,v in asdict(decision).items()}
-        detail['event'] = event
-        if decision.state in {'ready','skip'}:
-            kind = config['steps'][step]['kind']
-            detail.update(state='simulated' if decision.state=='ready' else 'skipped',kind=kind,step=step+1)
-            sent += int(decision.state=='ready' and kind not in CRM_STEPS)
-            step += 1
-            last_step = at
-            if step == len(config['steps']):
-                state = 'complete'
-        elif decision.state in {'stop','complete'}:
-            state = 'stopped' if decision.state=='stop' else 'complete'
+        if config.get('schema_version')==2:
+            from tenant_ai_follow_up_groups import simulate_group
+            if not config['enabled']:
+                detail={'state':'stop','reason':'scenario_disabled','event':event}
+                state='stopped'
+            else:
+                decision,actions,did_send=simulate_group(config,step,sent,facts,now=at,anchor=last_step,
+                    source=run['context']['source'],has_deal=run['context']['has_deal'],
+                    last_customer_at=_datetime(run['context'].get('last_customer_at')) or last_step,
+                    schedule_default=run['schedule'] or None)
+                detail={'state':decision.state,'reason':decision.reason,'event':event,
+                        'due_at':decision.due_at.isoformat() if decision.due_at else None}
+                if decision.state in ('ready','skip'):
+                    detail.update(state='simulated' if decision.state=='ready' else 'skipped',
+                                  actions=actions,step=step+1)
+                    sent+=int(did_send)
+                    step+=1
+                    last_step=at
+                    if step==len(config['steps']):
+                        state='complete'
+                elif decision.state=='stop':
+                    state='stopped'
+        else:
+            progress = FollowUpProgress(UUID(str(run['id'])),step,last_step,sent)
+            decision = decide(config,progress,facts,run['schedule'],now=at)
+            detail = {k: v.isoformat() if isinstance(v,datetime) else v for k,v in asdict(decision).items()}
+            detail['event'] = event
+            if decision.state in {'ready','skip'}:
+                kind = config['steps'][step]['kind']
+                detail.update(state='simulated' if decision.state=='ready' else 'skipped',kind=kind,step=step+1)
+                sent += int(decision.state=='ready' and kind not in CRM_STEPS)
+                step += 1
+                last_step = at
+                if step == len(config['steps']):
+                    state = 'complete'
+            elif decision.state in {'stop','complete'}:
+                state = 'stopped' if decision.state=='stop' else 'complete'
     version = run['version']+1
     cur.execute('''UPDATE saas_ai_follow_up_simulations SET state=%s,version=%s,step_index=%s,messages_sent=%s,current_at=%s,last_step_at=%s
                   WHERE tenant_id=%s AND agent_id=%s AND id=%s''',

@@ -240,6 +240,7 @@ jobs:
           node tests/test_ai_scoped_layout_browser.cjs || status=1
           node tests/test_ai_agent_editor_workspace_browser.cjs || status=1
           node tests/test_ai_follow_ups_browser.cjs || status=1
+          node tests/test_ai_follow_up_builder_browser.cjs || status=1
           node tests/test_ai_tools_confirmation_browser.cjs || status=1
           node tests/test_ai_tools_existing_deal_browser.cjs || status=1
           node tests/test_ai_tools_read_approval_browser.cjs || status=1
