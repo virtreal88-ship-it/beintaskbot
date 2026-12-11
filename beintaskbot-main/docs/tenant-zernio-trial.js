@@ -122,7 +122,7 @@
   host.dataset.zernioTrialRows = '';
   let state, chat;
   const drafts=new Map(), readingPositions=new Map(), unconfirmed=new Set();
-  function close() {
+  function close(revalidate=true) {
     if (!chat) return;
     const ctx=chat.ctx,box=chat.scroll;
     if(chat.checked&&chat.grantedUntil>Date.now()&&box.scrollHeight-box.clientHeight-box.scrollTop>=24){
@@ -140,11 +140,13 @@
     clearTimeout(chat.expiry);
     chat = null;
     draw(ctx);
+    if(revalidate&&still(ctx)&&ctx.staff&&Date.now()>=(ctx.listGrantedUntil||0)&&!document.hidden&&!ctx.loading)
+      void list(ctx,null);
   }
   function reset() {
     const opened = chat;
     drafts.clear();unconfirmed.clear();
-    close();readingPositions.clear();
+    close(false);readingPositions.clear();
     if(state){
       clearTimeout(state.listTimer);
       clearTimeout(state.listExpiry);
@@ -167,6 +169,12 @@
     ctx.elements ||= {status:el('p'),rows:new Map(),
       more:button('',()=>{if(ctx.next)void list(ctx,ctx.next);})};
     const {status,rows,more}=ctx.elements;
+    const expired=ctx.staff&&ctx.rows.size>0&&!ctx.failed&&Date.now()>=(ctx.listGrantedUntil||0);
+    // Keep layout, nodes and scroll while reauthorizing; expired previews are
+    // concealed and inert, never treated as a new access grant.
+    host.style.visibility=expired?'hidden':'';host.inert=expired;
+    if(expired)host.setAttribute('aria-hidden','true');else host.removeAttribute('aria-hidden');
+
     setText(more,words()[2]);
     const visible=[...ctx.rows.values()].filter(row=>{
       const peer=verifiedPeer(row.peer);
@@ -188,6 +196,9 @@
         });
         const badge=el('span','','operator-lifecycle-badge');
         badge.dataset.zernioListStatus='';
+        const unread=el('span','','operator-unread-count');unread.dataset.zernioUnread='';unread.hidden=true;
+        link.querySelector('.operator-row-indicators').append(unread);
+
         link.querySelector('.operator-row-indicators').append(badge);
         rows.set(thread,link);
       }
@@ -196,10 +207,15 @@
       setText(link.querySelector('.operator-row-time'),window.tenantOperator.formatDialogListTime(row.last_message_at));
       setText(link.querySelector('.operator-row-preview'),typeof row.preview==='string'?row.preview.trim().slice(0,160):'');
       paintWorkBadge(link.querySelector('[data-zernio-list-status]'),row.work_state);
+      const unread=link.querySelector('[data-zernio-unread]'),count=Math.max(0,Number(row.unread_count)||0);
+      unread.hidden=!count;setText(unread,count>99?'99+':String(count));
+      unread.setAttribute('aria-label',count+' '+({ru:'непрочитанных',az:'oxunmamış',en:'unread'}[window.tenantI18n?.language]||'unread'));
+
       link.dataset.zernioListRow='';
       const stamp=row.last_message_at||'';
       if(link.dataset.listMessageAt!==stamp)link.dataset.listMessageAt=stamp;
-      link.setAttribute('aria-pressed',String(chat?.row.thread===thread));
+      link.setAttribute('aria-pressed',String(chat?.ctx===ctx&&chat.row.thread===thread
+        &&chat.row.journal_source_revision===row.journal_source_revision));
       needed.push(link);
     }
     for(const thread of rows.keys())if(!ctx.rows.has(thread))rows.delete(thread);
@@ -229,7 +245,7 @@
   }
   function expireStaffRows(ctx) {
     if(!ctx.staff||!still(ctx)||Date.now()<(ctx.listGrantedUntil||0))return;
-    ctx.rows.clear(); ctx.next=null; ctx.paged=false; draw(ctx);
+    draw(ctx);
   }
   async function list(ctx,before,background=false) {
     if(!still(ctx)||ctx.loading||document.hidden)return;
@@ -410,6 +426,7 @@
     });
     showPeer(view); draw(ctx);
     window.tenantOperator.bindHistoryMessages(log,view.messages,()=>chat===view&&still(ctx));
+    log.addEventListener('scroll',()=>void markVisibleRead(view));
     void readHistory(view,'latest');
     return true;
   }
@@ -1019,6 +1036,31 @@
     view.log.replaceChildren(); view.nodes.clear(); view.messages.length=0; view.checked=false; view.next=null; view.tail=null; view.earlier.hidden=true;
     view.status.textContent=words()[6]; view.status.hidden=false;
   }
+  async function markVisibleRead(view) {
+    if(chat!==view||!still(view.ctx)||!view.readTracking||document.hidden||!view.scroll.getClientRects().length||!view.checked||view.moreAfter||
+       Date.now()>=(view.grantedUntil||0)||view.scroll.scrollHeight-view.scroll.clientHeight-view.scroll.scrollTop>=24)return;
+    const last=[...view.messages].reverse().find(message=>message.direction==='incoming');
+    if(!last||view.markedRead===last.id||view.markingRead)return;
+    view.markingRead=true;
+    try{
+      const response=await fetch(prefix+'dialogs/read',{method:'POST',credentials:'same-origin',cache:'no-store',
+        redirect:'error',signal:view.abort.signal,headers:{'Content-Type':'application/json'},
+        body:JSON.stringify({expected_tenant_id:view.ctx.member.tenant_id,expected_user_id:String(view.ctx.member.telegram_id),
+          channel_id:view.ctx.source,thread:view.row.thread,expected_source_revision:view.row.journal_source_revision,message_id:last.id})});
+      if(!response.ok)return;
+      const result=await response.json();
+      if(chat!==view||!still(view.ctx)||document.hidden||result.message_id!==last.id
+        ||!Number.isSafeInteger(result.unread_count)||result.unread_count<0)return;
+      view.markedRead=last.id;
+      const row=view.ctx.rows.get(view.row.thread);
+      if(row){row.unread_count=result.unread_count;draw(view.ctx);}
+    }catch{/* Keep the badge until a server-confirmed read; never retry a send. */}
+    finally{
+      view.markingRead=false;
+      const latest=[...view.messages].reverse().find(message=>message.direction==='incoming');
+      if(view.markedRead===last.id&&latest&&latest.id!==last.id)void markVisibleRead(view);
+    }
+  }
   async function readHistory(view, direction) {
     if (chat!==view || view.pending || view.mutating || document.hidden) return;
     view.pending=true; view.workButton.disabled=true; view.pilotButton.disabled=true; updateReplyButton(view);
@@ -1035,6 +1077,7 @@
           || !Array.isArray(page.messages)) {
         hideHistory(view); return;
       }
+      view.readTracking=page.read_tracking===true;
       const prevHeight=view.scroll.scrollHeight, prevTop=view.scroll.scrollTop;
       const pinned=prevHeight-prevTop-view.scroll.clientHeight<24;
       const replaced=view.nodes.size===0;
@@ -1098,6 +1141,7 @@
         setText(view.workStatus,workWords()[workLabel]); view.workStatus.hidden=false;
       }
       view.expiry=setTimeout(()=>hideHistory(view),Math.max(1,view.grantedUntil-Date.now()));
+      void markVisibleRead(view);
     } catch(err){
       if(chat===view && [401,403,404,409].includes(err.status)){
         drafts.delete(view.draftKey);
@@ -1302,7 +1346,7 @@
       if(document.hidden)state.listRequest?.abort();
       else{
         expireStaffRows(state);
-        if(state.loading)scheduleList(state);
+        if(state.loading)scheduleList(state,state.listRequest?.signal.aborted?0:listInterval);
         else void list(state,null,true);
       }
     }

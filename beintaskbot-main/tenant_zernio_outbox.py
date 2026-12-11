@@ -82,6 +82,10 @@ def migrate(cur):
       ON saas_zernio_tiktok_outbox(tenant_id,source_id,incarnation,created_at,request_id)
       WHERE state IN ('queued','leased','dispatching')""")
 
+    # Shared confirmed-reply history also retains manually sent text.
+    from tenant_zernio_automatic_history import provision
+    provision(cur)
+
 
 def _bound(cur, scope, *, lock='SHARE'):
     # Names are constants selected only by internal callers.
@@ -349,6 +353,17 @@ def record_result(cur,tenant,source,incarnation,request_id,lease_token,*,provide
             raise OutboxError('unverified_provider_receipt')
     # Finishing an already-dispatched request may record its disposition after
     # cutover, but never allows new network work. It is pinned to the old token.
+    if confirmed:
+        # Save only a positively verified receipt, atomically with acceptance,
+        # before the transient outbox payload is cleared. No send is retried.
+        from tenant_zernio_automatic_history import TABLE
+        cur.execute(f"""INSERT INTO {TABLE}(tenant_id,source_id,request_id,sent_at,body,sender_id)
+          SELECT tenant_id,source_id,request_id,clock_timestamp(),body->>'text',actor::text
+          FROM saas_zernio_tiktok_outbox
+          WHERE tenant_id=%s::uuid AND source_id=%s::uuid AND incarnation=%s::uuid AND request_id=%s::uuid
+            AND lease_token=%s::uuid AND state='dispatching' AND agent_ref IS NULL
+            AND jsonb_typeof(body->'text')='string'
+          ON CONFLICT DO NOTHING""",(*scope,request_id,lease_token))
     state='accepted' if confirmed else 'cancelled' if not_sent else 'unknown'
     cur.execute("""UPDATE saas_zernio_tiktok_outbox SET state=%s,provider_message_id=%s,body=NULL,
        lease_token=NULL,dispatch_deadline=NULL

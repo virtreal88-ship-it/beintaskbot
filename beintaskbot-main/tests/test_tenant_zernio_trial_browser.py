@@ -303,6 +303,8 @@ def test_staff_work_hints_and_revocation(width,offer):
         review_posts=[]
         reviewed=asyncio.Event()
         work_revision=2
+        closed=False
+        unread_count=2;read_marks=[]
         ai_calls=[]
         draft_gate=asyncio.Event()
         reply_gate=asyncio.Event()
@@ -319,9 +321,10 @@ def test_staff_work_hints_and_revocation(width,offer):
                                                 args=["--no-sandbox"])
             page=await browser.new_page(viewport={"width":width,"height":850})
             page.set_default_timeout(8000)
+            if offer=="reply":await page.clock.install()
 
             async def respond(route):
-                nonlocal claimed,phone,work_revision
+                nonlocal claimed,phone,work_revision,closed,unread_count
                 req=route.request
                 url=urlsplit(req.url)
                 if url.netloc!="crm.example":
@@ -339,9 +342,19 @@ def test_staff_work_hints_and_revocation(width,offer):
                 if paths==GATEWAY or paths.startswith(TRIAL):
                     query={k:v[0] for k,v in parse_qs(url.query).items()}
                     seen.append((req.method,paths,query))
+                    if paths==TRIAL+'dialogs/read':
+                        data=req.post_data_json
+                        assert data['message_id']=='fresh' and data['thread']==THREAD and data['channel_id']==SOURCE
+                        read_marks.append(data);unread_count=0
+                        return await route.fulfill(json={'message_id':'fresh','unread_count':0})
                     if paths==TRIAL+"dialogs/work" and offer and not revoked:
                         assert req.method=="POST"
                         writes.append(req.post_data_json)
+                        if req.post_data_json['action']=='close':
+                            closed=True;work_revision+=1
+                            return await route.fulfill(json={'staff_work':True,'can_reply':False,
+                                'work':{'state':'closed','revision':work_revision},'work_actions':[]})
+
                         claimed=True
                         return await route.fulfill(json={"staff_work":True,"can_reply":False,
                             "work":{"state":"accepted","revision":2},"work_actions":["close"]})
@@ -406,8 +419,8 @@ def test_staff_work_hints_and_revocation(width,offer):
                         return await route.fulfill(status=500)
                     if revoked:
                         return await route.fulfill(status=404)
-                    payload={"thread":THREAD,"journal_source_revision":REV,"work_state":"accepted" if claimed or not offer else "waiting",
-                             "read_only":True,"can_reply":False,"shadow":True}
+                    payload={"thread":THREAD,"journal_source_revision":REV,"work_state":"closed" if closed else "accepted" if claimed or not offer else "waiting",
+                             "read_only":True,"can_reply":False,"shadow":True,"unread_count":unread_count,"read_tracking":True}
                     if "thread" in query:
                         return await route.fulfill(json={**payload,"next_before":None,"messages":[
                             {"message":"fresh","body":"Read-only staff detail","sent_at":"2026-12-05T13:00:00Z",
@@ -422,10 +435,10 @@ def test_staff_work_hints_and_revocation(width,offer):
                                 if offer=="contact" else {}),
                             **({"can_reply":True} if offer=="read-no-reply-proof" else {}),
                             **({"can_reply":True,"manual_reply":{"version":1,"work_revision":work_revision,"draft":offer=="draft","image":offer=="image",
-                                **({"review":review_state} if offer=="review" else {})}} if reply and claimed else {}),
-                            "work":{"state":"accepted" if claimed or not offer else "waiting",
+                                **({"review":review_state} if offer=="review" else {})}} if reply and claimed and not closed else {}),
+                            "work":{"state":"closed" if closed else "accepted" if claimed or not offer else "waiting",
                                     "revision":work_revision if claimed or not offer else 1},
-                            "work_actions":["close" if claimed or not offer else "accept"]})
+                            "work_actions":[] if closed else ["close" if claimed or not offer else "accept"]})
                     return await route.fulfill(json={"shadow":True,"next_before":None,"dialogs":[
                         {**payload,"last_message_at":"2026-12-05T13:00:00Z","preview":"Scoped staff preview"}]})
                 return await route.abort()
@@ -443,7 +456,11 @@ def test_staff_work_hints_and_revocation(width,offer):
             await page.evaluate("window.tenantOperator.refresh(false,false,{listOnly:true})")
             row=page.get_by_role("button",name=re.compile("Scoped staff preview"))
             await row.wait_for()
+            assert await row.locator("[data-zernio-unread]").inner_text()=="2"
+            row=page.locator("[data-zernio-list-row]")
             assert await page.locator("[data-zernio-list-row]").count()==1
+            await row.evaluate("el=>window.savedTikTokRow=el")
+
             await page.locator("#operatorRows").evaluate("""(parent,source)=>{
               const mixed=document.createElement('button');
               mixed.className='operator-row';
@@ -466,6 +483,29 @@ def test_staff_work_hints_and_revocation(width,offer):
                 assert writes==[{"expected_tenant_id":TENANT,"expected_user_id":"31","channel_id":SOURCE,
                     "thread":THREAD,"expected_source_revision":REV,"expected_work_revision":1,"action":"accept"}]
             await inbox.get_by_text("В работе",exact=True).wait_for()
+            await row.locator("[data-zernio-unread]").wait_for(state="hidden")
+            assert read_marks
+            assert await row.get_attribute('aria-pressed')=='true'
+            assert await row.evaluate("el=>getComputedStyle(el).backgroundColor!=='rgba(0, 0, 0, 0)'")
+            if offer=='reply':
+                list_reads=lambda:len([entry for entry in seen if entry[1]==TRIAL+'dialogs/staff' and 'thread' not in entry[2]])
+                before_return=list_reads()
+                await page.evaluate("Object.defineProperty(document,'hidden',{configurable:true,value:true});document.dispatchEvent(new Event('visibilitychange'))")
+                await page.clock.fast_forward(1000)
+                await page.evaluate("delete document.hidden;document.dispatchEvent(new Event('visibilitychange'))")
+                await page.wait_for_timeout(100)
+                if width>900:assert list_reads()>before_return,'return must revalidate in the background without rebuilding the list'
+                assert await row.evaluate('el=>el===window.savedTikTokRow')
+                await page.evaluate("Object.defineProperty(document,'hidden',{configurable:true,value:true});document.dispatchEvent(new Event('visibilitychange'))")
+                await page.clock.fast_forward(16000)
+                assert await row.evaluate('el=>el===window.savedTikTokRow&&el.isConnected')
+                assert await row.evaluate("el=>el.parentElement.inert&&getComputedStyle(el.parentElement).visibility==='hidden'"),'expired staff previews must stay concealed'
+                await page.evaluate("delete document.hidden;document.dispatchEvent(new Event('visibilitychange'))")
+                if width>900:await page.wait_for_function("!document.querySelector('[data-zernio-trial-rows]').inert")
+                assert await row.evaluate('el=>el===window.savedTikTokRow')
+                assert await row.get_attribute('aria-pressed')=='true'
+
+
             assert await inbox.locator(".zernio-direct-notice").is_visible() == (not reply)
             if not reply:
                 assert not await inbox.locator("textarea,[data-reply-message]").count()
@@ -552,6 +592,21 @@ def test_staff_work_hints_and_revocation(width,offer):
                     "thread":THREAD,"expected_source_revision":REV,"expected_work_revision":2,"text":"Пример ответа"}
                 assert await reply_button.is_disabled()
                 assert await inbox.locator("[data-zernio-reply] textarea").input_value()==("" if offer=="reply" else "Пример ответа")
+
+                if offer=='reply':
+                    await inbox.get_by_role('button',name='Завершить диалог',exact=True).click()
+                    await inbox.get_by_text('Диалог завершён',exact=True).wait_for()
+                    assert await inbox.get_by_text('Пример ответа',exact=True).count()==1
+                    await page.evaluate('window.tenantOperator.closeDialog()')
+                    await row.wait_for(state='visible')
+                    assert await row.get_attribute('aria-pressed')=='false'
+                    unread_count=3
+                    await page.clock.fast_forward(11000)
+                    await row.locator('[data-zernio-unread]').get_by_text('3',exact=True).wait_for()
+                    await row.click()
+                    await inbox.get_by_text('Пример ответа',exact=True).wait_for()
+                    assert await inbox.get_by_text('Пример ответа',exact=True).count()==1
+                    assert len(sends)==1
             elif offer=="contact":
                 await page.locator("#operatorConversationHeader button").filter(has=page.locator(".operator-header-avatar")).click()
                 await inbox.locator("[data-zernio-contact] input").fill("+12025550149")
@@ -576,7 +631,7 @@ def test_staff_work_hints_and_revocation(width,offer):
             await row.wait_for(state="hidden")
             assert seen and all(method=="GET" and resource==TRIAL+"dialogs/staff"
                 and q["expected_tenant_id"]==TENANT and q["expected_user_id"]=="31" and q["channel_id"]==SOURCE
-                and ("thread" not in q or q["expected_revision"]==REV) for method,resource,q in seen if resource not in {TRIAL+"dialogs/work",TRIAL+"dialogs/send",TRIAL+"dialogs/reply",TRIAL+"dialogs/draft",TRIAL+"dialogs/review",TRIAL+"dialogs/contact",TRIAL+"dialogs/company"})
-            assert len(writes)==int(bool(offer))
+                and ("thread" not in q or q["expected_revision"]==REV) for method,resource,q in seen if resource not in {TRIAL+"dialogs/read",TRIAL+"dialogs/work",TRIAL+"dialogs/send",TRIAL+"dialogs/reply",TRIAL+"dialogs/draft",TRIAL+"dialogs/review",TRIAL+"dialogs/contact",TRIAL+"dialogs/company"})
+            assert len(writes)==(2 if offer=="reply" else int(bool(offer)))
             await browser.close()
     asyncio.run(browser_test())

@@ -98,6 +98,8 @@ def list_dialogs(cur,profile,source,account,incarnation,*,limit=30,before=None,f
     rows=[{"thread":r["conversation_id"],"title":None,"last_message_at":_time(r["last_message_at"]),
            "journal_source_revision":_rev(scope,inc,r["conversation_id"]),
            "read_only":True,"can_reply":False} for r in seen[:limit]]
+    from tenant_zernio_unread import enrich
+    enrich(cur,(*scope,inc),int(profile['telegram_id']),{'dialogs':rows})
     last=seen[limit-1] if len(seen)>limit else None
     return {"dialogs":rows,"next_before":_key(_rev(scope,inc,None),last["last_message_at"],last["conversation_id"])
             if last else None,"shadow":True,"archive":False,"history_complete":False}
@@ -181,7 +183,9 @@ def history(cur,profile,source,account,incarnation,thread,*,expected_revision=No
                          "attachments":media,"media_ready":False})
     def key(row):
         return _key(revision,row["sent_at"],row["platform_message_id"])
+    from tenant_zernio_unread import ready as unread_ready
     return {"thread":thread,"messages":messages,"title":None,"read_only":True,"can_reply":False,
+            "read_tracking":unread_ready(cur),
             "journal_source_revision":revision,"earlier_available":latest_first and more,
             "next_before":key(rows[0]) if latest_first and more else None,
             "next_after":key(rows[-1]) if rows else None,
@@ -255,6 +259,8 @@ def staff_list_dialogs(cur, profile, receiver, *, limit=30, before=None):
     rows = [{"thread":r["conversation_id"],"title":None,"preview":r["preview"],
              "last_message_at":_time(r["sent_at"]),"journal_source_revision":subject.revision(r["conversation_id"]),
              "read_only":True,"can_reply":False,"work_state":r["state"]} for r in seen[:limit]]
+    from tenant_zernio_unread import enrich
+    enrich(cur,(*subject.route[:3],subject.incarnation),subject.actor,{'dialogs':rows})
     last = seen[limit-1] if len(seen)>limit else None
     return {"dialogs":rows,"next_before":_key(revision,last["sent_at"],last["conversation_id"]) if last else None,
             "shadow":True,"archive":False,"history_complete":False}
@@ -307,7 +313,9 @@ def staff_history(cur, profile, receiver, thread, *, expected_revision=None, bef
 
     def key(row):
         return _key(revision,row["sent_at"],row["platform_message_id"])
+    from tenant_zernio_unread import ready as unread_ready
     return {"thread":thread,"messages":messages,"title":None,"read_only":True,"can_reply":False,
+            "read_tracking":unread_ready(cur),
             "work_state":work["state"],"journal_source_revision":revision,
             **({"staff_work":True,**work_payload(subject,work)} if offer_work else {"work_actions":[]}),
             "earlier_available":latest_first and len(seen)>limit,
