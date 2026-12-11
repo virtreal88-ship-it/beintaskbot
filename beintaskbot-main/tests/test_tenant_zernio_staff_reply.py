@@ -139,7 +139,8 @@ def test_zernio_ai_draft_rechecks_exact_claim_and_returns_editable_text(setup, m
     current={"actor":31,"changes":False}
     calls=[]
 
-    def context(cur,profile,source,*,dialog_authority):
+    def context(cur,profile,source,*,respect_schedule,dialog_authority):
+        assert respect_schedule is False
         assert dialog_authority(cur,scope.tenant_id,31,scope.source_id) is True
         assert dialog_authority(cur,scope.tenant_id,31,str(uuid4())) is False
         return scope.tenant_id,31,{"manual_text_only":True},{"id":"fixture"}
@@ -316,3 +317,46 @@ def test_owner_can_reply_and_reopen_only_own_claim_when_explicitly_enabled(setup
             opened=await client.post(WORK,json={**props,"action":"start","expected_work_revision":3},headers=headers)
             assert (await opened.json())["work"]["state"]=="accepted" and len(sends)==1
     asyncio.run(scenario())
+
+
+@pytest.mark.parametrize('mode',['manual','review','automatic'])
+def test_owner_draft_uses_reply_permission_and_ignores_agent_mode(setup,monkeypatch,mode):
+    import tenant_zernio_staff_draft as ai
+    from tenant_zernio_staff_reply import OWNER_FLAG
+    db,initial,_=setup
+    env={**config(initial.incarnation),'TIKTOK_PILOT_ENABLED':'0','ZERNIO_TIKTOK_STAFF_WORK_ENABLED':'1',
+         'ZERNIO_TIKTOK_STAFF_READ_ENABLED':'1',FLAG:'1',OWNER_FLAG:'1',ai.FLAG:'1'}
+    scope=configured_receiver(env)
+    profile=_auth(11,role='owner')
+    with db.cursor() as cur:
+        owner=_actor(cur,scope,11);revision=owner.revision('new')
+        apply_work(cur,owner,'new',expected_revision=revision,action='accept',expected_work_revision=1)
+    db.commit()
+    def context(cur,who,source,*,respect_schedule,dialog_authority):
+        assert respect_schedule is False
+        assert source==scope.source_id and dialog_authority(cur,scope.tenant_id,11,source)
+        return scope.tenant_id,11,{'manual_text_only':True},{'id':'synthetic-agent','name':'Synthetic','mode':mode}
+    monkeypatch.setattr(ai,'_context',context)
+    monkeypatch.setattr('tenant_tiktok_ai_draft._credential_ready',lambda *_:True)
+    monkeypatch.setattr(ai,'_available',lambda *_:True)
+    page={'thread':'new','journal_source_revision':revision,'manual_reply':{'work_revision':2}}
+    with db.cursor() as cur:
+        assert ai.offer(cur,profile,scope,page,env)
+        assert not ai.offer(cur,profile,scope,page,{**env,OWNER_FLAG:'0'})
+    calls=[]
+    def generate(who,provider,source,thread,request,messages,recheck):
+        with db.cursor() as cur: assert recheck(cur)[3]['mode']==mode
+        calls.append(thread)
+        return {'text':'Synthetic editable draft'}
+    monkeypatch.setattr(ai,'generate_for_route',generate)
+    async def exercise():
+        app=web.Application();app.router.add_route(*ai.route(member=lambda *_a,**_k:profile,
+            canonical_origin=ORIGIN,connection=lambda:db,env=env))
+        async with TestClient(TestServer(app)) as client:
+            response=await client.post(ai.ENDPOINT,headers={'Origin':ORIGIN},json={
+                'expected_tenant_id':scope.tenant_id,'expected_user_id':'11','channel_id':scope.source_id,
+                'thread':'new','expected_source_revision':revision,'expected_work_revision':2,'request_id':str(uuid4())})
+            assert response.status==200
+            assert (await response.json())['text']=='Synthetic editable draft'
+    asyncio.run(exercise())
+    assert calls==['new']

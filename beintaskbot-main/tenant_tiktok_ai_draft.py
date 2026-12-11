@@ -81,7 +81,7 @@ def agent_status(cur,tenant,provider,config,agent):
 def availability(profile, source):
     try:
         with _connect() as conn, conn.cursor() as cur:
-            tenant, _, config, agent = _context(cur,profile,source)
+            tenant, _, config, agent = _context(cur,profile,source,respect_schedule=False)
             return agent_status(cur,tenant,'tiktok',config,agent)
     except TenantLinearError as exc:
         return {'available':False, 'reason':str(exc) if str(exc).startswith('ai_') else 'ai_permission_required'}
@@ -97,7 +97,7 @@ def generate_draft(profile, source, thread, request, history, *, review=False, e
         raise TenantLinearError('ai_dialog_assignment_required', 409)
     route={'kind':'dialog','provider':'tiktok','channel_id':source,'conversation_id':thread}
     return generate_for_route(profile,'tiktok',source,thread,request,history['messages'],
-                              lambda cur:_context(cur,profile,source),review=review,
+                              lambda cur:_context(cur,profile,source,respect_schedule=review),review=review,
                               tool_route=route if evidence else None,tool_evidence=evidence)
 
 
@@ -129,10 +129,15 @@ def generate_for_route(profile, provider, source, thread, request, messages, con
     latest_id = str(latest.get('external_id') or latest.get('id') or latest.get('message_id') or latest.get('message') or '')
     if review and (not latest_id or latest.get('outgoing') or latest.get('direction')=='outgoing'):
         return {'available':False}
-    lines = [{'speaker':'operator' if row.get('outgoing') or row.get('direction')=='outgoing' else 'customer',
-              'text':str(row['body'])[:1500]}
-             for row in messages if not row.get('media_kind') and not row.get('widget_attachment')
-             and row.get('message_type', 'text')=='text' and row.get('body')]
+    lines=[]
+    for row in messages:
+        speaker='operator' if row.get('outgoing') or row.get('direction')=='outgoing' else 'customer'
+        unread=row.get('media_kind') or row.get('widget_attachment') or row.get('message_type','text')!='text'
+        if unread:
+            if not review:
+                lines.append({'speaker':speaker,'text':'[Attachment unavailable: its content has NOT been read or analyzed. Ask for a text description or an accessible file; do not infer its contents.]'})
+        elif row.get('body'):
+            lines.append({'speaker':speaker,'text':str(row['body'])[:1500]})
     if not lines:
         if review:
             return {'available':False}
