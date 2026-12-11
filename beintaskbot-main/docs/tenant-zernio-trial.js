@@ -49,10 +49,13 @@
     [data-zernio-direct] .operator-history-tools{flex-wrap:wrap;min-width:0;padding:4px 10px}
     [data-zernio-direct] .zernio-direct-notice{flex:1 1 100%;min-width:0;white-space:normal;overflow-wrap:anywhere;margin:0}
     [data-zernio-direct] .zernio-direct-notice[hidden]{display:none}
-    [data-zernio-direct] .operator-composer .operator-social-direct-field{border:0;padding:0;background:transparent}
+    [data-zernio-direct] .operator-composer .operator-social-direct-field{display:grid;grid-template-columns:minmax(0,1fr);border:0;padding:0;background:transparent}
     [data-zernio-direct] .operator-composer .operator-social-direct-field textarea{min-width:0;resize:none;background:transparent;color:var(--ink);border:0;box-shadow:none}
-    [data-zernio-direct] .operator-composer-actions{display:flex;align-items:center;gap:6px;flex-wrap:nowrap}
+    [data-zernio-direct] .operator-composer-actions{display:flex;align-items:center;gap:6px;flex-wrap:nowrap;width:100%}
     [data-zernio-direct] .operator-composer-actions button{flex:none}
+    [data-zernio-direct] .operator-composer-actions [data-external-draft]{margin-left:auto}
+    [data-zernio-direct] .operator-composer-actions:not(:has([data-external-draft]:not([hidden]))) button[type=submit]{margin-left:auto}
+    [data-zernio-direct] .operator-active-lifecycle-actions [data-zernio-work]{border:0;background:transparent;color:var(--ink);box-shadow:none}
     [data-zernio-direct] [data-zernio-compose-footer]{flex:0 0 auto;min-width:0;width:100%;max-width:100%;box-sizing:border-box}
     [data-zernio-direct] [data-zernio-compose-footer]>[role=status]{margin:0;padding:4px 10px;width:100%;max-width:100%;box-sizing:border-box;white-space:normal;overflow-wrap:anywhere}
     [data-zernio-direct] [data-zernio-compose-footer]>[role=status][hidden]{display:none}
@@ -480,6 +483,13 @@
     view.scroll.scrollTop=view.scroll.scrollHeight;
     return pending;
   }
+  function syncWorkPlacement(view) {
+    const slot=view.reply.querySelector('.operator-active-lifecycle-actions');
+    const inComposer=view.action==='close'&&!view.reply.hidden&&!!slot;
+    (inComposer?slot:view.workBar).append(view.workButton);
+    view.workBar.hidden=!view.action||inComposer;
+    view.workBar.style.display=view.workBar.hidden?'none':'';
+  }
   function showWork(view, data) {
     const work=data?.work, offered=data?.work_actions;
     paintWorkBadge(view.workBadge,Number.isSafeInteger(work?.revision)&&work.revision>0?work.state:
@@ -498,6 +508,7 @@
     view.workBar.hidden=!view.action;
     view.workBar.style.display=view.action?'':'none';
     if(view.action)setText(view.workButton,view.action==='start'?resumeLabel():workWords()[view.action==='accept'?0:1]);
+    syncWorkPlacement(view);
   }
 
   async function runWork(view) {
@@ -664,6 +675,7 @@
   function showReply(view, page) {
     view.replyRevision=replyRevision(page);
     view.reply.hidden=view.replyRevision===null;
+    syncWorkPlacement(view);
     view.canDraft=view.replyRevision!==null&&page.manual_reply.draft===true;
     view.canImage=view.replyRevision!==null&&page.manual_reply.image===true;
     if(!view.canImage)view.replyImage=null;
@@ -683,6 +695,7 @@
       const field=el('div','','operator-social-direct-field');
       field.append(view.replyInput,view.reply.querySelector('.operator-composer-actions'));
       view.reply.append(field);
+      syncWorkPlacement(view);
       view.imagePicker=document.createElement('input');
       view.imagePicker.type='file';view.imagePicker.accept='image/jpeg,image/png';view.imagePicker.hidden=true;
       view.attachImage=button('＋',()=>view.imagePicker.click());
@@ -691,7 +704,9 @@
       view.imageName=el('span','','sub');
       view.reviewButton=button('',()=>void reviewRequest(view,'change'));
       view.reviewButton.hidden=true;view.reviewButton.dataset.zernioAiReview='';
-      view.replySend.before(view.imagePicker,view.attachImage,view.imageName,view.removeImage);
+      const actions=view.reply.querySelector('.operator-composer-actions');
+      actions.prepend(view.imagePicker,view.attachImage);
+      view.replySend.before(view.imageName,view.removeImage,view.draftButton);
       view.reply.prepend(view.reviewButton);
       view.imagePicker.addEventListener('change',()=>{
         const file=view.imagePicker.files?.[0];view.imagePicker.value='';

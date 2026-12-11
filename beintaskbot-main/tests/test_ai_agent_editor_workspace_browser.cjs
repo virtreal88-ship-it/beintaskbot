@@ -188,6 +188,10 @@ function asset(name,before){
         assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
         await editor.locator('[data-ai-section-nav="triggers"]').click();
         await page.locator('#aiTriggerCreate').click();
+        const triggerTheme={};
+        for(const theme of ['light','dark']){await page.evaluate(value=>document.documentElement.dataset.appTheme=value,theme);triggerTheme[theme]=await page.locator('#aiTriggerEditorDetails').evaluate(el=>getComputedStyle(el).backgroundColor);}
+        assert.notEqual(triggerTheme.light,triggerTheme.dark,'trigger editor follows theme');
+        await page.evaluate(()=>document.documentElement.dataset.appTheme='light');
         assert.equal(await page.locator('#aiTriggerType').inputValue(),'semantic');
         await page.locator('#aiTriggerName').fill('Renewal draft');
         await page.locator('#aiSemanticText').fill('Customer wants to extend the agreement');
@@ -281,6 +285,7 @@ function asset(name,before){
           assert.equal(savedRule.condition.target_stage_id,undefined);
           assert.equal(savedRule.enabled,false);
           await page.locator('[data-trigger-edit=trigger-fixture]').click();
+          if(mode==='fixed'){assert.equal(new URL(page.url()).searchParams.get('ai_trigger'),'trigger-fixture');await page.reload();await page.locator('#aiTriggerName').waitFor({state:'visible'});assert.equal(await page.locator('#aiTriggerName').inputValue(),savedRule.name);await page.goBack();await page.locator('[data-trigger-edit=trigger-fixture]').waitFor({state:'visible'});await page.goForward();await page.locator('#aiTriggerName').waitFor({state:'visible'});}
           assert.equal(await handoff.isChecked(),true);
           assert.equal(await handoffMode.inputValue(),mode);
           assert.equal(await manager(33).isChecked(),true);
@@ -300,6 +305,7 @@ function asset(name,before){
         assert.equal(await handoff.isVisible(),false);
         assert.equal(await page.locator('#aiIntakeAssignee').isVisible(),true);
         assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+        await page.locator('[data-trigger-return]').click();
         await page.locator('[data-trigger-test=trigger-fixture]').click();
         await page.locator('#testingTriggerTarget').waitFor({timeout:8000});
         assert.equal(await page.locator('#testingVirtualAgent').inputValue(),'agent-1');

@@ -467,6 +467,15 @@ def test_staff_work_hints_and_revocation(width,offer):
                     "thread":THREAD,"expected_source_revision":REV,"expected_work_revision":1,"action":"accept"}]
             await inbox.get_by_text("В работе",exact=True).wait_for()
             assert await inbox.locator(".zernio-direct-notice").is_visible() == (not reply)
+            if reply:
+                if offer == 'reply' and os.environ.get('ZERNIO_SCREENSHOT_DIR'):
+                    await inbox.screenshot(path=os.path.join(os.environ['ZERNIO_SCREENSHOT_DIR'], f'zernio-{width}.png'))
+                assert await inbox.locator('[data-zernio-reply] .operator-active-lifecycle-actions [data-zernio-work]').count() == 1
+                assert await inbox.locator('[data-zernio-reply]').evaluate("""form => {
+                  const text = form.querySelector('textarea').getBoundingClientRect();
+                  const actions = form.querySelector('.operator-composer-actions').getBoundingClientRect();
+                  return text.bottom <= actions.top + 1;
+                }""")
             if not reply:
                 assert not await inbox.locator("textarea,[data-reply-message]").count()
             assert await inbox.get_by_role("button",name="Завершить диалог").is_visible() == bool(offer)
