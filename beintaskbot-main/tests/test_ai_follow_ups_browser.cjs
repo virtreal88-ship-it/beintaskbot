@@ -76,6 +76,15 @@ function startApi(){
       await page.locator('[data-edit-agent]').first().click();
       await page.locator('[data-ai-section-nav="follow-ups"]').click();
       await page.locator('[data-fu-new]').click();
+      const themeColors={};
+      for(const theme of ['light','dark']){
+        await page.evaluate(value=>document.documentElement.dataset.appTheme=value,theme);
+        themeColors[theme]=await page.locator('#aiFollowUps .fu-editor').evaluate(el=>({background:getComputedStyle(el).backgroundColor,color:getComputedStyle(el).color,input:getComputedStyle(el.querySelector('input:not([type=checkbox])')).backgroundColor}));
+      }
+      assert.notEqual(themeColors.light.background,themeColors.dark.background,'form follows the selected theme');
+      assert.notEqual(themeColors.light.color,themeColors.dark.color,'form text follows the selected theme');
+      assert.notEqual(themeColors.light.input,themeColors.dark.input,'input follows the selected theme');
+      await page.evaluate(()=>document.documentElement.dataset.appTheme='light');
       assert.equal(await page.locator('[data-fu-editor] [name="enabled"]').isChecked(),false);
       await page.locator('[data-fu-editor] [name="name"]').fill('Уточнение после консультации');
       await page.locator('[name="condition"]').fill('Клиент не ответил после консультации по настройке кассы.');
@@ -166,3 +175,4 @@ function startApi(){
     }
   }finally{if(browser)await browser.close();await api.stop();}
 })().catch(error=>{console.error(error);process.exitCode=1;});
+
