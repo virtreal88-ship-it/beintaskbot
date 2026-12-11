@@ -122,6 +122,17 @@ function asset(name,before){
       const editor=page.locator('#aiAgentEditor');
       await editor.waitFor({timeout:8000});
       if(!before){
+        await editor.locator('[data-ai-section-nav=triggers]').click();
+        assert.equal(new URL(page.url()).searchParams.get('ai_section'),'triggers');
+        await editor.locator('[data-ai-section-nav=follow-ups]').click();
+        assert.equal(new URL(page.url()).searchParams.get('ai_agent'),'agent-1');
+        await page.reload();
+        await page.waitForFunction(()=>document.getElementById('aiAgentEditor').dataset.aiActivePane==='follow-ups');
+        await page.goBack();
+        await page.waitForFunction(()=>document.getElementById('aiAgentEditor').dataset.aiActivePane==='triggers');
+        await page.reload();
+        await page.waitForFunction(()=>document.getElementById('aiAgentEditor').dataset.aiActivePane==='triggers');
+        await editor.locator('[data-ai-section-nav=basics]').click();
         const replyMode=editor.locator('#aiAgentMode');
         assert(await replyMode.isVisible());
         assert.equal(await replyMode.inputValue(),'manual');
@@ -136,6 +147,7 @@ function asset(name,before){
         assert.match(await editor.locator('#aiAgentModeHelp').textContent(),/принятия|qəbul|accepted/);
         await replyMode.selectOption('manual');
         const picker=page.locator('#aiChannelSelected');
+        await picker.locator('.staff-source-chip').first().waitFor({timeout:8000});
         assert.equal(await picker.locator('.staff-source-chip').count(),3);
         await picker.locator('.staff-source-toggle').click();
         const search=picker.locator('input[type=search]');
@@ -356,7 +368,7 @@ function asset(name,before){
         assert.equal(await page.locator('#aiEditorPageTitle').textContent(),'Updated synthetic agent');
         await page.reload();
         await selectAppLanguage(page,locale);
-        await page.locator('[data-edit-agent="agent-1"]').click();
+        await page.waitForFunction(()=>document.getElementById('aiAgentEditor').dataset.aiActivePane==='basics');
         await nav('schedule').click();
         assert.equal(await start(0).inputValue(),'20:00');
         assert.equal(await start(5).inputValue(),'17:00');
