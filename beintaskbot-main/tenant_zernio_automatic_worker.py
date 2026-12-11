@@ -172,11 +172,26 @@ def install(app, wake, *, env=None, connection=None):
             except TimeoutError:
                 pass
 
+    async def history_loop():
+        from tenant_zernio_automatic_history import reconcile
+        while True:
+            try:
+                await reconcile(scope,client,transaction)
+            except asyncio.CancelledError:
+                raise
+            except Exception:
+                log.warning("TikTok Direct automatic history unavailable")
+            await asyncio.sleep(30)
+
     async def context(_app):
-        task=asyncio.create_task(loop(),name="zernio-tiktok-direct-automatic")
+        tasks=[
+            asyncio.create_task(loop(),name="zernio-tiktok-direct-automatic"),
+            asyncio.create_task(history_loop(),name="zernio-tiktok-automatic-history"),
+        ]
         try:
             yield
         finally:
-            task.cancel()
-            await asyncio.gather(task,return_exceptions=True)
+            for task in tasks:
+                task.cancel()
+            await asyncio.gather(*tasks,return_exceptions=True)
     app.cleanup_ctx.append(context)

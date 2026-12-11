@@ -1,0 +1,141 @@
+"""Mirror exact, positively confirmed AI text replies; never sends a message."""
+import asyncio
+from datetime import datetime, timedelta, timezone
+from hashlib import sha256
+import json
+
+from tenant_zernio_client import APIError, ProtocolError, _date, _id
+
+TABLE = "saas_zernio_tiktok_automatic_history"
+JOIN = """
+ JOIN saas_zernio_tiktok_automatic_turns a USING(tenant_id,source_id,incarnation,account_id,request_id)
+ JOIN saas_zernio_tiktok_bindings b USING(tenant_id,source_id,incarnation,account_id)
+"""
+PROOF = """
+ o.state='accepted' AND o.agent_ref IS NOT NULL AND o.provider_message_id IS NOT NULL
+ AND a.state='sent' AND o.conversation_id=a.conversation_id
+ AND o.provider_conversation_id=o.conversation_id AND b.state='active'
+ AND a.inbound_at>=b.activated_at
+"""
+MISSING = """
+ NOT EXISTS (SELECT 1 FROM saas_zernio_tiktok_messages m
+ WHERE (m.tenant_id,m.source_id,m.account_id,m.conversation_id)=
+       (o.tenant_id,o.source_id,o.account_id,o.conversation_id)
+ AND m.direction='outgoing'
+ AND o.provider_message_id IN (m.platform_message_id,m.zernio_message_id))
+"""
+
+def provision(cur):
+    cur.execute(f"""CREATE TABLE IF NOT EXISTS {TABLE} (
+      tenant_id uuid NOT NULL, source_id uuid NOT NULL, request_id uuid NOT NULL,
+      sent_at timestamptz NOT NULL, body text NOT NULL, sender_id text NOT NULL,
+      PRIMARY KEY(tenant_id,source_id,request_id),
+      FOREIGN KEY(tenant_id,source_id,request_id)
+        REFERENCES saas_zernio_tiktok_outbox(tenant_id,source_id,request_id) ON DELETE CASCADE)""")
+
+
+def ready(cur):
+    cur.execute("SELECT to_regclass(%s) IS NOT NULL AS available",(TABLE,))
+    return bool((cur.fetchone() or {}).get("available"))
+
+
+def _scope(receiver):
+    return (*receiver.scope,receiver.account_id)
+
+
+def candidates(cur, receiver):
+    if not ready(cur):
+        return []
+    cur.execute(f"""SELECT o.request_id::text,o.conversation_id,o.provider_message_id,
+         o.payload_digest,a.inbound_at,o.created_at
+      FROM saas_zernio_tiktok_outbox o {JOIN}
+      WHERE o.tenant_id=%s::uuid AND o.source_id=%s::uuid AND o.incarnation=%s::uuid
+        AND o.account_id=%s AND o.created_at>now()-interval '24 hours' AND {PROOF} AND {MISSING}
+        AND NOT EXISTS (SELECT 1 FROM {TABLE} h WHERE
+        (h.tenant_id,h.source_id,h.request_id)=(o.tenant_id,o.source_id,o.request_id))
+      ORDER BY o.created_at DESC LIMIT 8""",_scope(receiver))
+    return cur.fetchall()
+
+
+def _utc(stamp):
+    return _date(stamp) if isinstance(stamp,str) else stamp
+
+
+def verified_message(page, candidate, account, *, now):
+    rows=page.get("messages") if type(page) is dict else None
+    if not isinstance(rows,list):
+        return None
+    matches=[r for r in rows if type(r) is dict and r.get("id")==candidate["provider_message_id"]]
+    if len(matches)!=1:
+        return None
+    row=matches[0]
+    if (row.get("accountId")!=account or row.get("conversationId")!=candidate["conversation_id"]
+        or row.get("platform")!="tiktok" or row.get("direction")!="outgoing"
+        or row.get("isDeleted") is True or row.get("attachments")!=[]):
+        return None
+    try:
+        body=row.get("message")
+        if not isinstance(body,str) or not body or "\x00" in body or len(body.encode())>1000:
+            return None
+        if sha256(json.dumps({"text":body},sort_keys=True,separators=(',',':'),ensure_ascii=False).encode()).hexdigest()!=candidate["payload_digest"]:
+            return None
+        stamp=_date(row.get("sentAt"))
+        if not max(_utc(candidate["inbound_at"]),_utc(candidate["created_at"])-timedelta(seconds=5))<=stamp<=now:
+            return None
+        return stamp,body,_id(row.get("senderId"))
+    except (ProtocolError,TypeError,ValueError):
+        return None
+
+
+def _save(cur, receiver, candidate, message):
+    cur.execute(f"""INSERT INTO {TABLE}(tenant_id,source_id,request_id,sent_at,body,sender_id)
+      SELECT o.tenant_id,o.source_id,o.request_id,%s,%s,%s FROM saas_zernio_tiktok_outbox o {JOIN}
+      WHERE o.tenant_id=%s::uuid AND o.source_id=%s::uuid AND o.incarnation=%s::uuid AND o.account_id=%s
+        AND o.request_id=%s::uuid AND o.conversation_id=%s AND o.provider_message_id=%s
+        AND o.payload_digest=%s AND {PROOF} AND {MISSING}
+      ON CONFLICT DO NOTHING RETURNING request_id""",
+      (*message,*_scope(receiver),candidate["request_id"],candidate["conversation_id"],
+       candidate["provider_message_id"],candidate["payload_digest"]))
+    return cur.fetchone() is not None
+
+
+async def reconcile(receiver, client, transaction):
+    if client.account_id!=receiver.account_id:
+        return
+    rows=await transaction(lambda cur:candidates(cur,receiver))
+    pages={}
+    for row in rows:
+        thread=row["conversation_id"]
+        if thread not in pages:
+            try:
+                async with asyncio.timeout(4):
+                    pages[thread]=await client.list_messages(thread,limit=30)
+            except (APIError,ProtocolError,TimeoutError,OSError,ValueError):
+                pages[thread]=None
+        parsed=verified_message(pages[thread],row,receiver.account_id,now=datetime.now(timezone.utc))
+        if parsed is not None:
+            await transaction(lambda cur:_save(cur,receiver,row,parsed))
+
+
+def history_union(cur,scope,incarnation,thread):
+    """Only append inside an already-authorized detail query, before paging."""
+    if not ready(cur):
+        return "",(),""
+    stable = f"""LEFT JOIN LATERAL (
+       SELECT o.provider_message_id AS stable_id,h.sent_at AS stable_at
+       FROM {TABLE} h JOIN saas_zernio_tiktok_outbox o USING(tenant_id,source_id,request_id)
+       {JOIN}
+       WHERE (o.tenant_id,o.source_id,o.account_id,o.conversation_id)=
+             (m.tenant_id,m.source_id,m.account_id,m.conversation_id)
+         AND o.incarnation=%s::uuid AND m.direction='outgoing' AND {PROOF}
+         AND o.provider_message_id IN (m.platform_message_id,m.zernio_message_id)
+       ORDER BY o.created_at DESC LIMIT 1
+       ) reply_key ON TRUE"""
+    return f"""UNION ALL
+       SELECT o.provider_message_id,'outgoing',h.sent_at,h.body,h.sender_id,NULL,'[]'::jsonb
+       FROM {TABLE} h JOIN saas_zernio_tiktok_outbox o USING(tenant_id,source_id,request_id)
+       {JOIN}
+       WHERE o.tenant_id=%s::uuid AND o.source_id=%s::uuid AND o.account_id=%s AND o.incarnation=%s::uuid
+         AND o.conversation_id=%s AND {PROOF} AND {MISSING}
+    """,(*scope,incarnation,thread),stable
+

@@ -51,3 +51,5 @@ jobs:
           tests/test_zernio_automatic_admission.py
           tests/test_zernio_automatic_queue.py
           tests/test_zernio_automatic_worker.py
+          tests/test_tenant_zernio_dialog_read.py
+          tests/test_tenant_zernio_staff_access.py

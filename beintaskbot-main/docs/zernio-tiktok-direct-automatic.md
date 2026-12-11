@@ -28,3 +28,9 @@ The common company auto-send policy and agent's TikTok scope, current mode,
 schedule, response delay, pause/handoff state and spending controls are checked.
 Text-only replies; unsupported policy combinations fail closed. The operator
 may still take over a conversation using the existing controls.
+
+The same provisioning command also prepares the verified reply-history table.
+A bounded periodic read of the dedicated Zernio conversation recovers recent
+accepted AI text replies (up to 24 hours). Exact provider receipt, account,
+route and payload digest must match. It never re-sends. Current conversation
+permissions remain in force; the canonical signed message wins on arrival.
