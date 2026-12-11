@@ -77,10 +77,11 @@ def candidates(cur, receiver):
         return []
     joins=_joins(cur)
     cur.execute(f"""SELECT o.request_id::text,o.conversation_id,o.provider_message_id,
-         o.payload_digest,a.inbound_at,o.created_at
+         o.payload_digest,CASE WHEN o.agent_ref IS NULL THEN o.created_at - interval '5 seconds'
+         ELSE a.inbound_at END AS inbound_at,o.created_at
       FROM saas_zernio_tiktok_outbox o {joins}
       WHERE o.tenant_id=%s::uuid AND o.source_id=%s::uuid AND o.incarnation=%s::uuid
-        AND o.account_id=%s AND o.agent_ref IS NOT NULL AND o.created_at>now()-interval '24 hours' AND {PROOF} AND {MISSING}
+        AND o.account_id=%s AND o.created_at>now()-interval '24 hours' AND {PROOF} AND {MISSING}
         AND NOT EXISTS (SELECT 1 FROM {TABLE} h WHERE
         (h.tenant_id,h.source_id,h.request_id)=(o.tenant_id,o.source_id,o.request_id))
       ORDER BY o.created_at DESC LIMIT 8""",_scope(receiver))
