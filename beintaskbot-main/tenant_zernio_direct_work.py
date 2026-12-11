@@ -7,6 +7,7 @@ from tenant_zernio_webhook import Receiver
 
 KEY = "tenant_id=%s::uuid AND source_id=%s::uuid AND account_id=%s AND incarnation=%s::uuid AND conversation_id=%s"
 TABLE = "saas_zernio_tiktok_direct_work"
+EVENTS = "saas_zernio_tiktok_direct_work_events"
 
 
 def migrate(cur):
@@ -25,6 +26,17 @@ def migrate(cur):
           REFERENCES saas_zernio_tiktok_conversations(tenant_id,source_id,account_id,conversation_id)
           ON DELETE CASCADE
     )""")
+    cur.execute(f"""CREATE TABLE IF NOT EXISTS {EVENTS} (
+        id uuid PRIMARY KEY, tenant_id uuid NOT NULL, source_id uuid NOT NULL,
+        account_id text NOT NULL, incarnation uuid NOT NULL, conversation_id text NOT NULL,
+        actor_id bigint NOT NULL, action text NOT NULL CHECK(action IN ('accept','close','dismiss','start')),
+        created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+        FOREIGN KEY(tenant_id,source_id,account_id,conversation_id)
+          REFERENCES saas_zernio_tiktok_conversations(tenant_id,source_id,account_id,conversation_id)
+          ON DELETE CASCADE
+    )""")
+    cur.execute(f"""CREATE INDEX IF NOT EXISTS zernio_tiktok_direct_work_events_route_idx
+        ON {EVENTS}(tenant_id,source_id,account_id,incarnation,conversation_id,created_at,id)""")
 
 
 FLAG = "ZERNIO_TIKTOK_DIRECT_WORK_ENABLED"
@@ -66,6 +78,17 @@ def _public(row):
     who=row["operator_id"]
     return {"state":row["state"],"operator":str(who) if who is not None else None,
             "revision":row["revision"]}
+
+
+def _record_event(cur,key,actor,action):
+    from uuid import uuid4
+    cur.execute("SELECT to_regclass(%s) IS NOT NULL AS ready",(EVENTS,))
+    if not cur.fetchone()["ready"]:
+        return  # Preserve the status transition during a staggered schema rollout.
+    cur.execute(f"""INSERT INTO {EVENTS}
+        (id,tenant_id,source_id,account_id,incarnation,conversation_id,actor_id,action)
+        VALUES(%s,%s::uuid,%s::uuid,%s,%s::uuid,%s,%s,%s)""",
+        (uuid4(),*key,actor,action))
 
 
 def _at(value):
@@ -175,7 +198,9 @@ def transition(cur,profile,scope,conversation,action,expected_revision):
     cur.execute(f"""UPDATE {TABLE} SET state=%s,operator_id=%s,
         ended_at=CASE WHEN %s THEN clock_timestamp() ELSE NULL END,revision=revision+1
         WHERE {KEY} RETURNING state,operator_id,revision""",(state,operator,ended,*key))
-    return _public(cur.fetchone())
+    updated=cur.fetchone()
+    _record_event(cur,key,actor,action)
+    return _public(updated)
 
 
 def close_confirmed_repeat(cur, scope, conversation, request_id, inbound_id, expected_revision):

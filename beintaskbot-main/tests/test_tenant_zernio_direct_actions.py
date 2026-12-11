@@ -92,11 +92,17 @@ def test_signed_peer_and_work_over_owner_http(db):
             response=await client.post(WORK,json=cmd,headers=h)
             assert response.status==200
             assert await response.json()=={"work":{"state":"accepted","operator":"11","revision":2},"work_actions":["close"],"can_reply":False}
+            accepted_page=await (await client.get(READ,params={**BASE,"thread":"known"})).json()
+            assert [event["kind"] for event in accepted_page["operator_events"]]==["dialog_accept"]
             assert (await client.post(WORK,json=cmd,headers=h)).status==409
             final=await client.post(WORK,json={**cmd,"action":"close","expected_work_revision":2},headers=h)
             assert final.status==200
             assert await final.json()=={"work":{"state":"closed","operator":"11","revision":3},
                                         "work_actions":[],"can_reply":False}
+            closed_page=await (await client.get(READ,params={**BASE,"thread":"known"})).json()
+            assert [event["kind"] for event in closed_page["operator_events"]]==["dialog_accept","dialog_close"]
+            assert all(event["employee_name"] for event in closed_page["operator_events"])
+            assert (await client.get(READ,params={**BASE,"thread":"other"})).status==409
 
     with patch("tenant_scoped_access_store.read_access_profile",return_value=actual):
         asyncio.run(scenario())

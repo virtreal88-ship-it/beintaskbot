@@ -28,6 +28,8 @@ def _arguments(query):
     fields=set(query)-BASE
     detail="thread" in fields
     allow={"limit","before"} | ({"thread","after","expected_revision"} if detail else set())
+    if not detail:
+        allow.add("queue")
     if not fields<=allow or {"before","after"}<=fields:
         raise TenantLinearError("invalid_request",400)
     revision=query.get("expected_revision")
@@ -37,6 +39,10 @@ def _arguments(query):
     if not re.fullmatch(r"[1-9][0-9]{0,2}",limit) or int(limit)>100:
         raise TenantLinearError("invalid_request",400)
     args={"limit":int(limit)}
+    if "queue" in fields:
+        if query["queue"] not in ("active","completed"):
+            raise TenantLinearError("invalid_request",400)
+        args["queue"]=query["queue"]
     for key in ("before","after"):
         if key in fields:
             if len(query[key])>1024:

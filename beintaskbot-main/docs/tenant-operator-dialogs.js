@@ -2527,6 +2527,35 @@
   function setInstagramUnread(count){instagramUnread=count;badge(lastUnreadCount);}
   function soundInstagramIncoming(account,thread,message){soundOnce({provider:'instagram',channel_id:account,conversation_id:thread},message);}
   function soundTikTokIncoming(account,thread,message){soundOnce({provider:'tiktok',channel_id:account,conversation_id:thread},message);}
+  function alertTikTokIncoming(route,message,viewing){
+    const owner=identity(member);
+    if(!owner||member.active===false||capabilities.tiktok_zernio_read?.source_id!==route.channel_id)return;
+    soundTikTokIncoming(route.channel_id,route.conversation_id,message);
+    if(viewing)return;
+    const label=({ru:'Новое сообщение в TikTok',az:'TikTok-da yeni mesaj',en:'New TikTok message'})[i18n.language]||'New TikTok message';
+    notice(label);
+    if(!window.Notification||Notification.permission!=='granted')return;
+    const receipt=dialogKey(route)+':'+message,key=notificationReceiptKey();
+    const show=()=>{
+      if(owner!==identity(member)||notificationReceipts.has(receipt))return;
+      try{const recent=JSON.parse(localStorage.getItem(key)||'[]');if(recent.includes(receipt))return;
+        localStorage.setItem(key,JSON.stringify([...recent.slice(-99),receipt]));}catch{}
+      notificationReceipts.add(receipt);
+      try{
+        const notification=new Notification(label,{tag:dialogKey(route),
+          silent:!soundEnabled||soundContext?.state==='running',icon:'/icon-192.png'});
+        notification.onclick=()=>{
+          notification.close?.();
+          if(owner!==identity(member))return;
+          window.focus();
+          window.tenantAppNavigate?.('dialogs',false);
+          void openDialog(route,true);
+        };
+      }catch{}
+    };
+    if(navigator.locks?.request)void navigator.locks.request('tenant.operator.tiktok-notice.'+owner,show).catch(()=>{});
+    else show();
+  }
   function observeLatestMessages(nextRows){
     const snapshotTime=Date.now();let selectedChanged=false;
     for(const row of nextRows||[]){const key=dialogKey(row),latest=String(row.last_message_id||''),previous=latestMessageIds.get(key),at=Date.parse(row.last_message_at||'');
@@ -3258,8 +3287,8 @@
     const zernio=capabilities.tiktok_zernio_read;
     window.tenantZernioTrial?.mount(member,zernio?.dialogs&&sourceAllows('tiktok')&&!embeddedConversation&&!colleagueId()&&!workScope
       && !channel
-      && !$('operatorAgent')?.value&&!$('operatorState')?.value&&queueMode()==='all'?zernio.source_id:null,
-      searchValue($('operatorSearch')).trim(),{staff:zernio?.staff_read===true});
+      && !$('operatorAgent')?.value&&!$('operatorState')?.value?zernio.source_id:null,
+      searchValue($('operatorSearch')).trim(),{staff:zernio?.staff_read===true,queue:queueMode()});
   }
 
   function renderRows(groupsPending=false,incremental=false){
@@ -7078,7 +7107,7 @@ if(changed){colleagueChoicesFlight=null;if($('operatorColleague')){$('operatorCo
     const link=document.createElement('a');link.href=profile;link.target='_blank';link.rel='noopener noreferrer';link.textContent=label+network+' · @'+handle;
     line.append(link);host.append(line);return link;
   }
-  window.tenantOperator={bindPublicCommentMenu,registerDialogLayer,rememberDialogHistory,appendNativeProfile,canCreateSupport,lifecycleText,composerContents,companyPanelFrame,companyPanelButton,headerActionMenu,dialogRowContent,cardLifecycleBadge,formatDialogListTime,messageMarkup,attachmentLabel,decorateLifecycleAction,placeOperatorEvents,bindHistoryMessages,syncMessageDays,updateVisibleHistoryDay,renderHistoryHeader,openDialog,openManualCaseCreate,showReplyContext,openCaseLink,openLearningReviewLink,openLocationCaseLink,closeDialog,changeState,refresh,refreshSentAttachment:refreshSentMessage,hasRight,updateCustomerVoiceDelivery,mountConversation,parkConversation,inDialogsView,setTikTokUnread,setZernioListCount,setInstagramListCount,soundTikTokIncoming,setInstagramUnread,setInstagramCommentUnread,soundInstagramIncoming,get resolvingCaseLink(){return caseLinkPending},get dialogRevision(){return openRevision},get member(){return member},get currentDialog(){return currentDialog?{...currentDialog}:null}};
+  window.tenantOperator={bindPublicCommentMenu,registerDialogLayer,rememberDialogHistory,appendNativeProfile,canCreateSupport,lifecycleText,composerContents,companyPanelFrame,companyPanelButton,headerActionMenu,dialogRowContent,cardLifecycleBadge,formatDialogListTime,messageMarkup,attachmentLabel,decorateLifecycleAction,placeOperatorEvents,bindHistoryMessages,syncMessageDays,updateVisibleHistoryDay,renderHistoryHeader,openDialog,openManualCaseCreate,showReplyContext,openCaseLink,openLearningReviewLink,openLocationCaseLink,closeDialog,changeState,refresh,refreshSentAttachment:refreshSentMessage,hasRight,updateCustomerVoiceDelivery,mountConversation,parkConversation,inDialogsView,setTikTokUnread,setZernioListCount,setInstagramListCount,soundTikTokIncoming,alertTikTokIncoming,setInstagramUnread,setInstagramCommentUnread,soundInstagramIncoming,get resolvingCaseLink(){return caseLinkPending},get dialogRevision(){return openRevision},get member(){return member},get currentDialog(){return currentDialog?{...currentDialog}:null}};
   if(window.tenantProfileSnapshot){profileChanged(window.tenantProfileSnapshot);scheduleMessageUpdates();}else fetch(window.TENANT_AI_AGENTS_CONFIG?.profileUrl||'/api/platform/me',{credentials:'same-origin',cache:'no-store'}).then(r=>r.ok?r.json():null).then(data=>{if(!member&&data?.member){profileChanged(data);scheduleMessageUpdates();}}).catch(()=>{});
 document.addEventListener('click',event=>{if(event.target?.closest?.('#operatorNotificationToggle'))void requestBrowserNoticePermission();if(event.target?.closest?.('#operatorSoundToggle'))void (async()=>{if(!soundEnabled){soundEnabled=true;await unlockMessageSound();}else if(!soundUnlocked){await unlockMessageSound();}else soundEnabled=false;try{localStorage.setItem(soundPrefKey(),soundEnabled?'on':'off');}catch{}updateSoundButton();})();});document.addEventListener('tenant-view',()=>{if(document.getElementById('view-profile')?.classList.contains('active')){loadSoundPreference();updateBrowserNoticeButton();}});})();
 

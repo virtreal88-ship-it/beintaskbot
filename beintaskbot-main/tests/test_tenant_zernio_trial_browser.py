@@ -27,19 +27,26 @@ PROFILE={"member":{"tenant_id":TENANT,"telegram_id":11,"role":"owner","permissio
 @pytest.mark.parametrize("width",[1366,390])
 @pytest.mark.parametrize("actions",[False, True, "conflict"])
 def test_owner_reads_both_existing_panes_and_never_polls_old_gateway(width,actions):
+    browser_instances=[]
     async def browser_test():
         docs=ROOT/"docs"
         observed=[]
         commands=[]
         work={"state":"waiting","operator":None,"revision":1}
         work_actions=["accept"]
+        work_events=[]
+        notes=[]
+        document_actions=[]
         art=asyncio.Event()
         preview=""
+        unread={}
         async with async_playwright() as tools:
             executable=os.getenv("PLAYWRIGHT_CHROMIUM_EXECUTABLE")
             options={"executable_path":executable} if executable else {}
             browser=await tools.chromium.launch(**options,args=["--no-sandbox"])
+            browser_instances.append(browser)
             page=await browser.new_page(viewport={"width":width,"height":850},is_mobile=width<900,has_touch=width<900)
+            page.on("pageerror",lambda error:print("TIKTOK_BROWSER_ERROR",str(error)))
             page.set_default_timeout(8000)
             if actions=="conflict":
                 await page.clock.install()
@@ -53,11 +60,21 @@ def test_owner_reads_both_existing_panes_and_never_polls_old_gateway(width,actio
                 if path=="/app":
                     html=re.sub(r"<script\b[^>]*>[\s\S]*?</script>","",(docs/"tenant-app.html").read_text())
                     cfg=BOOT.replace("window.tenantProfileSnapshot=profile","Object.assign(profile,"+json.dumps(PROFILE)+");window.tenantProfileSnapshot=profile")
-                    cfg=cfg.replace("window.fetch=async(target,options={})=>{","const original=window.fetch.bind(window);window.fetch=async(target,options={})=>{if(String(target).startsWith('/api/platform/integrations/tiktok/'))return original(target,options);const u=new URL(target,location.href);if((u.pathname==='/api/platform/dialogs'||u.pathname==='/api/platform/ai/dialogs')&&u.searchParams.get('sources')==='tiktok')return {ok:true,json:async()=>({success:true,result:{dialogs:[],channels:[],agents:[],unread_count:0,total_count:0,next_offset:null}})};")
+                    cfg=cfg.replace("window.fetch=async(target,options={})=>{","const original=window.fetch.bind(window);window.fetch=async(target,options={})=>{if(String(target).startsWith('/api/platform/integrations/tiktok/')||String(target)==='/api/platform/dialog-documents')return original(target,options);const u=new URL(target,location.href);if((u.pathname==='/api/platform/dialogs'||u.pathname==='/api/platform/ai/dialogs')&&u.searchParams.get('sources')==='tiktok')return {ok:true,json:async()=>({success:true,result:{dialogs:[],channels:[],agents:[],unread_count:0,total_count:0,next_offset:null}})};")
                     return await route.fulfill(content_type="text/html",body=html.replace("</body>","<script>"+cfg+"</script></body>"))
                 if path==GATEWAY:
                     observed.append(("legacy",req.method,{}))
                     return await route.fulfill(status=500)
+                if path=="/api/platform/dialog-documents":
+                    payload=req.post_data_json
+                    document_actions.append(payload)
+                    assert payload["route"]["provider"]=="tiktok"
+                    assert payload["route"]["conversation_id"]==THREAD
+                    if payload["action"]=="zernio_comment":
+                        notes.append({"id":"note-1","note":payload["fields"]["note"],
+                                      "at":"2026-12-05T13:00:03Z","employee_name":"Operator"})
+                    return await route.fulfill(json={"success":True,"result":{"route_revision":REV,
+                        "can_comment":True,"notes":notes,"system_events":[]}})
                 if path.startswith(TRIAL):
                     q={k:v[0] for k,v in parse_qs(url.query).items()}
                     observed.append((path,req.method,q))
@@ -70,12 +87,17 @@ def test_owner_reads_both_existing_panes_and_never_polls_old_gateway(width,actio
                         work_actions[:]=["close"] if should_accept else []
                         if actions=="conflict":
                             return await route.fulfill(status=409,json={"error":"work_revision_changed"})
+                        work_events.append({"id":"work-"+payload["action"],
+                            "kind":"dialog_accept" if should_accept else "dialog_close",
+                            "at":"2026-12-05T13:00:02Z","employee_name":"Operator"})
                         return await route.fulfill(json={"work":work,"work_actions":work_actions,"can_reply":False})
                     if path.endswith("/dialogs"):
                         if "thread" not in q:
+                            if q.get("queue")=="completed":
+                                return await route.fulfill(json={"dialogs":[],"next_before":None})
                             return await route.fulfill(json={"dialogs":[{"thread":THREAD,"journal_source_revision":REV,
                                 "title":THREAD,"peer":PEER,"last_message_at":"2026-12-05T13:00:00Z",
-                                "preview":preview,
+                                "preview":preview,**unread,
                                 **({"work_state":work["state"]} if actions else {})},
                                 {"thread":UNKNOWN,"journal_source_revision":"b"*64,
                                  "title":UNKNOWN,"peer":{"verified":False,"display_name":UNKNOWN,"username":"fake_handle"},
@@ -87,6 +109,8 @@ def test_owner_reads_both_existing_panes_and_never_polls_old_gateway(width,actio
                                         {"message":"m2","body":"Observed response","sent_at":"2026-12-05T13:00:01Z",
                                          "outgoing":1,"delivery_state":"read","quoted_id":"m1","attachments":[{"kind":"image"}]}],
                             "read_only":True,"next_before":None,
+                            "operator_events":work_events,
+                            "ai_activity_events":[{"id":"ai-task-1","kind":"ai_task_created","at":"2026-12-05T13:00:01Z"}],
                             **({"work":work,"work_actions":work_actions} if actions else {})})
                     if "post" not in q:
                         return await route.fulfill(json={"posts":[{"video":"1234","title":"Synthetic post","source_revision":REV}],"next_before":None})
@@ -126,15 +150,33 @@ def test_owner_reads_both_existing_panes_and_never_polls_old_gateway(width,actio
               }).observe(document.querySelector('#operatorRows'),{childList:true,subtree:true});
             }""")
             if actions=="conflict":
-                # Real browser timer, no manual Refresh click; background tabs
-                # must neither poll nor repaint until brought forward.
+                # A background refresh signals the new incoming even when the
+                # visible latest timestamp belongs to another message.
+                await page.evaluate("""() => {
+                  window.notices=[];window.chimes=0;
+                  window.Notification=class {
+                    static permission='granted';
+                    constructor(title){notices.push(title);}
+                  };
+                  window.AudioContext=class {
+                    state='running';currentTime=1;destination={};
+                    async resume(){}
+                    createOscillator(){return {frequency:{},connect(){},start(){window.chimes++;},stop(){}};}
+                    createGain(){return {gain:{setValueAtTime(){},exponentialRampToValueAtTime(){}},connect(){}};}
+                  };
+                }""")
+                # Sound requires a user gesture in the browser.
+                await page.locator('#operatorSearch').click()
+                unread.update(unread_count=2,unread_message_id='fresh-incoming',
+                              unread_message_at=await page.evaluate("new Date().toISOString()"))
                 await page.evaluate("""() => {
                   Object.defineProperty(document,'hidden',{configurable:true,value:true});
                   document.dispatchEvent(new Event('visibilitychange'));
                 }""")
-                n=len(observed)
                 await page.clock.fast_forward(11000)
-                assert not [x for x in observed[n:] if x[0]==TRIAL+"dialogs"]
+                await row.locator('[data-zernio-unread]').get_by_text("2",exact=True).wait_for()
+                await page.wait_for_function("notices.length===1&&chimes===2")
+                assert await page.evaluate("notices[0]")=="Новое сообщение в TikTok"
                 preview="Resumed preview"
                 await page.evaluate("""() => {
                   delete document.hidden;
@@ -147,6 +189,7 @@ def test_owner_reads_both_existing_panes_and_never_polls_old_gateway(width,actio
                     await page.clock.fast_forward(11000)
                 await row.get_by_text("Fresh preview").wait_for()
                 assert await row.evaluate("el=>el===window.oldTrialRow&&!window.trialDetached")
+                assert await page.evaluate("notices.length===1&&chimes===2")
             box=await row.bounding_box()
             await page.mouse.move(box["x"]+box["width"]/2,box["y"]+box["height"]/2)
             await page.mouse.down()
@@ -160,7 +203,7 @@ def test_owner_reads_both_existing_panes_and_never_polls_old_gateway(width,actio
             # before the dedicated detail query returns.
             await page.evaluate("window.tenantOperator.refresh(false,false,{listOnly:true})")
             assert await shell.evaluate("el=>el===window.oldTrialShell")
-            assert not await page.locator("#operatorConversationContent textarea").count()
+            assert not await page.locator("#operatorConversationContent [data-zernio-reply] textarea").count()
             art.set()
             await page.get_by_text("Synthetic DM <img src=x>",exact=True).first.wait_for()
             inbox=page.locator("#operatorConversationContent")
@@ -170,11 +213,27 @@ def test_owner_reads_both_existing_panes_and_never_polls_old_gateway(width,actio
             assert await inbox.locator('[data-quote-jump="m1"]').count()==1
             assert await inbox.locator('[data-message-day]').count()==1
             assert not await inbox.locator('.operator-history-date:visible').count()
-            assert not await inbox.locator('[data-delivery-state], [data-reply-message], [data-media-open], textarea').count()
+            assert not await inbox.locator('[data-delivery-state], [data-reply-message], [data-media-open], [data-zernio-reply] textarea').count()
             assert not await inbox.get_by_text("opaque-private-sender-id").count()
             assert await page.locator('#operatorConversationHeader a').get_attribute('href')=="https://www.tiktok.com/@synthetic_peer"
             assert await inbox.get_by_text('Вложение недоступно').count()==1
+            if actions:
+                await inbox.get_by_text("AI создал задачу",exact=True).wait_for()
             assert await page.get_by_role("link",name="Открыть профиль в TikTok").is_visible()
+            focus=await page.evaluate("""()=>{
+              const root=document.querySelector('#operatorConversationContent .operator-dialog-shell');
+              const holder=document.createElement('div');holder.className='operator-composer';
+              const field=document.createElement('div');field.className='operator-social-direct-field';
+              const input=document.createElement('textarea');field.append(input);holder.append(field);root.append(holder);input.focus();
+              const sidebar=document.querySelector('#operatorCompanyPanel');
+              return {border:getComputedStyle(input).borderWidth,outline:getComputedStyle(input).outlineStyle,
+                fieldBorder:getComputedStyle(field).borderWidth,
+                titleBorder:getComputedStyle(sidebar.querySelector('.operator-client-panel-header h2')).borderWidth,
+                summaryBorder:getComputedStyle(sidebar.querySelector('[data-zernio-company] summary')).borderWidth,
+                actionsGap:getComputedStyle(sidebar.querySelector('[data-zernio-create-actions]')).gap};
+            }""")
+            assert focus["border"]=="0px" and focus["outline"]=="none" and focus["fieldBorder"]=="0px",focus
+            assert focus["titleBorder"]=="0px" and focus["summaryBorder"]=="0px" and focus["actionsGap"]=="8px",focus
             notice=inbox.get_by_text("Отправка в TikTok недоступна",exact=True)
             refresh=inbox.get_by_role("button",name="Обновить")
             assert await notice.is_visible() and not await refresh.count()
@@ -194,18 +253,37 @@ def test_owner_reads_both_existing_panes_and_never_polls_old_gateway(width,actio
                 await accept.click()
                 finish=inbox.get_by_role("button",name="Завершить диалог")
                 await finish.wait_for()
+                if actions is True:
+                    await page.wait_for_timeout(300)
+                    assert document_actions, f"internal notes were not requested: {observed}"
+                    await inbox.locator(".zernio-internal-comment textarea").wait_for(state="visible")
+                    composer=inbox.locator(".zernio-internal-comment")
+                    await composer.locator("textarea").fill("Internal synthetic note")
+                    await composer.get_by_role("button",name="Добавить",exact=True).click()
+                    await inbox.get_by_text("Internal synthetic note",exact=True).wait_for()
+                    assert await inbox.locator(".zernio-system-event").get_by_text("Operator · Внутренний комментарий",exact=True).count()==1
+                    assert document_actions[0]["action"]=="zernio_notes"
+                    assert [item["action"] for item in document_actions].count("zernio_comment")==1
                 assert await inbox.locator("[data-zernio-detail-status]").inner_text()=="В работе"
                 if actions=="conflict":
                     await inbox.get_by_text("Диалог принят",exact=True).wait_for()
                     assert len(commands)==1
                     assert not await inbox.get_by_text("Не удалось обновить состояние диалога.",exact=True).is_visible()
+                if actions is True and width>900:
+                    async with page.expect_response(lambda res:
+                        res.url.startswith(ORIGIN+TRIAL+"dialogs?") and "queue=active" in res.url):
+                        await page.evaluate("""()=>{const filter=document.querySelector('#operatorLifecycle');
+                            filter.value='active';filter.dispatchEvent(new Event('change'));}""")
+                    await row.get_by_text("В работе",exact=True).wait_for()
+                    await page.evaluate("""()=>{const filter=document.querySelector('#operatorLifecycle');
+                        filter.value='all';filter.dispatchEvent(new Event('change'));}""")
                 await finish.click()
-                await inbox.get_by_text("Диалог завершён").wait_for()
+                await inbox.locator("[data-zernio-detail-status][data-lifecycle-state=closed]").wait_for()
                 assert not await finish.is_visible()
                 assert await inbox.locator("[data-zernio-detail-status]").inner_text()=="Завершён"
                 assert not await inbox.get_by_text("Не удалось обновить состояние диалога.",exact=True).is_visible()
                 assert await shell.evaluate("el=>el===window.oldTrialShell")
-                assert not await inbox.locator("textarea").count()
+                assert not await inbox.locator(".zernio-internal-comment textarea").is_visible()
             else:
                 assert not await inbox.locator("[data-zernio-work]").is_visible()
             if width < 900:
@@ -280,9 +358,10 @@ def test_owner_reads_both_existing_panes_and_never_polls_old_gateway(width,actio
                                   {**base,"action":"close","expected_work_revision":2}]
             else:
                 assert commands==[]
-            await browser.close()
-
-    asyncio.run(browser_test())
+    async def run_with_cleanup():
+        try:await browser_test()
+        finally:await asyncio.gather(*(browser.close() for browser in browser_instances),return_exceptions=True)
+    asyncio.run(run_with_cleanup())
 
 
 @pytest.mark.parametrize("width",[1366,390])
@@ -521,11 +600,24 @@ def test_staff_work_hints_and_revocation(width,offer):
                     assert not await page.locator('#operatorRows').evaluate('el=>el.hidden||el.inert')
                 await page.evaluate("window.holdNativeList=false;nativeListWaiters.splice(0).forEach(resolve=>resolve())")
                 assert await row.evaluate('el=>el===window.savedTikTokRow')
-                await page.evaluate("Object.defineProperty(document,'hidden',{configurable:true,value:true});document.dispatchEvent(new Event('visibilitychange'))")
+                await page.evaluate("""()=>{
+                  const base=window.fetch;window.staffListWaiters=[];window.holdStaffList=true;
+                  window.fetch=async(target,options)=>{
+                    const url=new URL(target,location.href);
+                    if(window.holdStaffList&&url.pathname.endsWith('/dialogs/staff')&&!url.searchParams.has('thread'))
+                      await new Promise(resolve=>staffListWaiters.push(resolve));
+                    return base(target,options);
+                  };
+                  Object.defineProperty(document,'hidden',{configurable:true,value:true});
+                  document.dispatchEvent(new Event('visibilitychange'));
+                }""")
                 await page.clock.fast_forward(16000)
                 assert await row.evaluate('el=>el===window.savedTikTokRow&&el.isConnected')
                 assert await row.evaluate("el=>el.parentElement.inert&&getComputedStyle(el.parentElement).visibility==='hidden'"),'expired staff previews must stay concealed'
-                await page.evaluate("delete document.hidden;document.dispatchEvent(new Event('visibilitychange'))")
+                await page.evaluate("""()=>{
+                  window.holdStaffList=false;staffListWaiters.splice(0).forEach(resolve=>resolve());
+                  delete document.hidden;document.dispatchEvent(new Event('visibilitychange'));
+                }""")
                 if width>900:await page.wait_for_function("!document.querySelector('[data-zernio-trial-rows]').inert")
                 assert await row.evaluate('el=>el===window.savedTikTokRow')
                 assert await row.get_attribute('aria-pressed')=='true'
@@ -554,7 +646,7 @@ def test_staff_work_hints_and_revocation(width,offer):
                 await composer.fill('')
                 assert await composer.evaluate('(el,h)=>el.getBoundingClientRect().height<=h+1',short)
             if not reply:
-                assert not await inbox.locator("textarea,[data-reply-message]").count()
+                assert not await inbox.locator("textarea:visible,[data-reply-message]:visible").count()
             assert await inbox.get_by_role("button",name="Завершить диалог").is_visible() == bool(offer)
             if pilot:
                 send_button=inbox.get_by_role("button",name="Отправить тестовый ответ")
