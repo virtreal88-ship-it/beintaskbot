@@ -50,7 +50,8 @@
     [data-zernio-direct] .zernio-direct-notice{flex:1 1 100%;min-width:0;white-space:normal;overflow-wrap:anywhere;margin:0}
     [data-zernio-direct] .zernio-direct-notice[hidden]{display:none}
     [data-zernio-direct] .operator-composer .operator-social-direct-field{display:grid;grid-template-columns:minmax(0,1fr);border:0;padding:0;background:transparent}
-    [data-zernio-direct] .operator-composer .operator-social-direct-field textarea{min-width:0;resize:none;background:transparent;color:var(--ink);border:0;box-shadow:none}
+    [data-zernio-direct] .operator-composer .operator-social-direct-field textarea{min-width:0;resize:none;background:transparent;color:var(--ink);border:0;outline:0;box-shadow:none}
+    [data-zernio-direct] .operator-composer .operator-social-direct-field textarea:focus{border:0;outline:0;box-shadow:none}
     [data-zernio-direct] .operator-composer-actions{display:flex;align-items:center;gap:6px;flex-wrap:nowrap;width:100%}
     [data-zernio-direct] .operator-composer-actions button{flex:none}
     [data-zernio-direct] .operator-composer-actions [data-external-draft]{margin-left:auto}
@@ -707,6 +708,7 @@
       view.draftButton=view.reply.querySelector('[data-external-draft]');
       if(view.draftButton)view.draftButton.addEventListener('click',()=>void requestDraft(view));
       view.replyInput=view.reply.querySelector('textarea');
+      window.addEventListener('resize',()=>resizeReplyInput(view),{signal:view.abort.signal});
       view.replySend=view.reply.querySelector('[type=submit]');
       window.tenantDialogComposer?.setSendIcon?.(view.replySend);
       const field=el('div','','operator-social-direct-field');
@@ -745,8 +747,22 @@
     if(view.replyInput.disabled||!view.replyInput.value)view.replyInput.value=drafts.get(view.draftKey)||'';
     view.replyInput.disabled=false; updateReplyButton(view);
   }
+  function resizeReplyInput(view){
+    const input=view.replyInput;
+    if(!input||!input.isConnected||view.reply.hidden)return;
+    const key=JSON.stringify([input.value,input.clientWidth,window.innerHeight]);
+    if(view.replySizeKey===key)return;
+    view.replySizeKey=key;
+    const minimum=Math.max(44,parseFloat(getComputedStyle(input).minHeight)||0);
+    const cap=Math.max(minimum,Math.min(240,window.innerHeight*.3));
+    input.style.maxHeight=cap+'px';input.style.height='0px';
+    const height=input.scrollHeight;
+    input.style.height=Math.min(height,cap)+'px';
+    input.style.overflowY=height>cap?'auto':'hidden';
+  }
   function updateReplyButton(view) {
     if(!view.replyInput)return;
+    resizeReplyInput(view);
     view.replyInput.readOnly=!!(view.mutating||view.replyImage);
     if(view.imagePicker){
       view.attachImage.hidden=!view.canImage;

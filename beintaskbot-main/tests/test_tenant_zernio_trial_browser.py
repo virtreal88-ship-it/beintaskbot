@@ -445,6 +445,23 @@ def test_staff_work_hints_and_revocation(width,offer):
 
             await page.route("**/*",respond)
             await page.goto(ORIGIN+"/app?view=dialogs&lang=ru")
+            if offer=='reply':
+                await page.evaluate("""()=>{
+                  const base=window.fetch;window.nativeListWaiters=[];
+                  window.fetch=async(target,options={})=>{
+                    const url=new URL(target,location.href);
+                    const native=['/api/platform/ai/dialogs','/api/platform/dialogs'].includes(url.pathname);
+                    if(native&&window.holdNativeList)await new Promise(resolve=>nativeListWaiters.push(resolve));
+                    const response=await base(target,options);
+                    if(response instanceof Response)return response;
+                    const data=await response.json();
+                    if(native&&data.result?.dialogs)data.cache_page={field:'dialogs',online_only:true,
+                      hashes:data.result.dialogs.map(()=>('a'.repeat(64))),context:'synthetic-native-context'};
+                    return new Response(JSON.stringify(data),{status:response.status||200,headers:{'Content-Type':'application/json'}});
+                  };
+                }""")
+                for script in ('tenant-dialog-online-cache.js','tenant-request-coordinator.js'):
+                    await page.add_script_tag(path=str(docs/script))
             for script in ("tenant-operator-i18n.js","tenant-dialog-company.js",
                            "tenant-zernio-trial.js","tenant-operator-dialogs.js"):
                 await page.add_script_tag(path=str(docs/script))
@@ -490,11 +507,19 @@ def test_staff_work_hints_and_revocation(width,offer):
             if offer=='reply':
                 list_reads=lambda:len([entry for entry in seen if entry[1]==TRIAL+'dialogs/staff' and 'thread' not in entry[2]])
                 before_return=list_reads()
+                await page.evaluate('window.holdNativeList=true')
                 await page.evaluate("Object.defineProperty(document,'hidden',{configurable:true,value:true});document.dispatchEvent(new Event('visibilitychange'))")
                 await page.clock.fast_forward(1000)
                 await page.evaluate("delete document.hidden;document.dispatchEvent(new Event('visibilitychange'))")
                 await page.wait_for_timeout(100)
                 if width>900:assert list_reads()>before_return,'return must revalidate in the background without rebuilding the list'
+                await page.wait_for_function('window.nativeListWaiters.length>0')
+                assert await page.locator('#operatorRows').evaluate("el=>el.hasAttribute('data-native-list-concealed')")
+                if width>900:
+                    await row.wait_for(state='visible')
+                    assert not await page.locator('#operatorSearchLoading').is_visible()
+                    assert not await page.locator('#operatorRows').evaluate('el=>el.hidden||el.inert')
+                await page.evaluate("window.holdNativeList=false;nativeListWaiters.splice(0).forEach(resolve=>resolve())")
                 assert await row.evaluate('el=>el===window.savedTikTokRow')
                 await page.evaluate("Object.defineProperty(document,'hidden',{configurable:true,value:true});document.dispatchEvent(new Event('visibilitychange'))")
                 await page.clock.fast_forward(16000)
@@ -516,6 +541,18 @@ def test_staff_work_hints_and_revocation(width,offer):
                   const actions = form.querySelector('.operator-composer-actions').getBoundingClientRect();
                   return text.bottom <= actions.top + 1;
                 }""")
+            if offer=='reply':
+                composer=inbox.locator('[data-zernio-reply] textarea')
+                await composer.click()
+                assert await composer.evaluate("el=>{const s=getComputedStyle(el);return s.borderTopWidth==='0px'&&s.outlineStyle==='none'&&s.boxShadow==='none'}")
+                short=await composer.evaluate('el=>el.getBoundingClientRect().height')
+                await composer.fill('Uzun sətir üçün nümunə mətn. '*8)
+                assert await composer.evaluate('(el,h)=>el.getBoundingClientRect().height>h',short)
+                assert await composer.evaluate('el=>el.scrollHeight<=el.clientHeight+2')
+                await composer.fill('\n'.join(['Synthetic line']*40))
+                assert await composer.evaluate("el=>getComputedStyle(el).overflowY==='auto'&&el.clientHeight<=240")
+                await composer.fill('')
+                assert await composer.evaluate('(el,h)=>el.getBoundingClientRect().height<=h+1',short)
             if not reply:
                 assert not await inbox.locator("textarea,[data-reply-message]").count()
             assert await inbox.get_by_role("button",name="Завершить диалог").is_visible() == bool(offer)
