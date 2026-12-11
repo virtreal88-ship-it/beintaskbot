@@ -11,6 +11,7 @@ from tenant_chat_ai_provider import generate
 from tenant_linear_policy import TenantLinearError
 from tenant_platform import _fernet
 from tenant_zernio_automatic_queue import TABLE
+from tenant_zernio_reply_context import GREETING_CONTINUITY, combine, greeting_evidence, local_history, provider_page
 
 MAX_OUTPUT = 600
 
@@ -23,10 +24,10 @@ def _instructions(snapshot):
             "Do not claim or promise any external action or invent commercial terms. "
             "If the customer needs a person, or a suitable reply cannot be written, return exactly [NO_REPLY]. "
             f"Agent reply language setting: {agent['language']}.\n"+base
-            +REPLY_WORDING_PRIORITY+server_instructions())
+            +REPLY_WORDING_PRIORITY+GREETING_CONTINUITY+server_instructions())
 
 
-async def model_turn(scope,job,snapshot,*,transaction,admit_model):
+async def model_turn(scope,job,snapshot,*,transaction,admit_model,client):
     tenant,source,incarnation=scope.scope
     thread=job["conversation_id"]
     agent=snapshot["agent"]
@@ -34,8 +35,28 @@ async def model_turn(scope,job,snapshot,*,transaction,admit_model):
     call_key="tiktok-direct-auto:"+str(job["request_id"])
     prices=standard_response_fallback(model)
 
+    def authorized_history(cur):
+        return local_history(cur,scope,thread) if admit_model(cur) else None
+
+    try:
+        local = await transaction(authorized_history)
+    except TenantLinearError:
+        return None
+    if local is None:
+        return None
+    page = await provider_page(client,scope.account_id,thread)
+    messages = combine(local,page,scope.account_id,thread,job["inbound_id"],automatic=True)
+    if not messages or messages[-1]["media_kind"] or not messages[-1]["body"]:
+        return None
+    lines = [
+        {"speaker":"operator" if row["outgoing"] else "customer",
+         "text":"[Attachment unavailable]" if row["media_kind"] else row["body"][:1200]}
+        for row in messages if row["media_kind"] or (row["body"] and row["body"].strip())
+    ]
+    greeting = greeting_evidence(lines)
+
     def prepare(cur):
-        if not admit_model(cur):
+        if authorized_history(cur) != local:
             return None
         cur.execute("""SELECT metadata,secrets FROM saas_tenant_integrations WHERE tenant_id=%s::uuid
           AND provider='chat_ai' AND status='connected' FOR SHARE""",(tenant,))
@@ -53,19 +74,6 @@ async def model_turn(scope,job,snapshot,*,transaction,admit_model):
         if (not api_key or credential=="platform" and
                 (not platform_model_allowed(model) or platform_token_limit(tenant))):
             return None  # Dedicated token reservations are not yet supported by this path.
-        cur.execute("""SELECT platform_message_id,direction,body,attachments FROM saas_zernio_tiktok_messages
-          WHERE tenant_id=%s::uuid AND source_id=%s::uuid AND account_id=%s AND conversation_id=%s
-            AND NOT standby ORDER BY sent_at DESC,platform_message_id DESC LIMIT 12""",
-            (tenant,source,scope.account_id,thread))
-        history=cur.fetchall()
-        if (not history or history[0]["platform_message_id"]!=job["inbound_id"]
-                or history[0]["direction"]!="incoming" or history[0]["attachments"]):
-            return None
-        lines=[{"speaker":"operator" if row["direction"]=="outgoing" else "customer",
-                "text":row["body"][:1200]} for row in reversed(history)
-               if not row["attachments"] and isinstance(row["body"],str) and row["body"].strip()]
-        if not lines:
-            return None
         # Bound concurrency and the monetary reservation using the existing
         # company spend ledger. A zero cap preserves the existing tenant policy.
         cur.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s,0))",("zernio-auto-model:"+tenant,))
@@ -97,7 +105,7 @@ async def model_turn(scope,job,snapshot,*,transaction,admit_model):
     options={"reserved_prices":prices} if prices else {}
     try:
         raw,usage=await asyncio.to_thread(generate,key,model,"reply",lines,"",instructions=instructions,
-            max_output_tokens=MAX_OUTPUT,request_timeout=35,strict_usage=True,with_usage=True,**tier)
+            max_output_tokens=MAX_OUTPUT,request_timeout=35,strict_usage=True,with_usage=True,extra_context=greeting,**tier)
     except Exception:
         if held:
             await asyncio.to_thread(settle,tenant,call_key,None,unknown=True,**options)
@@ -110,5 +118,10 @@ async def model_turn(scope,job,snapshot,*,transaction,admit_model):
     # case; decline rather than sending its virtual-mode explanatory fallback.
     safe=sanitize_draft(raw,agent["language"])
     if sanitize_virtual_reply(raw,agent["language"])!=safe:
+        return None
+    # A native TikTok reply may arrive without a webhook during generation.
+    # Never send a draft based on a snapshot that no longer matches.
+    fresh = await provider_page(client,scope.account_id,thread)
+    if combine(local,fresh,scope.account_id,thread,job["inbound_id"],automatic=True) != messages:
         return None
     return safe.encode("utf-8")[:1000].decode("utf-8","ignore").strip() or None

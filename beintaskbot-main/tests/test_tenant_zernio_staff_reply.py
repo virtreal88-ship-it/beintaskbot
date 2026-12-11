@@ -123,6 +123,19 @@ def test_staff_reply_persists_intent_across_requests(setup,outcome,permanent):
     assert len(attempts)==(1 if outcome=="unknown" else 2)
 
 
+def _fake_draft_history_provider(ai, db, monkeypatch):
+    async def page(_client, account, thread):
+        assert not db.transaction
+        rows = db.query("""SELECT platform_message_id,zernio_message_id,direction,body,sent_at,sender_id,attachments
+            FROM saas_zernio_tiktok_messages WHERE account_id=%s AND conversation_id=%s
+            ORDER BY sent_at DESC,platform_message_id DESC LIMIT 16""",(account,thread))
+        return {"messages":[{"id":row["zernio_message_id"],"platformMessageId":row["platform_message_id"],
+                "accountId":account,"conversationId":thread,"platform":"tiktok","direction":row["direction"],
+                "sentAt":row["sent_at"],"message":row["body"],"senderId":row["sender_id"],
+                "attachments":row["attachments"]} for row in rows]}
+    monkeypatch.setattr(ai,"provider_page",page)
+
+
 def test_zernio_ai_draft_rechecks_exact_claim_and_returns_editable_text(setup, monkeypatch):
     import tenant_zernio_staff_draft as ai
     db, initial, _=setup
@@ -136,6 +149,7 @@ def test_zernio_ai_draft_rechecks_exact_claim_and_returns_editable_text(setup, m
         apply_work(cur,operator,"new",expected_revision=rev,action="accept",expected_work_revision=1)
     db.commit()
     monkeypatch.setattr(ai,"_available",lambda *_:True)
+    _fake_draft_history_provider(ai,db,monkeypatch)
     current={"actor":31,"changes":False}
     calls=[]
 
@@ -145,7 +159,8 @@ def test_zernio_ai_draft_rechecks_exact_claim_and_returns_editable_text(setup, m
         assert dialog_authority(cur,scope.tenant_id,31,str(uuid4())) is False
         return scope.tenant_id,31,{"manual_text_only":True},{"id":"fixture"}
 
-    def draft(profile,provider,source,thread,request_id,evidence,recheck):
+    def draft(profile,provider,source,thread,request_id,evidence,recheck,*,zernio_continuity):
+        assert zernio_continuity
         calls.append((provider,source,thread))
         assert provider=="tiktok" and source==scope.source_id and thread=="new" and evidence
         with db.cursor() as cur:
@@ -340,13 +355,15 @@ def test_owner_draft_uses_reply_permission_and_ignores_agent_mode(setup,monkeypa
     monkeypatch.setattr(ai,'_context',context)
     monkeypatch.setattr('tenant_tiktok_ai_draft._credential_ready',lambda *_:True)
     monkeypatch.setattr(ai,'_available',lambda *_:True)
+    _fake_draft_history_provider(ai,db,monkeypatch)
     monkeypatch.setattr('tenant_zernio_staff_reply._available',lambda *_:True)
     page={'thread':'new','journal_source_revision':revision,'manual_reply':{'work_revision':2}}
     with db.cursor() as cur:
         assert ai.offer(cur,profile,scope,page,env)
         assert not ai.offer(cur,profile,scope,page,{**env,OWNER_FLAG:'0'})
     calls=[]
-    def generate(who,provider,source,thread,request,messages,recheck):
+    def generate(who,provider,source,thread,request,messages,recheck,*,zernio_continuity):
+        assert zernio_continuity
         with db.cursor() as cur: assert recheck(cur)[3]['mode']==mode
         calls.append(thread)
         return {'text':'Synthetic editable draft'}
