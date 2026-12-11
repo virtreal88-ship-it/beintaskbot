@@ -90,10 +90,14 @@
     readDraft();
     return signature(draft.config)!==baseline;
   }
-  function openDraft(value){
+  function followupRoute(id,replace=false){const url=new URL(location.href);if(id)url.searchParams.set('ai_followup',id);else url.searchParams.delete('ai_followup');if(url.href!==location.href)history[replace?'replaceState':'pushState']({...history.state},'',url);}
+  function restoreFollowupRoute(){if(!agent||!result||new URLSearchParams(location.search).get('ai_section')!=='follow-ups')return;const id=new URLSearchParams(location.search).get('ai_followup');if(draft&&(String(draft.id)===id||(id==='new'&&!draft.version)))return;if(draft&&dirty()&&!confirm(({ru:'Оставить несохранённые изменения?',az:'Yadda saxlanılmamış dəyişiklikləri tərk edirsiniz?',en:'Discard unsaved changes?'})[window.tenantI18n?.language||'az'])){followupRoute(draft.version?draft.id:'new',true);return;}if(!id){draft=null;baseline='';render();return;}const row=result.scenarios.find(item=>String(item.id)===id);if(row)openDraft(row,false);else if(id==='new')openDraft({id:crypto.randomUUID(),version:0,config:builder&&result.repeat_contact?.builder_live===true?builder.fields():fields()},false);}
+  window.addEventListener('popstate',restoreFollowupRoute);
+  function openDraft(value,navigate=true){
     draft=structuredClone(value);expanded.clear();
     baseline=signature(draft.config);
     simulation=null;
+    if(navigate)followupRoute(value.version?value.id:'new');
     render();
     root.querySelector('[name=name]').focus();
     root.dispatchEvent(new Event('change',{bubbles:true}));
@@ -134,6 +138,12 @@
     document.getElementById('aiFollowUpsTabLabel').textContent=t('title');
     if(!agent || agent.role!=='primary'){
       root.textContent=t('saveAgent');return;
+    }
+    if(draft){
+      const lang=window.tenantI18n?.language||'az';
+      const heading=({ru:'Редактирование',az:'Redaktə',en:'Edit'})[lang];
+      root.innerHTML=`<header class="fu-editor-page-head"><div class="sub">${esc(agent.name)} › ${t('title')} › ${esc(heading)}</div><h2>${esc(heading)} ${esc(draft.config.name||'')}</h2></header><p role="status" class="sub" data-fu-status>${esc(error)}</p>${editor()}${draft.config.schema_version===2?'':`<button class="outline" type="button" data-fub-cancel>${t('cancel')}</button>`}`;
+      return;
     }
     const current=result||{scenarios:[],simulations:[],history:[]};
     const active=current.simulations.filter(row=>row.state==='active');
@@ -181,6 +191,7 @@
       if(before!==epoch)return;
       result=payload;error='';
       completed?.();
+      if(new URLSearchParams(location.search).has('ai_followup')&&!draft)restoreFollowupRoute();
       render();
     }catch(e){
       if(before!==epoch)return;
@@ -198,7 +209,7 @@
     if(b.hasAttribute('data-fu-refresh')){readDraft();load();return;}
     if(b.hasAttribute('data-fub-new')){openDraft({id:crypto.randomUUID(),version:0,config:builder.fields()});
       const before=epoch;request('agents/options?cached=1').then(v=>{if(before===epoch&&draft?.config.schema_version===2){readDraft();builderOptions=v;render();}}).catch(()=>{});return;}
-    if(b.hasAttribute('data-fub-cancel')){draft=null;baseline='';render();root.dispatchEvent(new Event('change',{bubbles:true}));return;}
+    if(b.hasAttribute('data-fub-cancel')){if(dirty()&&!confirm(({ru:'Оставить несохранённые изменения?',az:'Yadda saxlanılmamış dəyişiklikləri tərk edirsiniz?',en:'Discard unsaved changes?'})[window.tenantI18n?.language||'az']))return;draft=null;baseline='';followupRoute(null);render();root.dispatchEvent(new Event('change',{bubbles:true}));return;}
     if(b.hasAttribute('data-fu-new')){openDraft({id:crypto.randomUUID(),version:0,config:fields()});return;}
     if(row&&b.dataset.fuEdit){if(row.config.schema_version===2&&!builder){error=t('error');render();return;}openDraft(row);return;}
     if(row&&b.dataset.fuTest){readDraft();simulation=structuredClone(row);simulation.runId=crypto.randomUUID();render();root.querySelector('[data-fu-start] select').focus();return;}
@@ -243,7 +254,7 @@
     readDraft();
     if(form.hasAttribute('data-fu-editor')&&draft){
       if(draft.config.steps.some((step,i)=>step.kind==='deal.assign'&&(!(step.parameters?.target==='existing'?i===0:['deal.create','deal.move'].includes(draft.config.steps[i-1]?.kind))||!Number.isSafeInteger(step.parameters?.responsible_id)||step.parameters.responsible_id<1))){error=({ru:'Для первого шага явно выберите существующую сделку. Иначе назначение должно идти после создания или смены этапа. Укажите ID ответственного.',az:'İlk addım üçün mövcud sövdələşməni açıq seçin. Digər hallarda təyinat yaratma və ya mərhələ dəyişikliyindən sonra olmalıdır. Əməkdaş ID-sini göstərin.',en:'Explicitly choose an existing deal for the first step; otherwise assignment must follow creation or stage change. Enter a responsible employee ID.'})[window.tenantI18n?.language||'az'];render();return;}
-      load({action:'save',id:draft.id,expected_version:draft.version,config:draft.config},()=>{draft=null;baseline='';root.dispatchEvent(new Event('change',{bubbles:true}));});
+      load({action:'save',id:draft.id,expected_version:draft.version,config:draft.config},()=>{draft=null;baseline='';followupRoute(null);root.dispatchEvent(new Event('change',{bubbles:true}));});
     }else if(form.hasAttribute('data-fu-start')&&simulation){
       load({action:'start',id:simulation.runId,scenario_id:simulation.id,expected_version:simulation.version,
             source:data.get('source'),has_deal:data.has('has_deal'),matches:data.has('condition_matches')},()=>{simulation=null;});

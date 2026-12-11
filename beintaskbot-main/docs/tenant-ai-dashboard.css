@@ -162,7 +162,7 @@ html[data-app-theme="dark"] .ai-dashboard-checklist,html[data-app-theme="dark"] 
 #aiFollowUps .fub-action {display:grid;gap:6px;padding:8px;background:var(--paper);border-radius:7px;border:1px solid var(--line)}
 #aiFollowUps .fub-form button {background:var(--card);color:var(--ink);border:1px solid var(--line);border-radius:7px;padding:8px 12px;min-height:40px;cursor:pointer}
 #aiFollowUps .fub-form button:disabled {opacity:.5;cursor:default}
-#aiFollowUps .fub-form button.fub-blue {background:#2877e9;border-color:#3c85ef;color:white;font-weight:600}
+#aiFollowUps .fub-form button.fub-blue {background:var(--brand);border-color:var(--brand);color:white;font-weight:600}
 #aiFollowUps .fub-form .fub-add-step {justify-self:start}
 #aiFollowUps .fub-form .fub-icon {font-size:1.2rem;padding:4px 12px}
 #aiFollowUps .fub-links,#aiFollowUps .fub-footer,#aiFollowUps .fub-row {display:flex;gap:8px;flex-wrap:wrap;align-items:center}
@@ -179,3 +179,27 @@ html[data-app-theme="dark"] .ai-dashboard-checklist,html[data-app-theme="dark"] 
 #aiFollowUps .fub-switch input:focus-visible+span {outline:2px solid #9bc2ff;outline-offset:2px}
 @media(max-width:460px){#aiFollowUps .fub-form {padding:12px;gap:8px}#aiFollowUps .fub-panel>summary {padding:10px;grid-template-columns:12px minmax(0,1fr)}#aiFollowUps .fub-panel>summary span {grid-column:2}#aiFollowUps .fub-day {grid-template-columns:minmax(86px,1.15fr) minmax(0,1fr) minmax(0,1fr) auto;gap:4px;font-size:.82rem}#aiFollowUps .fub-form input[type=time] {padding:5px;font-size:.83rem}}
 #aiFollowUps:has([data-fub]) .fu-workspace {grid-template-columns:minmax(0,1fr)}
+
+@media (min-width: 1100px) {
+  .ai-trigger-table th:last-child { width: 34%; }
+  .ai-trigger-table .trigger-actions { flex-wrap: nowrap; align-items: center; }
+  .ai-trigger-table .trigger-actions button { white-space: nowrap; border: 0; background: transparent; color: var(--brand); box-shadow: none; }
+  .ai-trigger-table .trigger-actions button.danger { color: var(--danger, #d21e2b); }
+}
+
+[data-ai-editor-section=triggers]:not(.ai-trigger-editing) .ai-trigger-editor {display:none}
+[data-ai-editor-section=triggers].ai-trigger-editing > :not(.ai-trigger-editor) {display:none}
+[data-ai-editor-section=triggers].ai-trigger-editing .ai-trigger-editor > summary {display:none}
+[data-ai-editor-section=triggers].ai-trigger-editing .ai-trigger-editor {margin:0; padding:20px; background:var(--card)}
+
+#aiFollowUps .fu-editor-page-head { margin: 0 0 22px; }
+#aiFollowUps .fu-editor-page-head h2 { margin: 8px 0 0; color: var(--ink); }
+#aiFollowUps .fub-form { max-width: none; }
+#aiFollowUps .fub-panel { border-radius: 12px; }
+#aiFollowUps .fub-panel > summary { padding: 16px; }
+#aiFollowUps .fub-body { padding: 18px; }
+
+.ai-trigger-table .ai-trigger-switch {display:inline-flex;align-items:center;width:44px;height:24px;padding:2px;border:0;border-radius:16px;background:var(--muted);cursor:pointer}
+.ai-trigger-table .ai-trigger-switch[aria-checked=true] {background:var(--brand)}
+.ai-trigger-table .ai-trigger-switch span {display:block;width:20px;height:20px;border-radius:50%;background:#fff;box-shadow:0 1px 2px #0003;transition:transform .15s}
+.ai-trigger-table .ai-trigger-switch[aria-checked=true] span {transform:translateX(20px)}

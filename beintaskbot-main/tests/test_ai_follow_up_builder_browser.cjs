@@ -11,6 +11,7 @@ const {chromium}=require(process.env.PLAYWRIGHT_PATH||'../.support-test-deps/nod
       await page.route('https://builder.test/',r=>r.fulfill({contentType:'text/html',body:'<span id="aiFollowUpsTabLabel"></span><div id="aiFollowUps"></div>'}));
       await page.goto('https://builder.test/');
       await page.addStyleTag({path:path.resolve(__dirname,'../docs/tenant-ai-dashboard.css')});
+      await page.addStyleTag({content:':root{--card:#fff;--ink:#151515;--paper:#f4f4f4;--line:#ddd;--muted:#667;--brand:#0674b3}html[data-app-theme=dark]{--card:#151515;--ink:#fff;--paper:#242424;--line:#444;--muted:#aaa;--brand:#40a9e0}'});
       await page.evaluate(()=>window.tenantI18n={language:'ru'});
       await page.addScriptTag({path:path.resolve(__dirname,'../docs/tenant-ai-follow-up-builder.js')});
       await page.addScriptTag({path:path.resolve(__dirname,'../docs/tenant-ai-follow-ups.js')});
@@ -23,6 +24,7 @@ const {chromium}=require(process.env.PLAYWRIGHT_PATH||'../.support-test-deps/nod
         });
       });
       await page.locator('[data-fub-new]').click();
+      const themes={};for(const theme of ['light','dark']){await page.evaluate(value=>document.documentElement.dataset.appTheme=value,theme);themes[theme]=await page.locator('.fub-form').evaluate(el=>({background:getComputedStyle(el).backgroundColor,color:getComputedStyle(el).color,input:getComputedStyle(el.querySelector('input[name=name]')).backgroundColor}));}assert.notEqual(themes.light.background,themes.dark.background);assert.notEqual(themes.light.color,themes.dark.color);assert.notEqual(themes.light.input,themes.dark.input);await page.evaluate(()=>document.documentElement.dataset.appTheme='light');
       await page.locator('input[name=name]').fill('Проверка');
       await page.locator('[name=fub-delay-0]').fill('2');
       await page.locator('[name=fub-unit-0]').selectOption('days');
