@@ -84,6 +84,16 @@ def _record(cur, row, state, reason, due=None):
         (state,reason or '',due,row['tenant_id'],row['agent_id'],row['id']))
 
 
+def _work_allows_repeat(work, context):
+    """A CRM close ends the episode, not the scheduled follow-up."""
+    if not work or work['last_inbound_id'] != context['inbound_id']:
+        return False
+    if work['state'] == 'closed':
+        return work['revision'] > context['work_revision']
+    return (work['state'] == 'waiting' and work['operator_id'] is None
+            and work['revision'] == context['work_revision'])
+
+
 def _check(cur, scope, row, now, *, armed=False):
     c=row['context']
     cur.execute(f"""SELECT state,context FROM {TABLE} WHERE {_where()} AND id=%s AND agent_id=%s FOR SHARE""",
@@ -130,8 +140,8 @@ def _check(cur, scope, row, now, *, armed=False):
     control=cur.fetchone() or {}
     facts=FollowUpFacts(ai_available=True,route_authorized=bool(work),relevant=True,
         customer_replied=bool(work and work['last_inbound_id']!=c['inbound_id']),
-        dialog_changed=bool(not work or work['state']!='waiting' or work['operator_id'] is not None
-            or work['revision']!=c['work_revision'] or control.get('state','active')!='active'
+        dialog_changed=bool(not _work_allows_repeat(work,c)
+            or control.get('state','active')!='active'
             or control.get('agent_id') not in (None,row['agent_ref'])
             or control.get('revision')!=c['control_revision']))
     inbound=_at(c['inbound_at'])
@@ -229,9 +239,8 @@ def _finish_accepted(cur, scope, row, now):
        WHERE tenant_id=%s AND provider='tiktok' AND channel_id=%s AND conversation_id=%s FOR SHARE""",
        (*scope.scope[:2],row['conversation_id']))
     control=cur.fetchone() or {}
-    if (not work or work['state']!='waiting' or work['operator_id'] is not None
-          or work['revision']!=c['work_revision'] or work['last_inbound_id']!=c['inbound_id']
-          or control.get('state','active')!='active' or control.get('revision')!=c['control_revision']):
+    if (not _work_allows_repeat(work,c) or control.get('state','active')!='active'
+          or control.get('revision')!=c['control_revision']):
         _record(cur,row,'complete','repeat_sent_dialog_changed')
         return 'complete'
     cur.execute("""SELECT 1 FROM saas_ai_agents a JOIN saas_ai_agent_settings s USING(tenant_id)
@@ -255,14 +264,20 @@ def _finish_accepted(cur, scope, row, now):
             result,c['deal']=move(cur,scope,row,c.get('deal'),d,action['parameters']['stage_id'])
             effects.append(result)
         elif action['kind']=='dialog.close':
-            closed=close_confirmed_repeat(cur,scope,row['conversation_id'],row['id'],
-                                     c['inbound_id'],c['work_revision'])
-            effects.append('dialog_closed' if closed else 'dialog_changed')
+            if work['state']=='closed':
+                closed=True
+                effects.append('dialog_already_closed')
+            else:
+                closed=close_confirmed_repeat(cur,scope,row['conversation_id'],row['id'],
+                                             c['inbound_id'],c['work_revision'])
+                effects.append('dialog_closed' if closed else 'dialog_changed')
     import json
     cur.execute(f"""UPDATE {TABLE} SET context=context || %s::jsonb
         WHERE tenant_id=%s AND agent_id=%s AND id=%s""",
         (json.dumps({'effects':effects}),row['tenant_id'],row['agent_id'],row['id']))
     reason='repeat_sent_and_closed' if closed else 'repeat_sent'
+    if 'dialog_already_closed' in effects:
+        reason='repeat_sent_dialog_already_closed'
     if 'dialog_changed' in effects:
         reason='repeat_sent_dialog_changed'
     _record(cur,row,'complete',reason)
