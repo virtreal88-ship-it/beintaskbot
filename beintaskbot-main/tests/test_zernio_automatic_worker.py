@@ -19,7 +19,7 @@ from types import SimpleNamespace
 from tenant_linear_policy import TenantLinearError
 
 
-@pytest.mark.parametrize("takeover,handoff,repeat_mode", [(False,False,None),(False,False,"continued"),(False,False,"stale_after"),(False,False,"history_unavailable"),(True,False,None),(False,True,None),(False,False,"accepted"),(False,False,"staff"),(False,False,"incoming"),(False,False,"unknown"),(False,False,"builder_multi"),(False,False,"builder_takeover"),(False,False,"builder_stage")])
+@pytest.mark.parametrize("takeover,handoff,repeat_mode", [(False,False,None),(False,False,"continued"),(False,False,"stale_after"),(False,False,"history_unavailable"),(True,False,None),(False,True,None),(False,False,"accepted"),(False,False,"staff"),(False,False,"incoming"),(False,False,"unknown"),(False,False,"builder_multi"),(False,False,"builder_takeover"),(False,False,"builder_stage"),(False,False,"builder_closed"),(False,False,"builder_closed_incoming"),(False,False,"builder_closed_staff_reply"),(False,False,"builder_dismissed")])
 def test_signed_tiktok_arrival_can_send_once_or_stop_after_takeover(db,monkeypatch,takeover,handoff,repeat_mode):
     if repeat_mode=='builder_stage':
         from tenant_platform_core import _ensure_schema
@@ -203,8 +203,10 @@ def test_signed_tiktok_arrival_can_send_once_or_stop_after_takeover(db,monkeypat
         class RepeatProvider(Provider):
             async def list_messages(self,thread,*,limit):
                 rows=[receipt('confirmed-native','Synthetic reply',first_at),*provider_replies]
-                if repeat_mode=='incoming':
+                if repeat_mode in {'incoming','builder_closed_incoming'}:
                     rows.append(receipt('new-customer','Thanks',datetime.now(timezone.utc),'incoming'))
+                if repeat_mode=='builder_closed_staff_reply':
+                    rows.append(receipt('staff-reply','Synthetic staff reply',datetime.now(timezone.utc)))
                 return {'messages':rows}
             async def send_message(self,thread,*,key,text):
                 assert thread=='one' and key and text=='Synthetic reminder' and not db.transaction
@@ -220,17 +222,37 @@ def test_signed_tiktok_arrival_can_send_once_or_stop_after_takeover(db,monkeypat
         if repeat_mode=='staff':
             db.execute("UPDATE saas_zernio_tiktok_direct_work SET state='accepted',operator_id=11,revision=revision+1")
             db.commit()
+        closed_snapshot=None
+        if repeat_mode.startswith('builder_closed') or repeat_mode=='builder_dismissed':
+            from tenant_zernio_direct_work import transition
+            with db.cursor() as cur:
+                actor={'tenant_id':A,'telegram_id':11,'role':'owner'}
+                if repeat_mode=='builder_dismissed':
+                    transition(cur,actor,scope,'one','dismiss',1)
+                else:
+                    accepted=transition(cur,actor,scope,'one','accept',1)
+                    transition(cur,actor,scope,'one','close',accepted['revision'])
+            db.commit()
+            closed_snapshot=db.execute("SELECT state,ended_at,revision FROM saas_zernio_tiktok_direct_work")
         async def follow():
             return [await direct_repeat.process_one(env=env,scope=scope,transaction=transaction,client=RepeatProvider())
                     for _ in range(3 if repeat_mode=='builder_multi' else 2)]
         result=asyncio.run(follow())
         expected={'accepted':['complete',None],'builder_takeover':['complete',None],
-                  'builder_multi':['complete','complete',None],'builder_stage':['complete',None]}.get(repeat_mode,['stopped',None])
+                  'builder_multi':['complete','complete',None],'builder_stage':['complete',None],
+                  'builder_closed':['complete',None]}.get(repeat_mode,['stopped',None])
         assert result==expected, db.execute("SELECT reason,context FROM saas_ai_follow_up_live")
-        assert calls.count('repeat')=={'accepted':1,'unknown':1,'builder_multi':2,'builder_takeover':1,'builder_stage':1}.get(repeat_mode,0)
+        assert calls.count('repeat')=={'accepted':1,'unknown':1,'builder_multi':2,'builder_takeover':1,'builder_stage':1,'builder_closed':1}.get(repeat_mode,0)
         assert db.execute("SELECT state FROM saas_zernio_tiktok_direct_work")==[
             {'state':{'accepted':'closed','staff':'accepted','incoming':'waiting','unknown':'waiting',
-                      'builder_multi':'closed','builder_takeover':'accepted','builder_stage':'closed'}[repeat_mode]}]
+                      'builder_multi':'closed','builder_takeover':'accepted','builder_stage':'closed',
+                      'builder_closed':'closed','builder_closed_incoming':'closed',
+                      'builder_closed_staff_reply':'closed','builder_dismissed':'dismissed'}[repeat_mode]}]
+        if closed_snapshot is not None:
+            assert db.execute("SELECT state,ended_at,revision FROM saas_zernio_tiktok_direct_work")==closed_snapshot
+        if repeat_mode=='builder_closed':
+            assert db.execute("SELECT reason,context->'effects' AS effects FROM saas_ai_follow_up_live")==[
+                {'reason':'repeat_sent_dialog_already_closed','effects':['message_sent','dialog_already_closed']}]
         if repeat_mode=='builder_stage':
             assert db.execute("SELECT stage_id FROM saas_crm_native_deals WHERE id=%s",(deal_id,))==[{'stage_id':'next'}]
             assert db.execute("SELECT context->'effects' AS effects FROM saas_ai_follow_up_live")==[
