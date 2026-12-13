@@ -67,7 +67,7 @@ def test_existing_contact_task_resolves_only_authorized_current_tiktok_dialog(se
         owner = _actor(cur,scope,11)
     database.commit()
 
-    task = create_task(scope.tenant_id,None,'Existing contact-only task',11,actor_id=11,
+    task = create_task(scope.tenant_id,None,'Existing contact-only task',11,actor_id=11,created_by=11,
                        customer_contact_id=contact,idempotency_key=str(uuid4()))
     profile = _auth(11)
     assert task_dialogs(profile,task['id']) == [{
@@ -75,7 +75,7 @@ def test_existing_contact_task_resolves_only_authorized_current_tiktok_dialog(se
         'source_revision':owner.revision('new'),'zernio':True,
     }]
     with pytest.raises(TenantLinearError):
-        task_dialogs(_auth(35),task['id'])
+        task_dialogs(_auth(9999),task['id'])
 
     def deny(*args, **kwargs):
         raise TenantLinearError('denied',403)
