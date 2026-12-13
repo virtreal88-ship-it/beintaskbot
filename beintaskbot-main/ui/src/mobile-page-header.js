@@ -3,11 +3,13 @@ export function installMobilePageHeader({topbar, mobile, avatar, userMenu, langu
   const shell=document.querySelector('.shell'),main=shell?.querySelector('main');
   if(!main)return;
   const actions=topbar.querySelector('.app-topbar-actions');
-  const languageHome=document.createComment('language home'),guideHome=document.createComment('guide home');
-  languageSelect.before(languageHome);instructionLink.before(guideHome);
+  const guideHome=document.createComment('guide home');
+  instructionLink.before(guideHome);
   const extras=document.createElement('div');extras.className='app-mobile-account-extras';
   const languageRow=document.createElement('label');languageRow.className='app-account-language';
   const languageLabel=document.createElement('span');languageRow.append(languageLabel);
+  languageRow.append(languageSelect);
+  extras.append(languageRow);
   userMenu.querySelector('[data-app-logout]').before(extras);
   let row=null,heading=null,frame=0,avatarFocusOwned=false;
   avatar.addEventListener('focus',()=>{avatarFocusOwned=true});
@@ -20,11 +22,11 @@ export function installMobilePageHeader({topbar, mobile, avatar, userMenu, langu
     frame=0;
     if(!window.document?.documentElement||!main.isConnected)return;
     const bell=document.getElementById('dialogConsultationBell');
-    if(bell)put(actions,bell,languageHome);
+    const workStatus=actions.querySelector(':scope > #appWorkStatus');
+    if(bell)put(actions,bell,workStatus||guideHome);
     const language=languageText();if(languageLabel.textContent!==language)languageLabel.textContent=language;
     if(!mobile.matches){
       put(shell,topbar);clearRow();
-      if(languageHome.parentNode&&languageHome.nextSibling!==languageSelect)languageHome.after(languageSelect);
       if(guideHome.parentNode&&guideHome.nextSibling!==instructionLink)guideHome.after(instructionLink);
       document.body.removeAttribute('data-mobile-page-header');return;
     }
@@ -39,8 +41,7 @@ export function installMobilePageHeader({topbar, mobile, avatar, userMenu, langu
     const label=title?.textContent||pageLabel?.(page?.id.replace(/^view-/,''))||'';
     if(row&&row.firstElementChild.textContent!==label)row.firstElementChild.textContent=label;
     document.body.dataset.mobilePageHeader=row?'inline':'fallback';
-    if(languageRow.parentNode!==extras)extras.append(languageRow);
-    put(languageRow,languageSelect);put(extras,instructionLink);
+    put(extras,instructionLink);
     // Moving the existing avatar to the new route must not lose a returned keyboard focus.
     if(avatarFocusOwned&&document.activeElement!==avatar&&document.activeElement===document.body)avatar.focus({preventScroll:true});
   }

@@ -22,7 +22,7 @@ const shell=read('ui/src/app-shell.js').replace("import themeCss from './app-the
     await page.locator('.app-avatar-button').click();assert(await page.locator('.app-user-menu').isVisible());
     assert(await page.locator('.app-user-menu [data-app-language]').isVisible());assert(await page.locator('.app-user-menu [data-app-instructions]').isVisible());const link=await page.locator('.app-user-menu [data-app-instructions]').boundingBox(),label=await page.locator('.app-user-menu [data-app-instructions] span').boundingBox();assert(label.x>=link.x+8&&label.x+label.width<=link.x+link.width,'instruction text stays within left padding');
     await page.keyboard.press('Escape');assert.equal(await page.locator('.app-user-menu').isVisible(),false);assert(await page.locator('.app-avatar-button').evaluate(n=>n===document.activeElement));
-   }else{assert.equal(await page.locator('.app-mobile-title-row').count(),0);assert.equal(await page.locator('.app-topbar').evaluate(n=>getComputedStyle(n).position),'fixed');assert(await page.locator('.app-topbar-actions [data-app-language]').isVisible());}
+   }else{assert.equal(await page.locator('.app-mobile-title-row').count(),0);assert.equal(await page.locator('.app-topbar').evaluate(n=>getComputedStyle(n).position),'fixed');assert.equal(await page.locator('.app-topbar-actions [data-app-language]').count(),0);await page.locator('.app-avatar-button').click();assert(await page.locator('.app-user-menu [data-app-language]').isVisible());await page.keyboard.press('Escape');}
   }
   const brandHeader=page.locator('.app-sidebar-header'),topbar=page.locator('.app-topbar');
   const assertDesktopHeaderAlignment=async()=>{
