@@ -883,7 +883,7 @@
       const workspace=document.createElement('div');host.append(workspace);
       mountedTaskTab=window.tenantTaskCompanyTab.mount(workspace,{source:value.source,row:value.task,scope,isCurrent,onSaved:receipt=>{
         if(!isCurrent()||!receipt||typeof receipt!=='object')return;
-        if(typeof receipt.company_name==='string'||receipt.company_name===null){value.task={...value.task,operator_company_name:receipt.company_name};renderCard();void refreshSource(value.source,{force:true});}
+        if(typeof receipt.company_name==='string'||receipt.company_name===null){value.task={...value.task,operator_company_name:receipt.company_name};renderCard();void refreshSavedRow(value.source,value.task.id);}
       }});
       if(value.source==='native'&&value.task.related_company){
         const link=document.createElement('button');link.type='button';link.className='outline';
@@ -952,7 +952,7 @@
       value.contactTerm='';
       if(activeTaskTab==='details')value.focusContact=contactId===null;
       window.tenantCrmSaveFeedback?.saved(contactId===null?'taskContactDetached':'taskContactAttached');
-      void refreshSource(value.source,{force:true});
+      void refreshSavedRow(value.source,value.task.id);
     }catch(error){
       if(!valid())return;
       const conflict=['task_conflict','task_customer_changed'].includes(error.code);
@@ -995,7 +995,7 @@
         void window.tenantContactsDirectory?.openNative(contact.id,{push:false,isCurrent,editOnOpen:true,returnToOrigin:true,onEdited:updated=>{
           if(!isCurrent()||updated.id!==contact.id)return;
           value.task={...value.task,customer_name:updated.display_name,contact_name:updated.display_name,customer_phone:updated.phone||'',phone:updated.phone||'',contact_card_phone:updated.phone||'',related_contact:{...contact,name:updated.display_name}};
-          renderCard();void refreshSource(value.source,{force:true});
+          renderCard();void refreshSavedRow(value.source,value.task.id);
         }});
       };
       display.append(link);
@@ -1219,7 +1219,7 @@
         value.task={...value.task,...task,source:'native'};value.nativeDraft=null;
         if(selection){value.linkedDealStage=undefined;value.linkedDealStageDraft=null;}
         value.actions=taskActions('native',task,value.actions);value.message=saveFeedback(c.saved+c[task.status]);
-        if(closeAfter)void refreshSource('native',{force:true});else confirmed('native',task);saved=true;
+        if(closeAfter)void refreshSavedRow('native',task.id);else confirmed('native',task);saved=true;
       }catch(error){
         if(!valid())return;
         value.nativeConflict=true;
@@ -1710,11 +1710,49 @@
   function validCommand(source,value,request){if(!value||value.source!==source||value.request_id!==request||!['created','approval_pending','unknown','rejected','not_confirmed'].includes(value.state))return false;if(value.state!=='created')return value.task_id===null&&value.task===null&&value.cache_state==='not_applicable';return typeof value.task_id==='string'&&!!taskId(source,value.task_id)&&(value.task===null?value.cache_state==='unavailable':value.cache_state==='available'&&rowValid(source,value.task)&&value.task.id===value.task_id);}
   async function checkRequest(source,request){const data=await read(source,{request_id:request});if(data.source!==source||data.sources?.find(row=>row.source===source)?.view!==true||!validCommand(source,data.command,request))throw new Error('invalid_command');rows[source].page={...rows[source].page,sources:data.sources,limit:data.limit};return data.command;}
   function savedRoute(source,id){if(!visible()||!allowed()||!taskId(source,id))return;const previous=routeTarget();if(previous?.error)return;updateRoute(source,id,{push:previous?.source!==source||previous?.id!==id});}
+  const rowReads = new Map();
+  async function refreshSavedRow(source,id){
+    const state=rows[source], scope=capture(), query=filters(), key=queryKey(query);
+    if(!visible()||state.query!==key)return;
+    const slot=source+':'+id, token={};
+    rowReads.set(slot,token);
+    const relevant=()=>rowReads.get(slot)===token&&current(scope)&&state.query===key&&queryKey(filters())===key;
+    try{
+      if(state.promise)await state.promise;
+      if(!relevant())return;
+      const serial=state.serial;
+      let updated=null;
+      try{
+        const page=await read(source,{task_id:id,...query},scope);
+        if(page.source!==source||!rowValid(source,page.task)||String(page.task.id)!==String(id))throw Error('invalid_task_row');
+        updated=page.task;
+      }catch(error){
+        if(!relevant()||serial!==state.serial)return;
+        if(error.status===401||error.status===403){
+          state.phase='forbidden';state.rows=[];state.page=null;
+          enforcePrivateAccess();render();return;
+        }
+        if(error.status!==404){
+          state.phase='stale';
+          if(error.status===409)void proveAccess();
+          render();return;
+        }
+      }
+      if(!relevant()||serial!==state.serial)return;
+      const index=state.rows.findIndex(row=>String(row.id)===String(id));
+      // A direct link can open a row beyond the loaded prefix. Only the next page owns it.
+      if(index<0&&state.page?.has_more)return;
+      if(index>=0)state.rows.splice(index,1);
+      if(updated)state.rows.splice(index<0?0:index,0,updated);
+      if(Number.isSafeInteger(state.page?.next_offset))state.page.next_offset=Math.max(0,state.page.next_offset+Number(!!updated)-Number(index>=0));
+      render();
+    }finally{if(rowReads.get(slot)===token)rowReads.delete(slot);}
+  }
   function confirmed(source,task){
     const message=saveFeedback(text().saved+text()[task.status||(task.completed?'completed':'open')]);
     if(message)operationMessage(message);
     else{const box=$('taskSavedNotice');box.hidden=true;box.classList.remove('show');box.textContent='';}
-    savedRoute(source,task.id);void refreshSource(source,{force:true});
+    savedRoute(source,task.id);void refreshSavedRow(source,task.id);
   }
   function commandNotice(command){
     if(command.state==='created'&&command.task){confirmed(command.source,command.task);void open(command.source,command.task_id,{push:false});return;}

@@ -615,7 +615,7 @@ def read(profile, *, source=None, task_id=None, request_id=None, search=None, st
         if request_id:
             result['command'] = _command(cur, current, selected, request_id)
         elif task_id:
-            rows = _rows(cur, current, selected, task_id=task_id, follow_current_deal=True)
+            rows = _rows(cur, current, selected, task_id=task_id, search=search, status=None if status=="all" else status, type_ids=type_ids, follow_current_deal=True)
             if not rows:
                 raise TaskFlowError('task_not_found', 404)
             result['task'] = rows[0]
