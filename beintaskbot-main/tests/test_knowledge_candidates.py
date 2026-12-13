@@ -925,8 +925,13 @@ def test_http_origin_identity_scope_and_no_store(monkeypatch):
         request=SimpleNamespace(method='POST',content_type='application/json',headers={'Origin':'https://test.local'},json=body,match_info={})
         handle=api.handler(lambda _:PROFILE,'https://test.local',Mock())
         result=await handle(request)
+        assert result.status==410 and result.headers['Cache-Control']=='no-store'
+        operation.assert_not_called()
+        payload['ticket_id']=str(uuid.uuid4())
+        result=await handle(request)
         assert result.status==200 and result.headers['Cache-Control']=='no-store'
-        assert operation.call_args.args[1].get('expected_tenant_id') is None
+        assert operation.call_args.args==(PROFILE,{k:v for k,v in payload.items()
+                                                  if k not in ('expected_tenant_id','expected_user_id')})
         request.headers={'Origin':'https://evil.local'}
         assert (await handle(request)).status==403
         request.headers={'Origin':'https://test.local'};payload['expected_tenant_id']=B

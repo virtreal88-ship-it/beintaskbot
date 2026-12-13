@@ -1,4 +1,4 @@
-"""LANG02 through actual HTTP batch admission, finite worker and native storage."""
+"""LANG02 legacy batch receipts stay readable; retired HTTP cannot start or retry analysis."""
 import asyncio
 from datetime import timedelta
 import json
@@ -19,6 +19,7 @@ import tenant_knowledge_batches as batches
 import tenant_knowledge_candidates_api as api
 import tenant_knowledge_candidates_service as candidates
 import tenant_knowledge_candidates_store as store
+from tenant_linear_policy import TenantLinearError
 
 
 ORIGIN = 'https://synthetic-summary-batches.example'
@@ -55,12 +56,25 @@ async def _post(client, data):
     return response, await response.json()
 
 
+def _legacy_start(data):
+    # Exercise legacy persistence and replay directly, without re-exposing a
+    # production route that could dispatch paid history analysis.
+    return batches.start(PROFILE, {key: value for key, value in data.items()
+        if key not in {'expected_tenant_id', 'expected_user_id'}})
+
+
+async def _assert_retired(http, data):
+    response, body = await _post(http, data)
+    assert response.status == 410, body
+    assert body['success'] is False
+
+
 @pytest.mark.parametrize('fixed,client,code,marker,expected', [
     ('ru', AZ, 'en', True, 'en'), (None, RU, 'tr', True, 'tr'),
     (None, RU, 'az', None, 'ru'), (None, EN, 'az', False, 'en'),
     ('tr', AZ, 'az', None, 'tr'),
 ])
-def test_actual_batch_api_persists_explicit_intent_and_carries_it_through_processing_to_provider(
+def test_legacy_batch_persists_explicit_intent_and_carries_it_through_processing_to_provider(
         batch_language, monkeypatch, fixed, client, code, marker, expected):
     f = batch_language
     _policy(mode='fixed' if fixed else 'automatic', fixed=fixed)
@@ -81,11 +95,13 @@ def test_actual_batch_api_persists_explicit_intent_and_carries_it_through_proces
 
     async def scenario():
         async with TestClient(TestServer(_app())) as http:
-            response, body = await _post(http, command)
-            assert response.status == 202, body
-            batch_id = body['result']['batch']['id']
-            # Await the actual task spawned by the real POST handler.
-            await asyncio.gather(*list(api._batch_tasks))
+            await _assert_retired(http, command)
+            generation.assert_not_called()
+            assert not f['db'].execute('SELECT id FROM saas_knowledge_batches WHERE tenant_id=%s::uuid', (A,))
+            receipt = _legacy_start(command)
+            assert receipt['created'] is True
+            batch_id = receipt['id']
+            await asyncio.to_thread(batches.process, PROFILE, batch_id)
             response = await http.get('/batches/' + batch_id, params={
                 'expected_tenant_id': A, 'expected_user_id': '11'})
             assert response.status == 200
@@ -101,13 +117,15 @@ def test_actual_batch_api_persists_explicit_intent_and_carries_it_through_proces
             generation.assert_called_once()
             before = f['db'].execute('SELECT params,routes,request_key FROM saas_knowledge_batches WHERE tenant_id=%s::uuid AND id=%s::uuid', (A, batch_id))[0]
             for replay in (command, {**command, 'request_id': str(uuid.uuid4())}):
-                replay_response, replayed = await _post(http, replay)
-                assert replay_response.status == 202 and replayed['result']['batch']['id'] == batch_id
-                assert replayed['result']['batch']['items'] == result['items']
-                assert not api._batch_tasks
+                await _assert_retired(http, replay)
+                restored = _legacy_start(replay)
+                assert restored == {'id': batch_id, 'created': False}
+                assert batches.get(PROFILE, batch_id)['batch']['items'] == result['items']
             changed = {**command, 'language': 'tr' if code != 'tr' else 'en', 'language_explicit': True}
-            rejected, rejected_body = await _post(http, changed)
-            assert rejected.status == 409 and rejected_body['success'] is False
+            await _assert_retired(http, changed)
+            with pytest.raises(TenantLinearError) as rejected:
+                _legacy_start(changed)
+            assert rejected.value.status == 409
             assert f['db'].execute('SELECT params,routes,request_key FROM saas_knowledge_batches WHERE tenant_id=%s::uuid AND id=%s::uuid', (A, batch_id))[0] == before
             cards = store.listing(PROFILE, {'batch_id': batch_id})['candidates']
             assert len(cards) == 1 and cards[0]['content_language'] == expected
@@ -120,7 +138,7 @@ def test_actual_batch_api_persists_explicit_intent_and_carries_it_through_proces
 
 
 @pytest.mark.parametrize('marker', ['true', 1, None, [], {}])
-def test_batch_api_rejects_non_boolean_explicit_marker_before_reserving_any_paid_work(batch_language, monkeypatch, marker):
+def test_legacy_batch_rejects_non_boolean_explicit_marker_and_http_never_reserves_paid_work(batch_language, monkeypatch, marker):
     f = batch_language
     _policy()
     command = _command(f, RU, language='en', language_explicit=marker)
@@ -129,10 +147,11 @@ def test_batch_api_rejects_non_boolean_explicit_marker_before_reserving_any_paid
 
     async def scenario():
         async with TestClient(TestServer(_app())) as http:
-            response, body = await _post(http, command)
-            assert response.status == 400 and body['success'] is False
-            assert not api._batch_tasks
+            await _assert_retired(http, command)
     asyncio.run(scenario())
+    with pytest.raises(TenantLinearError) as rejected:
+        _legacy_start(command)
+    assert rejected.value.status == 400
     generation.assert_not_called()
     assert not f['db'].execute('SELECT id FROM saas_knowledge_batches WHERE tenant_id=%s::uuid', (A,))
     assert not f['db'].execute('SELECT id FROM saas_knowledge_extractions WHERE tenant_id=%s::uuid', (A,))
@@ -146,8 +165,7 @@ def test_pre_feature_implicit_az_batch_keeps_old_key_routes_and_child_uuid_after
     # The prior version persisted implicit AZ rather than an explicit marker.
     # Reproduce that saved task metadata before running its real finite worker.
     # Membership, route authorization, budgets and AI receipts stay actual.
-    receipt = batches.start(PROFILE, {key: value for key, value in command.items()
-        if key not in {'expected_tenant_id', 'expected_user_id'}})
+    receipt = _legacy_start(command)
     batch_id = receipt['id']
     saved = f['db'].execute('SELECT params,routes FROM saas_knowledge_batches WHERE tenant_id=%s::uuid AND id=%s::uuid', (A, batch_id))[0]
     old_params = {**saved['params'], 'language': 'az'}
@@ -183,18 +201,22 @@ def test_pre_feature_implicit_az_batch_keeps_old_key_routes_and_child_uuid_after
     async def scenario():
         async with TestClient(TestServer(_app())) as http:
             for replay in (command, {**command, 'request_id': str(uuid.uuid4())}):
-                response, body = await _post(http, replay)
-                assert response.status == 202, body
-                restored = body['result']['batch']
+                await _assert_retired(http, replay)
+                assert _legacy_start(replay) == {'id': batch_id, 'created': False}
+                response = await http.get('/batches/' + batch_id, params={
+                    'expected_tenant_id': A, 'expected_user_id': '11'})
+                assert response.status == 200
+                restored = (await response.json())['result']['batch']
                 assert restored['id'] == batch_id and restored['params'] == old_params
                 assert restored['items'] == original['items']
-                assert not api._batch_tasks
                 unchanged = f['db'].execute('SELECT params,routes,request_key FROM saas_knowledge_batches WHERE tenant_id=%s::uuid AND id=%s::uuid', (A, batch_id))[0]
                 assert unchanged == {'params': old_params, 'routes': old_routes, 'request_key': old_key}
                 generation.assert_called_once()
-            response, body = await _post(http, {**command, 'language': 'ru', 'language_explicit': True})
-            assert response.status == 409 and body['success'] is False
-            assert not api._batch_tasks
+            changed = {**command, 'language': 'ru', 'language_explicit': True}
+            await _assert_retired(http, changed)
+            with pytest.raises(TenantLinearError) as rejected:
+                _legacy_start(changed)
+            assert rejected.value.status == 409
     asyncio.run(scenario())
     assert f['db'].execute('SELECT count(*) AS n FROM saas_knowledge_extractions WHERE tenant_id=%s::uuid', (A,))[0]['n'] == 1
     generation.assert_called_once()
