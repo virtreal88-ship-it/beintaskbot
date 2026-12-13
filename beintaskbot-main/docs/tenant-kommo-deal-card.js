@@ -1374,7 +1374,7 @@
         clean={...clean,...stage};dirty();
         if(Array.isArray(receipt.feed_events))view.events(receipt.feed_events);
         else parent?.dispatchEvent(new Event('deal-feed-refresh'));
-        document.dispatchEvent(new CustomEvent('tenant-kommo-deal-contact-changed',{detail:{identity}}));
+        document.dispatchEvent(new CustomEvent('tenant-kommo-deal-contact-changed',{detail:{identity,leadId:deal.kommo_lead_id}}));
       },failed:error=>error.status===409?words.conflict:words.error});
     mountDealLinks(editor,{api,identity,current:stillCurrent,initial,initialContact:deal.linked_contact_preview,open:(...args)=>window.tenantDealLinkCards?.open(...args),
       saveLink:async(key,id)=>{
@@ -1382,7 +1382,7 @@
         linkBusy=true;save.disabled=true;
         try{const updated=await write({relation:{field:key,id}});if(String(updated[key]||'')!==String(id||''))throw Error('invalid_relation_receipt');}
         finally{linkBusy=false;if(stillCurrent())save.disabled=false;}
-      },changed:(field,id)=>{clean[field]=id;dirty();host.closest('.modal')?.dispatchEvent(new Event('deal-dialogues-refresh'));document.dispatchEvent(new CustomEvent('tenant-kommo-deal-contact-changed',{detail:{identity}}));}});
+      },changed:(field,id)=>{clean[field]=id;dirty();host.closest('.modal')?.dispatchEvent(new Event('deal-dialogues-refresh'));document.dispatchEvent(new CustomEvent('tenant-kommo-deal-contact-changed',{detail:{identity,leadId:deal.kommo_lead_id}}));}});
     void Promise.allSettled([api('/api/platform/crm/deal-board-preferences'),api('/api/platform/crm/native/deals?options=1'),readyPipeline?.()]).then(([board,native])=>{
       if(!stillCurrent())return;
       const chosen=chosenStages(board.value);
@@ -1412,6 +1412,7 @@
         if(budgetChanged&&(receipt.budget==null||Number(receipt.budget)!==Number(fields.budget.replace(",","."))))throw Error("invalid_budget_receipt");
         editor.fields.title.value=receipt.title;if(receipt.budget!==undefined)editor.fields.budget.value=receipt.budget;deal.name=receipt.title;clean=editor.read();dirty();host.closest('.modal')?.dispatchEvent(new Event('deal-feed-refresh'));
         status.textContent='';saved=true;window.tenantCrmSaveFeedback?.saved();
+        document.dispatchEvent(new CustomEvent('tenant-kommo-deal-contact-changed',{detail:{identity,leadId:deal.kommo_lead_id}}));
       }catch(error){if(stillCurrent())status.textContent=budgetSaveError(error.message)||(error.status===409?words.conflict:words.error);}
       finally{busy=false;if(stillCurrent()){delete save.dataset.saving;locked.forEach(input=>input.disabled=false);save.disabled=false;form.dispatchEvent(new CustomEvent('crm-customer-settled',{detail:{saved}}));}}
     };
@@ -1441,7 +1442,10 @@
         })});
         const saved=field==='contact_id'?next?.contact?.id:next?.responsible_id;
         if(!/^[a-f0-9]{64}$/.test(next?.revision||'')||String(saved||'')!==String(id||''))throw Error('invalid_deal_receipt');
-        if(current()){people=deal.offline_people=next;status.textContent='';}
+        if(current()){
+          people=deal.offline_people=next;status.textContent='';
+          document.dispatchEvent(new CustomEvent('tenant-kommo-deal-contact-changed',{detail:{identity,leadId:deal.kommo_lead_id}}));
+        }
       }finally{busy=false;if(current())select.disabled=!membersReady;}
     };
     const selected=()=>String(people.responsible_id||'');
@@ -1866,9 +1870,9 @@
             if(!current()||!['edit_note','delete_note'].includes(body.action))throw Error('deal_changed');
             const receipt=await flow.api(local,{scope,method:'POST',body:{...body,offline_revision}});
             if(current()&&body.action==='delete_note'&&receipt.deleted===body.id){
-              document.dispatchEvent(new CustomEvent('tenant-kommo-deal-note-deleted',{detail:{identity:scope}}));
+              document.dispatchEvent(new CustomEvent('tenant-kommo-deal-note-deleted',{detail:{identity:scope,leadId:deal.kommo_lead_id}}));
             }else if(current()&&body.action==='edit_note'&&receipt.note?.id===body.id&&receipt.note.text===body.text&&receipt.note.revision){
-              document.dispatchEvent(new CustomEvent('tenant-kommo-deal-note-edited',{detail:{identity:scope}}));
+              document.dispatchEvent(new CustomEvent('tenant-kommo-deal-note-edited',{detail:{identity:scope,leadId:deal.kommo_lead_id}}));
             }
             return receipt;
           };

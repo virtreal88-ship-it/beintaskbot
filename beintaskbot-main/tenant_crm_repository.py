@@ -74,7 +74,7 @@ class CRMRepository:
     def list_deals(self, *, tenant_id: str, search: str = '', pipeline_ids: list[int] | None = None,
                    status_ids: list[int] | None = None, limit: int = 100, offset: int = 0,
                    scope: list[dict] | None = None, creator_id: int | None = None,
-                   native_placement_pipeline: str | None = None, search_actor_id=None) -> tuple[list[dict], int]:
+                   native_placement_pipeline: str | None = None, search_actor_id=None, lead_id=None) -> tuple[list[dict], int]:
         safe_limit = max(1, min(int(limit or 100), 200))
         safe_offset = max(0, int(offset or 0))
         with self.connect() as conn:
@@ -97,9 +97,12 @@ class CRMRepository:
                     if not policy.kommo_access():
                         return [], 0
                     scope, creator_id = policy.kommo_pipeline_scope(), policy.kommo_user_id()
-                    linked_ids = deals(cur, live, search)
+                    linked_ids = deals(cur, live, search, lead_id=lead_id)
                 where, values = deal_filters(tenant_id=tenant_id, search=search, pipeline_ids=pipeline_ids,
                     status_ids=status_ids, scope=scope, creator_id=creator_id, linked_ids=linked_ids)
+                if lead_id is not None:
+                    where += ' AND kommo_lead_id=%s'
+                    values.append(lead_id)
                 from tenant_kommo_local_state import enabled, join
                 from tenant_crm_relation_identity import current_binding
                 if native_placement_pipeline is not None:
@@ -123,6 +126,9 @@ class CRMRepository:
                 prefix = ''
                 if binding:
                     source_where, source_args = deal_filters(tenant_id=tenant_id,scope=scope,creator_id=creator_id)
+                    if lead_id is not None:
+                        source_where += ' AND kommo_lead_id=%s'
+                        source_args.append(lead_id)
                     overlay_join, overlay_args = join('leads',binding,'d')
                     prefix = f'''WITH effective AS (
                         SELECT e.*,local_kommo.value AS local_value
@@ -133,12 +139,15 @@ class CRMRepository:
                     ) '''
                     values = [*source_args,*overlay_args,*values]
                     table = 'effective'
-                cur.execute(f'{prefix}SELECT count(*) AS total FROM {table} WHERE {where}', values)
-                total = int((cur.fetchone() or {}).get('total') or 0)
+                if lead_id is None:
+                    cur.execute(f'{prefix}SELECT count(*) AS total FROM {table} WHERE {where}', values)
+                    total = int((cur.fetchone() or {}).get('total') or 0)
                 cur.execute(f'{prefix}SELECT * FROM {table} WHERE {where} '
                             'ORDER BY last_message_at DESC NULLS LAST, source_updated_at DESC NULLS LAST, synced_at DESC, kommo_lead_id DESC '
                             'LIMIT %s OFFSET %s', [*values, safe_limit, safe_offset])
                 rows = cur.fetchall()
+                if lead_id is not None:
+                    total = len(rows)
                 from tenant_kommo_board_provenance import revisions
                 proof = revisions(cur,tenant_id,'leads',[row['kommo_lead_id'] for row in rows],
                     expected_raw={str(row['kommo_lead_id']):row.get('raw') or {} for row in rows},

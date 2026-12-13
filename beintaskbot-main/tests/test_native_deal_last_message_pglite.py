@@ -67,6 +67,11 @@ def test_native_message_preview_exact_and_batched(db,monkeypatch):
     assert rows[shown]['last_message']=='allowed'
     assert rows[linked]['last_message']=='allowed'
     assert rows[shown]['last_note']=={'text':'Separate saved note'}
+    point, = native.list_deals(A, search='Same', actor_id=actor, pipeline_id='preview', deal_id=shown, limit=1)
+    assert str(point['id']) == shown and point['last_message'] == 'allowed'
+    assert point['last_note'] == {'text':'Separate saved note'}
+    assert native.list_deals(A, search='Not present', actor_id=actor, pipeline_id='preview', deal_id=shown, limit=1) == []
+    assert native.list_deals(A, search='Same', actor_id=actor, pipeline_id='another', deal_id=shown, limit=1) == []
     assert all('last_message' not in rows[key] for key in (wrong,denied,missing))
     db.execute("""UPDATE saas_crm_native_deals SET contact_id=NULL,channel_id=NULL,conversation_id=''
        WHERE tenant_id=%s::uuid AND id=%s::uuid""",(A,shown))

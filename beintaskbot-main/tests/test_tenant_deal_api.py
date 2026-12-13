@@ -92,6 +92,30 @@ class TenantDealApiTests(unittest.IsolatedAsyncioTestCase):
         )
         self.assertEqual(response_body(response)["total"], 1)
 
+    async def test_deal_board_row_uses_exact_id_and_search_without_collection_count(self):
+        tenant = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
+        self.profile["tenant_id"] = tenant
+        query = {"board_row": "1", "lead_id": "7", "search": "Ali",
+                 "expected_tenant_id": tenant, "expected_user_id": "20"}
+        response = await self.api["deal"](Request(query))
+        self.assertEqual(response.status, 200)
+        self.assertEqual(response.headers["Cache-Control"], "no-store")
+        self.assertEqual(response_body(response)["deal"]["kommo_lead_id"], 7)
+        self.get_deal.assert_not_called()
+        self.sync.assert_not_awaited()
+        self.list_deals.assert_called_once_with(
+            tenant_id=tenant, search="Ali", limit=1, lead_id=7,
+            native_placement_pipeline=None, scope=[{"pipeline_id": 10, "status_ids": [100]}],
+            creator_id=0, search_actor_id=20,
+        )
+        self.list_deals.return_value = [], 0
+        rt = await self.api["deal"](Request(query))
+        self.assertEqual(response_body(rt), {"success": True, "deal": None})
+        self.list_deals.reset_mock()
+        bad = await self.api["deal"](Request({**query, "expected_tenant_id": "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"}))
+        self.assertEqual(bad.status, 409)
+        self.list_deals.assert_not_called()
+
     async def test_real_store_boundary_accepts_creator_and_preserves_tenant_scope(self):
         # Exercise the production compatibility wrapper, not a permissive Mock.
         # PR630 passed creator_id through the handler but omitted this adapter.

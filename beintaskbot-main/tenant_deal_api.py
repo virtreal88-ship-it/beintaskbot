@@ -131,8 +131,34 @@ def handlers(context: DealApiContext) -> dict[str, Callable]:
             lead_id = int(request.rel_url.query.get("lead_id") or 0)
         except ValueError:
             lead_id = 0
-        if lead_id <= 0:
+        if not 0 < lead_id < 2**63:
             return web.json_response({"success": False, "error": "Sövdələşmə seçilməyib."}, status=400)
+        if request.query.get('board_row') == '1':
+            values = request.rel_url.query
+            if not {'expected_tenant_id', 'expected_user_id'} <= values.keys():
+                return web.json_response({'success': False, 'error': 'context_changed'}, status=409)
+            pipeline = values.get('native_placement_pipeline')
+            policy = context.policy(profile)
+            if pipeline is not None and (not re.fullmatch(r'[a-zA-Z0-9_-]{1,120}',pipeline)
+                    or not policy.allows_action('deals', 'view')):
+                return web.json_response({'success': False, 'error': 'invalid_native_pipeline'}, status=400)
+            search = str(values.get('search') or '')[:160]
+            rows, _ = await record_read_io.run(context.list_deals, tenant_id=profile['tenant_id'], search=search,
+                scope=policy.kommo_pipeline_scope(), creator_id=policy.kommo_user_id(),
+                limit=1, lead_id=lead_id, native_placement_pipeline=pipeline,
+                search_actor_id=profile.get('telegram_id') if search.strip() else None)
+            if context.linked_contacts and rows:
+                rows = await record_read_io.run(context.linked_contacts, profile, rows)
+            if context.last_notes and rows:
+                try:
+                    rows = await record_read_io.run(context.last_notes, profile, rows)
+                except CapacityUnavailable:
+                    pass
+                except Exception:
+                    context.logger.warning('Kommo deal note preview unavailable')
+            from tenant_kommo_native_placement import for_profile
+            return web.json_response({'success': True, 'deal': for_profile(profile, rows[0]) if rows else None},
+                                     headers={'Cache-Control': 'no-store'})
         row = await record_read_io.run(
             context.get_deal, tenant_id=profile["tenant_id"], kommo_lead_id=lead_id)
         if not context.policy(profile).can_access_kommo_deal(row):
