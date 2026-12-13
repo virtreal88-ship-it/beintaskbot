@@ -74,7 +74,7 @@ function stageFixture(){
   await form.evaluate(node=>node.requestSubmit());
   await page.waitForFunction(()=>fixtureDealPosts.length===1);
   assert.equal(await page.evaluate(()=>fixtureDealPosts[0].contact_id),null);
-  assert.match(await page.evaluate(()=>fixtureDealPosts[0].title),/^Deal № [0-9]{6}$/);
+  assert.match(await page.evaluate(()=>fixtureDealPosts[0].title),/^Lead № [0-9]{6}$/);
   assert.equal(await page.evaluate(()=>fixtureDealPosts[0].stage_id),'12');
   assert.equal(await create.locator('#nativeDealSyncReceipt').isVisible(),false);
   await create.getByRole('button',{name:'Close',exact:true}).first().click();
