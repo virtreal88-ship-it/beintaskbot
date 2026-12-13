@@ -25,6 +25,44 @@ def linked(offline, monkeypatch):
     return db,owner,task,deal,other
 
 
+def test_native_detail_keeps_exact_authority_and_returns_filter_match(linked,monkeypatch):
+    import tenant_task_flow as flow
+    db,owner,task,deal,other=linked
+    monkeypatch.setattr(flow,'_connect',lambda:db)
+    def read(status,search='Initial text',profile=owner,task_id=task):
+        page=flow.read(profile,source='native',task_id=task_id,status=status,search=search,include_filter_match=True)
+        db.commit()
+        return page
+    matching=read('open')
+    assert matching['matches_filters'] is True
+    assert matching['task']['id']==task
+    assert 'matches_filters' not in matching['task']
+    for page in [read('completed'),read('open','definitely absent fixture')]:
+        assert page['matches_filters'] is False
+        assert page['task']==matching['task']
+    basic=flow.read(owner,source='native',task_id=task)
+    assert 'matches_filters' not in basic and basic['task']==matching['task']
+    db.commit()
+    with pytest.raises(flow.TaskFlowError) as filtered:
+        flow.read(owner,source='native',task_id=task,status='completed')
+    assert filtered.value.status==404
+    db.rollback()
+    with pytest.raises(flow.TaskFlowError) as missing:
+        read('open',task_id=other)
+    assert missing.value.status==404
+    db.rollback()
+    with pytest.raises(flow.TaskFlowError) as foreign:
+        read('open',profile={'tenant_id':B,'telegram_id':22})
+    assert foreign.value.status in (403,404)
+    db.rollback()
+    db.execute("""INSERT INTO saas_tenant_members(tenant_id,telegram_id,role,display_name,permissions)
+        VALUES(%s::uuid,93,'worker','Employee without task access','[]'::jsonb)""",(A,))
+    db.commit()
+    with pytest.raises(flow.TaskFlowError) as forbidden:
+        read('open',profile={'tenant_id':A,'telegram_id':93})
+    assert forbidden.value.status in (403,404)
+    db.rollback()
+
 def selected(info, **fields):
     return {**{k:info[k] for k in ('deal_id','pipeline_id')},
             'expected_updated_at':info['updated_at'].isoformat(),'stage_id':'two',**fields}

@@ -59,7 +59,7 @@ def query(request, profile, *, required=False):
     """Browser intent is a deny-only check; the cookie remains authority."""
     result = {}
     params = request.query if hasattr(request, 'query') else request.rel_url.query
-    for key in ('flow', 'source', 'task_id', 'request_id', 'deal_filter', 'offset', 'order', 'expected_tenant_id', 'expected_user_id'):
+    for key in ('flow', 'source', 'task_id', 'request_id', 'deal_filter', 'offset', 'order', 'filter_match', 'expected_tenant_id', 'expected_user_id'):
         values = params.getall(key, []) if hasattr(params, 'getall') else (
             [params[key]] if key in params else [])
         if len(values) > 1 or (values and not str(values[0])):
@@ -78,6 +78,9 @@ def query(request, profile, *, required=False):
     if result.get('flow') not in (None, '1') or result.get('source') not in (None, 'native', 'kommo'):
         raise TaskFlowError('task_invalid_query')
     if result.get('task_id') and result.get('request_id'):
+        raise TaskFlowError('task_invalid_query')
+    if 'filter_match' in result and (result['filter_match'] != '1' or result.get('flow') != '1'
+            or result.get('source') != 'native' or not result.get('task_id')):
         raise TaskFlowError('task_invalid_query')
     if 'request_id' in result:
         result['request_id'] = _uuid(result['request_id'])
@@ -202,7 +205,7 @@ def _native_where(profile):
     return read_where(profile)
 
 
-def _rows(cur, profile, source, *, task_id=None, request_id=None, limit=None, search=None, status=None, type_ids=(), offset=0, recent=False, deal_filter=None, native_deal_filter=None, historical_binding=None, retained_deal_feed=False, follow_current_deal=False):
+def _rows(cur, profile, source, *, task_id=None, request_id=None, limit=None, search=None, status=None, type_ids=(), offset=0, recent=False, deal_filter=None, native_deal_filter=None, historical_binding=None, retained_deal_feed=False, follow_current_deal=False, include_filter_match=False):
     if retained_deal_feed and (
         source != 'kommo' or not historical_binding or not deal_filter
         or native_deal_filter or task_id or request_id or search
@@ -222,9 +225,11 @@ def _rows(cur, profile, source, *, task_id=None, request_id=None, limit=None, se
             where += ' AND t.idempotency_key=%s AND t.created_by=%s'
             args.extend(['manual:'+request_id, profile['telegram_id']])
         company_join = ''
+        company_params = []
+        filter_clauses, filter_params = [], []
         if status:
-            where += ' AND t.status=%s'
-            args.append(status)
+            filter_clauses.append('t.status=%s')
+            filter_params.append(status)
         if search:
             from tenant_crm_queries import search_predicate
             title, terms = search_predicate(search, ('t.text','m.display_name'))
@@ -234,20 +239,29 @@ def _rows(cur, profile, source, *, task_id=None, request_id=None, limit=None, se
             company_scope, company_params = related_scope_sql(profile, 'companies', 'co')
             company_join = (' LEFT JOIN saas_crm_native_companies co ON co.tenant_id=d.tenant_id '
                             f'AND co.id=d.company_id AND co.archived_at IS NULL AND ({company_scope}) ')
-            args = [*company_params, *args]
             deal, deal_terms = search_predicate(search, ('d.title','co.name','co.phone'), ('co.phone',))
-            where += f""" AND ({title} OR EXISTS (SELECT 1 FROM saas_crm_native_contacts c
+            filter_clauses.append(f"""({title} OR EXISTS (SELECT 1 FROM saas_crm_native_contacts c
                 WHERE c.tenant_id=t.tenant_id AND (c.id=t.contact_id OR (c.id=d.contact_id AND d.archived_at IS NULL AND ({deal_scope}))) AND c.archived_at IS NULL
                 AND ({contact_scope}) AND {contact}) OR (d.archived_at IS NULL AND ({deal_scope})
-                AND {deal}))"""
-            args.extend([*terms,*deal_args,*contact_args,*contact_terms,*deal_args,*deal_terms])
+                AND {deal}))""")
+            filter_params.extend([*terms,*deal_args,*contact_args,*contact_terms,*deal_args,*deal_terms])
+        predicate = ' AND '.join(filter_clauses) or 'TRUE'
+        filter_column = ''
+        if include_filter_match:
+            # Keep exact-row authorization in WHERE; a non-matching filter
+            # must not turn an otherwise authorized detail into a 404.
+            filter_column = f'COALESCE({predicate},FALSE) AS matches_filters,'
+            args = [*filter_params, *company_params, *args]
+        else:
+            where += f' AND ({predicate})' if filter_clauses else ''
+            args = [*company_params, *args, *filter_params]
         sales=('t.sales_handoff,t.sales_outcome,d.id IS NOT NULL AND d.archived_at IS NULL AS linked_deal_active'
             if task_id else 'NULL AS sales_handoff')
         sql = '''SELECT t.id,t.deal_id,d.title AS deal_title,t.contact_id,
           t.channel_id,t.conversation_id,t.text,t.due_at,t.responsible_id,m.display_name AS responsible_name,author.display_name AS created_by_name,
           t.status,t.completed_at,t.created_by,t.created_at,t.updated_at,d.pipeline_id,d.stage_id,
           t.priority,t.origin,t.creation_reason,t.resolution,t.company_id,t.operator_company_ref,
-          '''+sales+''',
+          '''+sales+''', '''+filter_column+'''
           t.tenant_id,t.access_responsible_id,owner.department_id AS access_responsible_department_id
           FROM saas_crm_native_tasks t
           LEFT JOIN saas_crm_native_deals d ON d.tenant_id=t.tenant_id AND d.id=t.deal_id
@@ -593,10 +607,12 @@ def _command(cur, profile, source, request_id):
     return result
 
 
-def read(profile, *, source=None, task_id=None, request_id=None, search=None, status=None, type_ids=(), offset=0, recent=False, deal_filter=None):
+def read(profile, *, source=None, task_id=None, request_id=None, search=None, status=None, type_ids=(), offset=0, recent=False, deal_filter=None, include_filter_match=False):
     if status not in (None, "all", "open", "completed"):
         raise TaskFlowError("task_invalid_query")
     if source not in (None, 'native', 'kommo') or (task_id and request_id):
+        raise TaskFlowError('task_invalid_query')
+    if include_filter_match and (source!='native' or not task_id):
         raise TaskFlowError('task_invalid_query')
     if deal_filter is not None and (source is None or task_id or request_id):
         raise TaskFlowError('task_invalid_query')
@@ -615,10 +631,12 @@ def read(profile, *, source=None, task_id=None, request_id=None, search=None, st
         if request_id:
             result['command'] = _command(cur, current, selected, request_id)
         elif task_id:
-            rows = _rows(cur, current, selected, task_id=task_id, search=search, status=None if status=="all" else status, type_ids=type_ids, follow_current_deal=True)
+            rows = _rows(cur, current, selected, task_id=task_id, search=search, status=None if status=="all" else status, type_ids=type_ids, follow_current_deal=True, include_filter_match=include_filter_match)
             if not rows:
                 raise TaskFlowError('task_not_found', 404)
             result['task'] = rows[0]
+            if include_filter_match:
+                result['matches_filters'] = result['task'].pop('matches_filters') is True
         else:
             limit = result['limit']
             rows = _rows(cur, current, selected, limit=limit + 1, search=search,

@@ -527,6 +527,78 @@ test('local completion keeps a large external task ID exact and uses the CRM rec
   assert.match(el(b,'taskSavedNotice').textContent,/только в CRM/);
  }finally{b.w.close();}
 });
+test('complete and reopen read one authorized row even when it leaves the filtered list',async()=>{
+ const b=await mount({pageSize:2});try{
+  await b.w.tenantTaskFlow.open('native',b.f.task);await settle();
+  const reads=()=>b.f.calls.filter(c=>c.method==='GET'&&c.path==='/api/platform/crm/tasks'&&c.url.includes('source=native'));
+  const verify=async(status,makeChange)=>{
+   const before=reads().length;
+   makeChange();await settle();
+   const update=reads().slice(before);
+   assert.equal(update.length,1,'only a single combined detail + membership read');const q=new URL(update[0].url,b.w.location.href).searchParams;
+   assert.equal(q.get('task_id'),b.f.task);assert.equal(q.get('filter_match'),'1');assert.equal(q.get('match_status'),'open');
+   assert.equal(el(b,'taskFlowCard').querySelector('[data-task-status]').dataset.taskStatus,status);
+   assert.equal(Boolean(el(b,'nativeTasksList').querySelector('[data-task-flow-open="'+b.f.task+'"]')),status==='open');
+  };
+  b.d.querySelector('[data-task-card-state]').click();
+  await verify('completed',()=>b.d.querySelector('[data-native-complete-confirm]').click());
+  await verify('open',()=>b.d.querySelector('[data-task-card-state]').click());
+  assert.equal(posts(b).length,2);assert.deepEqual(b.errors,[]);
+ }finally{b.w.close();}
+});
+test('completion removes the exact filtered row without skipping the next page',async()=>{
+ const b=await mount({pageSize:1});try{
+  const second='10000000-0000-4000-8000-000000000195';
+  b.f.native.push({...b.f.native[0],id:second,text:'Second task waits on next page'});
+  await b.w.tenantTaskFlow.refreshSource('native',{force:true});await settle();
+  assert.equal(el(b,'nativeTasksList').querySelector('[data-task-flow-open]').dataset.taskFlowOpen,b.f.task);
+  await b.w.tenantTaskFlow.open('native',b.f.task);b.d.querySelector('[data-task-card-state]').click();
+  b.d.querySelector('[data-native-complete-confirm]').click();await settle();
+  assert.equal(el(b,'nativeTasksList').querySelector('[data-task-flow-open]'),null);
+  assert.equal(el(b,'nativeTasksMore').hidden,false);
+  await b.w.tenantTaskFlow.refreshSource('native',{append:true});await settle();
+  assert.equal(el(b,'nativeTasksList').querySelector('[data-task-flow-open]').dataset.taskFlowOpen,second);
+  assert.equal(el(b,'nativeTasksMore').hidden,true);
+  assert.deepEqual(b.errors,[]);
+ }finally{b.w.close();}
+});
+test('switching and closing task cards aborts the obsolete read without repaint',async()=>{
+ const b=await mount();try{
+  b.f.hold=url=>url.searchParams.get('task_id')===b.f.task;
+  const stale=b.w.tenantTaskFlow.open('native',b.f.task);await settle();
+  const old=b.f.lastDetailSignal;assert(old&&!old.aborted);
+  await b.w.tenantTaskFlow.open('kommo','9007199254740993');assert(old.aborted);
+  b.f.pending.shift()();assert.equal(await stale,false);
+  assert.match(el(b,'taskFlowCardBody').textContent,/Saved external task/);
+  b.f.hold=url=>url.searchParams.get('task_id')===b.f.task;
+  const closed=b.w.tenantTaskFlow.open('native',b.f.task);await settle();
+  const closing=b.f.lastDetailSignal;b.d.querySelector('[data-task-card-close]').click();assert(closing.aborted);
+  b.f.pending.shift()();assert.equal(await closed,false);
+  assert(!el(b,'taskFlowCard').classList.contains('show'));
+  b.f.hold=url=>url.searchParams.has('linked_from');
+  const linked=b.w.tenantTaskFlow.openLinkedTask(b.f.task,{kind:'deal',id:b.f.deal});await settle();
+  const linkedSignal=b.f.lastDetailSignal;assert(linkedSignal&&!linkedSignal.aborted);
+  await b.w.tenantTaskFlow.open('native',b.f.task);assert(linkedSignal.aborted);
+  b.f.pending.shift()();assert.equal(await linked,false);
+  assert.equal(el(b,'taskFlowCardBody').querySelector('[data-task-description]').value,'PRIVATE task A');
+  assert.deepEqual(b.errors,[]);
+ }finally{b.w.close();}
+});
+test('completion conflict makes no post-confirmation read and retains the resolution',async()=>{
+ const b=await mount();try{
+  await b.w.tenantTaskFlow.open('native',b.f.task);await settle();
+  b.d.querySelector('[data-task-card-state]').click();
+  el(b,'nativeTaskResolution').value='Keep this draft';
+  el(b,'nativeTaskResolution').dispatchEvent(new b.w.Event('input'));
+  const before=b.f.calls.filter(call=>call.method==='GET'&&call.path==='/api/platform/crm/tasks').length;
+  b.f.saveStatus={status:409,code:'task_conflict'};
+  b.d.querySelector('[data-native-complete-confirm]').click();await settle();
+  assert.equal(b.f.calls.filter(call=>call.method==='GET'&&call.path==='/api/platform/crm/tasks').length,before);
+  assert.equal(el(b,'nativeTaskResolution').value,'Keep this draft');
+  assert.match(el(b,'taskFlowCardNotice').textContent,/измен/i);
+  assert.deepEqual(b.errors,[]);
+ }finally{b.w.close();}
+});
 test('assigned native task exposes completion only, never edit, reopen or archive',async()=>{
  const b=await mount();try{b.f.native[0].capabilities={view:true,update:false,complete:true,reopen:false,delete:false};await b.w.tenantTaskFlow.open('native',b.f.task);assert.equal(b.d.querySelector('[data-task-card-edit]'),null);assert.equal(b.d.querySelector('[data-task-card-archive]'),null);assert.ok(b.d.querySelector('[data-task-card-state]'));assert.equal(el(b,'nativeTaskResolution'),null);b.d.querySelector('[data-task-card-state]').click();assert.ok(el(b,'nativeTaskResolution').closest('#nativeTaskCompletionDialog[open]'));assert.equal(posts(b).length,0);b.d.querySelector('[data-native-complete-confirm]').click();await settle();assert.equal(posts(b).length,1);assert.equal(posts(b)[0].body.action,'complete');assert.equal(b.d.querySelector('[data-task-card-state]'),null);assert.equal(b.d.querySelector('[data-task-card-edit]'),null);assert.equal(b.d.querySelector('[data-task-card-archive]'),null);assert.deepEqual(b.errors,[]);}finally{b.w.close();}
 });
