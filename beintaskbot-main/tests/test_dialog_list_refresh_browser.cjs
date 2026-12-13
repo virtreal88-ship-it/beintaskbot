@@ -107,12 +107,12 @@ const group={...direct,lead_id:42,conversation_id:'120363400000777@g.us',custome
     await rows.nth(1).waitFor({timeout:4500});
     assert(await retained(),'fresh authorization reuses the same row nodes');
     assert.equal(await list.evaluate(node=>node.inert),false);assert.match(await count.textContent(),/464/);
-    // The shared cache conceals rows on a real background/foreground transition.
+    // Offline suspension conceals rows until the server verifies them again.
     // A fresh partial response authorizes its direct row, never the old group.
     await page.evaluate(()=>{
       window.concealedGroupNode=document.querySelector('#operatorRows > [data-open-operator]');
       Object.defineProperty(document,'hidden',{configurable:true,get:()=>window.listTestHidden===true});
-      window.listTestHidden=true;document.dispatchEvent(new Event('visibilitychange'));
+      window.listTestHidden=true;window.dispatchEvent(new Event('offline'));
     });
     assert.equal(await list.isVisible(),false);
     freshCustomer=`Fresh authorized direct ${width}`;mode='partial';const beforeResume=reads;
@@ -195,6 +195,17 @@ const group={...direct,lead_id:42,conversation_id:'120363400000777@g.us',custome
     secondSource=false;
     await page.evaluate(()=>window.tenantOperator.refresh(false,false,{listOnly:true}));
     assert.equal(await sourceIcon.isVisible(),false,'removing the second source hides the icon');
+    const beforeTabReturn=reads;
+    const rowBeforeTabReturn=await rows.first().elementHandle();
+    await page.evaluate(()=>{
+      window.listTestHidden=true;document.dispatchEvent(new Event('visibilitychange'));
+      window.listTestHidden=false;document.dispatchEvent(new Event('visibilitychange'));
+      document.dispatchEvent(new Event('tenant-dialog-reauthorized'));
+    });
+    assert.equal(await list.isVisible(),true,'search results remain visible during a normal tab return');
+    assert.equal(await page.locator('#operatorSearchLoading').isVisible(),false);
+    assert.equal(await rows.first().evaluate((row,prior)=>row===prior,rowBeforeTabReturn),true);
+    assert.equal(reads,beforeTabReturn,'unchanged search does not request the list again');
     // A scheduled transport retry cannot restore data after the actor loses dialog access.
     mode='fail';
     await page.evaluate(()=>window.tenantOperator.refresh(false,false,{listOnly:true}));
