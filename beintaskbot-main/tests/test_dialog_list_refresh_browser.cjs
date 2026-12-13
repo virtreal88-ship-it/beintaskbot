@@ -16,7 +16,7 @@ const group={...direct,lead_id:42,conversation_id:'120363400000777@g.us',custome
     const page=await browser.newPage({viewport:{width,height:900}});
     page.setDefaultTimeout(7000);
     const errors=[];page.on('pageerror',error=>errors.push(error.message));
-    let mode='fail-once',reads=0,nextOffset=null,freshCustomer='',pagedRestore=false;
+    let mode='fail-once',secondSource=false,reads=0,nextOffset=null,freshCustomer='',pagedRestore=false;
     let pendingOlder=false,holdOlder=false,olderStarted,releaseOlder;const offsets=[];
     const olderRows=Array.from({length:28},(_,index)=>({...direct,lead_id:100+index,
       conversation_id:`synthetic-${index}@s.whatsapp.net`,customer_name:`Synthetic older ${index}`}));
@@ -37,7 +37,7 @@ const group={...direct,lead_id:42,conversation_id:'120363400000777@g.us',custome
         const offset=offsets.at(-1),size=Number(url.searchParams.get('page_size')),pageRows=[group,freshDirect,...olderRows].slice(offset,offset+size);
         const groupsPending=partial||pendingOlder&&offset>0;
         if(holdOlder&&offset>0){holdOlder=false;await new Promise(resolve=>{releaseOlder=resolve;olderStarted();});}
-        result={dialogs:filtered||partial?[freshDirect]:pagedRestore?pageRows:[group,freshDirect],channels:[{id:'connect:'+channel,name:'WhatsApp'}],agents:[],
+        result={dialogs:filtered||partial?[freshDirect]:pagedRestore?pageRows:[group,freshDirect],channels:[{id:'connect:'+channel,name:'WhatsApp'},...(secondSource?[{id:'operator_widget:fixture',name:'Website chat'}]:[])],agents:[],
           total_count:filtered?1:partial?463:464,next_offset:filtered||partial?null:pagedRestore?(offset+size<30?offset+size:null):nextOffset,...(groupsPending?{groups_pending:true}:{})};
         return route.fulfill({json:{success:true,result,cache_page:{field:'dialogs',
           hashes:result.dialogs.map(row=>crypto.createHash('sha256').update(JSON.stringify(row)).digest('hex')),
@@ -186,6 +186,15 @@ const group={...direct,lead_id:42,conversation_id:'120363400000777@g.us',custome
     assert.match(await count.textContent(),/1/);
     mode='complete';
     await page.waitForFunction(()=>document.querySelector('#operatorNotice').textContent==='',{timeout:4500});
+    const sourceIcon=rows.first().locator('svg[aria-label="WhatsApp"]');
+    assert.equal(await sourceIcon.count(),1);
+    assert.equal(await sourceIcon.isVisible(),false,'one available source needs no icon');
+    secondSource=true;
+    await page.evaluate(()=>window.tenantOperator.refresh(false,false,{listOnly:true}));
+    assert.equal(await sourceIcon.isVisible(),true,'a second available source shows the row source even under an active search');
+    secondSource=false;
+    await page.evaluate(()=>window.tenantOperator.refresh(false,false,{listOnly:true}));
+    assert.equal(await sourceIcon.isVisible(),false,'removing the second source hides the icon');
     // A scheduled transport retry cannot restore data after the actor loses dialog access.
     mode='fail';
     await page.evaluate(()=>window.tenantOperator.refresh(false,false,{listOnly:true}));

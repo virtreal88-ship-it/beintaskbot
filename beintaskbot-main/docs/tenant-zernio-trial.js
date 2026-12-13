@@ -219,7 +219,7 @@
         // Seed all dynamic text slots once; later list refreshes update text
         // in place so a pointer over a row never loses its target.
         link.innerHTML=window.tenantOperator.dialogRowContent({
-          name:'',identityText:'',timeText:'—',avatar:'T',lifecycle:'',preview:'—'
+          name:'',source:'tiktok',identityText:'',timeText:'—',avatar:'T',lifecycle:'',preview:'—'
         });
         const badge=el('span','','operator-lifecycle-badge');
         badge.dataset.zernioListStatus='';
