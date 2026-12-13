@@ -77,7 +77,7 @@ class TenantAppPwaAssets(unittest.IsolatedAsyncioTestCase):
     def test_public_pages_share_wordmark_and_favicon_without_renaming_login_product(self):
         for filename in ('landing.html', 'integration-en.html', 'integration-ru.html',
                          'auth.html', 'connector-landing.html',
-                         'nece-baslamaq.html', 'news.html', 'onboarding.html', 'integration-tour.html'):
+                         'onboarding.html', 'integration-tour.html'):
             with self.subTest(page=filename):
                 html=(ROOT / 'docs' / filename).read_text(encoding='utf-8')
                 if filename == 'landing.html':
@@ -121,3 +121,4 @@ class RetiredPublicDocumentation(unittest.IsolatedAsyncioTestCase):
                     self.assertEqual(response.status, 410)
                     self.assertEqual(response.headers.get('Cache-Control'), 'no-store')
                     self.assertEqual(await response.read(), b'')
+
