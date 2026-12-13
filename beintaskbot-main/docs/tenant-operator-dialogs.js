@@ -2591,7 +2591,7 @@
     const scope=listReadScope(key),selection=listSelection();
     if(listRestoreDepth?.scope!==scope)listRestoreDepth=null;
     if(displayedListScope&&displayedListScope!==scope)concealDialogList();
-    setSearchLoading((Boolean(search)||!displayedListScope||listConcealed)&&!visibleExternalList(),search?'searching':'loading');
+    setSearchLoading((!displayedListScope||listConcealed&&!(options.tabReturn&&displayedListScope===scope))&&!visibleExternalList(),search?'searching':'loading');
     const revision=++listRevision,version=epoch;
     const restoreCount=listRestoreDepth?.count||0;
     const loadedCount=(options.keepPages||restoreCount>0)&&!append&&displayedListScope===scope?Math.max(rows.length,nextOffset||0,restoreCount):0;
@@ -6955,13 +6955,13 @@ if(changed){colleagueChoicesFlight=null;if($('operatorColleague')){$('operatorCo
     // A list issued before the fresh profile may still be in flight.
     listFlight=null;
     if(resumeSuspended()){
-      void refresh(false,false,{listOnly:true});
+      void refresh(false,false,{listOnly:true,keepPages:true,tabReturn:true});
       scheduleAutoRefresh();
       return;
     }
     const pending=pendingDialogRoute;
     if(pending)void openDialog(pending,true,'',{revalidateAccess:true});
-    void refresh(false,false,{revalidateSelected:!pending});
+    void refresh(false,false,{revalidateSelected:!pending,keepPages:true,tabReturn:true});
     scheduleAutoRefresh();
   });
   document.addEventListener('visibilitychange',()=>{
