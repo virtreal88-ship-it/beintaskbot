@@ -9,7 +9,7 @@ const profile={success:true,member:{tenant_id:tenant,telegram_id:33,role:'worker
  const browser=await chromium.launch({executablePath:process.env.CHROMIUM_EXECUTABLE_PATH||(fs.existsSync('/usr/bin/chromium')?'/usr/bin/chromium':chromium.executablePath()),args:['--no-sandbox']});
  try{
   for(const [width,height] of [[390,844],[1280,900],[390,500]]){
-   const page=await browser.newPage({viewport:{width,height}}),errors=[],calls=[];let navigations=0,latest=1,holdHistory=null,releaseHistory=null,holdCopilot=null,releaseCopilot=null;page.on('request',request=>{if(request.isNavigationRequest()&&request.frame()===page.mainFrame())navigations++;});
+   const page=await browser.newPage({viewport:{width,height}}),errors=[],calls=[];let navigations=0,latest=1,holdHistory=null,releaseHistory=null,historyHeld=false,holdCopilot=null,releaseCopilot=null;page.on('request',request=>{if(request.isNavigationRequest()&&request.frame()===page.mainFrame())navigations++;});
    page.on('pageerror',error=>errors.push(error.message));page.on('dialog',()=>assert.fail('Unexpected native dialog'));
    // Production stores question templates in this tenant/employee scoped key.
    await page.addInitScript(()=>window.documentLifetime=crypto.randomUUID());
@@ -20,7 +20,7 @@ const profile={success:true,member:{tenant_id:tenant,telegram_id:33,role:'worker
     if(name.startsWith('/assets/')){const file=path.join(root,'docs',path.basename(name));return fs.existsSync(file)?route.fulfill({path:file}):route.fulfill({status:404,body:''});}
     if(name.endsWith('/crm/chat/attachment')){const bytes=Buffer.alloc(44+1280000);bytes.write('RIFF');bytes.writeUInt32LE(bytes.length-8,4);bytes.write('WAVEfmt ',8);bytes.writeUInt32LE(16,16);bytes.writeUInt16LE(1,20);bytes.writeUInt16LE(1,22);bytes.writeUInt32LE(8000,24);bytes.writeUInt32LE(16000,28);bytes.writeUInt16LE(2,32);bytes.writeUInt16LE(16,34);bytes.write('data',36);bytes.writeUInt32LE(1280000,40);return route.fulfill({contentType:'audio/wav',body:bytes});}
     if(name==='/api/platform/me')return route.fulfill({json:profile});
-    let result={};if(name.endsWith('/dialogs/copilot')){if(holdCopilot)await holdCopilot;return route.fulfill({json:{success:true,result:{text:'Late response from A'}}});}if(name.endsWith('/dialogs/history')&&holdHistory){const gate=holdHistory;holdHistory=null;await gate;}
+    let result={};if(name.endsWith('/dialogs/copilot')){if(holdCopilot)await holdCopilot;return route.fulfill({json:{success:true,result:{text:'Late response from A'}}});}if(name.endsWith('/dialogs/history')&&url.searchParams.get('lead_id')==='41'&&holdHistory){const gate=holdHistory;holdHistory=null;historyHeld=true;await gate;}
     if(name.endsWith('/dialogs/history'))result={dialog:{...dialog,lead_id:Number(url.searchParams.get('lead_id'))||41,conversation_id:url.searchParams.get('conversation_id')||dialog.conversation_id},messages:[...Array.from({length:35+latest},(_,i)=>({id:'m'+i,external_id:'e'+i,direction:'incoming',message_type:'text',body:'Customer question '+i,happened_at:'2026-10-21T10:00:00Z'})),{id:'voice-row',external_id:'voice-1',source:'connect',source_lead_id:41,source_channel_id:channel,source_conversation_id:dialog.conversation_id,direction:'incoming',message_type:'audio',media_version:'a'.repeat(64),duration_seconds:8}],next_before:null};
     else if(name.endsWith('/dialogs'))result={dialogs:[{...dialog,last_message_id:'m'+latest,last_message_direction:'incoming',last_message_text:'Customer question',last_message_at:'2026-10-21T10:00:00Z'}],channels:[{id:'connect:'+channel,name:'WhatsApp'}],agents:[],next_offset:null};
     else if(name.endsWith('/developer-marker'))result={enabled:false};
@@ -90,6 +90,9 @@ const profile={success:true,member:{tenant_id:tenant,telegram_id:33,role:'worker
     holdCopilot=new Promise(resolve=>{releaseCopilot=resolve;});await page.locator('#operatorCopilotAsk').click();
     holdHistory=new Promise(resolve=>{releaseHistory=resolve;});
     await page.evaluate(route=>{window.pendingHistory=window.tenantOperator.openDialog(route,true);},dialog);
+    // Ensure A actually reaches its own held transport before switching; never gate B.
+    for(let i=0;i<250&&!historyHeld;i++)await new Promise(resolve=>setTimeout(resolve,20));
+    assert.equal(historyHeld,true,'old dialog history reached the synthetic transport');
     const second={...dialog,lead_id:42,conversation_id:'994500009999@s.whatsapp.net'};
     await page.evaluate(route=>window.tenantOperator.openDialog(route,true),second);
     await page.locator('#operatorAIActionMenu').click();await page.locator('#operatorAIActionChoices #operatorCopilotToggle').click();assert.equal(await prompt.inputValue(),'','different dialog starts with its own draft');
@@ -116,7 +119,7 @@ const profile={success:true,member:{tenant_id:tenant,telegram_id:33,role:'worker
     assert.equal(await page.evaluate(()=>window.documentLifetime),documentLifetime);assert.equal(navigations,1,'no document reload from data, media, profile or modal updates');
     assert.deepEqual(errors,[]);assert.equal(calls.filter(c=>c.path.endsWith('/dialogs/copilot')).length,1,'only the explicitly requested fixture generation');assert.equal(calls.some(c=>/\/dispatch$|chat\/send|transcrib/.test(c.path)),false,'no sends or ASR');
     console.log('PASS helper modal '+width+'x'+height+': backdrop, mode/type/templates, focus/cursor, closed draft, keyboard bounds, Back, scoped reopen, late history, logout, media object/playhead, polling/visibility and no reload');
-   }catch(error){await page.screenshot({path:'/tmp/helper-modal-failure-'+width+'.png'});throw error;}finally{await page.close();}
+   }catch(error){await page.screenshot({path:'/tmp/helper-modal-failure-'+width+'.png'}).catch(()=>{});throw error;}finally{releaseHistory?.();releaseCopilot?.();await page.close();}
   }
  }finally{await browser.close();}
 })().catch(error=>{console.error(error);process.exitCode=1;});
