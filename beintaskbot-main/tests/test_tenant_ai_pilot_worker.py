@@ -32,7 +32,7 @@ async def test_retired_initial_consultation_becomes_an_ordinary_handoff(monkeypa
 
     monkeypatch.setattr(worker.asyncio, 'to_thread', inline_to_thread)
     monkeypatch.setattr(worker, 'assert_job_allowed', lambda *_: None)
-    monkeypatch.setattr(connect, 'history', lambda *_: [source])
+    monkeypatch.setattr(connect, 'history', lambda *_, reply_route=None: [source])
     monkeypatch.setattr(connect, 'scope_matches', lambda scopes, channel: channel in scopes)
     monkeypatch.setattr(connect, 'group_context', lambda *_: [source])
     monkeypatch.setattr(connect, 'finish_sent_after_reply_handoff', lambda *_: None)
@@ -127,7 +127,7 @@ def _install_initial_worker_fakes(monkeypatch, *, generated, send_result='sent-1
     monkeypatch.setattr(worker.asyncio,'to_thread',inline_to_thread)
     monkeypatch.setattr(worker,'assert_job_allowed',lambda *_:None)
     monkeypatch.setattr(worker,'request_expert',no_expert)
-    monkeypatch.setattr(connect,'history',lambda *_:rows)
+    monkeypatch.setattr(connect,'history',lambda *_, reply_route=None:rows)
     monkeypatch.setattr(connect,'scope_matches',lambda scopes,channel:channel in scopes)
     monkeypatch.setattr(connect,'group_context',lambda *_: [source])
     monkeypatch.setattr(run_store,'load_agent_config',lambda *_a,**_k:((config,None) if _k.get('with_block_reason') else config))
