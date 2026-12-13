@@ -1524,7 +1524,7 @@
 
     const stageBar=retained?general.querySelector('[data-retained-stage]'):document.createElement('div');
     if(!retained)stageBar.className='deal-stage-bar';
-    const stageLabel=({ru:'Этап сделки',az:'Sövdələşmə mərhələsi',en:'Deal stage'}[window.tenantI18n?.language]||'Deal stage');
+    const stageLabel=({ru:'Этап сделки',az:'Sövdələşmə mərhələsi',en:'Lead stage'}[window.tenantI18n?.language]||'Lead stage');
     const trigger=document.createElement('button'),feedback=document.createElement('span');
     trigger.type='button';trigger.className='deal-stage-trigger';trigger.dataset.dealStageAction='';trigger.setAttribute('aria-label',stageLabel);trigger.setAttribute('aria-haspopup','listbox');trigger.setAttribute('aria-expanded','false');trigger.disabled=true;
     const triggerLabel=document.createElement('span');triggerLabel.className='deal-stage-trigger-label';triggerLabel.textContent=deal.stage_name||stageLabel;trigger.title=triggerLabel.textContent;trigger.replaceChildren(triggerLabel);

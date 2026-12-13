@@ -854,7 +854,7 @@ body[data-app-ui=kwid] .app-avatar-button{position:relative;border-radius:50%}
   const selectedDealSources=()=>['kommo','native'].filter(source=>(dealActive==='all'||dealActive===source)&&dealFeedAllowed(source));
   const showsDealSource=source=>selectedDealSources().includes(source);
   const renderDealNotice=()=>notice('dealsNotice',[...new Set(selectedDealSources().map(source=>dealWarnings[source]).filter(Boolean))].join(' · '));
-  const dealFeedCopy=()=>({ru:{source:'Источник сделок',stale:'Не удалось обновить сделки. Показан последний загруженный список.',deals:'сделок',loading:'Загрузка…',denied:'Источник недоступен',saving:'Сохраняем выбор…',saveError:'Выбор не сохранён. Выберите источник повторно.',loadError:'Не удалось загрузить сохранённый источник.',loaded:'из загруженных',total:'всего'},az:{source:'Sövdələşmə mənbəyi',stale:'Siyahını yeniləmək mümkün olmadı. Son yüklənmiş siyahı göstərilir.',deals:'sövdələşmə',loading:'Yüklənir…',denied:'Mənbə əlçatan deyil',saving:'Seçim saxlanılır…',saveError:'Seçim saxlanmadı. Mənbəni yenidən seçin.',loadError:'Saxlanmış mənbə yüklənmədi.',loaded:'yüklənmiş',total:'cəmi'},en:{source:'Lead source',stale:'Could not refresh leads. Showing the last loaded list.',deals:'leads',loading:'Loading…',denied:'Source unavailable',saving:'Saving selection…',saveError:'Selection was not saved. Select the source again.',loadError:'Could not load saved source.',loaded:'loaded',total:'total'}}[window.tenantI18n?.language]||{source:'Sövdələşmə mənbəyi',stale:'Siyahını yeniləmək mümkün olmadı. Son yüklənmiş siyahı göstərilir.',deals:'sövdələşmə',loading:'Yüklənir…',denied:'Mənbə əlçatan deyil',saving:'Seçim saxlanılır…',saveError:'Seçim saxlanmadı.',loadError:'Saxlanmış mənbə yüklənmədi.',loaded:'yüklənmiş',total:'cəmi'});
+  const dealFeedCopy=()=>({ru:{source:'Источник сделок',stale:'Не удалось обновить сделки. Показан последний загруженный список.',deals:'сделок',loading:'Загрузка…',denied:'Источник недоступен',saving:'Сохраняем выбор…',saveError:'Выбор не сохранён. Выберите источник повторно.',loadError:'Не удалось загрузить сохранённый источник.',loaded:'из загруженных',total:'всего'},az:{source:'Sövdələşmə mənbəyi',stale:'Siyahını yeniləmək mümkün olmadı. Son yüklənmiş siyahı göstərilir.',deals:'sövdələşmə',loading:'Yüklənir…',denied:'Mənbə əlçatan deyil',saving:'Seçim saxlanılır…',saveError:'Seçim saxlanmadı. Mənbəni yenidən seçin.',loadError:'Saxlanmış mənbə yüklənmədi.',loaded:'yüklənmiş',total:'cəmi'},en:{source:'Lead source',stale:'Could not refresh leads. Showing the last loaded list.',singular:'lead',deals:'leads',loading:'Loading…',denied:'Source unavailable',saving:'Saving selection…',saveError:'Selection was not saved. Select the source again.',loadError:'Could not load saved source.',loaded:'loaded',total:'total'}}[window.tenantI18n?.language]||{source:'Sövdələşmə mənbəyi',stale:'Siyahını yeniləmək mümkün olmadı. Son yüklənmiş siyahı göstərilir.',deals:'sövdələşmə',loading:'Yüklənir…',denied:'Mənbə əlçatan deyil',saving:'Seçim saxlanılır…',saveError:'Seçim saxlanmadı.',loadError:'Saxlanmış mənbə yüklənmədi.',loaded:'yüklənmiş',total:'cəmi'});
   let nativeDealQuery='', nativeDealPipeline='', nativeDealsOffset=null, nativeDealsBusy=false;
   let dealQuickStage='', lastStageLabel='', stagePreferenceSupported=false, bulkDealRefresh=null;
   const dirtyBulkSources=new Set();
@@ -975,7 +975,8 @@ body[data-app-ui=kwid] .app-avatar-button{position:relative;border-radius:50%}
     dealPager({more:moreKommo||moreNative,busy:(!moreKommo||dealsBusy)&&(!moreNative||nativeDealsBusy),loadingLabel:c.loading});
     const waiting=selected.some(source=>!dealLoaded[source]&&!dealReadFailed[source]),availableRows=selected.some(source=>dealLoaded[source]);
     const total=selected.reduce((sum,source)=>sum+(source==='kommo'?Math.max(dealTotal,dealFeeds.kommo.length):dealFeeds.native.length),0);
-    $('dealCount').textContent=(bulkDealRefresh&&dealFeedCurrent(bulkDealRefresh))||dealAccessState==='loading'||!availableRows&&waiting?c.loading:!availableRows?c.denied:selected.some(source=>dirtyBulkSources.has(source))?'—':count===total?`${count} ${c.deals}`:`${count} / ${total} ${c.deals}`;
+    const countLabel = total === 1 && c.singular ? c.singular : c.deals;
+    $('dealCount').textContent=(bulkDealRefresh&&dealFeedCurrent(bulkDealRefresh))||dealAccessState==='loading'||!availableRows&&waiting?c.loading:!availableRows?c.denied:selected.some(source=>dirtyBulkSources.has(source))?'—':count===total?`${count} ${countLabel}`:`${count} / ${total} ${countLabel}`;
   }
   async function refreshDealsAfterBulk(){
     if(!state.me?.active)return;
@@ -2862,12 +2863,13 @@ body[data-app-ui=kwid] .app-avatar-button{position:relative;border-radius:50%}
     $('modalContent').removeAttribute('role');
     const head=$('dealModal').querySelector('.modal-head');head.prepend($('modalTitle'));head.querySelectorAll('[data-deal-header-extra]').forEach(n=>n.remove());
     $('dealModal').querySelectorAll('.deal-stage-bar,.deal-stage-picker').forEach(n=>n.remove());
-    $('modalTitle').removeAttribute('aria-label');$('modalTitle').classList.remove('deal-editable-heading');$('modalTitle').textContent='Sövdələşmə';$('modalContent').innerHTML='<div class="sub" role="status" style="padding:16px">Yüklənir…</div>';$('dealModal').classList.add('show');
+    const leadTitle = ({en:'Lead',ru:'Сделка',az:'Sövdələşmə'})[window.tenantI18n?.language] || 'Sövdələşmə';
+    $('modalTitle').removeAttribute('aria-label');$('modalTitle').classList.remove('deal-editable-heading');$('modalTitle').textContent=leadTitle;$('modalContent').innerHTML=`<div class="sub" role="status" style="padding:16px">${dealFeedCopy().loading}</div>`;$('dealModal').classList.add('show');
     try{
       const primed=window.tenantKommoDealCard?.primeFeed({source:'kommo',id,api,tenant:state.me?.tenant_id,actor:state.me?.telegram_id,signal:controller.signal,offline:kommoDealConnection()===false});
       const d=await api('/api/platform/crm/deal?feed=1&lead_id='+encodeURIComponent(id),{signal:controller.signal});
       if(!current())return;
-      const x=d.deal;if(!fromTask)rememberDealCard('kommo',id);$('modalTitle').textContent=x.name||'Sövdələşmə';
+      const x=d.deal;if(!fromTask)rememberDealCard('kommo',id);$('modalTitle').textContent=x.name||leadTitle;
       const host=$('modalContent');
       host.innerHTML=`<div class="chat-placeholder"><div id="chatRows"></div>${dealChatMarkup({ai:true})}</div>`;
       const placementScope=nativeDealMoveScope();
