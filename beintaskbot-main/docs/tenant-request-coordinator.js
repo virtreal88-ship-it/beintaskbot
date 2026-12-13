@@ -2,9 +2,10 @@
 (()=>{
   const nativeFetch=window.fetch.bind(window),pending=new Map();
   const readStarts=new WeakMap();
+  let historyReads=new WeakMap(),readRevision=0;
   let generation=0,scope='',profileResponse=null,profileUntil=0,profileKey='';
   const fingerprint=data=>JSON.stringify([data?.member?.tenant_id,data?.member?.telegram_id,data?.member?.role,data?.member?.active,data?.member?.department_id,data?.member?.permissions,data?.capabilities,data?.role_permissions]);
-  function clearReads(){pending.clear();profileResponse=null;profileUntil=0;}
+  function clearReads(){readRevision++;pending.clear();historyReads=new WeakMap();profileResponse=null;profileUntil=0;}
   function reset(){generation++;clearReads();}
   let authPending=false;
   document.addEventListener('tenant-profile',event=>{const next=fingerprint(event.detail);if(scope&&next!==scope)reset();scope=next;authPending=false;});
@@ -109,7 +110,7 @@
   });
   window.addEventListener('focus',()=>{if(!document.hidden)void verifyOnReturn().catch(()=>{});});
   window.addEventListener('online',()=>{if(mobilePageFrozen)void verifyOnReturn().catch(()=>{});});
-  window.tenantRequestCoordinator={reset,invalidateAuth,revalidateProfile,readStart:response=>readStarts.get(response)};
+  window.tenantRequestCoordinator={reset,invalidateAuth,revalidateProfile,readRevision:()=>readRevision,readStart:response=>readStarts.get(response)};
   window.fetch=function(input,options={}){
     const url=new URL(typeof input==='string'?input:input?.url||String(input),location.href);
     const method=String(options.method||input?.method||'GET').toUpperCase();
@@ -133,15 +134,28 @@
         return response;
       });
     }
-    // Requests with cancellation or custom authorization cannot share another caller's lifetime.
+    // Cancelable transcript reads may share only inside the exact same
+    // operator-route lifetime. Other signals remain independent.
+    const dialogHistory=options.dialogHistoryRead===true&&options.signal&&
+      url.pathname==='/api/platform/ai/dialogs/history';
     const headers=new Headers(options.headers||input?.headers||{});
     if(headers.get('content-type')==='application/json')headers.delete('content-type');
-    const share=typeof input==='string'&&!options.signal&&!headers.has('authorization')&&options.credentials!=='omit'&&(
+    const share=typeof input==='string'&&(!options.signal||dialogHistory)&&!headers.has('authorization')&&options.credentials!=='omit'&&(
       url.pathname==='/api/platform/me'||(/^\/api\/platform\/crm\/(deals|sync)$/.test(url.pathname)&&!url.searchParams.has('refresh')&&!url.searchParams.has('full'))||/^\/api\/platform\/ai\/(dialogs|agents)(\/|$)/.test(url.pathname)||/^\/api\/platform\/crm\/native\/(tasks|deals|contacts|companies)$/.test(url.pathname));
-    if(!share)return nativeFetch(input,options).then(response=>{if(isTenantAuthFailure(response,url))invalidateAuth();return response;});
+    if(!share)return nativeFetch(input,options).then(response=>{
+      if(dialogHistory&&options.signal.aborted)throw options.signal.reason;
+      if(isTenantAuthFailure(response,url))invalidateAuth();
+      return response;
+    });
     const isProfile=url.pathname==='/api/platform/me',key=JSON.stringify([url.href,options.credentials||'same-origin',[...headers.entries()].sort(),options.mode||'cors',options.redirect||'follow',options.integrity||'',options.referrer||'',options.referrerPolicy||'']);
     if(isProfile&&profileResponse&&profileKey===key&&Date.now()<profileUntil)return Promise.resolve(scopedResponse(profileResponse.clone(),generation));
-    let request=pending.get(key);
+    let pool=pending;
+    if(dialogHistory){
+      if(options.signal.aborted)return Promise.reject(options.signal.reason);
+      pool=historyReads.get(options.signal);
+      if(!pool){pool=new Map();historyReads.set(options.signal,pool);}
+    }
+    let request=pool.get(key);
     const pendingStart=readStarts.get(request);
     if(pendingStart&&Math.max(performance.now()-pendingStart.start,Date.now()-pendingStart.wall)>=15000)request=null;
     if(!request){
@@ -149,6 +163,7 @@
       const readStart=headers.get('x-dialog-cache')==='1'&&url.pathname.endsWith('/dialogs/history')
         ?{start:performance.now(),wall:Date.now()}:null;
       request=nativeFetch(input,{...options,cache:'no-store'}).then(async response=>{
+        if(dialogHistory&&options.signal.aborted)throw options.signal.reason;
         if(version!==generation)throw new Error('Request scope changed');
         if(isTenantAuthFailure(response,url)){invalidateAuth();return response;}
         // Only the short bootstrap burst reuses a completed profile; later visits reauthorize.
@@ -158,12 +173,13 @@
           if(data?.success&&data?.member&&pending.get(key)===request){profileResponse=response.clone();profileKey=key;profileUntil=Date.now()+1000;}
         }
         return response;
-      }).finally(()=>{if(pending.get(key)===request)pending.delete(key);});
-      pending.set(key,request);
+      }).finally(()=>{if(pool.get(key)===request)pool.delete(key);});
+      pool.set(key,request);
       if(readStart)readStarts.set(request,readStart);
     }
     const version=generation;
     return request.then(response=>{
+      if(dialogHistory&&options.signal.aborted)throw options.signal.reason;
       if(version!==generation)throw new Error('Request scope changed');
       const copy=scopedResponse(response.clone(),version);
       if(readStarts.has(request))readStarts.set(copy,readStarts.get(request));
