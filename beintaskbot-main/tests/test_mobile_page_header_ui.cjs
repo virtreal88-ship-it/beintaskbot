@@ -22,7 +22,8 @@ const source=fs.readFileSync(__dirname+'/../ui/src/mobile-page-header.js','utf8'
  let mutations=0;const obs=new w.MutationObserver(()=>mutations++);obs.observe(d,{subtree:true,childList:true,attributes:true});await wait();assert.equal(mutations,0,'settled layout has no observer loop');
  mobile.matches=false;mobile.listener();await wait();assert.equal(topbar.parentElement.className,'shell');assert.equal(d.querySelectorAll('.app-mobile-title-row').length,0);assert(userMenu.contains(languageSelect));assert.equal(bell.parentElement.className,'app-topbar-actions');
  const workStatus=d.createElement('div');workStatus.id='appWorkStatus';bell.parentElement.prepend(workStatus);await wait();
- assert.equal(bell.nextElementSibling,workStatus,'bell precedes desktop work status');
+ assert.equal(bell.nextElementSibling,instructionLink,'instructions follow the bell');
+ assert.equal(instructionLink.nextElementSibling,workStatus,'work status follows instructions');
  await wait();mutations=0;await wait();assert.equal(mutations,0,'desktop restoration settles');
  mobile.matches=true;mobile.listener();await wait();assert.equal(d.querySelectorAll('.app-mobile-title-row').length,1);
  dom.window.close();console.log('PASS mobile title, existing controls, unread state, route changes, desktop restoration, no observer loops');

@@ -23,11 +23,12 @@ export function installMobilePageHeader({topbar, mobile, avatar, userMenu, langu
     if(!window.document?.documentElement||!main.isConnected)return;
     const bell=document.getElementById('dialogConsultationBell');
     const workStatus=actions.querySelector(':scope > #appWorkStatus');
-    if(bell)put(actions,bell,workStatus||guideHome);
+    if(bell)put(actions,bell,guideHome);
     const language=languageText();if(languageLabel.textContent!==language)languageLabel.textContent=language;
     if(!mobile.matches){
       put(shell,topbar);clearRow();
       if(guideHome.parentNode&&guideHome.nextSibling!==instructionLink)guideHome.after(instructionLink);
+      if(workStatus)put(actions,workStatus,avatar);
       document.body.removeAttribute('data-mobile-page-header');return;
     }
     // Do not reparent React-managed headings. Keep their state/ownership intact and
