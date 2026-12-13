@@ -459,7 +459,7 @@ def test_staff_work_hints_and_revocation(width,offer):
                                                 args=["--no-sandbox"])
             page=await browser.new_page(viewport={"width":width,"height":850})
             page.set_default_timeout(8000)
-            if offer=="reply":await page.clock.install()
+            await page.clock.install()
 
             async def respond(route):
                 nonlocal claimed,phone,work_revision,closed,unread_count
@@ -645,12 +645,30 @@ def test_staff_work_hints_and_revocation(width,offer):
             if offer=='reply':
                 list_reads=lambda:len([entry for entry in seen if entry[1]==TRIAL+'dialogs/staff' and 'thread' not in entry[2]])
                 before_return=list_reads()
+                history_reads=lambda:len([entry for entry in seen if entry[1]==TRIAL+'dialogs/staff' and 'thread' in entry[2]])
+                before_history=history_reads()
+                scroll=inbox.locator('[data-zernio-direct] .operator-chat-scrollarea')
+                scroll_top=await scroll.evaluate('''el=>{
+                  el.style.height='40px';el.style.minHeight='0';el.style.maxHeight='40px';
+                  el.querySelector('[role=log]').style.minHeight='180px';
+                  el.scrollTop=35;
+                  window.savedTikTokMessage=el.querySelector('article[data-message-id]');
+                  return el.scrollTop;
+                }''')
+                assert scroll_top>0
                 await page.evaluate('window.holdNativeList=true')
                 await page.evaluate("Object.defineProperty(document,'hidden',{configurable:true,value:true});document.dispatchEvent(new Event('visibilitychange'))")
                 await page.clock.fast_forward(1000)
                 await page.evaluate("delete document.hidden;document.dispatchEvent(new Event('visibilitychange'))")
                 await page.wait_for_timeout(100)
                 assert list_reads()==before_return,'return with a valid grant must not request the TikTok list'
+                assert history_reads()==before_history,'return with a valid grant must not request the TikTok history'
+                assert await scroll.evaluate('el=>el.scrollTop')==scroll_top
+                assert await scroll.evaluate("el=>el.querySelector('article[data-message-id]')===window.savedTikTokMessage")
+                await scroll.evaluate('''el=>{
+                  el.style.height='';el.style.minHeight='';el.style.maxHeight='';
+                  el.querySelector('[role=log]').style.minHeight='';
+                }''')
                 assert await page.evaluate('window.nativeListWaiters.length===0')
                 assert not await page.locator('#operatorRows').evaluate("el=>el.hasAttribute('data-native-list-concealed')")
                 if width>900:
@@ -724,7 +742,7 @@ def test_staff_work_hints_and_revocation(width,offer):
                 await inbox.get_by_role("button",name="Приостановить ИИ-черновики").wait_for()
                 assert review_posts==["enable"]
                 review_state.update(eligible=True,inbound_id="review-inbound")
-                await page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+                await page.clock.fast_forward(10000)
                 await asyncio.wait_for(reviewed.wait(),8)
                 draft_gate.set()
                 await page.wait_for_function("document.querySelector('[data-zernio-reply] textarea').value==='AI fixture draft'")
@@ -823,7 +841,7 @@ def test_staff_work_hints_and_revocation(width,offer):
             assert not await page.get_by_text(THREAD,exact=True).count()
             revoked=True
             assert not await inbox.get_by_role("button",name="Обновить",exact=True).count()
-            await page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+            await page.clock.fast_forward(11000)
             await inbox.get_by_text("Read-only staff detail").wait_for(state="hidden")
             await row.wait_for(state="hidden")
             assert seen and all(method=="GET" and resource==TRIAL+"dialogs/staff"

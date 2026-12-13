@@ -737,7 +737,7 @@
       channel_id:ctx.source,thread:view.row.thread,expected_source_revision:view.row.journal_source_revision,
       expected_work_revision:work.revision,action};
     view.mutating=true; view.workConflict=false; view.workButton.disabled=true; view.workStatus.hidden=true; updateReplyButton(view);
-    clearTimeout(view.refresh);
+    clearTimeout(view.refresh); view.refresh=null;
     try{
       const res=await fetch(prefix+'dialogs/work',{method:'POST',credentials:'same-origin',cache:'no-store',
         redirect:'error',signal:view.abort.signal,headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)});
@@ -792,7 +792,7 @@
         ||view.pilotAttempted||document.hidden||Date.now()>=(view.grantedUntil||0))return;
     const {ctx,pilot}=view;
     view.pilotAttempted=true; view.mutating=true; showPilot(view,null);
-    clearTimeout(view.refresh);
+    clearTimeout(view.refresh); view.refresh=null;
     try{
       const response=await fetch(prefix+'dialogs/send',{method:'POST',credentials:'same-origin',cache:'no-store',
         redirect:'error',signal:view.abort.signal,headers:{'Content-Type':'application/json'},
@@ -1028,7 +1028,7 @@
       const form=new FormData();form.append('intent',JSON.stringify(payload));form.append('file',file);
       wire={body:form};
     }
-    view.mutating=true; unconfirmed.add(view.draftKey); updateReplyButton(view); clearTimeout(view.refresh);
+    view.mutating=true; unconfirmed.add(view.draftKey); updateReplyButton(view); clearTimeout(view.refresh); view.refresh=null;
     let status=1;
     const pending=addLocalReply(view,requestId,value,file);
     try{
@@ -1102,7 +1102,7 @@
       channel_id:ctx.source,thread:view.row.thread,expected_source_revision:view.row.journal_source_revision,
       expected_work_revision:contactState.workRevision,expected_contact_revision:contactState.revision,phone:value||null};
     view.savingContact=true;view.phoneSave.disabled=true;view.phoneInput.readOnly=true;
-    clearTimeout(view.refresh);
+    clearTimeout(view.refresh); view.refresh=null;
     try{
       const response=await fetch(prefix+'dialogs/contact',{method:'POST',credentials:'same-origin',cache:'no-store',
         redirect:'error',signal:view.abort.signal,headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)});
@@ -1363,10 +1363,17 @@
       if(view.markedRead===last.id&&latest&&latest.id!==last.id)void markVisibleRead(view);
     }
   }
+  function scheduleHistory(view,delay){
+    clearTimeout(view.refresh);
+    view.refresh=setTimeout(()=>{
+      view.refresh=null;
+      void readHistory(view,view.tail?'after':'latest');
+    },delay);
+  }
   async function readHistory(view, direction) {
     if (chat!==view || view.pending || view.mutating || document.hidden) return;
     view.pending=true; view.workButton.disabled=true; view.pilotButton.disabled=true; updateReplyButton(view);
-    clearTimeout(view.refresh);
+    clearTimeout(view.refresh); view.refresh=null;
     const older=direction==='before'?view.next:null;
     const after=direction==='after'?view.tail:null;
     try {
@@ -1453,7 +1460,8 @@
       }
     } finally {
       view.pending=false; view.workButton.disabled=!!view.mutating; view.pilotButton.disabled=!!(view.mutating||view.pilotAttempted); updateReplyButton(view);
-      if(chat===view && !view.abort.signal.aborted)view.refresh=setTimeout(()=>readHistory(view,view.tail?'after':'latest'),view.moreAfter&&view.burst<3?100:10000);
+      if(chat===view&&!view.abort.signal.aborted)
+        scheduleHistory(view,view.moreAfter&&view.burst<3?100:10000);
     }
   }
   function mount(member,source,search,options={}) {
@@ -1694,10 +1702,14 @@
       if(state.staff&&Date.now()>=(state.listGrantedUntil||0)&&!state.loading)
         void list(state,null,true);
     }
-    if(!chat)return;
-    if(!document.hidden){
-      if(Date.now()>=(chat.grantedUntil||0))hideHistory(chat);
-      void readHistory(chat,chat.tail?'after':'latest');
+    if(!chat||document.hidden||chat.pending||chat.mutating)return;
+    const remaining=(chat.grantedUntil||0)-Date.now();
+    if(remaining<=0){
+      if(chat.checked)hideHistory(chat);
+      void readHistory(chat,'latest');
+    }else if(chat.refresh==null){
+      // The scheduled poll may have fired while the tab was hidden.
+      scheduleHistory(chat,Math.max(0,remaining-5000));
     }
   });
   window.tenantZernioTrial={mount,mountComments,openRoute,close,reset,hasActiveChat:()=>!!chat,activeRoute:()=>chat?{provider:'tiktok',zernio:true,channel_id:chat.ctx.source,conversation_id:chat.row.thread,source_revision:chat.row.journal_source_revision}:null};
