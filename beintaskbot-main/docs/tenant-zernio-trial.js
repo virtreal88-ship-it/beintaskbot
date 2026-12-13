@@ -1651,7 +1651,9 @@
   document.addEventListener('visibilitychange',()=>{
     if(state&&!document.hidden){
       expireStaffRows(state);
-      if(!state.loading)void list(state,null,true);
+      // Keep the regular polling schedule while the staff preview grant is valid.
+      if(state.staff&&Date.now()>=(state.listGrantedUntil||0)&&!state.loading)
+        void list(state,null,true);
     }
     if(!chat)return;
     if(!document.hidden){
