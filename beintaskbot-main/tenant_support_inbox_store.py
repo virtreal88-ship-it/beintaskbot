@@ -629,7 +629,8 @@ def create_external_in_transaction(cur, profile, route_id, data, request_id, *, 
     return {'id':ident}
 
 
-def detail(profile, ticket_id, before=None, message_id=None, *, notification_id=None, card_history=False, compact_card=False, case_activity=False):
+def detail(profile, ticket_id, before=None, message_id=None, *, notification_id=None, card_history=False, compact_card=False,
+           case_activity=False, defer_case_activity=False, activity_only=False):
     ticket_id=identifier(ticket_id)
     compact=card_history and compact_card
     with _connect() as conn:
@@ -641,6 +642,8 @@ def detail(profile, ticket_id, before=None, message_id=None, *, notification_id=
                 ON o.tenant_id=t.tenant_id AND o.id=t.external_route_id
                 WHERE t.tenant_id=%s AND t.id=%s""",(tenant,ticket_id))
             if origin := cur.fetchone():
+                if activity_only:
+                    return {'ticket_id':ticket_id, 'activity':None}
                 from tenant_external_dialog_documents import fetch_document,project_document
                 row=fetch_document(cur,tenant,'ticket',ticket_id)
                 ticket={**project_document('ticket',row),**{key:row.get(key) for key in (
@@ -668,8 +671,24 @@ def detail(profile, ticket_id, before=None, message_id=None, *, notification_id=
                         'capabilities':{'update':False,'delete':policy.profile.get('role')=='owner'}}
             cur.execute('SELECT 1 FROM saas_support_tickets WHERE tenant_id=%s::uuid AND id=%s::uuid AND deal_origin IS NOT NULL',(tenant,ticket_id))
             if cur.fetchone():
+                if activity_only:
+                    return {'ticket_id':ticket_id, 'activity':None}
                 from tenant_support_deal_cases import detail as deal_detail
                 return deal_detail(cur,profile,tenant,ticket_id,policy)
+            if activity_only:
+                # Journal reads share the exact ticket ACL above; they do not
+                # fetch an editor DTO, eligible staff or any transcript.
+                cur.execute("""SELECT t.id, t.channel_id, t.conversation_id, c.lead_id
+                    FROM saas_support_tickets t
+                    JOIN saas_connect_conversations c ON c.tenant_id=t.tenant_id
+                      AND c.connect_channel_id=t.channel_id AND c.conversation_id=t.conversation_id
+                    JOIN saas_connect_channels ch ON ch.tenant_id=t.tenant_id AND ch.connect_channel_id=t.channel_id
+                    WHERE t.tenant_id=%s::uuid AND t.id=%s::uuid AND t.deleted_at IS NULL""", (tenant,ticket_id))
+                journal=cur.fetchone()
+                if not journal:
+                    raise TenantLinearError('Обращение не найдено.',404)
+                from tenant_support_case_activity import project as project_case_activity
+                return {'ticket_id':ticket_id,'activity':project_case_activity(conn,cur,tenant,journal)}
             select = _CARD_SELECT if compact or case_activity else _SELECT
             cur.execute(select + ' WHERE t.tenant_id=%s::uuid AND t.id=%s::uuid AND t.deleted_at IS NULL', (tenant,ticket_id))
             ticket = cur.fetchone()
@@ -687,8 +706,9 @@ def detail(profile, ticket_id, before=None, message_id=None, *, notification_id=
                 material_scope = load_scope(cur, tenant, ticket_id) if message_id else None
                 history_context = {}
                 history = {'messages': [], 'next_before': None}
-                from tenant_support_case_activity import project as project_case_activity
-                activity = project_case_activity(conn, cur, tenant, ticket)
+                if not defer_case_activity:
+                    from tenant_support_case_activity import project as project_case_activity
+                    activity = project_case_activity(conn, cur, tenant, ticket)
             else:
                 material_scope = load_scope(cur, tenant, ticket_id)
                 display_scope = (card_history_projection if card_history else history_projection)(cur, material_scope)
@@ -722,6 +742,8 @@ def detail(profile, ticket_id, before=None, message_id=None, *, notification_id=
                       'focus_message':_focused_case_attachment(cur,profile,tenant,ticket,material_scope,message_id) if message_id else None}
             if activity is not None:
                 result['activity'] = activity
+            elif case_activity and defer_case_activity:
+                result['activity_deferred'] = True
             if compact or policy.has_scoped_access('support'):result['capabilities']={'update':can_update}
             if policy.profile.get('role')=='owner':result.setdefault('capabilities',{})['delete']=True
             if can_update:result['members']=eligible_members(cur,tenant)

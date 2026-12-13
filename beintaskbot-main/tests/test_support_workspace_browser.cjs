@@ -12,7 +12,8 @@ const read=file=>fs.readFileSync(path.join(__dirname,'..',file),'utf8');
   await page.addInitScript(()=>{
    taskFlowFixture.profile.capabilities.modules.support=true;taskFlowFixture.profile.capabilities.modules.dialogs=true;
    const original=fetch;window.testSupport={calls:[],writes:[],allowed:true,readOnly:false,
-     held:new Set(),pending:new Map(),aborted:[],finished:[],failures:new Map()};
+     held:new Set(),pending:new Map(),aborted:[],finished:[],failures:new Map(),
+     heldJournals:new Set(),journalPending:new Map(),journalAborted:[],journalFailures:new Map()};
    window.tenantOperator={hasRight:()=>testSupport.allowed,messageMarkup:items=>items.map(m=>'<p>'+m.body+'</p>').join('')};
    const tickets=[
     {id:'00000001-0000-4000-8000-000000000001',contact_name:'Учебная компания',description:'Касса не печатает чек после замены принтера. Проверить подключение и настройки.',status:'waiting',priority:'urgent',dialog_companies:[{name:'Fixture & <Company>',active:true},{name:'Fixture-Company-With-A-Very-Long-Unbroken-Registration-Name',active:false}],channel_id:'channel-a',channel_name:'Техническая поддержка',conversation_id:'conversation-a',lead_id:41,assigned_to:null,assignee_name:'',source:'ai_handoff',last_message_at:'2026-11-17T08:15:00Z',ai_state:'human',summary_state:'unavailable',suggestions:'',next_steps:'Проверить кабель и тестовую печать',risk_assessment:''},
@@ -20,6 +21,12 @@ const read=file=>fs.readFileSync(path.join(__dirname,'..',file),'utf8');
     {id:'00000003-0000-4000-8000-000000000003',contact_name:'Учебный клиент',description:'Вопрос по настройке доступа нового кассира.',status:'new',priority:'normal',channel_id:'channel-a',channel_name:'Техническая поддержка',conversation_id:'conversation-c',lead_id:43,last_message_at:'2026-11-17T07:30:00Z',ai_state:'human',summary_state:'unavailable'}
    ];
    const ok=result=>new Response(JSON.stringify({success:true,result}),{headers:{'Content-Type':'application/json'}});
+   const activity=ticket=>({available:true,events:[{id:'fixture-taken-'+ticket.id,kind:'taken',at:'2026-11-17T08:00:00Z',actor_name:'Сотрудник поддержки'}],omitted:false});
+   function assertScope(u){
+    if(u.searchParams.get('expected_tenant_id')!==String(taskFlowFixture.profile.member.tenant_id)||
+       u.searchParams.get('expected_user_id')!==String(taskFlowFixture.profile.member.telegram_id))
+      throw Error('Missing exact expected journal identity');
+   }
    window.fetch=async(url,options={})=>{
     const u=new URL(String(url),location.href),method=options.method||'GET';
     if(!u.pathname.startsWith('/api/platform/ai/'))return original(url,options);
@@ -30,6 +37,16 @@ const read=file=>fs.readFileSync(path.join(__dirname,'..',file),'utf8');
     if(u.pathname.startsWith('/api/platform/ai/support-tickets/')){
      const ticket=tickets.find(t=>t.id===u.pathname.split('/').at(-1));
      if(!ticket)throw Error('Unexpected ticket route');
+     if(method==='GET'&&u.searchParams.get('activity_only')==='1'){
+      assertScope(u);
+      if(testSupport.heldJournals.has(ticket.id)){
+       options.signal?.addEventListener('abort',()=>testSupport.journalAborted.push(ticket.id),{once:true});
+       await new Promise(resolve=>testSupport.journalPending.set(ticket.id,resolve));
+      }
+      const failure=testSupport.journalFailures.get(ticket.id);
+      if(failure)return new Response(JSON.stringify({success:false,error:failure.message}),{status:failure.status});
+      return ok({ticket_id:ticket.id,activity:activity(ticket)});
+     }
      if(method==='GET'){
       const failure=testSupport.failures.get(ticket.id);
       if(failure)return new Response(JSON.stringify({success:false,error:failure.message}),{status:failure.status});
@@ -44,7 +61,7 @@ const read=file=>fs.readFileSync(path.join(__dirname,'..',file),'utf8');
       Object.assign(ticket,fields.action==='take'?{status:'in_progress',assigned_to:fields.expected_user_id}:fields);
      }
      if(u.searchParams.get('case_activity')==='1')return ok({ticket,capabilities:{update:!testSupport.readOnly},
-       activity:{available:true,events:[{id:'fixture-taken',kind:'taken',at:'2026-11-17T08:00:00Z',actor_name:'Сотрудник поддержки'}],omitted:false},
+       ...(u.searchParams.get('defer_case_activity')==='1'?{activity_deferred:true}:{activity:activity(ticket)}),
        messages:[],next_before:null});
      return ok({ticket,capabilities:{update:!testSupport.readOnly},messages:[],next_before:null});
     }
@@ -110,7 +127,25 @@ const read=file=>fs.readFileSync(path.join(__dirname,'..',file),'utf8');
   await page.locator('#supportMine').click();await page.waitForFunction(()=>document.getElementById('supportMine').getAttribute('aria-pressed')==='true');
   await page.locator('#supportSearch').focus();await page.locator('#supportSearch').fill('absent');await page.locator('#supportSearch').press('Enter');await page.locator('.support-empty').waitFor();assert.equal(new URL(page.url()).searchParams.get('view'),'support');
   await page.locator('#supportSearch').focus();await page.locator('#supportSearch').fill('');await page.locator('[data-support-id]').first().waitFor();
+  const firstId=await page.locator('[data-support-id]').first().getAttribute('data-support-id');
+  await page.evaluate(id=>testSupport.heldJournals.add(id),firstId);
   await page.locator('[data-support-id]').first().click();await page.locator('#supportTicketTitle').waitFor();
+  await page.waitForFunction(id=>testSupport.journalPending.has(id),firstId);
+  assert.match(await page.locator('#supportDescription').inputValue(),/Касса не печатает/);
+  assert.equal(await page.locator('#supportCaseStatus').textContent(),'Ждёт сотрудника');
+  assert.equal(await page.locator('#supportEditAssignee').inputValue(),'');
+  assert.equal(await page.locator('#supportActionLog .support-action-item').count(),0);
+  const initialPaths=await page.evaluate(id=>testSupport.calls.filter(c=>c.path.endsWith('/'+id)).map(c=>c.query),firstId);
+  assert(initialPaths[0].includes('defer_case_activity=1')&&initialPaths[1].includes('activity_only=1'));
+  assert(initialPaths.every(q=>!q.includes('card_history=1')));
+  await page.locator('#supportEditDescription').click();
+  await page.locator('#supportDescription').fill('Draft before the journal');
+  await page.locator('#supportDescription').evaluate(n=>{window.firstPaintEditor=n;n.setSelectionRange(4,4);});
+  await page.evaluate(id=>{testSupport.heldJournals.delete(id);testSupport.journalPending.get(id)();},firstId);
+  await page.locator('#supportActionLog .support-action-item').waitFor();
+  assert(await page.locator('#supportDescription').evaluate(n=>n===window.firstPaintEditor&&document.activeElement===n&&n.selectionStart===4));
+  assert.equal(await page.locator('#supportDescription').inputValue(),'Draft before the journal');
+  await page.locator('#supportCloseDescription').click();
   assert.equal(await page.locator('#supportHistory').count(),0,'the case overview contains no accepted-to-case message transcript');
   assert.equal(await page.getByText('После замены принтера чек не печатается.',{exact:true}).count(),0,'customer chat messages remain in the linked dialogue');
   await page.locator('#supportActionLog').waitFor({state:'visible'});
@@ -191,6 +226,33 @@ const read=file=>fs.readFileSync(path.join(__dirname,'..',file),'utf8');
     await page.locator('#supportRetry').click();
     await page.locator('#supportTicketTitle').waitFor();
     assert(await page.locator('#supportSave').isDisabled());
+
+    // A late journal cannot recolor another card or revive one after closing.
+    await page.locator('#supportClose').click();
+    await page.evaluate(ids=>{testSupport.heldJournals.add(ids[0]);testSupport.heldJournals.add(ids[1]);},ids);
+    await rows.first().click();await page.waitForFunction(id=>testSupport.journalPending.has(id),ids[0]);
+    await page.evaluate(()=>document.querySelectorAll('[data-support-id]')[1].click());
+    await page.waitForFunction(id=>testSupport.journalPending.has(id),ids[1]);
+    await page.evaluate(id=>{testSupport.heldJournals.delete(id);testSupport.journalPending.get(id)();},ids[0]);
+    assert.equal(await page.locator('#supportActionLog .support-action-item').count(),0);
+    assert.match(await page.locator('#supportDescription').inputValue(),/инвентаризации/);
+    await page.locator('#supportClose').click();
+    await page.evaluate(id=>{testSupport.heldJournals.delete(id);testSupport.journalPending.get(id)();},ids[1]);
+    assert.deepEqual(await page.evaluate(()=>testSupport.journalAborted),ids.slice(0,2));
+    assert.equal(await page.locator('#supportDetail').isVisible(),false);
+
+    // A transient journal error leaves the card and editor available, while
+    // an authorization failure invalidates the previously displayed card.
+    await page.evaluate(id=>testSupport.journalFailures.set(id,{status:503,message:'Busy journal'}),ids[0]);
+    await rows.first().click();await page.locator('#supportTicketTitle').waitFor();
+    await page.locator('#supportActionLog').filter({hasText:'Журнал действий временно недоступен'}).waitFor();
+    assert(await page.locator('#supportDescription').isVisible());
+    await page.locator('#supportClose').click();
+    await page.evaluate(id=>testSupport.journalFailures.set(id,{status:403,message:'Доступ к журналу отозван.'}),ids[0]);
+    await rows.first().click();await page.locator('#supportDetailNotice').filter({hasText:'Доступ к журналу отозван.'}).waitFor();
+    assert.equal(await page.locator('#supportDescription,#supportSave,.support-opening .support-status').count(),0);
+    await page.evaluate(id=>testSupport.journalFailures.delete(id),ids[0]);
+    await page.locator('#supportRetry').click();await page.locator('#supportTicketTitle').waitFor();
 
     // The close button starts a history traversal. Selecting again while it
     // is pending must keep the new case and its URL.
