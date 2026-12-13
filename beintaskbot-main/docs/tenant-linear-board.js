@@ -39,7 +39,7 @@
     <div id="tlBoardNotice" class="notice" role="status"></div><div class="tl-board" id="tlBoard" tabindex="0" role="region" data-i18n-aria="linearUiBoard" aria-label="Linear tapşırıq lövhəsi"></div>
     </section>
     <div class="modal" id="tlTaskModal"><div class="modal-card panel"><div class="modal-head"><h2 id="tlTaskTitle"></h2><button class="close" id="tlTaskClose" data-i18n-aria="linearUiClose" aria-label="Bağla">×</button></div><div id="tlTaskFields"></div><p id="tlTaskMessage" role="status"></p><div class="tl-footer"><button class="primary" id="tlTaskSave" data-i18n="linearUiSave">Saxla</button><button class="outline" id="tlTaskCancel" data-i18n="linearUiClose">Bağla</button></div></div></div>`);
-  window.tenantI18n?.translate();
+  window.tenantI18n?.translate?.();
   function storageKey(person=profile){return 'tenant-linear-command:'+person.tenant_id+':'+person.telegram_id;}
   function columnStorageKey(person=profile){return 'tenant-linear-columns:'+person.tenant_id+':'+person.telegram_id;}
   function hiddenColumns(){try{return new Set(JSON.parse(localStorage.getItem(columnStorageKey())||'[]').map(String));}catch{return new Set();}}
@@ -68,7 +68,7 @@
     renderColumnOptions(catalog,hidden);
     const selected=rows.filter(row=>hasAccount(row)&&(!$('tlStateFilter').value||row.state?.id===$('tlStateFilter').value));
     const visibleStatuses=catalog.filter(state=>!hidden.has(String(state.id))&&($('tlStateFilter').value===''||state.id===$('tlStateFilter').value));
-    $('tlCount').textContent=window.tenantI18n.t('linearUiCount',{loaded:rows.filter(hasAccount).length,visible:selected.length});
+    $('tlCount').textContent=window.tenantI18n?.t?.('linearUiCount',{loaded:rows.filter(hasAccount).length,visible:selected.length}) ?? `Yüklənib: ${rows.filter(hasAccount).length} · Görünür: ${selected.length}`;
     $('tlCreate').hidden=!rights.can_create;$('tlNext').hidden=!cursor;
     const priorities=['Yoxdur','Təcili','Yüksək','Normal','Aşağı'];
     $('tlBoard').innerHTML=visibleStatuses.map(state=>{const items=selected.filter(row=>String(row.state?.id)===String(state.id));return `<section class="tl-column" data-state-id="${esc(state.id)}"><h2 style="font-size:17px">${esc(state.name||'Status')} · ${items.length}</h2>`+
@@ -84,7 +84,7 @@
   async function load(more=false){if(!profile||(more&&loading))return;const current=epoch,request=++loadEpoch;const search=$('tlSearch').value.trim();
     if(more&&search!==loadedSearch){notice('Axtarış dəyişib. Əvvəlcə Axtar düyməsini basın.');return;}
     const active=()=>current===epoch&&request===loadEpoch;let append=more;const seen=new Set();
-    loading=true;$('tlNext').disabled=true;notice(window.tenantI18n.t('linearUiLoading'));
+    loading=true;$('tlNext').disabled=true;notice(window.tenantI18n?.t?.('linearUiLoading') ?? 'Yüklənir…');
     if(!more&&loadedSearch!==search){rows=[];cursor=null;rights={};render();}
     try{for(let page=0;page<100;page++){
       const after=append?cursor:null;if(after)seen.add(after);
