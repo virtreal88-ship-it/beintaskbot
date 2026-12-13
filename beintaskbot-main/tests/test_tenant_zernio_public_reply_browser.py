@@ -156,7 +156,7 @@ def test_comment_tabs_keep_publications_and_composers_separate(width,staff):
             else:
                 await bubble.click(button="right")
             await detail.get_by_role("button",name="Ответить публично",exact=True).click()
-            assert await detail.locator(".operator-comment-field textarea").is_visible()
+            assert await detail.locator(".operator-publication-footer textarea").is_visible()
             assert await detail.locator(".operator-comment-field [type=submit]").is_visible()
             assert await detail.locator("[data-publication-caption]:visible").inner_text()=="TikTok winter"
             await detail.locator(".operator-publication-footer").get_by_role("textbox").fill("Not sent")
