@@ -60,6 +60,14 @@
     .nav::before { content:""; position:absolute; z-index:-1; inset:0 50%; width:100vw; transform:translateX(-50%); background:#07384a; box-shadow:0 1px 0 #ffffff19; }
     section[id] { scroll-margin-top:100px; }
     .nav-links { color:#e2eff1; }
+    .mobile-nav { display:none; position:relative; }
+    .mobile-nav summary { list-style:none; cursor:pointer; width:44px; height:44px; display:grid; place-items:center; border:1px solid #2d6878; border-radius:10px; color:#fff; background:#0d4556; font-size:22px; }
+    .mobile-nav summary::-webkit-details-marker { display:none; }
+    .mobile-nav-panel { position:absolute; right:0; top:calc(100% + 10px); z-index:30; width:min(280px,calc(100vw - 32px)); padding:8px; border:1px solid #dce4ec; border-radius:14px; background:#fff; box-shadow:0 16px 40px #10243b30; color:#182136; }
+    .mobile-nav-panel a { display:block; padding:12px; border-radius:9px; color:inherit; }
+    .mobile-nav-panel a:hover { background:#edf5ff; color:#126be9; }
+    .mobile-language-options { display:flex; gap:4px; padding:8px 6px 4px; margin-top:5px; border-top:1px solid #e5e9f0; }
+    .mobile-language-options a { padding:8px 7px; font-size:13px; }
     .nav-links a:hover,.text-link:hover { color:#57cddf; }
     .primary { border-radius:8px; box-shadow:none; padding:16px 24px; background:#126be9; }
     .primary:hover { background:#0752c4; }
@@ -82,11 +90,15 @@
     .hero-guides { display:grid; gap:12px; }
     .hero-guides a { display:block; padding:22px; border:1px solid #397082; border-radius:16px; background:#124657; color:white; font-weight:750; }
     .hero-guides a:hover { background:#215568; }
-    .nav-links [lang], .hero-guides [lang] { display:none; }
+    .nav-links [lang], .mobile-nav-panel [lang], .hero-guides [lang] { display:none; }
     html:lang(en) .nav-links [lang=en],html:lang(az) .nav-links [lang=az],html:lang(ru) .nav-links [lang=ru] { display:inline; }
+    html:lang(en) .mobile-nav-panel [lang=en],html:lang(az) .mobile-nav-panel [lang=az],html:lang(ru) .mobile-nav-panel [lang=ru] { display:inline; }
     html:lang(en) .hero-guides [lang=en],html:lang(az) .hero-guides [lang=az],html:lang(ru) .hero-guides [lang=ru] { display:inline; }
     @media(max-width:780px) {
-      .nav nav.nav-links { display:flex; order:1; width:100%; gap:8px 16px; flex-wrap:wrap; padding:8px 0; }
+      .nav nav.nav-links { display:none; }
+      .mobile-nav { display:block; margin-left:auto; }
+      .nav > .support-link, .nav > .login, .nav > .language-menu { display:none; }
+      .nav.is-scrolled .mobile-nav summary { color:#182136; background:#f1f4f7; border-color:#e5e9f0; }
       .hero .hero-grid { grid-template-columns:1fr; }
     }
     .brand-wordmark { color:#fff; font-size:26px; font-weight:800; letter-spacing:-.06em; }
@@ -131,7 +143,8 @@
 <body>
   <header class="shell nav">
      <a class="brand" href="/"><span class="brand-wordmark">Bein<span>One</span></span></a>
-    <nav class="nav-links"><a href="#capabilities" data-copy="features">Features</a><a href="#nece-isleyir" data-copy="how">How it works</a><a href="/news" data-copy="news">News</a><a href="/nece-baslamaq" data-copy="startGuide">Getting started</a><a href="#integrations"><span lang="en">Integrations</span><span lang="az">İnteqrasiyalar</span><span lang="ru">Интеграции</span></a></nav>
+    <nav class="nav-links"><a href="#capabilities"><span lang="en">Features</span><span lang="az">İmkanlar</span><span lang="ru">Возможности</span></a><a href="#nece-isleyir"><span lang="en">How it works</span><span lang="az">Necə işləyir</span><span lang="ru">Как это работает</span></a><a href="#integrations"><span lang="en">Integrations</span><span lang="az">İnteqrasiyalar</span><span lang="ru">Интеграции</span></a></nav>
+    <details class="mobile-nav"><summary aria-label="Open menu">☰</summary><nav class="mobile-nav-panel" aria-label="Site navigation"><a href="#capabilities"><span lang="en">Features</span><span lang="az">İmkanlar</span><span lang="ru">Возможности</span></a><a href="#nece-isleyir"><span lang="en">How it works</span><span lang="az">Necə işləyir</span><span lang="ru">Как это работает</span></a><a href="#integrations"><span lang="en">Integrations</span><span lang="az">İnteqrasiyalar</span><span lang="ru">Интеграции</span></a><a href="/?lang=en" data-copy="support"><span lang="en">Support</span><span lang="az">Dəstək</span><span lang="ru">Поддержка</span></a><a href="/login"><span lang="en">Sign in</span><span lang="az">Daxil ol</span><span lang="ru">Войти</span></a><div class="mobile-language-options"><a href="/?site_lang=en" data-site-language="en">English</a><a href="/?site_lang=az" data-site-language="az">Azərbaycan</a><a href="/?site_lang=ru" data-site-language="ru">Русский</a></div></nav></details>
     <a class="nav-links support-link" href="/?lang=en" data-copy="support">Support</a>
     <details class="language-menu"><summary aria-label="Choose language"><svg class="language-globe" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="12" cy="12" r="9"/><ellipse cx="12" cy="12" rx="4" ry="9"/><path d="M3 12h18"/></svg><span class="language-current">English</span></summary><div class="language-options" aria-label="Choose language"><a href="/?site_lang=en" data-site-language="en">English</a><a href="/?site_lang=az" data-site-language="az">Azərbaycan</a><a href="/?site_lang=ru" data-site-language="ru">Русский</a></div></details>
     <a class="login" href="/login" data-copy="login">Sign in <span>→</span></a>
@@ -144,10 +157,9 @@
           <span class="eyebrow"><i></i> Biznes üçün vahid iş sistemi</span>
           <h1>Müştəri dialoqları, satış və dəstək bir CRM-də.</h1>
           <p class="lead">WhatsApp, TikTok və qoşulmuş sayt çatlarından gələn mesajları bir növbədə toplayın. Dialoqdan əməkdaş təyin edin, sövdələşmə əlaqələndirin və ya müraciət yaradın.</p>
-          <div class="hero-actions"><a class="primary" href="/register">Pulsuz başla <span>→</span></a><a class="text-link" href="/nece-baslamaq">Necə başlamaq olar →</a></div>
+          <div class="hero-actions"><a class="primary" href="/register">Pulsuz başla <span>→</span></a></div>
         </div>
         <aside class="hero-guides">
-          <a href="/nece-baslamaq"><span lang="en">Getting started</span><span lang="az">Necə başlamaq olar</span><span lang="ru">Как начать</span></a>
           <a href="#nece-isleyir"><span lang="en">How to use BeinOne</span><span lang="az">BeinOne-dan necə istifadə etməli</span><span lang="ru">Как пользоваться</span></a>
         </aside>
       </div>
@@ -169,11 +181,11 @@
     </div></section>
 
     <section class="product-extra" id="integrations"><div class="shell"><div class="section-title"><h2 lang="en">Integrations</h2><h2 lang="az">İnteqrasiyalar</h2><h2 lang="ru">Интеграции</h2></div><div class="features">
-      <article class="feature"><h3>WhatsApp · WeCall</h3><p lang="en">Messages and media on connected numbers.</p><p lang="az">Qoşulmuş nömrələrdə mesajlar və media.</p><p lang="ru">Сообщения и вложения на подключённых номерах.</p></article>
+      <article class="feature"><h3>WhatsApp</h3><p lang="en">Messages and media on connected numbers.</p><p lang="az">Qoşulmuş nömrələrdə mesajlar və media.</p><p lang="ru">Сообщения и вложения на подключённых номерах.</p></article>
       <article class="feature"><h3>TikTok</h3><p lang="en">Conversations from connected accounts.</p><p lang="az">Qoşulmuş hesablardan dialoqlar.</p><p lang="ru">Диалоги подключённых аккаунтов.</p></article>
       <article class="feature"><h3>Kommo</h3><p lang="en">Sync leads and work with sales pipelines.</p><p lang="az">Sövdələşmələri sinxronlaşdırın və satış mərhələlərini idarə edin.</p><p lang="ru">Синхронизация сделок и работа с воронками.</p></article>
       <article class="feature"><h3>Linear</h3><p lang="en">Review selected tasks and coordinate approvals.</p><p lang="az">Seçilmiş tapşırıqlara baxın və onları təsdiqləyin.</p><p lang="ru">Просмотр и согласование выбранных задач.</p></article>
-      <article class="feature"><h3>BeinSystems Operator</h3><p lang="en">Website chat and linked company data in eligible workspaces.</p><p lang="az">Uyğun iş məkanlarında sayt çatı və əlaqəli şirkət məlumatları.</p><p lang="ru">Чат сайта и связанные данные компаний в рабочих пространствах с доступом.</p></article>
+      <article class="feature"><h3>BeinSystems ERP</h3><p lang="en">Warehouse accounting links stock levels and operations to customer and sales workflows.</p><p lang="az">Anbar uçotu: qalıqlar və əməliyyatlar müştəri və satış prosesləri ilə əlaqələndirilir.</p><p lang="ru">Складской учёт: остатки и операции связаны с клиентами и продажами.</p></article>
     </div></div></section>
     <section id="nece-isleyir" class="workflow-wrap"><div class="shell workflow">
       <div><span class="section-kicker">Sadə proses</span><h2>Müraciətdən nəticəyə qədər aydın yol</h2><p>BeinOne komandanın kimin nə etdiyini, növbəti addımın nə olduğunu və heç bir müraciətin unudulmamasını təmin edir.</p></div>
@@ -199,3 +211,4 @@
   <script src="/assets/landing-language.js" defer></script>
 </body>
 </html>
+

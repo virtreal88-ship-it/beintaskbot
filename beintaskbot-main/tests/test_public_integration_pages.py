@@ -21,15 +21,12 @@ class PublicIntegrationPagesTests(unittest.TestCase):
     def test_primary_product_landings_link_each_other_and_offer_three_languages(self):
         crm = (ROOT / "docs" / "landing.html").read_text(encoding="utf-8")
         connector = (ROOT / "docs" / "connector-landing.html").read_text(encoding="utf-8")
-        english = (ROOT / "docs" / "integration-en.html").read_text(encoding="utf-8")
-        russian = (ROOT / "docs" / "integration-ru.html").read_text(encoding="utf-8")
 
         for language in ("az", "ru", "en"):
             self.assertIn(f'data-language="{language}"', connector)
-        self.assertIn('/connector/?lang=az', crm)
-        self.assertIn('/connector/?lang=en', english)
-        self.assertIn('/connector/?lang=ru', russian)
-        self.assertIn('href="#support">Support</a>', english)
+        self.assertIn('data-language="ru"', connector)
+        self.assertIn('data-language="en"', connector)
+        self.assertIn('href="#integrations"', crm)
         self.assertIn('data-i18n="crmFooter"', connector)
         self.assertIn('href="/?lang=en" data-copy="support">Support</a>', crm)
         self.assertIn('data-site-language="en"', crm)
@@ -38,13 +35,14 @@ class PublicIntegrationPagesTests(unittest.TestCase):
         self.assertIn('/assets/landing-language.js', crm)
         self.assertIn("link.href='/?site_lang='+lang", connector)
 
-    def test_localized_product_brand_uses_shared_logo_without_renaming_company(self):
-        for filename in ("integration-en.html", "integration-ru.html"):
-            html = (ROOT / "docs" / filename).read_text(encoding="utf-8")
-            self.assertIn('src="/assets/beinone-wordmark.png" alt="BeinOne"', html)
+    def test_localized_site_routes_use_the_current_product_landing(self):
+        for language in ("en", "ru", "az"):
+            response = localized_page(public_request(language), "site")
+            self.assertEqual(response._path, ROOT / "docs" / "landing.html")
+            html = response._path.read_text(encoding="utf-8")
             self.assertIn('href="/app/favicon.ico?v=beinone"', html)
             self.assertIn("BeinSystems", html)
-            self.assertNotIn("beintaskbot", html.lower())
+            self.assertNotIn("BeinSystems Operator", html)
 
     def test_crm_landing_language_script_defaults_to_english_and_persists_choice(self):
         script = (ROOT / "docs" / "landing-language.js").read_text(encoding="utf-8")
@@ -55,8 +53,9 @@ class PublicIntegrationPagesTests(unittest.TestCase):
 
     def test_explicit_languages_map_to_existing_pages(self):
         for kind, language, filename in (
-            ("site", "en", "integration-en.html"),
-            ("site", "ru", "integration-ru.html"),
+            ("site", "az", "landing.html"),
+            ("site", "en", "landing.html"),
+            ("site", "ru", "landing.html"),
             ("privacy", "en", "privacy-policy-en.html"),
             ("privacy", "ru", "privacy-policy.html"),
         ):
@@ -71,24 +70,62 @@ class PublicIntegrationPagesTests(unittest.TestCase):
         for kind in ("site", "privacy"):
             self.assertIsNone(localized_page(public_request(), kind))
 
-    def test_tour_is_only_a_public_illustration_for_supported_languages(self):
+    def test_retired_tour_query_keeps_the_current_localized_landing(self):
         response = localized_page(SimpleNamespace(query={"lang": "en", "tour": "chat"}), "site")
-        self.assertEqual(response._path, ROOT / "docs" / "integration-tour.html")
+        self.assertEqual(response._path, ROOT / "docs" / "landing.html")
         response = localized_page(SimpleNamespace(query={"lang": "ru", "tour": "../../bot.py"}), "site")
-        self.assertEqual(response._path, ROOT / "docs" / "integration-ru.html")
+        self.assertEqual(response._path, ROOT / "docs" / "landing.html")
+
+    def test_current_landing_has_localized_mobile_navigation_and_correct_integrations(self):
+        html = (ROOT / "docs" / "landing.html").read_text(encoding="utf-8")
+        script = (ROOT / "docs" / "landing-language.js").read_text(encoding="utf-8")
+        self.assertIn('class="mobile-nav"', html)
+        self.assertIn('.mobile-nav-panel [lang]', html)
+        self.assertNotIn('href="/news"', html)
+        self.assertNotIn('href="/nece-baslamaq"', html)
+        self.assertIn('<h3>WhatsApp</h3>', html)
+        self.assertNotIn('WhatsApp · WeCall', html)
+        self.assertIn('<h3>BeinSystems ERP</h3>', html)
+        self.assertIn('Warehouse accounting', html)
+        self.assertIn('Anbar uçotu', html)
+        self.assertIn('Складской учёт', html)
+        self.assertNotIn('BeinSystems Operator', html)
+        self.assertNotIn("'News'", script)
 
     def test_query_cannot_choose_arbitrary_files(self):
         for language in ("../../bot.py", "tr", "EN", "ru/../../bot.py"):
             self.assertIsNone(localized_page(public_request(language), "site"))
         self.assertIsNone(localized_page(public_request("en"), "secrets"))
 
+    def test_removed_public_pages_are_gone_and_not_linked(self):
+        landing = (ROOT / "docs" / "landing.html").read_text(encoding="utf-8")
+        self.assertNotIn('href="/news"', landing)
+        self.assertNotIn('href="/nece-baslamaq"', landing)
+        self.assertFalse((ROOT / "docs" / "news.html").exists())
+        self.assertFalse((ROOT / "docs" / "nece-baslamaq.html").exists())
+        tree = ast.parse((ROOT / "bot.py").read_text(encoding="utf-8"))
+        retired_routes = {
+            node.args[0].value: node.args[1].id
+            for node in ast.walk(tree)
+            if isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Attribute)
+            and node.func.attr == "add_get"
+            and len(node.args) >= 2
+            and isinstance(node.args[0], ast.Constant)
+            and node.args[0].value in {"/news", "/nece-baslamaq"}
+            and isinstance(node.args[1], ast.Name)
+        }
+        self.assertEqual(retired_routes, {"/news": "serve_news_page", "/nece-baslamaq": "serve_getting_started_page"})
+
     def test_russian_public_pages_have_no_other_crm_brand(self):
-        for filename in ("integration-ru.html", "privacy-policy.html"):
-            text = (ROOT / "docs" / filename).read_text(encoding="utf-8")
-            self.assertIn('lang="ru"', text)
-            self.assertNotIn("kommo", text.lower())
-            self.assertIn("n.qasimov@bein.az", text)
-            self.assertNotIn("<script", text.lower())
+        policy = (ROOT / "docs" / "privacy-policy.html").read_text(encoding="utf-8")
+        self.assertIn('lang="ru"', policy)
+        self.assertIn("n.qasimov@bein.az", policy)
+        self.assertNotIn("<script", policy.lower())
+        script = (ROOT / "docs" / "landing-language.js").read_text(encoding="utf-8")
+        self.assertIn("const languages = ['en', 'az', 'ru']", script)
+        landing = (ROOT / "docs" / "landing.html").read_text(encoding="utf-8")
+        self.assertIn('lang="ru">Как это работает</span>', landing)
 
     def test_handlers_return_localized_response_before_legacy_fallback(self):
         tree = ast.parse((ROOT / "bot.py").read_text(encoding="utf-8"))
@@ -105,3 +142,4 @@ class PublicIntegrationPagesTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
