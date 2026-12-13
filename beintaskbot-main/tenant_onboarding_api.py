@@ -23,15 +23,15 @@ def safe_patch(value: object) -> dict:
     return {key: value[key] for key in keys if key in value}
 
 
-def fallback(message: str, current: dict | None = None) -> tuple[str, dict]:
+def fallback(message: str, current: dict | None = None, language: str = "az") -> tuple[str, dict]:
     text = str(message or "").strip()
     onboarding = current if isinstance(current, dict) else {}
     if not onboarding.get("team"):
-        question = "Əla. Komandada kimlər işləyir: menecerlər, satış əməkdaşları və ya ustalar? Təxminən neçə nəfərdir?"
+        question = "Who works on your team, and roughly how many people are there?" if language == "en" else "Əla. Komandada kimlər işləyir: menecerlər, satış əməkdaşları və ya ustalar? Təxminən neçə nəfərdir?"
     elif not onboarding.get("sources"):
-        question = "Müştəriləriniz əsasən haradan yazır: WhatsApp, Instagram, TikTok, sayt, telefon və ya başqa kanal?"
+        question = "Which channels do customers use to reach you?" if language == "en" else "Müştəriləriniz əsasən haradan yazır: WhatsApp, Instagram, TikTok, sayt, telefon və ya başqa kanal?"
     else:
-        question = "Başa düşdüm. Hansı müraciətləri daha tez görmək istəyirsiniz: yeni satış, təkrar müraciət, yoxsa təcili sifariş?"
+        question = "Which requests should your team see first: new leads, returning customers or urgent orders?" if language == "en" else "Başa düşdüm. Hansı müraciətləri daha tez görmək istəyirsiniz: yeni satış, təkrar müraciət, yoxsa təcili sifariş?"
     return question, {"notes": [text] if text else []}
 
 
@@ -57,9 +57,11 @@ def handlers(
             return web.json_response({"success": False, "error": "Mesajı yazın."}, status=400)
         current = profile.get("onboarding") if isinstance(profile.get("onboarding"), dict) else {}
         prompt = f"Mövcud quraşdırma: {json.dumps(current, ensure_ascii=False)}\nİstifadəçinin cavabı: {message}"
-        reply, patch = fallback(message, current)
+        language = "en" if data.get("language") == "en" else "az"
+        reply, patch = fallback(message, current, language)
+        system_prompt = SYSTEM_PROMPT.replace("Azərbaycan dilində", "İngilis dilində") if language == "en" else SYSTEM_PROMPT
         try:
-            raw = await asyncio.to_thread(ask, SYSTEM_PROMPT, prompt)
+            raw = await asyncio.to_thread(ask, system_prompt, prompt)
             parsed = json.loads(raw[raw.find("{"):raw.rfind("}") + 1]) if "{" in raw and "}" in raw else {}
             if isinstance(parsed, dict):
                 reply = str(parsed.get("reply") or reply).strip()[:1200]
