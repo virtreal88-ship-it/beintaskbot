@@ -53,7 +53,7 @@ def test_approved_documents_are_provided_to_the_next_model_draft(workspace,monke
     monkeypatch.setattr(drafts,'_connect',lambda:workspace)
     monkeypatch.setattr(drafts,'_fernet',lambda:cipher)
     usage={'input_tokens':20,'output_tokens':10,'total_tokens':30}
-    model=Mock(side_effect=[(runtime._json({'reply':'I will check','matched':[trigger]}),usage),('Synthetic answer',usage)])
+    model=Mock(side_effect=[(runtime._json({'reply':'I will check','matched':[trigger]}),usage),(runtime._json({'reply':'Synthetic answer\nStaff note: internal only'}),usage)])
     monkeypatch.setattr('tenant_chat_ai_provider.generate',model)
     def draft():
         return drafts.generate_for_route(PROFILE,'connect',CA,'client',None,
@@ -65,6 +65,7 @@ def test_approved_documents_are_provided_to_the_next_model_draft(workspace,monke
     assert runtime.resolve(PROFILE,op['id'],{'decision':'approve'})['state']=='applied'
     second=draft()
     assert second['text']=='Synthetic answer'
+    assert 'single string field named reply' in model.call_args.kwargs['instructions']
     assert model.call_count==2
     assert model.call_args.kwargs['extra_context']['related_crm_documents']==[
         {'kind':'task','text':'Synthetic linked task','status':'open'}]
@@ -150,7 +151,7 @@ def test_changed_documents_request_a_new_approval_without_model_call(workspace,m
     monkeypatch.setattr(drafts,'_connect',lambda:workspace)
     monkeypatch.setattr(drafts,'_fernet',lambda:cipher)
     usage={'input_tokens':20,'output_tokens':10,'total_tokens':30}
-    model=Mock(side_effect=[(runtime._json({'reply':'I will check','matched':[trigger]}),usage),('New draft',usage)])
+    model=Mock(side_effect=[(runtime._json({'reply':'I will check','matched':[trigger]}),usage),(runtime._json({'reply':'New draft\nStaff note: internal only'}),usage)])
     monkeypatch.setattr('tenant_chat_ai_provider.generate',model)
     def draft():
         return drafts.generate_for_route(PROFILE,'connect',CA,'client',None,
