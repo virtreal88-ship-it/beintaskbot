@@ -28,13 +28,41 @@
     return {retry,fail:()=>{retry.hidden=false;}};
   };
   window.tenantPublicationHeading=(heading,caption,url)=>{
-    if(!url){heading.textContent=caption;return;}
+    let trigger=heading.querySelector('.operator-publication-caption-trigger');
+    let preview=heading.querySelector('.operator-publication-caption-preview');
+    if(!trigger){
+      const wrapper=document.createElement('span');wrapper.className='operator-publication-caption-control';
+      trigger=document.createElement('button');trigger.type='button';trigger.className='outline operator-publication-caption-trigger';
+      trigger.textContent='⋯';trigger.setAttribute('aria-expanded','false');
+      const labels={ru:'Текст публикации',az:'Paylaşımın mətni',en:'Publication caption'};
+      trigger.setAttribute('aria-label',labels[window.tenantI18n?.language]||labels.en);
+      preview=document.createElement('span');preview.className='operator-publication-caption-preview';
+      preview.dataset.publicationCaption='';
+      const dismiss=()=>{
+        trigger.setAttribute('aria-expanded','false');
+        wrapper.dataset.captionDismissed='';
+      };
+      trigger.onclick=()=>{
+        if(trigger.getAttribute('aria-expanded')==='true')dismiss();
+        else{delete wrapper.dataset.captionDismissed;trigger.setAttribute('aria-expanded','true');}
+      };
+      wrapper.onpointerleave=()=>delete wrapper.dataset.captionDismissed;
+      wrapper.onfocusout=event=>{
+        if(!wrapper.contains(event.relatedTarget))dismiss();
+      };
+      wrapper.onkeydown=event=>{
+        if(event.key==='Escape'){dismiss();trigger.focus();}
+      };
+      wrapper.append(trigger,preview);heading.replaceChildren(wrapper);
+    }
+    if(preview.textContent===caption&&(preview.querySelector('a')?.getAttribute('href')||'')===(url||''))return;
+    trigger.setAttribute('aria-expanded','false');
+    if(!url){preview.textContent=caption;return;}
     const link=document.createElement('a');link.href=url;link.target='_blank';
-    link.rel='noopener noreferrer';link.textContent=caption;heading.replaceChildren(link);
+    link.rel='noopener noreferrer';link.textContent=caption;preview.replaceChildren(link);
   };
   window.tenantCommentPublications=({panel,body,identify,render,ownerJournal=false})=>{
     const groups=new Map(),heading=document.createElement('h3'),list=document.createElement('div');
-    heading.dataset.publicationCaption='';
     const head=document.createElement('header');head.className='operator-publication-head';head.hidden=true;
     head.append(heading);panel.detail.prepend(head);panel.list.append(list);
     const headingMenu=document.createElement('details');
@@ -73,7 +101,7 @@
     panel.bindRestore?.(id=>{restoreId=id;if(groups.has(id)){restoreId=null;choose(id);}});
     function clear(){
       for(const group of groups.values())group.contents.replaceChildren();
-      groups.clear();list.replaceChildren();body.replaceChildren();panel.footer?.replaceChildren();head.hidden=true;heading.textContent='';headingMenu.hidden=true;headingMenu.open=false;
+      groups.clear();list.replaceChildren();body.replaceChildren();panel.footer?.replaceChildren();head.hidden=true;heading.replaceChildren();headingMenu.hidden=true;headingMenu.open=false;
     }
     return {
       update(rows,{append=false,metadataRows=[]}={}){

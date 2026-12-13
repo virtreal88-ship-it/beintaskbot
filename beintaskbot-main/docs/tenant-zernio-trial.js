@@ -1566,7 +1566,7 @@
     signal.addEventListener('abort',()=>ctx.abort.abort(),{once:true});
     const scope=ctx.abort.signal;
     const posts=el('div'), active=el('div','','operator-chat-history'), attempts=new Map();
-    const header=el('header','','operator-publication-head'),heading=el('h3');heading.dataset.publicationCaption='';header.hidden=true;header.append(heading);
+    const header=el('header','','operator-publication-head'),heading=el('h3');header.hidden=true;header.append(heading);
     const fallback=({ru:'Без названия',az:'Başlıqsız',en:'Untitled'})[window.tenantI18n?.language]||'Untitled';
     const title=(row)=>String(row.caption||row.title||'').trim()||fallback;
     const publicationUrl=row=>{
@@ -1654,10 +1654,22 @@
               const menu=el('details','','operator-comment-actions-popup'),summary=el('summary','⋯');
               const labels={ru:'Действия с комментарием',az:'Şərh əməliyyatları',en:'Comment actions'};
               summary.setAttribute('aria-label',labels[window.tenantI18n?.language]||labels.ru);
-              menu.append(summary,composer);controls.append(menu);
+              const menuReply=button(publicLabels[window.tenantI18n?.language]?.[0]||publicLabels.ru[0],()=>{
+                menu.open=false;composer.replyButton.click();
+              });
+              composer.classList.add('operator-comment-reply-inline');
+              menu.append(summary,menuReply);controls.append(menu,composer);
               window.tenantOperator?.bindPublicCommentMenu?.(bubble,menu,scope);
               window.tenantOperator?.bindPublicCommentReply?.(bubble,()=>composer.replyButton.click(),menu);
             }else controls.append(composer);
+          }else if(panel.markPublication){
+            const labels={
+              ru:['Ответ на архивный комментарий недоступен','Ответ на этот комментарий недоступен'],
+              az:['Arxiv şərhinə cavab vermək mümkün deyil','Bu şərhə cavab vermək mümkün deyil'],
+              en:['Replies are unavailable for archived comments','Replies are unavailable for this comment'],
+            };
+            const note=(labels[window.tenantI18n?.language]||labels.en)[comment.historical_only?0:1];
+            controls.append(el('small',note,'operator-comment-reply-unavailable'));
           }
           content.append(bubble,controls,children);line.append(avatar,content);target.append(line);
         }

@@ -108,6 +108,13 @@ const modeStyle=mode=>mode.evaluate(button=>{
      const detail=page.locator('#operatorPublicationConversation');
      await detail.getByText('TikTok one',{exact:true}).waitFor();
      const tiktokLink=detail.locator('[data-publication-caption] a');
+     await tiktokLink.waitFor({state:'hidden'});
+     const captionToggle=detail.locator('.operator-publication-caption-trigger:visible');
+     assert.equal((await captionToggle.textContent()).trim(),'⋯');
+     await captionToggle.click();
+     await tiktokLink.waitFor();
+     await captionToggle.click();
+     assert(await detail.locator('.operator-comment-reply-inline button:visible').first().isEnabled());
      assert.equal(await tiktokLink.textContent(),title);
      assert.equal(await tiktokLink.getAttribute('href'),permalink);
      const placeholder=detail.locator('.operator-comment-idle textarea');
@@ -162,6 +169,7 @@ const modeStyle=mode=>mode.evaluate(button=>{
      const detail=page.locator('#operatorPublicationConversation');
      await detail.getByText('Instagram one',{exact:true}).waitFor();
      const instagramLink=detail.locator('[data-publication-caption] a');
+     await instagramLink.waitFor({state:'hidden'});
      assert.equal(await instagramLink.getAttribute('href'),'https://www.instagram.com/p/fixture/');
      await detail.locator('.operator-comment-bubble').filter({hasText:'Instagram one'}).click();
      const draft=detail.locator('textarea:visible');
