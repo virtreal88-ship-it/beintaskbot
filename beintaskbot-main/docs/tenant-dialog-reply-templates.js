@@ -143,7 +143,8 @@
   }
   const composerRoot=()=>document.querySelector(':is(#view-dialogs.active,.deal-linked-dialog:not([hidden])) #operatorConversationContent :is([data-operator-dialog] .operator-composer,[data-dialog-template-composer])');
   const canInsert=state=>state===mounted&&identity()?.key===state.identity&&window.tenantProfileSnapshot?.capabilities?.dialog_reply_templates===true&&
-    state.input.isConnected&&state.root===composerRoot()&&!state.input.disabled&&!state.input.readOnly;
+    state.input.isConnected&&state.root===composerRoot()&&!state.input.disabled&&!state.input.readOnly&&
+    !state.input.closest('[hidden]');
   function completesPrefix(current,body,input){
     const prefix=current.normalize('NFC');
     // Offer an explicit replacement only for a bare short fragment that

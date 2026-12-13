@@ -82,7 +82,8 @@ def save(profile, data):
         if scope(policy, 'view') == 'none':
             raise TenantLinearError('Диалог недоступен.', 403)
         require_source(cur, tenant, policy, provider, channel, 'view')
-        assert_route(cur, tenant, policy, provider, conversation, channel, lead, action='update')
+        assert_route(cur, tenant, policy, provider, conversation, channel, lead,
+                     action='update', internal_comment=True)
         if provider == 'kommo':
             from tenant_operator_dialogs import projection, runtime_flag
             sql, params = projection(cur, policy, include_contact_names=False)

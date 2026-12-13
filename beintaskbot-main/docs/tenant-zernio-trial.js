@@ -398,6 +398,10 @@
     // history response, rather than transferring the list's presentation.
     const peer=null;
     window.tenantOperator.renderHistoryHeader(header,route,{name:participantName(peer),phone:''});
+    const templateActions=el('div');
+    templateActions.innerHTML=window.tenantOperator.headerActionMenu('<div data-dialog-template-menu></div>');
+    header.querySelector('.operator-conversation-head-copy').append(templateActions);
+    templateActions.hidden=true;
     header.prepend(back);
     const profile=el('a','','operator-client-source'); profile.target='_blank'; profile.rel='noopener noreferrer'; profile.hidden=true;
     header.querySelector('[data-header-meta]')?.append(profile);
@@ -490,6 +494,7 @@
     shell.append(contact,sidebar);
     const reply=el('form','','operator-composer'); reply.hidden=true;
     reply.dataset.zernioReply='';
+    reply.dataset.dialogTemplateComposer='';
     const modes=el('div','','operator-compose-modes');
     const messageMode=el('button','TikTok','outline');
     const commentMode=el('button',({ru:'Комментарий',az:'Şərh',en:'Comment'})[window.tenantI18n?.language]||'Comment','outline');
@@ -504,6 +509,12 @@
     const view=chat={ctx,row,route,exactRoute,peer,header,profile,shell,log,scroll:log,status,earlier,workBar,workButton,workBadge,workStatus,pilotButton,
       reply,contact,contactButton,sidebar,panelButton,dealButton,documents,documentStatus,company,companyLabel,companySummary,companyBody,taskButton,taskStatus,draftKey,abort:new AbortController(),nodes:new Map(),messages:[],localReplies:new Map()};
     Object.assign(view,{createActions,footer,commentForm,commentInput,commentButton,commentStatus,systemEvents:new Map(),internalComments:new Map(),timelineNodes:new Map()});
+    const templateMenu=templateActions.querySelector('[data-dialog-template-menu]');
+    const templateObserver=new MutationObserver(()=>{
+      templateActions.hidden=!templateMenu.querySelector('button:not([hidden])');
+    });
+    templateObserver.observe(templateMenu,{childList:true,subtree:true,attributes:true,attributeFilter:['hidden']});
+    view.abort.signal.addEventListener('abort',()=>templateObserver.disconnect(),{once:true});
     view.selectComment=(selected)=>{
       view.commentSelected=Boolean(selected&&view.commentAllowed);
       commentMode.disabled=!view.commentAllowed;
@@ -896,6 +907,7 @@
       view.draftButton=view.reply.querySelector('[data-external-draft]');
       if(view.draftButton)view.draftButton.addEventListener('click',()=>void requestDraft(view));
       view.replyInput=view.reply.querySelector('textarea');
+      view.replyInput.dataset.dialogTemplateInput='';
       window.addEventListener('resize',()=>resizeReplyInput(view),{signal:view.abort.signal});
       view.replySend=view.reply.querySelector('[type=submit]');
       window.tenantDialogComposer?.setSendIcon?.(view.replySend);
@@ -931,6 +943,7 @@
         updateReplyButton(view);
       });
       view.reply.addEventListener('submit',event=>{event.preventDefault();void sendReply(view);});
+      document.dispatchEvent(new CustomEvent('tenant-dialog-template-composer-ready'));
     }
     if(view.replyInput.disabled||!view.replyInput.value)view.replyInput.value=drafts.get(view.draftKey)||'';
     view.replyInput.disabled=false; updateReplyButton(view);

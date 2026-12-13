@@ -2338,9 +2338,9 @@ def history(profile,provider,lead_id,channel='',conversation='',before=None,anch
                     authorized_before_stamp=merge_timeline_boundary.get('before_stamp'))
                 dialog['can_add_internal_comment']=bool('internal_comments' in internal_comment_timeline
                     and action_capabilities.get('update') and not shared_archive
-                    and (not dialog.get('lifecycle_enabled') or workflow and workflow['state']=='accepted'
-                         and (workflow['operator_id']==actor
-                              or work.get('role') in {'leader','participant'})))
+                    and (not dialog.get('lifecycle_enabled') or workflow and (
+                        workflow['state'] in {'accepted','closed'} and workflow['operator_id']==actor
+                        or workflow['state']=='accepted' and work.get('role') in {'leader','participant'})))
                 if provider=='connect' and not support_case_only:
                     from tenant_support_inbox_store import case_timeline as case_event_page
                     case_timeline=case_event_page(conn,cur,policy,tenant,channel,conversation,

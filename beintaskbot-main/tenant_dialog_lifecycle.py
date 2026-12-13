@@ -279,7 +279,7 @@ def visibility_sql(cur, policy, provider_expr='routes.provider', channel_expr='r
     return f"({visible} OR {search_visible})" if search_overview else visible
 
 
-def require_access(cur, tenant, actor, provider, channel, conversation, action='view', *, allow_closed_archive=False, owner_overview=False, search_overview=False, owner=False, observed_operator_id=None, snapshot_view=False):
+def require_access(cur, tenant, actor, provider, channel, conversation, action='view', *, allow_closed_archive=False, owner_overview=False, search_overview=False, owner=False, observed_operator_id=None, snapshot_view=False, internal_comment=False):
     if snapshot_view and (action!='view' or owner_overview or search_overview or observed_operator_id is not None):
         raise ValueError('Invalid dialog snapshot access mode')
     if not enabled(cur, tenant) or provider != 'connect':
@@ -331,7 +331,8 @@ def require_access(cur, tenant, actor, provider, channel, conversation, action='
         from tenant_dialog_presence import is_online, work_status_routing_requested
         if work_status_routing_requested(tenant,channel) and not is_online(cur,tenant,actor,source_channel=channel):
             raise TenantLinearError('Новые диалоги доступны операторам в статусе «В сети».', 404)
-    if action != 'view' and (not row or row['state'] != 'accepted'):
+    allowed_states = {'accepted', 'closed'} if internal_comment else {'accepted'}
+    if action != 'view' and (not row or row['state'] not in allowed_states):
         raise TenantLinearError('Сначала примите диалог.', 409)
     return True  # Active protection; callers may revalidate their original route proof.
 
