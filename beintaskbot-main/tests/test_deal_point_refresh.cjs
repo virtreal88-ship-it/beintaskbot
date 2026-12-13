@@ -60,4 +60,3 @@ const expected={expected_tenant_id:'tenant-a',expected_user_id:'21',board_row:'1
   assert.match(card,/status\.textContent='';saved=true;window\.tenantCrmSaveFeedback\?\.saved\(\);\s*document\.dispatchEvent\(new CustomEvent\('tenant-kommo-deal-contact-changed',\{detail:\{identity,leadId:deal\.kommo_lead_id\}/);
   console.log('PASS exact board row URLs, native sort, same-ID race, identity/filter scope, unmatched count and save wiring');
 })().catch(err=>{console.error(err);process.exitCode=1;});
-
