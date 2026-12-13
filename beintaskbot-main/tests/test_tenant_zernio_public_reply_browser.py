@@ -141,7 +141,8 @@ def test_comment_tabs_keep_publications_and_composers_separate(width,staff):
             assert not await posts.get_by_text("1234",exact=True).count()
             post=posts.get_by_role("button",name="Instagram spring Instagram")
             assert not await post.count()
-            assert not await page.locator("#operatorFiltersToggle").is_visible()
+            assert await page.locator("#operatorFiltersToggle").is_visible()
+            assert await page.locator("#operatorSearch").is_visible()
             assert not await page.locator("#operatorListScroll").is_visible()
             assert await video.locator(".operator-publication-platform").inner_text()=="TikTok"
             await video.click()
