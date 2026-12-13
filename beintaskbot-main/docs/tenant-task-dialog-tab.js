@@ -330,7 +330,6 @@
       if(entry.kind==='case-history'){transcript(caseHistory,active,{retry});return;}
       if(entry.kind==='task-history'){transcript(taskHistory(route),active,{route,retry,attachments:true,allowOpen:false});return;}
       if(route.task_deal_cache_key){transcript(kommoDealCache(route),active,{route,retry,allowOpen:false});return;}
-      if(route.task_client_history_key){transcript(clientHistory(route),active,{route,retry,allowOpen:false});return;}
       if(route.task_deal_history_key){transcript(offlineComposedHistory(route),active,{route,retry,allowOpen:false});return;}
       if(entry.kind==='deal-history'){transcript(dealHistory(route),active,{route,retry,allowOpen:!route.offline_read_only});return;}
       if(route.offline_task_history||route.offline_composed_history){transcript(offlineComposedHistory(route),active,{route,retry,allowOpen:false});return;}
@@ -349,6 +348,10 @@
       function unavailable(error){
         if(!active())return;
         embedded?.release();if(session===embedded)session=null;
+        if(route.task_client_history_key){
+          transcript(clientHistory(route),active,{route,retry,allowOpen:false});
+          return;
+        }
         if(entry.taskFallback){transcript(taskHistory(route),active,{route,retry,attachments:true,allowOpen:false});return;}
         if(openFull&&!error&&route.provider==='tiktok'){
           conversation.append(button(c.open,()=>{if(active())void openFull(route);}));
@@ -359,7 +362,10 @@
       try{
         // The same operator pane used in support cases. It owns all
         // permissions, composer behaviour, message loading and access revocation.
-        embedded=window.tenantOperator?.mountConversation?.(conversation,route,{supportCase:true,hideCompanyPanel:true,onAccessLost:unavailable,headerName:customerName,headerSource});
+        embedded=window.tenantOperator?.mountConversation?.(conversation,route,{
+          supportCase:!route.task_client_history_key,hideCompanyPanel:true,
+          onAccessLost:unavailable,headerName:customerName,headerSource
+        });
         session=embedded||null;
         if(!embedded){unavailable();return;}
         return Promise.resolve(embedded.open()).then(opened=>{

@@ -25,7 +25,16 @@ const ids={tenant:'00000000-0000-4000-8000-000000000001',channel:'00000000-0000-
         window.calls=[];
         window.tenantI18n={language:'en',t:()=>''};
         window.tenantProfileSnapshot={integrations:[],member:{tenant_id:tenant,telegram_id:'42'}};
-        window.tenantOperator={mountConversation(){throw Error('No interactive transcript for customer candidates');}};
+        window.tenantOperator={mountConversation(host,route,options){
+          if(contact===first)return null;
+          if(options.supportCase||route.conversation_id!=='phone-2')throw Error('Invalid full WhatsApp route');
+          return {open(){
+            const audio=document.createElement('audio');audio.controls=true;
+            const start=document.createElement('button');start.textContent='Start conversation';
+            host.replaceChildren(audio,start);
+            return true;
+          },release(){host.replaceChildren();}};
+        }};
         window.fetch=async(input,opt={})=>{
           const u=new URL(input,location.origin),args=Object.fromEntries(u.searchParams);
           calls.push({path:u.pathname,method:opt.method,args});
@@ -55,14 +64,17 @@ const ids={tenant:'00000000-0000-4000-8000-000000000001',channel:'00000000-0000-
       await page.getByText('This conversation is read-only.',{exact:true}).waitFor();
       await page.evaluate(()=>openTask('kommo',second));
       await page.getByRole('button',{name:/Customer B by number/}).click();
-      await page.getByText('Saved message for Customer B by number',{exact:true}).waitFor();
+      await page.getByRole('button',{name:'Start conversation',exact:true}).waitFor();
+      assert.equal(await page.locator('audio[controls]').count(),1);
       assert.equal(await page.getByText('Saved message for Customer A by number',{exact:true}).count(),0);
       assert.equal(await page.getByRole('button',{name:/Open full|Start a new chat/}).count(),0);
       await page.evaluate(()=>openTask('native',second));
-      await page.getByText('Saved message for Customer B by number',{exact:true}).waitFor();
+      await page.getByRole('button',{name:'Start conversation',exact:true}).waitFor();
+      assert.equal(await page.locator('audio[controls]').count(),1);
       const calls=await page.evaluate(()=>window.calls);
       assert.ok(calls.every(r=>r.method==='GET'));
-      assert.ok(calls.some(r=>r.args.task_source==='native'&&r.args.task_client_history_key==='client-2'));
+      assert.ok(calls.some(r=>r.args.task_source==='kommo'&&r.args.task_client_history_key==='client-1'));
+      assert.ok(!calls.some(r=>r.args.task_source==='native'&&r.args.history));
       assert.deepEqual(errors,[]);
       await page.close();
     }
