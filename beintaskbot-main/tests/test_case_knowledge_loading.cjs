@@ -47,7 +47,7 @@ async function metrics(){
   // Release each dependency wave so baseline and current execute their real graph.
   for(let i=0;i<12;i++){const pending=f.holds.splice(0);for(const h of pending)h.resolve(f.reply(h.u,h.opt));await tick();}
   const repeat=f.calls.length;console.log(JSON.stringify({view,firstGET:first,repeatGET:repeat,warmRowsBeforeResponse:immediate.includes(view==='support_cases'?'Case A':'Source A')}));
-  if(!baseline){assert.equal(first,view==='support_cases'?5:1);assert.equal(repeat,view==='support_cases'?2:0);assert.match(immediate,view==='support_cases'?/Case A/:/Source A/);}
+  if(!baseline){assert.equal(first,view==='support_cases'?3:1);assert.equal(repeat,0);assert.match(immediate,view==='support_cases'?/Case A/:/Source A/);}
   f.close();
  }
 }
@@ -100,24 +100,22 @@ async function mutationAndBatchTests(){
   f.holds.shift().resolve(f.reply(new URL(base,f.w.location.href),{}));await settle();f.hold=null;
  }
  f.close();
- const b=fixture('support_cases',{campaign:false}),scheduled=[];const original=b.w.setTimeout.bind(b.w);b.w.setTimeout=(fn,delay,...args)=>delay===2500?(scheduled.push(fn),scheduled.length):original(fn,delay,...args);
- const reply=b.reply;b.reply=(u,opt)=>u.pathname.startsWith(base+'/batches')?b.response({batch:{id:'batch-1',status:'running',params:{},summary:{},limits:{}}}):reply(u,opt);
- b.start();await settle();b.d.querySelector('#casesChannel').innerHTML='<option value="channel-a">Channel</option>';b.d.querySelector('#casesFrom').value='2026-10-01';b.d.querySelector('#casesTo').value='2026-10-02';b.d.querySelector('#casesAnalyse').click();await settle();
- // The shipped controller now waits for the real language and AI-cost chooser;
- // opening it must not POST or schedule batch polling before explicit consent.
- assert.equal(scheduled.length,0,'opening language confirmation does not schedule work');assert.equal(b.calls.some(call=>call.opt.method==='POST'&&call.url.pathname===base+'/batches'),false);
- const confirmation=b.d.querySelector('[data-summary-language-dialog]');assert(confirmation,'the actual language/cost helper is mounted');const language=confirmation.querySelector('select');language.value='policy';language.dispatchEvent(new b.w.Event('change'));confirmation.querySelector('form').dispatchEvent(new b.w.Event('submit',{bubbles:true,cancelable:true}));await settle();assert.equal(scheduled.length,0,'company-policy selection still requires AI-cost consent');assert.equal(b.calls.some(call=>call.opt.method==='POST'&&call.url.pathname===base+'/batches'),false);
- const consent=confirmation.querySelector('input[type=checkbox]');consent.checked=true;consent.dispatchEvent(new b.w.Event('change'));confirmation.querySelector('button[type=submit]').click();await settle();assert.equal(scheduled.length,1);const batchPosts=b.calls.filter(call=>call.opt.method==='POST'&&call.url.pathname===base+'/batches');assert.equal(batchPosts.length,1);const batchPayload=JSON.parse(batchPosts[0].opt.body);assert.equal('language' in batchPayload,false,'company policy never inherits an implicit AZ/interface language');assert.equal('language_explicit' in batchPayload,false);assert(batchPayload.request_id);
- b.hold=u=>u.pathname===base+'/batches/batch-1';scheduled.shift()();await tick();const poll=b.holds.shift();assert(poll,'running batch poll begins');await b.ctx.api(base+'/case-a/boundaries',{method:'POST',body:'{}'});poll.resolve(b.reply(poll.u,poll.opt));await settle();assert.equal(scheduled.length,1,'case mutation cannot kill running batch polling');
- b.emit('tenant-auth-pending');b.emit('tenant-profile',profile());await settle();assert.equal(scheduled.length,2,'same-user reauth resumes batch status monitoring');b.close();
- console.log('PASS case writes: edit/publish/boundaries/archive/delete invalidate; campaign/proposal preserve rows; batch polling survives');
+ const b=fixture('support_cases'),scheduled=[];const original=b.w.setTimeout.bind(b.w);
+ b.w.setTimeout=(fn,delay,...args)=>delay===10000?(scheduled.push(fn),scheduled.length):original(fn,delay,...args);
+ b.start();await settle();
+ assert.equal(b.d.querySelector('#casesAnalyse'),null);
+ assert.equal(b.calls.some(call=>call.url.pathname.startsWith(base+'/campaigns')||call.url.pathname.startsWith(base+'/batches')),false,'opening Cases does not request retired history or campaign status');
+ assert.equal(scheduled.length,0,'idle Cases does not schedule history polling');
+ b.emit('tenant-auth-pending');b.emit('tenant-profile',profile());await settle();
+ assert.equal(scheduled.length,0,'reauth never restarts history polling');b.close();
+ console.log('PASS case writes invalidate correctly and idle Cases/reauth never load or poll history');
 }
 async function firstListAndDetailTests(){
  const f=fixture('support_cases');f.hold=u=>['/api/platform/ai/agents','/api/platform/ai/channels'].includes(u.pathname);f.start();await settle();assert.match(f.d.querySelector('#casesList').textContent,/Case A/,'list no longer waits for metadata');for(const h of f.holds)h.resolve(f.reply(h.u,h.opt));f.holds=[];f.hold=null;await settle();
  const reply=f.reply;f.reply=(u,opt)=>u.pathname===base+'/case-a'?f.response({candidate:f.rows[0],evidence:[],route:{provider:'connect',channel_id:'channel-a',lead_id:1,conversation_id:'conversation-a'}}):u.pathname==='/api/platform/ai/dialogs/history'?f.response({messages:[],next_before:null}):reply(u,opt);
  f.calls=[];await f.w.tenantKnowledgeCases.openCard('case-a');await settle();assert.equal(f.calls.length,2,'fresh detail plus its real route history');f.d.querySelector('[data-case-close]').click();f.calls=[];await f.w.tenantKnowledgeCases.openCard('case-a');await settle();assert.equal(f.calls.length,2,'repeat detail remains fresh, no persisted detail cache');f.d.querySelector('[data-case-close]').click();
  f.calls=[];f.hold=u=>u.pathname===base+'/case-a';const one=f.w.tenantKnowledgeCases.openCard('case-a'),two=f.w.tenantKnowledgeCases.openCard('case-a');await tick();assert.equal(f.holds.length,1,'overlapping detail opens coalesce');f.holds.shift().resolve(f.reply(new URL(base+'/case-a',f.w.location.href),{}));await Promise.all([one,two]);await settle();assert.equal(f.calls.length,2);f.hold=null;
- f.calls=[];const now=f.w.Date.now();f.w.Date.now=()=>now+31000;f.emit('tenant-view',{view:'support_cases'});await settle();assert.equal(f.calls.length,5,'expired metadata is revalidated without a dialog catalog');f.close();
+ f.calls=[];const now=f.w.Date.now();f.w.Date.now=()=>now+31000;f.emit('tenant-view',{view:'support_cases'});await settle();assert.equal(f.calls.length,3,'expired metadata is revalidated without a dialog catalog or campaign requests');f.close();
  console.log('PASS first-list dependency: rows precede metadata; fresh detail/history 2+2 GET, overlapping reads shared, metadata TTL');
 }
 async function authorizationFailureTests(){
@@ -153,7 +151,11 @@ async function lazyCaseStartupTests(){
  assert.equal(f.calls.filter(call=>call.url.pathname==='/api/platform/ai/dialogs').length,0,'even visible cases must never load the dialog catalog');
  const channel=f.d.querySelector('#casesChannel');channel.value='channel-a';channel.onchange();
  assert.deepEqual(Array.from(f.d.querySelector('#casesConversation').options,node=>node.value),['','known-conversation']);
- assert.equal(f.calls.filter(call=>call.url.pathname===base+'/campaigns').length,1,'duplicate entry events share the campaign mount');f.close();
+ assert.equal(f.calls.filter(call=>call.url.pathname===base+'/campaigns').length,0,'idle Cases does not read campaign status');
+ const panel=f.d.querySelector('[data-campaign-panel]');assert(panel&&!panel.open,'case attachment controls are separately available on demand');
+ panel.open=true;await settle();
+ assert.equal(f.calls.filter(call=>call.url.pathname===base+'/campaigns').length,1,'explicit open reads case attachment state once');
+ f.close();
 
  const d=fixture('dialogs',{caseController:true});const directReply=d.reply;
  d.reply=(u,opt)=>u.pathname==='/api/platform/ai/agents'?d.response([{id:'agent-a',name:'Current case agent'}]):directReply(u,opt);

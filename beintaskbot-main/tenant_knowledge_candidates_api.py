@@ -6,11 +6,6 @@ from tenant_read_timing import ReadTiming
 from aiohttp import web
 import tenant_knowledge_batches as batches
 import tenant_knowledge_campaigns as campaigns
-_batch_tasks=set()
-
-async def _run_batch(profile,batch_id,logger):
-    try: await asyncio.to_thread(batches.process,profile,batch_id)
-    except Exception: logger.error("Knowledge batch interrupted")
 
 from tenant_ai_agents_api import _expected, _origin
 from tenant_linear_policy import TenantLinearError
@@ -38,8 +33,8 @@ def handler(member_from_request,canonical_origin,logger,resource='collection'):
                             acknowledge_prior_unknown=retry_ack=='true',
                             analysis_agent_id=request.query.get('analysis_agent_id'))
                     else:
-                        result=await asyncio.to_thread(campaigns.preview,profile,request.query.getall('channel_id',[]))
-                elif resource=='campaigns': result=await asyncio.to_thread(campaigns.get,profile)
+                        raise TenantLinearError(campaigns.HISTORY_RETIRED,410)
+                elif resource=='campaigns': result=await asyncio.to_thread(campaigns.get,profile,case_only=True)
                 elif resource=='campaign': result=await asyncio.to_thread(campaigns.get,profile,request.match_info['campaign_id'])
                 elif resource=='campaign_case_continuation':
                     if set(request.query)-{'expected_version','expected_tenant_id','expected_user_id'}:raise TenantLinearError('Invalid continuation preview.',400)
@@ -79,16 +74,16 @@ def handler(member_from_request,canonical_origin,logger,resource='collection'):
                     from tenant_operator_case_submission import submit
                     result=await asyncio.to_thread(submit,profile,data)
                 elif resource=='campaigns':
-                    key=await asyncio.to_thread(campaigns.prepare,profile,data)
+                    key=await asyncio.to_thread(campaigns.prepare,profile,data,case_only=True)
                     result=await asyncio.to_thread(campaigns.get,profile,key)
-                elif resource=='campaign_start': result=await asyncio.to_thread(campaigns.approve,profile,request.match_info['campaign_id'],data)
+                elif resource=='campaign_start': result=await asyncio.to_thread(campaigns.approve,profile,request.match_info['campaign_id'],data,case_only=True)
                 elif resource=='campaign_control':
                     if set(data)!={'expected_version','action'}: raise TenantLinearError('Некорректные параметры.')
                     if data['action']=='approve_daily_ceiling_150':
                         from tenant_case_daily_ceiling import approve
                         await asyncio.to_thread(approve,profile,request.match_info['campaign_id'],data['expected_version'])
                     else:
-                        await asyncio.to_thread(campaigns.control,profile,request.match_info['campaign_id'],data['expected_version'],data['action'])
+                        await asyncio.to_thread(campaigns.control,profile,request.match_info['campaign_id'],data['expected_version'],data['action'],case_only=True)
                     result=await asyncio.to_thread(campaigns.get,profile,request.match_info['campaign_id'])
                 elif resource=='campaign_case_continuation':
                     from tenant_case_continuation_ui import apply_owner
@@ -97,16 +92,14 @@ def handler(member_from_request,canonical_origin,logger,resource='collection'):
                     from tenant_case_current_media import verify_owner_source
                     result=await asyncio.to_thread(verify_owner_source,profile,request.match_info['campaign_id'],data)
                 elif resource=='batches':
-                    receipt=await asyncio.to_thread(batches.start,profile,data)
-                    if receipt['created']:
-                        task=asyncio.create_task(_run_batch(profile,receipt['id'],logger))
-                        _batch_tasks.add(task);task.add_done_callback(_batch_tasks.discard)
-                    result=await asyncio.to_thread(batches.get,profile,receipt['id'])
-                    return web.json_response({'success':True,'result':result},status=202,headers=headers)
+                    raise TenantLinearError(campaigns.HISTORY_RETIRED,410)
                 elif resource=='improve': result=await asyncio.to_thread(improve,profile,request.match_info['candidate_id'],data)
                 elif resource=='boundaries': result=await asyncio.to_thread(mutate,profile,request.match_info['candidate_id'],data,'boundaries')
                 elif resource=='source_review': result=await asyncio.to_thread(mutate,profile,request.match_info['candidate_id'],data,'source_review')
-                elif resource=='collection': result=await asyncio.to_thread(analyze,profile,data)
+                elif resource=='collection':
+                    if not data.get('ticket_id'):
+                        raise TenantLinearError(campaigns.HISTORY_RETIRED,410)
+                    result=await asyncio.to_thread(analyze,profile,data)
                 else: result=await asyncio.to_thread(mutate,profile,request.match_info['candidate_id'],data,'edit' if resource=='candidate' else resource)
             return web.json_response({'success':True,'result':result},headers=headers)
         except campaigns.CampaignStartReadbackFailed as error:

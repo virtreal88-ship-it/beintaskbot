@@ -1,5 +1,6 @@
 """Background orchestration. No delivery imports; only existing knowledge extraction."""
 import asyncio
+from time import monotonic
 import uuid
 from tenant_platform import _connect, _json
 from tenant_linear_policy import TenantLinearError
@@ -82,12 +83,36 @@ def check_fence(cur, tenant, extraction_id):
         cur.execute("UPDATE saas_knowledge_campaign_fragments SET updated_at=now() WHERE tenant_id=%s::uuid AND id=%s::uuid AND status='running' AND lease_until>now()",(tenant,extraction_id))
 
 
-def tick():
+def tick(*, scoped_only=False, retire_history=True):
     with _connect() as conn:
         with conn.cursor() as cur:
-            cur.execute("SELECT * FROM saas_knowledge_campaigns WHERE status='running' AND approved_at IS NOT NULL ORDER BY updated_at LIMIT 1 FOR UPDATE SKIP LOCKED")
+            if scoped_only and retire_history:
+                # Do not interrupt already dispatched work. Once its lease is
+                # settled, retire the old queue so it cannot occupy the single
+                # active slot required by manual case and single-message work.
+                cur.execute("""WITH retired AS (
+                    SELECT c.tenant_id,c.id FROM saas_knowledge_campaigns c
+                    WHERE c.status<>'stopped'
+                      AND c.status IN ('awaiting_budget','running','paused','budget_exhausted','blocked')
+                      AND COALESCE(c.progress->>'mode','')<>ALL(%s::text[])
+                      AND NOT EXISTS (
+                        SELECT 1 FROM saas_knowledge_campaign_fragments f
+                        WHERE f.tenant_id=c.tenant_id AND f.campaign_id=c.id
+                          AND f.status='running' AND f.lease_until>now()
+                      )
+                    ORDER BY c.updated_at LIMIT 10 FOR UPDATE SKIP LOCKED)
+                    UPDATE saas_knowledge_campaigns c SET status='stopped',
+                      version=c.version+1,updated_at=now()
+                    FROM retired r WHERE c.tenant_id=r.tenant_id AND c.id=r.id""",(list(queue.WORKER_MODES),))
+            cur.execute("""SELECT * FROM saas_knowledge_campaigns
+              WHERE status='running' AND approved_at IS NOT NULL
+                AND (NOT %s OR progress->>'mode'=ANY(%s::text[]))
+              ORDER BY updated_at LIMIT 1 FOR UPDATE SKIP LOCKED""",
+                        (scoped_only,list(queue.WORKER_MODES)))
             campaign=cur.fetchone()
-            if not campaign:return False
+            if not campaign:
+                if scoped_only and retire_history:conn.commit()
+                return False
             tenant=str(campaign['tenant_id']);key=str(campaign['id'])
             profile={'tenant_id':tenant,'telegram_id':campaign['created_by']}
             store.authorize(cur,profile)
@@ -144,8 +169,13 @@ def tick():
 
 
 async def run(logger):
+    last_retirement=None
     while True:
-        try:await asyncio.to_thread(tick)
+        try:
+            now=monotonic()
+            retire=last_retirement is None or now-last_retirement>=60
+            if retire:last_retirement=now
+            await asyncio.to_thread(tick,scoped_only=True,retire_history=retire)
         except asyncio.CancelledError:raise
         except Exception:logger.warning('Knowledge campaign polling unavailable')
         await asyncio.sleep(10)
