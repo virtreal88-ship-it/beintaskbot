@@ -68,7 +68,7 @@ def test_existing_contact_task_resolves_only_authorized_current_tiktok_dialog(se
     database.commit()
 
     task = create_task(scope.tenant_id,None,'Existing contact-only task',11,actor_id=11,
-                       customer_contact_id=contact)
+                       customer_contact_id=contact,idempotency_key=str(uuid4()))
     profile = _auth(11)
     assert task_dialogs(profile,task['id']) == [{
         'provider':'tiktok','lead_id':0,'channel_id':scope.source_id,'conversation_id':'new',
