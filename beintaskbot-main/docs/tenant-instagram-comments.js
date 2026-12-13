@@ -45,6 +45,7 @@
     }
     function card(row,page){
       const article=el('article','','operator-comment-entry'),controls=el('div','','operator-comment-actions');
+      if(row.own===true)article.dataset.commentOwn='true';
       const form=el('form','','operator-composer operator-comment-composer'),note=el('small','','operator-comment-note');
       const username=row.username?'@'+row.username:'Instagram';
       const avatar=el('span',row.username?.slice(0,1).toUpperCase()||'I','operator-row-avatar');avatar.setAttribute('aria-hidden','true');

@@ -2160,7 +2160,21 @@
       #operatorPublicationConversation:not([hidden]),.operator-publication-provider:not([hidden]),.operator-publication-pane:not([hidden]){display:flex;flex-direction:column;flex:1;min-height:0;min-width:0;overflow:hidden}
       .operator-publication-head{display:flex;align-items:center;gap:8px;padding:8px 12px;border-bottom:1px solid var(--line);min-width:0}
       .operator-publication-head h3{flex:1;margin:0;font-size:15px;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-      .operator-publication-pane>.operator-chat-history{box-sizing:border-box;background:var(--paper);padding:12px}
+      .operator-publication-pane>.operator-chat-history{box-sizing:border-box;flex:1;min-height:0;overflow-y:auto;overscroll-behavior:contain;background:var(--paper);padding:12px}
+      .operator-publication-pane .operator-comment-entry{margin-block-end:12px}
+      .operator-publication-pane .operator-comment-bubble{max-width:min(100%,660px);border:1px solid var(--line);border-radius:4px 14px 14px 14px;background:var(--card)}
+      .operator-publication-pane .operator-comment-bubble p{font-size:14px;line-height:1.5}
+      .operator-publication-pane .operator-comment-bubble strong{font-size:12px;font-weight:600;color:var(--brand)}
+      .operator-publication-pane .operator-comment-bubble time,.operator-publication-pane .operator-comment-meta{display:inline-block;margin-inline-end:8px}
+      .operator-publication-pane .operator-comment-entry[data-comment-own=true]>.operator-comment-content{text-align:end}
+      .operator-publication-pane .operator-comment-entry[data-comment-own=true]>.operator-row-avatar{order:1}
+      .operator-publication-pane .operator-comment-entry[data-comment-own=true]>.operator-comment-content>.operator-comment-bubble{text-align:start;border-radius:14px 4px 14px 14px;background:color-mix(in srgb,var(--brand) 12%,var(--card))}
+      .operator-publication-pane .operator-comment-entry[data-comment-own=true]>.operator-comment-content>.operator-comment-actions{justify-content:end}
+      .operator-publication-pane .operator-comment-replies{text-align:start}
+      .operator-publication-pane:not([data-publication-selected])>.operator-comment-idle,.operator-publication-footer:not(:empty)+.operator-comment-idle{display:none}
+      .operator-comment-idle{flex:none;padding:8px 12px;border-top:1px solid var(--line);background:var(--card)}
+      .operator-comment-idle textarea{resize:none;color:var(--muted)}
+      .operator-comment-idle button:disabled{opacity:.55}
       .operator-comment-entry{display:flex;align-items:flex-start;gap:8px;margin:0 0 14px;min-width:0}
       .operator-comment-entry>.operator-row-avatar{flex:none}
       .operator-comment-content{min-width:0;flex:1}
@@ -2387,6 +2401,18 @@
       const content=document.createElement('section');content.className='operator-publication-provider';content.hidden=true;pane.append(content);
       const detail=document.createElement('section');detail.className='operator-publication-pane';content.append(detail);
       const footer=document.createElement('div');footer.className='operator-publication-footer';
+      const idle=document.createElement('div');idle.className='operator-comment-idle';
+      const field=document.createElement('div');field.className='operator-comment-field';
+      const replyLabels=({
+        ru:['Выберите комментарий для ответа','Отправить ответ'],
+        az:['Cavab vermək üçün şərh seçin','Cavabı göndər'],
+        en:['Choose a comment to reply to','Send reply'],
+      })[i18n.language]||['Choose a comment to reply to','Send reply'];
+      const prompt=document.createElement('textarea'),send=document.createElement('button');
+      prompt.rows=1;prompt.disabled=true;prompt.placeholder=replyLabels[0];prompt.setAttribute('aria-label',replyLabels[0]);
+      send.type='submit';send.disabled=true;send.textContent='↑';send.setAttribute('aria-label',replyLabels[1]);
+      window.tenantDialogComposer?.setSendIcon?.(send);
+      field.append(prompt,send);idle.append(field);
       const item={provider:name,content,publications,key:'',restoreKey:'',show:null};session.panels.set(name,item);
       mount({
         list:publications,detail,footer,
@@ -2401,6 +2427,7 @@
         select:({focus=false,key=''}={})=>{
           if(commentsSession!==session||!key)return;
           item.key=String(key);
+          detail.dataset.publicationSelected='';
           const restoring=item.restoreKey===item.key;
           const mobile=window.matchMedia('(max-width:900px)').matches;
           if(!focus&&!restoring&&session.provider!==name)return;
@@ -2417,7 +2444,7 @@
           }
         },
       });
-      detail.append(footer);
+      detail.append(footer,idle);
     }
     const initial=session.panels.get(provider)||session.panels.values().next().value;
     if(initial)activate(initial);

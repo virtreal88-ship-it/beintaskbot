@@ -1625,11 +1625,16 @@
           target.querySelector(':scope > [data-comments-empty]')?.remove();
           const line=el('article','','operator-comment-entry'), content=el('div','','operator-comment-content');
           line.dataset.tiktokComment=comment.comment;
+          if(comment.own===true)line.dataset.commentOwn='true';
           const author=comment.username?'@'+comment.username:'TikTok';
           const avatar=el('span',comment.username?.slice(0,1).toUpperCase()||'T','operator-row-avatar');
           avatar.setAttribute('aria-hidden','true');
           const bubble=el('div','','operator-comment-bubble'), controls=el('div','','operator-comment-actions');
           bubble.append(el('strong',author),el('p',comment.text||''),el('time',date(comment.created_at)));
+          if(comment.ad===true){
+            const ad={ru:'Реклама',az:'Reklam',en:'Ad'};
+            bubble.append(el('small',ad[window.tenantI18n?.language]||ad.en,'operator-comment-meta'));
+          }
           const children=el('div','','operator-comment-replies'); children.hidden=true;
           let loaded=false;
           controls.append(button(words()[7],()=>{children.hidden=!children.hidden;
