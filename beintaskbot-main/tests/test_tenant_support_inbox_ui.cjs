@@ -5,7 +5,7 @@ const {JSDOM}=require('../.support-test-deps/node_modules/jsdom');
 const source=fs.readFileSync(path.join(__dirname,'../docs/tenant-support-inbox.js'),'utf8');
 const ticket={id:'ticket-1',assigned_developer_channel_id:'old-channel',assigned_developer_conversation_id:'old-developer',assigned_developer_name:'Historical developer <img src=x>',contact_name:'<img src=x onerror=alert(1)>',channel_name:'Night WhatsApp',channel_id:'client-channel',conversation_id:'client',lead_id:41,description:'Нет связи',summary:'Проверить линию',summary_state:'completed',status:'waiting',source:'ai_handoff',reason:'Не помогла перезагрузка',created_at:'2026-10-16T00:00:00Z',last_message_at:'2026-10-16T01:00:00Z'};
 const profile={tenant_id:'company-a',telegram_id:11,role:'owner'};
-const cardQuery='?expected_tenant_id=company-a&expected_user_id=11&case_activity=1';
+const cardQuery='?expected_tenant_id=company-a&expected_user_id=11&case_activity=1&defer_case_activity=1';
 const members=[{telegram_id:11,display_name:'Support'}];
 const response=value=>({ok:true,json:async()=>({success:true,result:value})});
 const settle=async()=>{for(let i=0;i<8;i++)await new Promise(resolve=>setImmediate(resolve));};
