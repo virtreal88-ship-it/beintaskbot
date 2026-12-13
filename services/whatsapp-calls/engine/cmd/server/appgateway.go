@@ -57,18 +57,19 @@ type appResult struct {
 	NotStarted bool   `json:"not_started,omitempty"`
 }
 type appGateway struct {
-	providerDiagnostics labDiagnostics
-	groups              *managedGroups
-	avatars             managedAvatars
-	messages            *unified.Journal
-	server              *server
-	cfg                 appGatewayConfig
-	boot                string
-	seq                 int64
-	client              *http.Client
-	mu                  sync.Mutex
-	retired             []string
-	uploading           atomic.Bool
+	providerDiagnostics   labDiagnostics
+	groups                *managedGroups
+	avatars               managedAvatars
+	messages              *unified.Journal
+	server                *server
+	cfg                   appGatewayConfig
+	boot                  string
+	seq                   int64
+	client                *http.Client
+	mu                    sync.Mutex
+	retired               []string
+	uploading             atomic.Bool
+	rejectingOutsideHours atomic.Bool
 }
 
 func newAppGateway(s *server, path string) (*appGateway, error) {
@@ -272,9 +273,10 @@ func (g *appGateway) snapshot(sess *Session) map[string]any {
 // The idle heartbeat keeps the same authenticated endpoint and v1 contract.
 // The Worker has always treated absent call IDs as no update, not closure.
 type appSyncResult struct {
-	AckSeq     *int64       `json:"ack_seq"`
-	Commands   []appCommand `json:"commands"`
-	Recordings []struct {
+	AckSeq         *int64       `json:"ack_seq"`
+	Commands       []appCommand `json:"commands"`
+	RejectIncoming []string     `json:"reject_incoming"`
+	Recordings     []struct {
 		CallID     string `json:"call_id"`
 		ProviderID string `json:"provider_id"`
 		Saved      bool   `json:"saved"`
@@ -359,6 +361,16 @@ func (g *appGateway) runSync(ctx context.Context, pollInterval, repairInterval t
 		}
 		result := envelope.Result
 		lastOK = time.Now()
+		if result.AckSeq != nil && len(result.RejectIncoming) > 0 &&
+			len(result.RejectIncoming) <= 20 && g.rejectingOutsideHours.CompareAndSwap(false, true) {
+			// A slow provider decline must not delay active calls, command
+			// pickup, or the heartbeat. An unchanged ringing offer is still
+			// reported each tick, so later replies can retry a failed decline.
+			go func(ids []string) {
+				defer g.rejectingOutsideHours.Store(false)
+				g.rejectOutsideHours(ctx, sess, ids)
+			}(result.RejectIncoming)
+		}
 		if full {
 			lastIdleState = nil
 			// Do not enter compact mode unless the Worker acknowledged this
