@@ -105,11 +105,15 @@ const modeStyle=mode=>mode.evaluate(button=>{
      await publication.click();
      const detail=page.locator('#operatorPublicationConversation');
      await detail.getByText('TikTok one',{exact:true}).waitFor();
+     const placeholder=detail.locator('.operator-comment-idle textarea');
+     await placeholder.waitFor();
+     assert(await placeholder.isDisabled());
      const history=detail.locator('.operator-chat-history');
      await history.evaluate(el=>{el.style.overflowY='scroll';el.firstElementChild.style.height='1200px';el.scrollTop=60;});
      await detail.locator('.operator-comment-actions-popup summary').click();
      await detail.getByRole('button',{name:/Açıq cavab ver|Ответить публично|Reply publicly/}).click();
-     const draft=detail.locator('textarea');
+     const draft=detail.locator('.operator-publication-footer textarea');
+     assert(!await placeholder.isVisible());
      await draft.fill('TikTok draft');
      const scroll=await history.evaluate(el=>el.scrollTop);
      assert(scroll>0);
