@@ -1498,7 +1498,7 @@
     const language=publicLabels[window.tenantI18n?.language]||publicLabels.ru;
     const name=row.video+':'+comment.comment;
     const wrap=el('div'), note=el('p','','operator-comment-note'), form=el('form','','operator-composer operator-comment-composer');
-    const input=el('textarea');input.maxLength=1000;input.rows=2;
+    const input=el('textarea');input.maxLength=1000;input.rows=footer?1:2;
     input.placeholder=language[3];input.setAttribute('aria-label',language[3]);
     note.setAttribute('role','status');
     form.hidden=true;
@@ -1568,7 +1568,12 @@
     const posts=el('div'), active=el('div','','operator-chat-history'), attempts=new Map();
     const header=el('header','','operator-publication-head'),heading=el('h3');heading.dataset.publicationCaption='';header.hidden=true;header.append(heading);
     const fallback=({ru:'Без названия',az:'Başlıqsız',en:'Untitled'})[window.tenantI18n?.language]||'Untitled';
-    const title=(row)=>String(row.title||row.caption||'').trim()||fallback;
+    const title=(row)=>String(row.caption||row.title||'').trim()||fallback;
+    const publicationUrl=row=>{
+      if(!/^[1-9][0-9]{0,24}$/.test(row.video))return '';
+      const url=typeof row.permalink==='string'&&row.permalink.match(/^https:\/\/(?:www\.)?tiktok\.com\/@[\w.-]+\/(?:video|photo)\/([0-9]+)\/?$/);
+      return url?.[1]===row.video?row.permalink:'https://www.tiktok.com/player/v1/'+row.video;
+    };
     let selected=null, version=0, loading=false,restoreKey='';
     const restoreEntries=new Map(), loadedBranches=new Map();
     let publicationsLoaded=false,refresh;
@@ -1594,7 +1599,10 @@
           entry.append(el('span',title(row),'operator-publication-name'));panel.markPublication?.(entry);
           entry.append(el('span',date(row.observed_at),'operator-publication-date'));
           const select=focus=>{posts.querySelectorAll('[aria-pressed]').forEach(b=>b.setAttribute('aria-pressed',String(b===entry)));
-            selected=row;version++;loadedBranches.clear();heading.textContent=String(row.caption||row.title||'').trim()||fallback;header.hidden=false;
+            selected=row;version++;loadedBranches.clear();const caption=title(row);
+            if(window.tenantPublicationHeading)window.tenantPublicationHeading(heading,caption,publicationUrl(row));
+            else heading.textContent=caption;
+            header.hidden=false;
             panel.footer?.replaceChildren();active.replaceChildren();
             panel.select({focus,key}); void branch(row,active,null,null,version);
           };
@@ -1625,11 +1633,16 @@
           target.querySelector(':scope > [data-comments-empty]')?.remove();
           const line=el('article','','operator-comment-entry'), content=el('div','','operator-comment-content');
           line.dataset.tiktokComment=comment.comment;
+          if(comment.own===true)line.dataset.commentOwn='true';
           const author=comment.username?'@'+comment.username:'TikTok';
           const avatar=el('span',comment.username?.slice(0,1).toUpperCase()||'T','operator-row-avatar');
           avatar.setAttribute('aria-hidden','true');
           const bubble=el('div','','operator-comment-bubble'), controls=el('div','','operator-comment-actions');
           bubble.append(el('strong',author),el('p',comment.text||''),el('time',date(comment.created_at)));
+          if(comment.ad===true){
+            const ad={ru:'Реклама',az:'Reklam',en:'Ad'};
+            bubble.append(el('small',ad[window.tenantI18n?.language]||ad.en,'operator-comment-meta'));
+          }
           const children=el('div','','operator-comment-replies'); children.hidden=true;
           let loaded=false;
           controls.append(button(words()[7],()=>{children.hidden=!children.hidden;
@@ -1643,6 +1656,7 @@
               summary.setAttribute('aria-label',labels[window.tenantI18n?.language]||labels.ru);
               menu.append(summary,composer);controls.append(menu);
               window.tenantOperator?.bindPublicCommentMenu?.(bubble,menu,scope);
+              window.tenantOperator?.bindPublicCommentReply?.(bubble,()=>composer.replyButton.click(),menu);
             }else controls.append(composer);
           }
           content.append(bubble,controls,children);line.append(avatar,content);target.append(line);

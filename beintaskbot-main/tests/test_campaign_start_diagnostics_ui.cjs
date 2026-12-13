@@ -4,7 +4,7 @@ const source=fs.readFileSync('docs/tenant-knowledge-campaigns.js','utf8');
 (async()=>{for(const scenario of ['committed_readback','post_succeeded_get_failed','post_failed','known_validation']){
  const w=new JSDOM('<div id="cases"></div>',{url:'https://example.test/app',runScripts:'outside-only'}).window;
  w.setTimeout=()=>0;w.eval(source);let posts=0,failRead=false;
- let campaign={id:'campaign',version:1,status:'awaiting_budget',channel_ids:[],max_calls:2,max_tokens:48000,media_policy:{max_main_calls:1,max_asr_calls:0,max_vision_calls:0},cards:0};
+ let campaign={id:'campaign',version:1,status:'awaiting_budget',channel_ids:[],max_calls:2,max_tokens:48000,media_policy:{max_main_calls:1,max_asr_calls:0,max_vision_calls:0},cards:0,progress:{mode:'case_media',case_id:'fixture-case',plan_hash:'fixture',attachment_count:1}};
  const ctx={lang:()=> 'en',expected:()=>({expected_tenant_id:'tenant',expected_user_id:1}),channels:[],agents:[],api:async(url,opt)=>{
    if(url.includes('/chat/ai/settings'))return {};
    if(opt&&url.endsWith('/start')){posts++;if(scenario==='known_validation'){const error=Error('Plan changed');error.status=409;throw error;}if(scenario==='post_failed')throw Error('Code: fixture');campaign={...campaign,status:'running',version:2};if(scenario==='committed_readback')return {start_committed:true,readback_pending:true,reference:'reference-123'};failRead=true;return {campaign};}

@@ -9,6 +9,7 @@
   const el=(tag,text,cls)=>{const node=document.createElement(tag);node.textContent=text||'';if(cls)node.className=cls;return node;};
   const button=(label,action)=>{const node=el('button',label,'outline');node.type='button';node.onclick=action;return node;};
   const title=()=>words()[0];
+  const publicationUrl=value=>typeof value==='string'&&/^https:\/\/(?:www\.)?instagram\.com\/(?:p|reel|tv)\/[\w-]+\/?$/.test(value)?value:'';
   function open(member,signal,panel){
     if(signal.aborted)return;
     const t=words(),box=el('dialog','','operator-new-chat-dialog'),heading=el('h2',t[0]),body=el('div','',panel?'operator-chat-history':''),status=el('p');
@@ -45,6 +46,7 @@
     }
     function card(row,page){
       const article=el('article','','operator-comment-entry'),controls=el('div','','operator-comment-actions');
+      if(row.own===true)article.dataset.commentOwn='true';
       const form=el('form','','operator-composer operator-comment-composer'),note=el('small','','operator-comment-note');
       const username=row.username?'@'+row.username:'Instagram';
       const avatar=el('span',row.username?.slice(0,1).toUpperCase()||'I','operator-row-avatar');avatar.setAttribute('aria-hidden','true');
@@ -56,7 +58,7 @@
       const flags=[row.parent?t[21]:'',row.hidden?t[20]:''].filter(Boolean).join(' · ');
       if(flags)bubble.append(el('small',flags,'operator-comment-meta'));
       article.append(avatar,content);content.append(bubble);
-      if(row.permalink&&/^https:\/\/(?:www\.)?instagram\.com\/(?:p|reel|tv)\/[\w-]+\/?$/.test(row.permalink)){
+      if(publicationUrl(row.permalink)){
         const link=el('a',t[4]);link.href=row.permalink;link.target='_blank';link.rel='noopener noreferrer';controls.append(link);
       }
       if(row.route){
@@ -146,12 +148,14 @@
         }catch{if(active())note.textContent=t[17];}
         finally{busy=false;if(active()){buttons.forEach(node=>node.disabled=false);pendingChecks();}}
       }
-      const menuActions=[];
+      const menuActions=[],drafts=new Map();
       const moveToReply=(action,label,send)=>{
         if(!active()||busy)return;
         const edit=el('textarea');edit.rows=panel?1:2;edit.placeholder=label;edit.setAttribute('aria-label',label);
         const actions=el('div','','operator-composer-actions'),publish=el('button',panel?'↑':send,'operator-comment-send');
-        publish.type='submit';publish.disabled=true;edit.oninput=()=>{publish.disabled=!edit.value.trim();};
+        edit.value=drafts.get(action)||'';
+        publish.type='submit';publish.disabled=!edit.value.trim();
+        edit.oninput=()=>{drafts.set(action,edit.value);publish.disabled=!edit.value.trim();};
         const cancel=button(t[22],()=>{
           if(panel?.footer?.firstElementChild===form)panel.footer.replaceChildren();
           else form.remove();
@@ -162,7 +166,7 @@
           publish.classList.add('primary');publish.setAttribute('aria-label',send);publish.title=send;
           const context=el('div','','operator-comment-context');
           const quote=el('div','','operator-comment-quote');
-          quote.append(target,el('div',String(row.body||'').slice(0,240)));
+          quote.append(target,el('div',String(row.body||'').slice(0,240),'operator-comment-quote'));
           context.append(quote,cancel);
           const field=el('div','','operator-comment-field');
           field.append(edit,publish);
@@ -201,13 +205,14 @@
         for(const [caption,run] of menuActions)items.append(button(caption,()=>{details.open=false;if(active()&&!busy)run();}));
         details.append(summary,items);controls.append(details);
         window.tenantOperator?.bindPublicCommentMenu?.(bubble,details,ctrl.signal);
+        if(page.can_reply)window.tenantOperator?.bindPublicCommentReply?.(bubble,()=>moveToReply('public_reply',t[6],t[8]),details);
       }
       pendingChecks();content.append(controls,note,checks,responses);return article;
     }
     let activePage;
     const loadedIds=new Set(),openReplies=new Map();
     const publications=panel&&window.tenantCommentPublications({panel,body,ownerJournal:member?.role==='owner',
-      identify:row=>({id:row.media,title:row.caption,caption:row.caption}),
+      identify:row=>({id:row.media,title:row.caption,caption:row.caption,url:publicationUrl(row.permalink)}),
       render:row=>card(row,activePage)
     });
     async function load(append=false,quiet=false){
@@ -229,7 +234,7 @@
           if(loadedIds.has(row.id))return false;
           loadedIds.add(row.id);return true;
         });
-        if(publications)publications.update(fresh,{append:append||retain});
+        if(publications)publications.update(fresh,{append:append||retain,metadataRows:retain?page.items:[]});
         else for(const row of fresh)body.append(card(row,page));
         more.hidden=!next;status.textContent=page.sync_status==='permission_required'?t[18]:
           !['pending','ok'].includes(page.sync_status)?t[19]:page.items.length||append?'':t[14];

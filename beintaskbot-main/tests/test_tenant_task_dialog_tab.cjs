@@ -248,6 +248,52 @@ test('task transcript uses the shared loader for photos, voice and files and rej
   handle.release();dom.window.close();
 });
 
+test('task media revalidates cached bytes after reopening; revoked source cannot reuse them',async()=>{
+  const version='a'.repeat(64),writes=[],fetches=[];
+  let revoked=false,bytes=0;
+  const {mount,host,dom}=fixture(async url=>{
+    const req=new URL(url,'https://crm.test');
+    if(req.pathname==='/api/platform/me')return response({member:{tenant_id:scope.expected_tenant_id,telegram_id:42}});
+    assert.notEqual(req.pathname,'/api/platform/crm/chat/attachment','scoped task media uses the authorized cache path');
+    return response({success:true,document:{kind:'dialog',messages:[
+      {id:'photo',message_type:'image',attachment_url:attachmentUrl('photo',{expected_media_version:version})}
+    ]}});
+  });
+  const blob=new Blob([new Uint8Array([1,2,3])],{type:'image/png'});
+  dom.window.URL.createObjectURL=()=> 'blob:media-'+fetches.length;
+  dom.window.URL.revokeObjectURL=()=>{};
+  dom.window.tenantDialogOnlineCache={
+    async fetchMedia(url,options,tenant,user){
+      const req=new URL(url,'https://crm.test');
+      assert.equal(req.searchParams.get('linked_task_id'),task);
+      assert.equal(req.searchParams.get('channel_id'),route.channel_id);
+      assert.equal(req.searchParams.get('conversation_id'),route.conversation_id);
+      assert.equal(req.searchParams.get('expected_media_version'),version);
+      assert.equal(tenant,scope.expected_tenant_id);assert.equal(user,42);
+      assert.equal(options.cache,'no-store');
+      fetches.push(req);
+      if(revoked)return {response:new Response(null,{status:403})};
+      if(writes.length)return {response:new Response(null,{status:304}),stored:writes[0]};
+      bytes+=blob.size;
+      return {hit:{synthetic:true},response:new Response(blob,{headers:{'Content-Type':'image/png','ETag':'"photo"'}})};
+    },
+    async write(hit,proof,value){assert.equal(proof,'"photo"');writes.push(value);}
+  };
+  dom.window.eval(fs.readFileSync(require('node:path').join(__dirname,'../docs/tenant-chat-attachments.js'),'utf8'));
+  for(let visit=0;visit<3;visit++){
+    revoked=visit===2;
+    const handle=mount({source:'native',row:{id:task,related_dialog:route,ordinary_dialog_read:false}});
+    await flush();
+    await host.querySelector('[data-media-open]').onclick();
+    assert.equal(!!host.querySelector('img[data-media-preview=image]'),!revoked);
+    handle.release();
+  }
+  assert.equal(fetches.length,3,'each reopen must authorize');
+  assert.equal(bytes,3,'only the first authorized open transfers the binary');
+  assert.equal(writes.length,1);
+  dom.window.close();
+});
+
 test('offline Kommo task uses exact read-only history and has no provider send path',async()=>{
   const requests=[];
   const linked={...route,offline_task_history:true};

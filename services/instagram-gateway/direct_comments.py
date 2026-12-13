@@ -68,7 +68,7 @@ def media(db,owner,item):
         ON CONFLICT(owner,id) DO UPDATE SET kind=CASE WHEN ig_comment_media.kind='LIVE' THEN 'LIVE'
         ELSE coalesce(excluded.kind,ig_comment_media.kind) END,
         permalink=coalesce(excluded.permalink,ig_comment_media.permalink),caption=coalesce(excluded.caption,ig_comment_media.caption)""",
-        (owner,key,kind if kind in TYPES else None,link,caption[:240] if isinstance(caption,str) else None))
+        (owner,key,kind if kind in TYPES else None,link,caption.strip()[:16000] or None if isinstance(caption,str) else None))
 
 
 def save(db,owner,media_id,item):
@@ -110,8 +110,10 @@ def page(graph,path,fields,cursor):
     try:result=graph.request(path,{**params,'fields':fields})
     except GraphError as error:
         # A deployment may permit reading comments but omit optional profile/moderation fields.
-        if error.code!=100 or fields!=FIELDS:raise
-        result=graph.request(path,{**params,'fields':'id,text,timestamp'})
+        if error.code!=100:raise
+        fallback={FIELDS:'id,text,timestamp','id,permalink,caption':'id,permalink'}.get(fields)
+        if fallback is None:raise
+        result=graph.request(path,{**params,'fields':fallback})
     items=result.get('data');paging=result.get('paging') or {}
     after=(paging.get('cursors') or {}).get('after') if paging.get('next') else None
     if not isinstance(items,list) or len(items)>25 or after is not None and (not isinstance(after,str) or len(after)>4096):
@@ -142,7 +144,7 @@ def sync(direct):
                 if ident(detail.get('id'))==missing['id'] and ident(original.get('id'))==missing['media']:
                     media(db,owner,original);save(db,owner,missing['media'],detail)
             elif media_page:
-                rows,after=page(graph,'/v27.0/me/media','id,permalink',cursor)
+                rows,after=page(graph,'/v27.0/me/media','id,permalink,caption',cursor)
                 for row in rows:media(db,owner,row)
                 db.execute('UPDATE ig_comment_sync SET media_after=?,media_refresh=? WHERE owner=?',(after,now,owner))
             else:

@@ -313,7 +313,7 @@ def read_target(profile,task_id,kind,before=None):
             if not channel:
                 raise unavailable()
             cur.execute("""SELECT id::text,external_id,direction,author_name,body,message_type,
-                COALESCE(happened_at,created_at) AS at
+                COALESCE(happened_at,created_at) AS at, raw
               FROM saas_crm_messages WHERE tenant_id=%s::uuid AND channel=%s AND kommo_lead_id=%s
               AND direction IN ('incoming','outgoing')
               AND (%s::uuid IS NULL OR (COALESCE(happened_at,created_at),id)<(
@@ -327,11 +327,14 @@ def read_target(profile,task_id,kind,before=None):
             for value in reversed(rows[:50]):
                 row=dict(value)
                 external_id=row.pop('external_id')
+                raw=row.pop('raw',None)
                 if external_id and row['message_type'] in kinds:
+                    from tenant_media_evidence import media_version
+                    version = {'expected_media_version': media_version(raw)} if source['provider']=='connect' else {}
                     row['attachment_url']='/api/platform/crm/chat/attachment?'+urlencode({
                         'linked_task_id':task_id,'lead_id':source['lead_id'],'message_id':external_id,
                         'channel_id':source['channel_id'],'conversation_id':source['conversation_id'],
-                        'expected_tenant_id':tenant,'expected_user_id':profile['telegram_id']})
+                        'expected_tenant_id':tenant,'expected_user_id':profile['telegram_id'],**version})
                 messages.append(row)
             return public({'kind':kind,'messages':messages,
                            'next_before':rows[49]['id'] if len(rows)>50 else None})

@@ -27,6 +27,11 @@
     schedule();
     return {retry,fail:()=>{retry.hidden=false;}};
   };
+  window.tenantPublicationHeading=(heading,caption,url)=>{
+    if(!url){heading.textContent=caption;return;}
+    const link=document.createElement('a');link.href=url;link.target='_blank';
+    link.rel='noopener noreferrer';link.textContent=caption;heading.replaceChildren(link);
+  };
   window.tenantCommentPublications=({panel,body,identify,render,ownerJournal=false})=>{
     const groups=new Map(),heading=document.createElement('h3'),list=document.createElement('div');
     heading.dataset.publicationCaption='';
@@ -45,10 +50,22 @@
       headingMenu.append(button,note);heading.after(headingMenu);
     }
     let selected=null;
+    function showCaption(group){
+      window.tenantPublicationHeading(heading,group.caption||group.title,group.url);
+    }
+    function updateCaption(item,group){
+      if(typeof item.caption==='string'&&item.caption.trim())group.caption=item.caption.trim();
+      if(typeof item.title==='string'&&item.title.trim()){
+        group.title=item.title.trim();
+        group.button.firstElementChild.textContent=group.title;
+      }
+      if(item.url)group.url=item.url;
+      if(selected===item.id)showCaption(group);
+    }
     function choose(id,focus=false){
       const group=groups.get(id);if(!group)return;
       if(selected!==id)panel.footer?.replaceChildren();
-      selected=id;head.hidden=false;heading.textContent=group.caption||group.title;headingMenu.hidden=false;headingMenu.open=false;
+      selected=id;head.hidden=false;showCaption(group);headingMenu.hidden=false;headingMenu.open=false;
       for(const [key,item] of groups)item.button.setAttribute('aria-pressed',String(key===id));
       body.replaceChildren(group.contents);panel.select({focus,key:id});
     }
@@ -59,7 +76,7 @@
       groups.clear();list.replaceChildren();body.replaceChildren();panel.footer?.replaceChildren();head.hidden=true;heading.textContent='';headingMenu.hidden=true;headingMenu.open=false;
     }
     return {
-      update(rows,{append=false}={}){
+      update(rows,{append=false,metadataRows=[]}={}){
         const prior=selected;if(!append)clear();
         for(const row of rows){
           const item=identify(row);
@@ -70,14 +87,14 @@
             const button=document.createElement('button');button.type='button';button.className='operator-row';
             const name=document.createElement('span');name.className='operator-publication-name';name.textContent=title;button.append(name);panel.markPublication?.(button);button.setAttribute('aria-pressed','false');
             button.onclick=()=>choose(item.id,true);
-            const contents=document.createElement('div');group={button,contents,title,caption:typeof item.caption==='string'?item.caption.trim():''};
+            const contents=document.createElement('div');group={button,contents,title,caption:typeof item.caption==='string'?item.caption.trim():'',url:item.url};
             groups.set(item.id,group);list.append(button);
-          }else if(typeof item.title==='string'&&item.title.trim()&&group.title===text()[0]){
-            group.title=item.title.trim();group.button.firstElementChild.textContent=group.title;
-            if(typeof item.caption==='string'&&item.caption.trim())group.caption=item.caption.trim();
-            if(selected===item.id)heading.textContent=group.caption||group.title;
-          }
+          }else updateCaption(item,group);
           group.contents.append(render(row));
+        }
+        for(const row of metadataRows){
+          const item=identify(row),group=item&&groups.get(item.id);
+          if(group)updateCaption(item,group);
         }
         const candidate=groups.has(prior)?prior:groups.keys().next().value;
         if(restoreId&&groups.has(restoreId)){const id=restoreId;restoreId=null;choose(id);}

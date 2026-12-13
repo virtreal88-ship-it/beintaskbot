@@ -131,7 +131,7 @@ async function browserTest(){
      await tab.locator('#appUserMenu #dialogConsultationBell').waitFor();
      assert.equal(await tab.locator('#appUserMenu #appWorkStatusTrigger').count(),1);
     }else{
-     await tab.locator('.app-topbar-actions #appWorkStatus + #dialogConsultationBell').waitFor();
+     await tab.locator('.app-topbar-actions #dialogConsultationBell ~ #appWorkStatus').waitFor();
     }
     assert.equal(await options.isVisible(),false);
     const box=await trigger.boundingBox();assert.ok(box&&box.x>=0&&box.x+box.width<=width+1);
@@ -154,7 +154,7 @@ async function browserTest(){
      await avatar.click();
      assert.equal(await trigger.isVisible(),true);
      await tab.setViewportSize({width,height:850});
-     await tab.locator('.app-topbar-actions #appWorkStatus + #dialogConsultationBell').waitFor();
+     await tab.locator('.app-topbar-actions #dialogConsultationBell ~ #appWorkStatus').waitFor();
      assert.match(await trigger.getAttribute('aria-label'),/Oflayn/);
      assert.equal(posted,1,'responsive placement does not save again');
     }

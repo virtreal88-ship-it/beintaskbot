@@ -2,7 +2,7 @@
  * No provider keys, remote iframe, message sends, or local HTTP requests. */
 (() => {
   'use strict';
-  let identity='',revision=0,polling=false,timer=null,enabled=true,admissionPaused=false,online=false,testNumber='',sources=[],calls=[],session=null,modal=null;
+  let identity='',revision=0,polling=false,timer=null,enabled=true,admissionPaused=false,admissionResumeAt=0,online=false,testNumber='',sources=[],calls=[],session=null,modal=null;
   const pendingRecordings=new Map();
   const sourceOf=route=>sources.find(item=>String(item.channel_id)===String(route?.channel_id))||{online:false};
   let ringContext=null,ringTimer=null,ringing=false;const ringNodes=new Set();
@@ -371,7 +371,7 @@
     if(polling||!identity)return;polling=true;const generation=revision;
     try{
       const result=await api();if(generation!==revision||key()!==identity)return;
-      enabled=result.enabled===true;admissionPaused=result.admission_paused===true;online=result.online===true;testNumber=/^[0-9]{5,22}$/.test(result.test_number||'')?result.test_number:'';calls=result.calls||[];
+      enabled=result.enabled===true;admissionPaused=result.admission_paused===true;admissionResumeAt=Date.parse(result.admission_resume_at||'')||0;online=result.online===true;testNumber=/^[0-9]{5,22}$/.test(result.test_number||'')?result.test_number:'';calls=result.calls||[];
       sources=Array.isArray(result.sources)?result.sources:[];
       const s=session;if(admissionPaused&&!s&&modal)closeModal();if(s){s.controlBusySince=null;s.controlWarning='';}
       if(s&&!s.call?.id){const recovered=calls.find(c=>c.request_matches&&sameRoute(c,s.route));if(recovered)s.call=recovered;}
@@ -409,7 +409,8 @@
     const s=session;
     const connecting=s?.sent&&s.call&&!s.stopping&&!terminal(s.call)&&!s.controlBusySince&&
       (!s.answered||!s.pcmSent||s.call.direction==='inbound'&&s.call.state!=='connected');
-    timer=setTimeout(()=>void poll(),!enabled||(admissionPaused&&!s&&!pendingRecordings.size)?30000:connecting?500:2000);
+    const pausedDelay=admissionResumeAt>0?Math.min(30000,Math.max(250,admissionResumeAt-Date.now())):30000;
+    timer=setTimeout(()=>void poll(),!enabled?30000:(admissionPaused&&!s&&!pendingRecordings.size)?pausedDelay:connecting?500:2000);
   }
   function mount(){
     const host=document.getElementById('operatorBrowserCallHost'),route=window.tenantOperator?.currentDialog;if(!host)return;
@@ -420,7 +421,7 @@
     button.innerHTML='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M7 3H4a1 1 0 0 0-1 1c0 9.4 7.6 17 17 17a1 1 0 0 0 1-1v-3l-5-2-2 2a14 14 0 0 1-7-7l2-2-2-5Z"/></svg>';
     button.onclick=()=>{if(session&&terminal(session.call)){release(session);session=null;}show(route);};host.append(button);
   }
-  function changed(){const fresh=key();if(fresh!==identity){revision++;if(session){diagnostic(session,'auth_changed');void stop(session);release(session);session=null;}closeModal();pendingRecordings.clear();identity=fresh;enabled=true;admissionPaused=false;calls=[];sources=[];online=false;}mount();void poll();}
+  function changed(){const fresh=key();if(fresh!==identity){revision++;if(session){diagnostic(session,'auth_changed');void stop(session);release(session);session=null;}closeModal();pendingRecordings.clear();identity=fresh;enabled=true;admissionPaused=false;admissionResumeAt=0;calls=[];sources=[];online=false;}mount();void poll();}
   document.addEventListener('tenant-profile',changed);document.addEventListener('tenant-chat-attachments-ready',mount);
   // Returning to a cached workspace can confirm the same login without
   // emitting tenant-profile. Resume promptly after that successful check.

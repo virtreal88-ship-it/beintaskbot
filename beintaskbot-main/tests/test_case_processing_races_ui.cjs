@@ -1,7 +1,7 @@
 // Synthetic, in-memory campaign responses; never calls a provider.
 const fs=require('node:fs'),assert=require('node:assert/strict'),{JSDOM}=require('../.support-test-deps/node_modules/jsdom');
 const source=fs.readFileSync('docs/tenant-knowledge-campaigns.js','utf8'),tick=()=>new Promise(r=>setTimeout(r,0));
-const campaign=(id='one',status='awaiting_budget',version=1)=>({id,status,version,channel_ids:[],max_calls:2,max_tokens:48000,media_policy:{allow_external_media:false,allow_paid_asr:false,max_main_calls:1,max_asr_calls:0,max_vision_calls:0},cards:1});
+const campaign=(id='one',status='awaiting_budget',version=1)=>({id,status,version,channel_ids:[],max_calls:2,max_tokens:48000,media_policy:{allow_external_media:false,allow_paid_asr:false,max_main_calls:1,max_asr_calls:0,max_vision_calls:0},cards:1,progress:{mode:'case_media',case_id:'fixture-case',plan_hash:'fixture',attachment_count:1}});
 function create(){const w=new JSDOM('<div id="cases"></div>',{url:'https://fixture.test/app',runScripts:'outside-only'}).window;w.setTimeout=()=>0;w.eval(source);return w;}
 function ctx(w,tenant,api,extra={}){return {lang:()=> 'en',expected:()=>({expected_tenant_id:tenant,expected_user_id:1}),channels:[],agents:[],api,...extra};}
 function consent(w){const c=w.document.querySelector('[data-consent]');c.checked=true;c.onchange();return w.document.querySelector('[data-actions] button');}

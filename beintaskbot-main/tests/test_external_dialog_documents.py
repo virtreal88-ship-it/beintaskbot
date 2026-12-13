@@ -93,6 +93,22 @@ def test_all_document_types_inherit_exact_route_without_connect_or_ai(external):
     assert 'dialog_unavailable' not in inbox.detail(PROFILE,ticket['id'])['ticket']
 
 
+@pytest.mark.parametrize('provider', ['tiktok', 'instagram'])
+def test_social_case_detail_exposes_owner_delete_and_removes_case(external, provider):
+    db, _ = external
+    ticket, _ = create(external, 'ticket', {'title':'Social case','description':'Synthetic issue'})
+    db.execute("""UPDATE saas_external_dialog_routes SET provider=%s WHERE tenant_id=%s
+      AND id=(SELECT external_route_id FROM saas_support_tickets WHERE tenant_id=%s AND id=%s)""",
+      (provider,A,A,ticket['id']))
+    db.commit()
+    import tenant_support_inbox_store as inbox
+    result = inbox.detail(PROFILE,ticket['id'])
+    assert result['ticket']['channel_name'] == {'tiktok':'TikTok','instagram':'Instagram'}[provider]
+    assert result['capabilities'] == {'update':False,'delete':True}
+    assert inbox.delete(PROFILE,ticket['id']) == {'id':ticket['id'],'deleted':True}
+    assert not inbox.listing(PROFILE,search='Social case')['tickets']
+
+
 def test_task_from_tiktok_dialog_is_visible_in_crm_after_reopen(external):
     from tenant_crm_native_tasks import create_task,NativeTaskAccessError
     db,proof=external

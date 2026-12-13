@@ -81,6 +81,13 @@ def test_search_live_link_before_paging_and_respects_visibility(offline, monkeyp
         assert tasks(query,actor=77)==[]
         assert sorted(tasks(query,actor=78))==expect
         assert tasks(query,actor=79)==[]
+    for actor, expected in [(11, [12]), (77, []), (78, [12]), (79, [])]:
+        rows, total = repo.list_deals(tenant_id=A, search_actor_id=actor, search='Needle A', lead_id=12, limit=1)
+        assert [row['kommo_lead_id'] for row in rows] == expected
+        assert total == len(expected)
+        db.commit()
+    assert repo.list_deals(tenant_id=A, search='Needle A', search_actor_id=11, lead_id=13, limit=1) == ([], 0)
+    db.commit()
     assert deals('Previous snapshot')==([12],1)
     assert '41' in tasks('Earlier task')
 

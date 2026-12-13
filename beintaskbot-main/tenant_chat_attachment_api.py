@@ -204,11 +204,18 @@ def handler(member_from_request, request_provider, logger):
             if automatic_photo and (item.get('provider') != 'connect' or item['row']['message_type'] not in automatic_kinds):
                 raise TenantLinearError('Bu fayl növü üçün avtomatik baxış mümkün deyil.', 400)
             key = _media_key(session, item, lead, message)
-            if expected_version and item.get('provider')=='connect':
-                tag = '"' + hashlib.sha256(json.dumps([session['telegram_id'], key]).encode()).hexdigest() + '"'
-                headers['ETag'] = tag
-                if getattr(request, 'headers', {}).get('If-None-Match') == tag:
-                    return web.Response(status=304,headers=headers)
+            request_headers = getattr(request, 'headers', {})
+            # The persisted Connect object reference and native binding generation
+            # fence the immutable message attachment; the viewer and exact route
+            # fence the browser validation proof (in particular task-only reads).
+            tag = None
+            if expected_version and item.get('provider')=='connect' and key[4] and key[5]:
+                proof = [session['telegram_id'], key, scope, expected_version,
+                         [request.query.get(k) for k in
+                          ('case_id', 'case_message_id', 'case_version', 'support_ticket_id')]]
+                tag = '"' + hashlib.sha256(json.dumps(proof,sort_keys=True,default=str).encode()).hexdigest() + '"'
+                if not request_headers.get('Range') and request_headers.get('If-None-Match') == tag:
+                    return web.Response(status=304,headers={**headers,'ETag':tag})
             result = _cache_get(key)
             if result is None and video:
                 retained = LARGE_VIDEO_CACHE.get(key)
@@ -280,7 +287,7 @@ def handler(member_from_request, request_provider, logger):
             inline = request.query.get('download')!='1' and (mime.startswith(('image/', 'audio/', 'video/')) or mime in {'application/pdf', 'text/plain'})
             headers['Content-Disposition'] = _content_disposition(filename, inline=inline)
             headers['Accept-Ranges'] = 'bytes'
-            requested_range = _byte_range(getattr(request, 'headers', {}).get('Range'), len(content))
+            requested_range = _byte_range(request_headers.get('Range'), len(content))
             if requested_range is False:
                 headers['Content-Range'] = f'bytes */{len(content)}'
                 return web.Response(status=416, headers=headers)
@@ -292,9 +299,11 @@ def handler(member_from_request, request_provider, logger):
             size = end - start + 1
             headers['Content-Length'] = str(size)
             status = 206 if requested_range is not None else 200
+            if tag and status == 200 and size:
+                headers['ETag'] = tag
             if video and size > MEDIA_CACHE_LIMIT:
                 if VIDEO_STREAM_SLOTS.locked():
-                    for name in ('Content-Disposition', 'Accept-Ranges', 'Content-Range', 'Content-Length'):
+                    for name in ('Content-Disposition', 'Accept-Ranges', 'Content-Range', 'Content-Length', 'ETag'):
                         headers.pop(name, None)
                     error = TenantLinearError('Videolar yüklənir. Bir az sonra yoxlayın.', 429)
                     error.retry_after = 5

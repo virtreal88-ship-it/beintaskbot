@@ -1,4 +1,5 @@
 """Exact /app PWA routes: public install metadata only, no CRM data cache route."""
+import ast
 import struct
 import unittest
 from pathlib import Path
@@ -75,7 +76,7 @@ class TenantAppPwaAssets(unittest.IsolatedAsyncioTestCase):
 
     def test_public_pages_share_wordmark_and_favicon_without_renaming_login_product(self):
         for filename in ('landing.html', 'integration-en.html', 'integration-ru.html',
-                         'auth.html', 'connector-landing.html', 'documentation.html',
+                         'auth.html', 'connector-landing.html',
                          'nece-baslamaq.html', 'news.html', 'onboarding.html', 'integration-tour.html'):
             with self.subTest(page=filename):
                 html=(ROOT / 'docs' / filename).read_text(encoding='utf-8')
@@ -84,3 +85,36 @@ class TenantAppPwaAssets(unittest.IsolatedAsyncioTestCase):
         auth=(ROOT / 'docs' / 'auth.html').read_text(encoding='utf-8')
         self.assertIn("connectProduct ? 'connect' : 'beintaskbot'", auth)
         self.assertIn("$('brand-product').textContent", auth)
+
+
+
+class RetiredPublicDocumentation(unittest.IsolatedAsyncioTestCase):
+    async def test_former_public_documentation_is_gone_and_not_cacheable(self):
+        path = ROOT / 'bot.py'
+        tree = ast.parse(path.read_text(encoding='utf-8'))
+        handlers = [
+            node for node in tree.body
+            if isinstance(node, ast.AsyncFunctionDef) and node.name == 'retired_documentation_page'
+        ]
+        routes = [
+            node for node in ast.walk(tree)
+            if isinstance(node, ast.Expr) and isinstance(node.value, ast.Call)
+            and isinstance(node.value.func, ast.Attribute) and node.value.func.attr == 'add_get'
+            and node.value.args and isinstance(node.value.args[0], ast.Constant)
+            and node.value.args[0].value == '/documentation'
+        ]
+        self.assertEqual(len(handlers), 1)
+        self.assertEqual(len(routes), 1)
+        self.assertFalse((ROOT / 'docs' / 'documentation.html').exists())
+        self.assertFalse((ROOT / 'documentation.html').exists())
+        app = web.Application()
+        # Use the production handler and route without starting webhook/background workers.
+        scope = {'web': web, 'app_web': app}
+        exec(compile(ast.Module(body=[*handlers, *routes], type_ignores=[]), str(path), 'exec'), scope)
+        async with TestClient(TestServer(app)) as client:
+            for method in ('GET', 'HEAD'):
+                with self.subTest(method=method):
+                    response = await client.request(method, '/documentation?legacy=1')
+                    self.assertEqual(response.status, 410)
+                    self.assertEqual(response.headers.get('Cache-Control'), 'no-store')
+                    self.assertEqual(await response.read(), b'')
