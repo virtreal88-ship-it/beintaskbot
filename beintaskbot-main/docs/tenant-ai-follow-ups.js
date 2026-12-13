@@ -42,7 +42,7 @@
   const parameterLabels=()=>({
     ru:{target:'Источник сделки',previous:'Из предыдущего шага',existing:'Существующая сделка — явный выбор сотрудником',title:'Название',pipeline_id:'ID воронки',stage_id:'ID этапа',description:'Описание проблемы',next_steps:'Что требуется сделать',responsible_id:'ID сотрудника',status:'Статус задачи',open:'Открыта',completed:'Выполнена'},
     az:{target:'Sövdələşmə mənbəyi',previous:'Əvvəlki addımdan',existing:'Mövcud sövdələşmə — əməkdaşın açıq seçimi',title:'Ad',pipeline_id:'Mərhələlər qrupunun ID-si',stage_id:'Mərhələ ID-si',description:'Problemin təsviri',next_steps:'Nə etmək lazımdır',responsible_id:'Əməkdaş ID-si',status:'Tapşırığın statusu',open:'Açıq',completed:'Tamamlanıb'},
-    en:{target:'Deal source',previous:'From previous step',existing:'Existing deal — explicit staff selection',title:'Title',pipeline_id:'Pipeline ID',stage_id:'Stage ID',description:'Problem description',next_steps:'Next steps',responsible_id:'Employee ID',status:'Task status',open:'Open',completed:'Completed'}
+    en:{target:'Lead source',previous:'From previous step',existing:'Existing lead — explicit staff selection',title:'Title',pipeline_id:'Pipeline ID',stage_id:'Stage ID',description:'Problem description',next_steps:'Next steps',responsible_id:'Employee ID',status:'Task status',open:'Open',completed:'Completed'}
   })[window.tenantI18n?.language||'az'];
   function fieldsForStep(step,i) {
     const fields=parameterFields[step.kind];
@@ -153,7 +153,7 @@
     const sentOnly={ru:'Отправлено',az:'Göndərildi',en:'Sent'}[window.tenantI18n?.language||'az'];
     const sentAlreadyClosed={ru:'Отправлено. Диалог уже был закрыт',az:'Göndərildi. Dialoq artıq bağlı idi',en:'Sent. The conversation was already closed'}[window.tenantI18n?.language||'az'];
     const sendUntil={ru:'Отправить до',az:'Göndəriş üçün son vaxt',en:'Send by'}[window.tenantI18n?.language||'az'];
-    const effectWords=({ru:{stage_changed:'Этап изменён',no_unique_or_unchanged_linked_deal:'Этап не изменён: нет одной неизменённой связанной сделки',stage_or_access_unavailable:'Этап недоступен'},az:{stage_changed:'Mərhələ dəyişdirildi',no_unique_or_unchanged_linked_deal:'Mərhələ dəyişdirilmədi: uyğun bağlı sövdələşmə yoxdur',stage_or_access_unavailable:'Mərhələ əlçatan deyil'},en:{stage_changed:'Stage changed',no_unique_or_unchanged_linked_deal:'Stage not changed: no single unchanged linked deal',stage_or_access_unavailable:'Stage unavailable'}})[window.tenantI18n?.language||'az'];
+    const effectWords=({ru:{stage_changed:'Этап изменён',no_unique_or_unchanged_linked_deal:'Этап не изменён: нет одной неизменённой связанной сделки',stage_or_access_unavailable:'Этап недоступен'},az:{stage_changed:'Mərhələ dəyişdirildi',no_unique_or_unchanged_linked_deal:'Mərhələ dəyişdirilmədi: uyğun bağlı sövdələşmə yoxdur',stage_or_access_unavailable:'Mərhələ əlçatan deyil'},en:{stage_changed:'Stage changed',no_unique_or_unchanged_linked_deal:'Stage not changed: no single unchanged linked lead',stage_or_access_unavailable:'Stage unavailable'}})[window.tenantI18n?.language||'az'];
     const notAvailable={ru:'Источник пока не поддерживает такую отправку',az:'Mənbə hələ bu göndərişi dəstəkləmir',en:'This source does not currently support this send'}[window.tenantI18n?.language||'az'];
     const liveStatus=row=>({source_send_unverified:notAvailable,repeat_sent:sentOnly,repeat_sent_rule_changed:sentOnly,
       repeat_sent_and_closed:copy.sent,repeat_sent_dialog_already_closed:sentAlreadyClosed,repeat_sent_dialog_changed:copy.changed,

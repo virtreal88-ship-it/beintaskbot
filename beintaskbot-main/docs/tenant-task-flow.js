@@ -578,7 +578,7 @@
   const contextCopy={
     ru:{back:'Назад',readOnly:'Только просмотр',earlier:'Ранее',noDeal:'Без сделки',priority:'Приоритет',low:'Низкий',normal:'Обычный',high:'Высокий',urgent:'Срочный',reason:'Причина создания',resolution:'Результат выполнения',company:'Компания',contact:'Клиент',case:'Открыть обращение',dialog:'Открыть диалог',deal:'Открыть сделку',createDeal:'Создать сделку',author:'Автор'},
     az:{back:'Geri',readOnly:'Yalnız baxış',earlier:'Əvvəlki',noDeal:'Sövdələşməsiz',priority:'Prioritet',low:'Aşağı',normal:'Adi',high:'Yüksək',urgent:'Təcili',reason:'Yaradılma səbəbi',resolution:'İcra nəticəsi',company:'Şirkət',contact:'Müştəri',case:'Müraciəti aç',dialog:'Dialoqu aç',deal:'Sövdələşməni aç',createDeal:'Sövdələşmə yarat',author:'Müəllif'},
-    en:{back:'Back',readOnly:'Read only',earlier:'Earlier',noDeal:'No deal',priority:'Priority',low:'Low',normal:'Normal',high:'High',urgent:'Urgent',reason:'Reason for creation',resolution:'Completion result',company:'Company',contact:'Customer',case:'Open case',dialog:'Open conversation',deal:'Open deal',createDeal:'Create deal',author:'Author'}
+    en:{back:'Back',readOnly:'Read only',earlier:'Earlier',noDeal:'No lead',priority:'Priority',low:'Low',normal:'Normal',high:'High',urgent:'Urgent',reason:'Reason for creation',resolution:'Completion result',company:'Company',contact:'Customer',case:'Open case',dialog:'Open conversation',deal:'Open lead',createDeal:'Create lead',author:'Author'}
   };
   const contextLabels=()=>contextCopy[window.tenantI18n?.language]||contextCopy.az;
   const nativePath='/api/platform/crm/native/tasks';
@@ -708,7 +708,7 @@
   const salesOutcomeLabels={
     ru:{label:'Результат',choose:'Выберите результат (необязательно)',contacted:'Связались',no_answer:'Нет ответа',interested:'Клиент заинтересован',callback:'Нужно перезвонить',demo:'Договорились о демонстрации',declined:'Клиент отказался',deal_linked:'Сделка привязана'},
     az:{label:'Nəticə',choose:'Nəticə seçin (istəyə görə)',contacted:'Əlaqə saxlanıldı',no_answer:'Cavab yoxdur',interested:'Müştəri maraqlanır',callback:'Geri zəng etmək lazımdır',demo:'Nümayiş razılaşdırıldı',declined:'Müştəri imtina etdi',deal_linked:'Sövdələşmə əlaqələndirildi'},
-    en:{label:'Outcome',choose:'Choose an outcome (optional)',contacted:'Contacted',no_answer:'No answer',interested:'Interested',callback:'Callback needed',demo:'Demo agreed',declined:'Declined',deal_linked:'Deal linked'}
+    en:{label:'Outcome',choose:'Choose an outcome (optional)',contacted:'Contacted',no_answer:'No answer',interested:'Interested',callback:'Callback needed',demo:'Demo agreed',declined:'Declined',deal_linked:'Lead linked'}
   };
   const salesOutcomeCodes=new Set(['contacted','no_answer','interested','callback','demo','declined','deal_linked']);
   const salesOutcomes=()=>salesOutcomeLabels[window.tenantI18n?.language]||salesOutcomeLabels.az;
@@ -759,7 +759,7 @@
   const salesDealLabels={
     ru:{open:'Привязать сделку',choose:'Выберите существующую сделку',link:'Привязать',create:'Создать сделку',empty:'Подходящая сделка недоступна.',stale:'Не удалось обновить связь. Откройте задачу заново.'},
     az:{open:'Sövdələşmə bağla',choose:'Mövcud sövdələşməni seçin',link:'Bağla',create:'Sövdələşmə yarat',empty:'Uyğun sövdələşmə əlçatan deyil.',stale:'Əlaqəni yeniləmək olmadı. Tapşırığı yenidən açın.'},
-    en:{open:'Link a deal',choose:'Select an existing deal',link:'Link',create:'Create deal',empty:'No eligible deal is available.',stale:'Could not update the link. Reopen the task.'}
+    en:{open:'Link a lead',choose:'Select an existing lead',link:'Link',create:'Create lead',empty:'No eligible lead is available.',stale:'Could not update the link. Reopen the task.'}
   };
   async function showSalesDealOptions(host,trigger){
     const snapshot=card,row=snapshot?.task,scope=capture();
@@ -1075,7 +1075,7 @@
 
   const linkedDealStageCopy=()=>({
     ru:{label:'Этап сделки',loading:'Загружаю текущий этап…',unavailable:'Не удалось загрузить этап'},
-    en:{label:'Deal stage',loading:'Loading current stage…',unavailable:'Could not load the stage'},
+    en:{label:'Lead stage',loading:'Loading current stage…',unavailable:'Could not load the stage'},
     az:{label:'Sövdələşmə mərhələsi',loading:'Cari mərhələ yüklənir…',unavailable:'Mərhələni yükləmək mümkün olmadı'}
   }[window.tenantI18n?.language]||{label:'Sövdələşmə mərhələsi',loading:'Cari mərhələ yüklənir…',unavailable:'Mərhələni yükləmək mümkün olmadı'});
   function stageDealReference(value){
@@ -1826,7 +1826,7 @@
   }
   function feedTask(source,onSaved,isCurrent,{offlineRevision}={}){
     const words=({ru:{saved:'Задача сохранена',assignee:'У сделки нет доступного ответственного для задачи.',permission:'Нет прав назначить задачу ответственному по сделке.'},
-      en:{saved:'Task saved',assignee:'This deal has no available assignee.',permission:'You cannot assign a task to the deal owner.'},
+      en:{saved:'Task saved',assignee:'This lead has no available assignee.',permission:'You cannot assign a task to the lead owner.'},
       az:{saved:'Tapşırıq saxlanıldı',assignee:'Sövdələşmənin uyğun məsul şəxsi yoxdur.',permission:'Məsul şəxsə tapşırıq təyin etmək icazəniz yoxdur.'}})[window.tenantI18n?.language];
     return {pendingText:()=>pendingDealTask(source)?.text,pendingDue:()=>pendingDealTask(source)?.due_at,canSubmit:()=>!!pendingDealTask(source),
       submit:async(textValue,due)=>{

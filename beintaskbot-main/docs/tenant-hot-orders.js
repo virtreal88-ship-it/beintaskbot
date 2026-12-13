@@ -83,7 +83,7 @@
     $('hotOrderPrev').disabled=loading || busy || offset===0;
     $('hotOrderNext').disabled=loading || busy || offset+PAGE>=total;
     $('hotOrderPage').textContent=total ? `${offset+1}–${Math.min(offset+rows.length,total)} / ${total}` : '0';
-    $('hotOrderCount').textContent=`${total} sifariş`;
+    $('hotOrderCount').textContent=(window.tenantI18n?.language==="en" ? `${total} ${total===1?"order":"orders"}` : `${total} sifariş`);
   }
   function date(value) {const d=new Date(value);return Number.isNaN(d.getTime()) ? '—' : d.toLocaleString('az-AZ',{day:'2-digit',month:'2-digit',year:'numeric',hour:'2-digit',minute:'2-digit'});}
   function render() {

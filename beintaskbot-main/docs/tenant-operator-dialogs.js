@@ -6116,7 +6116,7 @@
     const c=({
       ru:{pick:'Выберите сделку',link:'Привязать к сделке',linked:'Переписка привязана к сделке',error:'Не удалось привязать переписку. Обновите диалог.'},
       az:{pick:'Sövdələşməni seçin',link:'Sövdələşməyə bağla',linked:'Yazışma sövdələşməyə bağlandı',error:'Yazışmanı bağlamaq mümkün olmadı. Dialoqu yeniləyin.'},
-      en:{pick:'Choose a deal',link:'Link to deal',linked:'Conversation linked to the deal',error:'Could not link the conversation. Refresh the conversation.'}
+      en:{pick:'Choose a lead',link:'Link to lead',linked:'Conversation linked to the lead',error:'Could not link the conversation. Refresh the conversation.'}
     })[i18n.language]||{};
     const area=document.createElement('div');
     area.id='operatorDealProposal';
