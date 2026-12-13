@@ -29,7 +29,7 @@ def _unavailable():
     raise TenantLinearError('task_origin_unavailable', 404)
 
 
-def authorize(cur, profile, origin, *, write=False, env=None):
+def authorize(cur, profile, origin, *, write=False, internal_comment=False, env=None):
     """Authorize the exact live source and work scope inside the CRM transaction."""
     env = os.environ if env is None else env
     scope = configured_receiver(env)
@@ -44,8 +44,12 @@ def authorize(cur, profile, origin, *, write=False, env=None):
     row = route_work(cur, subject, thread, expected_revision=origin['source_revision'])
     if not row:
         _unavailable()
-    if write and (not _writable(subject) or not subject.owner and not work_enabled(env)
-                  or row['state']!='accepted' or row['operator_id']!=subject.actor):
+    owns_episode = row['operator_id'] == subject.actor
+    eligible = row['state'] == 'accepted' and owns_episode
+    if internal_comment and row['state'] == 'closed':
+        eligible = subject.owner or owns_episode
+    can_write = eligible and _writable(subject) and (subject.owner or work_enabled(env))
+    if write and not can_write:
         _unavailable()
     observed = _latest(cur,scope,thread)
     if not observed or observed['platform_message_id']!=row['last_inbound_id']:
@@ -53,7 +57,9 @@ def authorize(cur, profile, origin, *, write=False, env=None):
     result = {'provider':'tiktok','lead_id':0,'channel_id':scope.source_id,
               'conversation_id':thread,'peer_id':observed['participant_id'],
               'source_revision':subject.revision(thread),'confirmed_phone':''}
-    if write:
+    if internal_comment:
+        result['can_comment'] = can_write
+    elif write:
         from tenant_zernio_company import enabled as company_enabled, scoped_route
         if company_enabled(env):
             result['company_route'] = scoped_route(scope,thread)

@@ -253,7 +253,10 @@ def operate(profile,proof,data,*,zernio=False):
                 lock_admission(cur,ident(profile['tenant_id']),int(profile['telegram_id']))
             if zernio:
                 from tenant_zernio_task_origin import authorize
-                proof=authorize(cur,profile,proof,write=writing)
+                if action in ('notes','comment'):
+                    proof=authorize(cur,profile,proof,write=writing,internal_comment=True)
+                else:
+                    proof=authorize(cur,profile,proof,write=writing)
                 tenant,actor,current=ident(profile['tenant_id']),int(profile['telegram_id']),profile
             else:
                 tenant,actor,current=_principal(cur,profile,proof,update=writing)
@@ -288,7 +291,7 @@ def operate(profile,proof,data,*,zernio=False):
                 system_events=_tiktok_created_events(cur,tenant,actor,proof,route_id) if zernio else []
                 conn.commit()
                 return {'notes':notes,'system_events':system_events,'route_revision':proof['source_revision'],
-                        'can_comment':zernio or source_access(current,'update')}
+                        'can_comment':proof.get('can_comment',False) if zernio else source_access(current,'update')}
             explicit_refs=_references(cur,tenant,route_id)
             refs=list(explicit_refs)
             match=_confirmed_contact(cur,tenant,actor,proof['confirmed_phone'],route_id)

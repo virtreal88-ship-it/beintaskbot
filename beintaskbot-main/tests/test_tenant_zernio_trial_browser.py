@@ -338,6 +338,11 @@ def test_owner_reads_both_existing_panes_and_never_polls_old_gateway(width,actio
                 assert not await inbox.get_by_text("Не удалось обновить состояние диалога.",exact=True).is_visible()
                 assert await shell.evaluate("el=>el===window.oldTrialShell")
                 assert not await inbox.locator(".zernio-internal-comment textarea").is_visible()
+                if actions is True:
+                    await inbox.get_by_role("button",name="Комментарий",exact=True).click()
+                    await inbox.locator(".zernio-internal-comment textarea").fill("Closed dialog note")
+                    await inbox.locator(".zernio-internal-comment").get_by_role("button",name="Добавить").click()
+                    await inbox.get_by_text("Closed dialog note",exact=True).wait_for()
             else:
                 assert not await inbox.locator("[data-zernio-work]").is_visible()
             if width < 900:

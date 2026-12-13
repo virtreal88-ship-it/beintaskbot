@@ -692,7 +692,7 @@
         view.work=work; view.action=action;
       }
     }
-    const commentRevision=view.action==='close'?view.work.revision:null;
+    const commentRevision=view.work?.revision;
     if(view.commentRevision!==commentRevision){
       view.commentRevision=commentRevision;
       view.notesRequest=null;
@@ -1186,7 +1186,7 @@
         if(typeof note?.id==='string'&&typeof note.note==='string'&&typeof note.at==='string')
           view.internalComments.set(note.id,note);
       }
-      view.commentAllowed=result.can_comment===true&&revision!==null&&revision!==undefined;
+      view.commentAllowed=result.can_comment===true;
       if(view.commentAllowed&&!view.commentForm.isConnected)view.footer.append(view.commentForm);
       view.selectComment(view.commentSelected);
       renderTimeline(view);

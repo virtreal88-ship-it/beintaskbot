@@ -199,9 +199,9 @@ def test_http_checks_origin_context_and_calls_attested_route(external,monkeypatc
             response=await client.post('/documents',json=payload,headers={'Origin':'https://crm.test'})
             assert response.status==200,await response.text()
             import tenant_zernio_task_origin
-            def authorize(cur,profile,origin,*,write=False):
+            def authorize(cur,profile,origin,*,write=False,internal_comment=False):
                 assert write and origin['source_revision']==proof['source_revision']
-                return {**proof,'confirmed_phone':''}
+                return {**proof,'confirmed_phone':'','can_comment':internal_comment}
             monkeypatch.setattr(tenant_zernio_task_origin,'authorize',authorize)
             zernio={**payload,'action':'zernio_create_deal','expected_route_revision':proof['source_revision'],
                     'request_id':str(uuid.uuid4()),
