@@ -1394,7 +1394,7 @@
     const words=({
       ru:{open:'Открыть обращение',creator:'Создал',unknown:'Не указан',remove:'Удалить обращение',confirm:'Удалить это обращение из CRM? Сделка останется.'},
       az:{open:'Müraciəti aç',creator:'Yaradan',unknown:'Göstərilməyib',remove:'Müraciəti sil',confirm:'Bu müraciət CRM-dən silinsin? Sövdələşmə saxlanacaq.'},
-      en:{open:'Open case',creator:'Created by',unknown:'Not available',remove:'Delete case',confirm:'Delete this case from the CRM? The deal will be kept.'}
+      en:{open:'Open case',creator:'Created by',unknown:'Not available',remove:'Delete case',confirm:'Delete this case from the CRM? The lead will be kept.'}
     })[i18n.language]||{open:'Open case',creator:'Created by',unknown:'Not available',remove:'Delete case',confirm:'Delete this case from the CRM? The deal will be kept.'};
     const paint=ticket=>{
       if(!valid()||!notificationUuid(ticket?.id)||inserted.has(ticket.id))return;

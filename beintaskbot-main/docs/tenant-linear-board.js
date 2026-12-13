@@ -51,7 +51,7 @@
   function restoreColumnDialogFocus(){const trigger=$('tlColumnsOpen');if(!trigger)return;trigger.setAttribute('aria-expanded','false');trigger.focus({preventScroll:true});}
   function closeColumnDialog(){const dialog=$('tlColumnDialog');if(dialog?.open)dialog.close();else dialog?.removeAttribute('open');restoreColumnDialogFocus();}
   function hasAccount(row){const value=String(row.account||'').trim().toLocaleLowerCase('az');return !!value&&!['göstərilməyib','gosterilmeyib','account göstərilməyib','account gosterilmeyib','—','-'].includes(value);}
-  function notice(text){$('tlBoardNotice').textContent=text||'';$('tlBoardNotice').classList.toggle('show',!!text);}
+  function notice(text){$('tlBoardNotice').textContent=(window.tenantI18n?.language==='en' && text==='Linear iş qaydaları hələ aktiv deyil.' ? 'Linear workflows are not enabled yet.' : text)||'';$('tlBoardNotice').classList.toggle('show',!!text);}
   async function api(params='',data){const response=await fetch('/api/platform/linear/tasks'+params,{credentials:'same-origin',cache:'no-store',
     ...(data?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)}:{})});const result=await response.json();
     if(!response.ok||!result.success){const error=new Error(result.error||'Linear sorğusu alınmadı.');error.status=response.status;throw error;}return result;}
@@ -77,7 +77,7 @@
         <div class="sub">Layihə: ${esc(row.project?.name||'—')}</div><div class="sub">Operator: ${esc(row.operator||'—')}</div><div class="sub">İcraçı: ${esc(row.assignee?.name||'—')}</div><div class="sub">${date(row.createdAt)}</div>
         <details style="margin-top:8px"><summary>Açıqlama</summary><div style="white-space:pre-wrap">${esc(row.body)}</div></details><div class="tl-actions">
         ${row.capabilities?.can_edit?'<button class="outline" data-edit>Redaktə</button>':''}${row.capabilities?.can_change_status?'<button class="outline" data-status>Status</button>':''}
-        ${(row.capabilities?.buttons||[]).map(button=>`<button class="outline" data-button-id="${esc(button.id)}">${esc(button.label)}</button>`).join('')}</div></article>`).join('')+'</section>';}).join('')||'<div class="empty">Bu səhifədə uyğun tapşırıq yoxdur. Daha çox düyməsi varsa növbəti səhifəni açın.</div>';
+        ${(row.capabilities?.buttons||[]).map(button=>`<button class="outline" data-button-id="${esc(button.id)}">${esc(button.label)}</button>`).join('')}</div></article>`).join('')+'</section>';}).join('')||(window.tenantI18n?.language==="en" ? '<div class="empty">No matching tasks on this page. Select Show more to see the next page.</div>' : '<div class="empty">Bu səhifədə uyğun tapşırıq yoxdur. Daha çox düyməsi varsa növbəti səhifəni açın.</div>');
   }
   let lastListRead=0;
   function revisit(){if(!loading&&(!lastListRead||loadedSearch!==$('tlSearch').value.trim()||Date.now()-lastListRead>=30000))void load();}

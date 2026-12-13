@@ -4,12 +4,12 @@
     const c=({
       ru:{title:'Диалоги',loading:'Загружаем диалог…',empty:'К сделке не привязан доступный диалог.',error:'Не удалось загрузить диалог.',retry:'Повторить',choose:'Выберите диалог',back:'К выбору диалога',direct:'Напрямую',contact:'По контакту',company:'По компании',relationshipError:'Часть связей CRM временно недоступна.',responsible:'Ответственный'},
       az:{title:'Dialoqlar',loading:'Dialoq yüklənir…',empty:'Sövdələşməyə əlçatan dialoq bağlanmayıb.',error:'Dialoqu yükləmək mümkün olmadı.',retry:'Təkrar et',choose:'Dialoq seçin',back:'Dialoq seçiminə qayıt',direct:'Birbaşa',contact:'Əlaqəyə görə',company:'Şirkətə görə',relationshipError:'CRM əlaqələrinin bir qismi müvəqqəti əlçatan deyil.',responsible:'Məsul şəxs'},
-      en:{title:'Conversations',loading:'Loading conversation…',empty:'There is no accessible conversation linked to this deal.',error:'Could not load conversation.',retry:'Retry',choose:'Choose a conversation',back:'Choose another conversation',direct:'Direct',contact:'By contact',company:'By company',relationshipError:'Some CRM relationships are temporarily unavailable.',responsible:'Responsible'}
+      en:{title:'Conversations',loading:'Loading conversation…',empty:'There is no accessible conversation linked to this lead.',error:'Could not load conversation.',retry:'Retry',choose:'Choose a conversation',back:'Choose another conversation',direct:'Direct',contact:'By contact',company:'By company',relationshipError:'Some CRM relationships are temporarily unavailable.',responsible:'Responsible'}
     })[window.tenantI18n?.language||'az'];
     const linkedCopy=({
       ru:{full:'Более ранние сообщения',scoped:'К переписке по сделке',earlier:'Более ранние сообщения',empty:'В сделке пока нет сообщений этого чата.'},
       az:{full:'Əvvəlki mesajlar',scoped:'Sövdələşmənin yazışmasına qayıt',earlier:'Əvvəlki mesajlar',empty:'Bu sövdələşmədə hələ mesaj yoxdur.'},
-      en:{full:'Earlier messages',scoped:'Back to deal messages',earlier:'Earlier messages',empty:'This deal has no messages from this conversation yet.'}
+      en:{full:'Earlier messages',scoped:'Back to lead messages',earlier:'Earlier messages',empty:'This lead has no messages from this conversation yet.'}
     })[window.tenantI18n?.language||'az'];
     const whatsappCopy=({
       ru:{loading:'Ищем WhatsApp-диалог…',empty:'По этому номеру пока нет доступного WhatsApp-диалога.',

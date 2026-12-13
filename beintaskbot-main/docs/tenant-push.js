@@ -27,7 +27,7 @@
     const response=await fetch('/api/platform/push/devices',{credentials:'same-origin',cache:'no-store',
       ...(data ? {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({...data,expected_tenant_id:String(person.tenant_id),expected_user_id:String(person.telegram_id)})} : {})});
     const result=await response.json();
-    if(!response.ok||!result.success)throw Error(result.error||text('failed'));
+    if(!response.ok||!result.success)throw Error(window.tenantI18n?.language==='en' && result.error==='İcazə yoxdur.' ? 'Permission denied.' : result.error||text('failed'));
     if(result.tenant_id && (String(result.tenant_id)!==String(expected?.tenant_id)||String(result.user_id)!==String(expected?.telegram_id)))throw Error(text('changed'));
     return result;
   }
