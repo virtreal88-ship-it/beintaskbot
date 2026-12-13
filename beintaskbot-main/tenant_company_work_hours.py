@@ -14,6 +14,7 @@ def migrate(cur):
     cur.execute("""CREATE TABLE IF NOT EXISTS saas_company_work_hours (
         tenant_id UUID PRIMARY KEY REFERENCES saas_tenants(id) ON DELETE CASCADE,
         schedule JSONB)""")
+    cur.execute('ALTER TABLE saas_company_work_hours ADD COLUMN IF NOT EXISTS revision BIGINT NOT NULL DEFAULT 1')
 
 
 def validate(value):
@@ -47,6 +48,42 @@ def read(cur, tenant):
     cur.execute('SELECT schedule FROM saas_company_work_hours WHERE tenant_id=%s::uuid', (tenant,))
     row = cur.fetchone()
     return row['schedule'] if row else None
+
+
+def gateway_policy(cur, tenant):
+    cur.execute('SELECT schedule,revision FROM saas_company_work_hours WHERE tenant_id=%s::uuid', (tenant,))
+    row = cur.fetchone()
+    try:
+        return {'revision': int(row['revision']) if row else 0,
+                'schedule': validate(row['schedule']) if row else None}
+    except TenantLinearError:
+        return {'revision': int(row['revision']), 'invalid': True}
+
+
+def publish_gateway_policy(profile):
+    # Explicit owner setting save, not a schedule poll. The supervisor updates
+    # the exact source file without touching its connected messaging session.
+    from tenant_call_sources import remote
+    tenant = str(profile['tenant_id'])
+    with _connect() as conn,conn.cursor() as cur:
+        policy = gateway_policy(cur, tenant)
+        cur.execute('''SELECT gateway_id FROM saas_browser_call_sources
+            WHERE tenant_id=%s::uuid AND enabled=TRUE''', (tenant,))
+        sources = [str(row['gateway_id']) for row in cur.fetchall()]
+    pending = False
+    for source in sources:
+        try:
+            result = remote('/v1/sources/'+source+'/call-hours', {'tenant_id':tenant, **policy})
+            pending |= result.get('applied') is not True
+        except TenantLinearError:
+            pending = True
+    return not pending
+
+
+def profile_schedule(profile):
+    # Company scope comes only from the authenticated platform profile.
+    with _connect() as conn,conn.cursor() as cur:
+        return validate(read(cur, profile['tenant_id']))
 
 
 def open_now(cur, tenant, *, now=None):
@@ -88,6 +125,7 @@ def company_settings(profile, *, writing=False, value=None):
             schedule = validate(value)
             _lock_preferences(cur, tenant, write=True)
             cur.execute("""INSERT INTO saas_company_work_hours (tenant_id,schedule)
-              VALUES(%s::uuid,%s::jsonb) ON CONFLICT(tenant_id) DO UPDATE SET schedule=EXCLUDED.schedule""",
+              VALUES(%s::uuid,%s::jsonb) ON CONFLICT(tenant_id) DO UPDATE SET
+                schedule=EXCLUDED.schedule,revision=saas_company_work_hours.revision+1""",
                         (tenant, _json(schedule) if schedule is not None else None))
         return read(cur, tenant)

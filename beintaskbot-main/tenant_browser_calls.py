@@ -465,6 +465,10 @@ def sync(c,data):
         boot=str(uuid.UUID(data['boot_id']));seq=data['seq']
         active=data['active'];ended=data['ended'];results=data.get('results',[])
         closed=data.get('closed_process_boots',[])
+        retained=data.get('retained_recordings',[])
+        if (not isinstance(retained,list) or len(retained)>20 or (retained and not c.get('managed'))
+            or any(not isinstance(item,str) or not ID.fullmatch(item) for item in retained)):
+            raise ValueError()
         if not isinstance(closed,list) or len(closed)>16 or (closed and not c.get('managed')):raise ValueError()
         closed=[str(uuid.UUID(value)) for value in closed]
         if boot in closed or len(set(closed))!=len(closed):raise ValueError()
@@ -677,9 +681,17 @@ def sync(c,data):
         if offer_recordings:
             cur.execute('''SELECT id,provider_id,recording_id FROM saas_browser_calls WHERE tenant_id=%s::uuid AND gateway_id=%s::uuid
               AND (boot_id=%s::uuid OR %s) AND consent=TRUE AND provider_id IS NOT NULL
-              AND created_at>now()-interval '24 hours' ORDER BY (recording_id IS NULL) DESC,created_at ASC LIMIT 20''',(c['tenant_id'],c['gateway_id'],boot,bool(c.get('managed'))))
+              AND (created_at>now()-interval '24 hours' OR
+                  (provider_id=ANY(%s::text[]) AND created_at>now()-interval '30 days'))
+              ORDER BY (provider_id=ANY(%s::text[])) DESC,(recording_id IS NULL) DESC,created_at ASC LIMIT 20''',
+              (c['tenant_id'],c['gateway_id'],boot,bool(c.get('managed')),retained,retained))
             recordings=[{'call_id':str(r['id']),'provider_id':r['provider_id'],'saved':bool(r['recording_id'])} for r in cur.fetchall()]
         response={'commands':commands,'recordings':recordings,'ack_seq':seq}
+        if 'call_hours_revision' in data:
+            from tenant_company_work_hours import gateway_policy
+            policy = gateway_policy(cur, c['tenant_id'])
+            if data['call_hours_revision'] != policy['revision']:
+                response['call_hours'] = policy
         if reject_incoming:
             response['reject_incoming']=sorted(set(reject_incoming))
         return response

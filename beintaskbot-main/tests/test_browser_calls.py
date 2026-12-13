@@ -518,3 +518,30 @@ def test_owner_work_hours_are_company_scoped_and_allow_overnight(gateway,monkeyp
         assert hours.open_now(cur,B,now=monday)
         assert hours.open_now(cur,A,now=datetime(2026,12,12,23,59,tzinfo=timezone.utc))
         assert not hours.open_now(cur,A,now=datetime(2026,12,13,0,0,tzinfo=timezone.utc))
+
+
+def test_explicit_retained_managed_spool_can_recover_after_weekend_without_cross_scope(gateway):
+    db,_,cfg=gateway
+    expected=str(uuid.uuid4())
+    outsider=str(uuid.uuid4())
+    for call_id,tenant,gateway_id,provider_id,age in (
+        (expected,A,GATEWAY,'deferred-weekend',3),
+        (str(uuid.uuid4()),A,GATEWAY,'unlisted-weekend',3),
+        (str(uuid.uuid4()),A,GATEWAY,'expired-weekend',31),
+        (outsider,B,str(uuid.uuid4()),'other-tenant',3),
+    ):
+        db.execute('''INSERT INTO saas_browser_calls
+          (id,tenant_id,gateway_id,boot_id,channel_id,conversation_id,lead_id,peer_jid,
+           actor_id,provider_id,direction,state,consent,created_at)
+           VALUES(%s::uuid,%s::uuid,%s::uuid,%s::uuid,%s::uuid,%s,41,%s,
+            11,%s,'outbound','ended',TRUE,now()-(%s * interval '1 day'))''',
+          (call_id,tenant,gateway_id,BOOT,CA if tenant==A else CB,CONVERSATION,CONVERSATION,provider_id,age))
+    db.execute('UPDATE saas_browser_call_gateways SET recordings_offered_at=NULL')
+    db.commit()
+    managed={**cfg,'managed':True}
+    request={**snapshot(2),'retained_recordings':['deferred-weekend','expired-weekend','other-tenant']}
+    assert calls.sync(managed,request)['recordings']==[
+        {'call_id':expected,'provider_id':'deferred-weekend','saved':False}
+    ]
+    with pytest.raises(TenantLinearError):
+        calls.sync(cfg,{**request,'seq':3})

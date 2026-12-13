@@ -32,12 +32,13 @@ def handler(member_from_request, origin: str, logger):
                     return web.json_response({'success': False, 'error': 'Sorğu düzgün deyil.'}, status=400)
                 if data.get('action') == 'work_hours':
                     from tenant_ai_agents_api import _expected
-                    from tenant_company_work_hours import company_settings
+                    from tenant_company_work_hours import company_settings, publish_gateway_policy
                     _expected(data, profile)
                     if set(data) != {'action', 'work_hours', 'expected_tenant_id', 'expected_user_id'}:
                         raise TenantLinearError('Недопустимая настройка графика.', 400)
                     result = {'work_hours': await asyncio.to_thread(
                         company_settings, profile, writing=True, value=data['work_hours'])}
+                    result['call_policy_applied'] = await asyncio.to_thread(publish_gateway_policy, profile)
                 elif data.get('action') == 'summary_language':
                     from tenant_ai_agents_api import _expected
                     from tenant_summary_language import save

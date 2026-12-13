@@ -437,11 +437,18 @@ def handlers(context: AuthApiContext) -> dict[str, Callable]:
                 developer_directory = await session_io.run(workspace_directory, profile)
             except Exception as error:
                 context.logger.warning("Developer directory lookup failed (%s)", type(error).__name__)
+        call_hours = {'known': False}
+        try:
+            from tenant_company_work_hours import profile_schedule
+            call_hours = {'known': True, 'schedule': await session_io.run(profile_schedule, profile)}
+        except Exception as error:
+            context.logger.warning("Company work hours lookup failed (%s)", type(error).__name__)
         safe_profile = {key: value for key, value in profile.items() if key != "workflow"}
         return web.json_response({
             "success": True, "member": safe_profile, "capabilities": capabilities,
             "role_permissions": context.role_permissions, "integrations": integrations,
             "companies": companies, "members": members, "account": account,
+            "call_work_hours": call_hours,
             **({"developer_directory": developer_directory} if developer_directory is not None else {}),
         })
 

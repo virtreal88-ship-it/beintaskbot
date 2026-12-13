@@ -108,7 +108,7 @@ async function main(){
   calls=[{id:'over-editor',channel_id:'source',conversation_id:'994102135103@s.whatsapp.net',lead_id:41,state:'incoming',direction:'inbound',claimed:false}];
   await p.evaluate(()=>{
     document.dispatchEvent(new Event('tenant-auth-invalid'));
-    window.tenantProfileSnapshot={member:{...tenantOperator.member,active:true}};
+    window.tenantProfileSnapshot={member:{...tenantOperator.member,active:true},call_work_hours:{known:true,schedule:null}};
     document.dispatchEvent(new Event('tenant-dialog-reauthorized'));
   });
   const panel=p.locator('.browser-call-panel');

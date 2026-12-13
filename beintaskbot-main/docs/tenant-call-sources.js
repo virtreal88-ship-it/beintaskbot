@@ -4,10 +4,18 @@
   const profile=()=>window.tenantOperator?.member||window.tenantProfileSnapshot?.member;
   const identity=p=>String(p?.tenant_id||'')+':'+String(p?.telegram_id||'');
   const node=(tag,text)=>{const e=document.createElement(tag);if(text!==undefined)e.textContent=text;return e;};
-  function close(){if(!current)return;clearTimeout(current.timer);current.controller?.abort();current.preferenceController?.abort();current.dialog.close();current.dialog.remove();current=null;}
+  const localHours=owner=>window.tenantCompanyCallHours?.state(owner)||'open';
+  const quietText=()=>({ru:'Проверка звонков возобновится в рабочее время.',az:'Zəng yoxlaması iş saatlarında davam edəcək.',en:'Call checks will resume during working hours.'}[window.tenantI18n?.language]||'Zəng yoxlaması iş saatlarında davam edəcək.');
+  const localMinute=()=>window.tenantCompanyCallHours?.untilMinute()||60000;
+  function close(){if(!current)return;clearTimeout(current.timer);clearTimeout(current.prefTimer);current.controller?.abort();current.preferenceController?.abort();current.dialog.close();current.dialog.remove();current=null;}
   async function update(state,provision=false){
     if(current!==state||identity(profile())!==state.identity){close();return;}
     state.button.disabled=true;clearTimeout(state.timer);state.image.removeAttribute('src');state.image.hidden=true;
+    if(!provision&&localHours(state.owner)!=='open'){
+      state.status.textContent=quietText();state.button.disabled=false;
+      if(localHours(state.owner)==='closed')state.timer=setTimeout(()=>void update(state),localMinute());
+      return;
+    }
     const q=new URLSearchParams({expected_tenant_id:state.owner.tenant_id,expected_user_id:state.owner.telegram_id});
     const controller=new AbortController();state.controller=controller;const timeout=setTimeout(()=>controller.abort(),30000);
     try{
@@ -36,7 +44,12 @@
     const {toggle,prefStatus,prefRetry,copy}=state;
     const valid=()=>current===state&&identity(profile())===state.identity&&profile()?.role==='owner';
     if(!valid())return;
-    toggle.disabled=true;prefRetry.hidden=true;prefStatus.textContent=copy.busy;
+    toggle.disabled=true;prefRetry.hidden=true;prefStatus.textContent=copy.busy;clearTimeout(state.prefTimer);
+    if(enabled===undefined&&localHours(state.owner)!=='open'){
+      prefStatus.textContent=quietText();
+      if(localHours(state.owner)==='closed')state.prefTimer=setTimeout(()=>void preferences(state),localMinute());
+      return;
+    }
     const q=new URLSearchParams({expected_tenant_id:state.owner.tenant_id,expected_user_id:state.owner.telegram_id});
     const controller=new AbortController();state.preferenceController=controller;
     const timeout=setTimeout(()=>controller.abort(),12000);
@@ -76,7 +89,13 @@
     button.onclick=()=>void update(state,true);dialog.addEventListener('cancel',event=>{event.preventDefault();close();});dialog.showModal();toggle.onchange=()=>void preferences(state,toggle.checked);prefRetry.onclick=()=>void preferences(state);void preferences(state);void update(state);
   }
   document.addEventListener('click',event=>{const button=event.target.closest('[data-connect-calls]');if(button)open(button.dataset.connectCalls);});
-  document.addEventListener('tenant-auth-invalid',close);document.addEventListener('tenant-profile',()=>{if(current&&identity(profile())!==current.identity)close();});
+  document.addEventListener('tenant-auth-invalid',close);document.addEventListener('tenant-profile',()=>{
+    if(current&&identity(profile())!==current.identity)close();
+    else if(current&&localHours(current.owner)!=='open'){
+      current.controller?.abort(); current.preferenceController?.abort();
+      void update(current); void preferences(current);
+    }
+  });
   window.addEventListener('pagehide',close);
 })();
 
@@ -99,14 +118,20 @@
     mounts.get(host)?.();let stopped=false,serial=0,controller,pollTimer;
     const owner={...member},scope=identity(owner);
     const valid=()=>!stopped&&host.isConnected&&options.isCurrent?.()!==false&&(!window.tenantProfileSnapshot?.member||identity(window.tenantProfileSnapshot.member)===scope);
-    const paint=sources=>{for(const icon of host.querySelectorAll('[data-call-status-channel]')){
-      const channel=channels.find(c=>String(c.id)===icon.dataset.callStatusChannel),value=channel?state(channel,sources):'unknown';
+    const paint=(sources,localState)=>{for(const icon of host.querySelectorAll('[data-call-status-channel]')){
+      const channel=channels.find(c=>String(c.id)===icon.dataset.callStatusChannel),value=localState||(channel?state(channel,sources):'unknown');
       const title=(labels[window.tenantI18n?.language]||labels.az)[value];icon.classList.add('connect-call-status');icon.dataset.state=value;icon.title=title;icon.setAttribute('role','img');icon.setAttribute('aria-label',title);
       icon.innerHTML='<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M5 3h4l2 5-3 2c1.5 3 3 4.5 6 6l2-3 5 2v4c0 1-1 2-2 2C10 20 4 14 3 5c0-1 1-2 2-2Z"/></svg>';
     }};
     const refresh=async()=>{
       clearTimeout(pollTimer);if(!valid()||document.visibilityState==='hidden'||!host.querySelector('[data-call-status-channel]'))return;const request=++serial;controller?.abort();const active=new AbortController();controller=active;paint(null);
       if(!owner.tenant_id||!owner.telegram_id)return;
+      const hours=window.tenantCompanyCallHours?.state(owner)||'open';
+      if(hours!=='open'){
+        paint(null,hours==='closed'?'outside_hours':'unknown');
+        if(hours==='closed')pollTimer=setTimeout(refresh,window.tenantCompanyCallHours.untilMinute());
+        return;
+      }
       const timer=setTimeout(()=>active.abort(),15000);
       try{const query=new URLSearchParams({expected_tenant_id:owner.tenant_id,expected_user_id:owner.telegram_id,heartbeat:'0'});
         const response=await fetch('/api/platform/browser-calls?'+query,{method:'GET',credentials:'same-origin',cache:'no-store',signal:active.signal});
@@ -115,7 +140,7 @@
     };
     const visibility=()=>{if(document.visibilityState==='hidden'){clearTimeout(pollTimer);serial++;controller?.abort();paint(null);}else void refresh();};
     const stop=()=>{paint(null);stopped=true;serial++;clearTimeout(pollTimer);controller?.abort();window.removeEventListener('pagehide',stop);document.removeEventListener('visibilitychange',visibility);document.removeEventListener('tenant-calls-updated',refresh);document.removeEventListener('tenant-auth-invalid',stop);document.removeEventListener('tenant-profile',changed);};
-    const changed=()=>{if(!valid()){paint(null);stop();}};
+    const changed=()=>{if(!valid()){paint(null);stop();}else if(window.tenantCompanyCallHours)void refresh();};
     mounts.set(host,stop);window.addEventListener('pagehide',stop);document.addEventListener('visibilitychange',visibility);document.addEventListener('tenant-calls-updated',refresh);document.addEventListener('tenant-auth-invalid',stop);document.addEventListener('tenant-profile',changed);
     void refresh();return stop;
   }
@@ -130,9 +155,9 @@
   const profile=()=>window.tenantOperator?.member||window.tenantProfileSnapshot?.member;
   const key=p=>p?.role==='owner'&&p.tenant_id&&p.telegram_id?String(p.tenant_id)+':'+String(p.telegram_id):'';
   const l10n={
-    ru:['Рабочие часы компании','Новые WhatsApp-звонки доступны только по этому расписанию. Переписка и начатые разговоры не прерываются.','Ограничить рабочими часами','Часовой пояс (например, Asia/Baku)','Сохранить график','График сохранён.','Не удалось загрузить или сохранить график.','Пн Вт Ср Чт Пт Сб Вс','Работает','Открытие','Закрытие','Повторить'],
-    az:['Şirkətin iş saatları','Yeni WhatsApp zəngləri bu qrafiklə məhdudlaşır. Yazışma və davam edən zənglər dayanmır.','İş saatları ilə məhdudlaşdır','Saat qurşağı (məs., Asia/Baku)','Qrafiki saxla','Qrafik saxlanıldı.','Qrafiki yükləmək və ya saxlamaq olmadı.','B.e. Ç.a. Ç. C.a. C. Ş. B.','İş günü','Başlanğıc','Son','Yenidən yoxla'],
-    en:['Company working hours','New WhatsApp calls follow this schedule. Messages and ongoing calls are unaffected.','Limit to working hours','Time zone (e.g. Asia/Baku)','Save hours','Hours saved.','Could not load or save the schedule.','Mon Tue Wed Thu Fri Sat Sun','Working day','Opening','Closing','Try again']
+    ru:['Рабочие часы компании','WhatsApp-звонки доступны только по этому расписанию и завершаются к закрытию. Переписка работает как обычно.','Ограничить рабочими часами','Часовой пояс (например, Asia/Baku)','Сохранить график','График сохранён.','Не удалось загрузить или сохранить график.','Пн Вт Ср Чт Пт Сб Вс','Работает','Открытие','Закрытие','Повторить'],
+    az:['Şirkətin iş saatları','WhatsApp zəngləri bu qrafik üzrə işləyir və iş saatı bitəndə başa çatır. Yazışma davam edir.','İş saatları ilə məhdudlaşdır','Saat qurşağı (məs., Asia/Baku)','Qrafiki saxla','Qrafik saxlanıldı.','Qrafiki yükləmək və ya saxlamaq olmadı.','B.e. Ç.a. Ç. C.a. C. Ş. B.','İş günü','Başlanğıc','Son','Yenidən yoxla'],
+    en:['Company working hours','WhatsApp calls follow this schedule and end at closing time. Messages are unaffected.','Limit to working hours','Time zone (e.g. Asia/Baku)','Save hours','Hours saved.','Could not load or save the schedule.','Mon Tue Wed Thu Fri Sat Sun','Working day','Opening','Closing','Try again']
   };
   const el=(tag,txt='')=>{const e=document.createElement(tag);e.textContent=txt;return e};
   const labelled=(txt,input)=>{const label=el('label',txt+' ');label.append(input);return label};
@@ -192,7 +217,12 @@
         if(!response.ok||!Object.hasOwn(data,'work_hours'))throw Error(data.error||t[6]);
         if(!valid())return;
         loaded=true;paint(data.work_hours);
-        if(write){status.textContent=t[5];document.dispatchEvent(new CustomEvent('tenant-calls-updated'));}
+        if(write){
+          status.textContent=data.call_policy_applied===false?{ru:'График сохранён, но сервер звонков ещё не подтвердил обновление.',az:'Qrafik saxlanıldı, lakin zəng serveri yeniləməni hələ təsdiqləməyib.',en:'Hours saved, but the call service has not confirmed the update.'}[window.tenantI18n?.language]||'Qrafik saxlanıldı, lakin zəng serveri yeniləməni hələ təsdiqləməyib.':t[5];
+          const snapshot=window.tenantProfileSnapshot;
+          if(key(snapshot?.member)===scope)snapshot.call_work_hours={known:true,schedule:data.work_hours};
+          document.dispatchEvent(new CustomEvent('tenant-calls-updated'));
+        }
       }catch(error){if(valid()){status.textContent=error.name==='AbortError'?t[6]:error.message;retry.hidden=loaded;}}
       finally{clearTimeout(timeout);if(valid())save.disabled=!loaded;}
     }
