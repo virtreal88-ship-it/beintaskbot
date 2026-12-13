@@ -664,7 +664,8 @@ def detail(profile, ticket_id, before=None, message_id=None, *, notification_id=
                     else:
                         if current['source_revision']==origin['source_revision']:
                             ticket['external_dialog']=route
-                return {'ticket':ticket,'messages':[],'next_before':None,'external_source':True}
+                return {'ticket':ticket,'messages':[],'next_before':None,'external_source':True,
+                        'capabilities':{'update':False,'delete':policy.profile.get('role')=='owner'}}
             cur.execute('SELECT 1 FROM saas_support_tickets WHERE tenant_id=%s::uuid AND id=%s::uuid AND deal_origin IS NOT NULL',(tenant,ticket_id))
             if cur.fetchone():
                 from tenant_support_deal_cases import detail as deal_detail
