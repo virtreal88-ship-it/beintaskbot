@@ -60,7 +60,8 @@
       document.cookie = `site_language=${language}; Max-Age=31536000; Path=/; SameSite=Lax; Secure`;
     }
   }
-  const allowedUrlLanguage = new URLSearchParams(location.search).get('site_lang');
+  const params = new URLSearchParams(location.search);
+  const allowedUrlLanguage = params.get('site_lang') || params.get('lang');
   let initial = allowedUrlLanguage || localStorage.getItem('crm.site.language') || 'en';
   if (!languages.includes(initial)) initial = 'en';
   apply(initial, Boolean(allowedUrlLanguage));
