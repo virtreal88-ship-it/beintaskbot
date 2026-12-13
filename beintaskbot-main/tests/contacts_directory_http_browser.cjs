@@ -446,7 +446,7 @@ assert(origin && mode && actor && nativeId, 'Required isolated HTTP fixture is m
       await closeCard();
       await popRoute({contacts_source:'kommo',deal_id:'109'});
       await page.locator('#nativeEntityBody').filter({hasText:'Explicit Connect cached context'}).waitFor();
-      assert((await page.locator('#nativeEntityBody').innerText()).includes(language==='en'?'Saved deal context':language==='az'?'Saxlanılan sövdələşmənin konteksti':'Контекст сохранённой сделки'));
+      assert((await page.locator('#nativeEntityBody').innerText()).includes(language==='en'?'Saved lead context':language==='az'?'Saxlanılan sövdələşmənin konteksti':'Контекст сохранённой сделки'));
       await page.reload();
       await current();
       await page.locator('#nativeEntityBody').filter({hasText:'Explicit Connect cached context'}).waitFor();
