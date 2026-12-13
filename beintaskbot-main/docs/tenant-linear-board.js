@@ -62,7 +62,7 @@
     [...statuses,...rows.map(row=>row.state).filter(Boolean)].forEach(state=>{if(state?.id&&!ordered.has(String(state.id)))ordered.set(String(state.id),state);});
     if(selectedState&&!ordered.has(String(filter)))ordered.set(String(filter),selectedState);
     const catalog=[...ordered.values()];
-    $('tlStateFilter').innerHTML='<option value="" data-i18n="linearUiAllstates">Bütün statuslar</option>'+catalog.map(state=>`<option value="${esc(state.id)}">${esc(state.name)} (${rows.filter(row=>row.state?.id===state.id&&hasAccount(row)).length})</option>`).join('');
+    $('tlStateFilter').innerHTML=`<option value="" data-i18n="linearUiAllstates">${esc(window.tenantI18n?.t?.('linearUiAllstates') || 'Bütün statuslar')}</option>`+catalog.map(state=>`<option value="${esc(state.id)}">${esc(state.name)} (${rows.filter(row=>row.state?.id===state.id&&hasAccount(row)).length})</option>`).join('');
     if(ordered.has(String(filter)))$('tlStateFilter').value=filter;
     const hidden=hiddenColumns();
     renderColumnOptions(catalog,hidden);
