@@ -189,7 +189,7 @@ def test_owner_reads_both_existing_panes_and_never_polls_old_gateway(width,actio
                   delete document.hidden;
                   document.dispatchEvent(new Event('visibilitychange'));
                 }""")
-                await row.get_by_text("Resumed preview").wait_for()
+                assert not await row.get_by_text("Resumed preview").count()
                 async with page.expect_response(lambda res:
                     res.url.startswith(ORIGIN+TRIAL+"dialogs?") and "thread=" not in res.url):
                     preview="Fresh preview"
