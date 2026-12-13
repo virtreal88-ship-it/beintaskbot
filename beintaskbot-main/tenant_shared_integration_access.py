@@ -9,6 +9,7 @@ from contextvars import ContextVar
 from functools import wraps
 import inspect
 
+from moderation_demo import reviewer_profile_allowed
 from tenant_linear_policy import TenantLinearError, identifier
 from tenant_policy import TenantPolicy
 from tenant_scoped_access import allows_owned_resource, profile_actor, scoped_access_enabled
@@ -19,7 +20,7 @@ PROVIDERS = frozenset({'kommo', 'kommo_manual', 'beinsystems', 'beinsystems_oper
 LEGACY_ROLES = {'connect': {'owner', 'admin'}, 'chat_ai': {'owner', 'admin'}}
 
 
-def principal(profile):
+def principal(profile, provider=None, action=None):
     if not isinstance(profile, dict):
         raise TenantLinearError('integration_access_denied', 403)
     tenant = identifier(profile.get('tenant_id'))
@@ -28,14 +29,16 @@ def principal(profile):
         actor = int(profile.get('telegram_id'))
     except (ValueError, TypeError):
         raise TenantLinearError('integration_access_denied', 403) from None
-    if actor <= 0:
+    if actor <= 0 and not (
+        provider == 'kommo' and action == 'view' and reviewer_profile_allowed(profile)
+    ):
         raise TenantLinearError('integration_access_denied', 403)
     return tenant, actor
 
 
 def admitted(profile, provider):
     value = _ADMISSION.get()
-    return bool(value and isinstance(profile, dict) and value[:2] == principal(profile) and value[2] == provider)
+    return bool(value and isinstance(profile, dict) and value[2] == provider and value[:2] == principal(profile, provider, value[3]))
 
 
 def current_role(profile, provider):
@@ -130,11 +133,11 @@ def guard(factory, profile, provider, action, *, data=None, required_actions=(),
         _context(existing[0],existing[1],nested_action,action == 'connect',data)
         yield
         return
-    tenant, actor = principal(profile)
+    tenant, actor = principal(profile, provider, action)
     with factory() as conn:
         with conn.cursor() as cur:
             current = read_access_profile(cur, tenant, actor, lock=True)
-            if not current:
+            if not current or (actor < 0 and not reviewer_profile_allowed(current)):
                 raise TenantLinearError('integration_access_denied', 403)
             policy = TenantPolicy(current)
             explicit = policy.has_scoped_access('integrations')
