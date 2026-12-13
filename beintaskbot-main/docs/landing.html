@@ -50,16 +50,53 @@
     .language-options a:hover,.language-options a[aria-current="true"] { background:var(--mint); color:var(--accent-dark); }
     @media (max-width:780px) { .shell{width:min(100% - 30px,600px)} .nav{height:auto;min-height:66px;flex-wrap:wrap;gap:8px;padding-top:8px;padding-bottom:8px}.nav-links:not(.language-switch){display:none}.support-link{display:block}.language-switch{display:flex;gap:8px}.language-menu summary{padding:8px 10px}.hero{padding:50px 0 58px}.hero-grid,.workflow{grid-template-columns:1fr;gap:34px}.dashboard{max-width:440px}.features,.roles{grid-template-columns:1fr}.feature{min-height:auto}section{padding:62px 0}.cta{padding:44px 21px}.footer-line{flex-direction:column}.lead{font-size:17px} }
 
-    .flow-demo {background:#18191c;color:#f6f7f8;border:1px solid #36383e;border-radius:18px;padding:clamp(18px,4vw,36px);box-shadow:0 18px 50px #17253520;min-width:0}
-    .flow-demo header {position:static;display:flex;justify-content:space-between;align-items:center;gap:12px;background:transparent;color:#aebbc6;font-size:.85rem}
-    .flow-demo header b {color:#62caff;font-size:1rem}
-    .flow-demo h2 {margin:24px 0 16px;font-size:1.5rem;color:white}
-    .flow-demo details {border-top:1px solid #383a40;padding:14px 0}
-    .flow-demo summary {cursor:pointer;font-weight:600}
-    .flow-demo details[open] summary {color:#68cfff}
-    .flow-demo p {background:#203741;color:#fff;padding:14px;border-radius:10px;margin:14px 0 0}
-    .flow-demo [lang] {display:none}
-    html:lang(en) .flow-demo [lang=en],html:lang(az) .flow-demo [lang=az],html:lang(ru) .flow-demo [lang=ru] {display:inline}
+    .product-extra [lang] { display:none; }
+    html:lang(en) .product-extra [lang=en],html:lang(az) .product-extra [lang=az],html:lang(ru) .product-extra [lang=ru] { display:block; }
+    /* A brighter, editorial presentation with a distinct BeinOne identity. */
+    :root { --ink:#182136; --muted:#606c7c; --line:#e5e9f0; --mint:#eaf4ff; --accent:#126be9; --accent-dark:#0752c4; --bg:#fff; }
+    body { background:#fff; overflow-x:clip; }
+    .shell { width:min(1200px,calc(100% - 48px)); }
+    .nav { position:sticky; top:0; z-index:20; min-height:84px; background:#07384a; color:#fff; box-shadow:0 1px 0 #ffffff19; }
+    .nav::before { content:""; position:absolute; z-index:-1; inset:0 50%; width:100vw; transform:translateX(-50%); background:#07384a; box-shadow:0 1px 0 #ffffff19; }
+    section[id] { scroll-margin-top:100px; }
+    .nav-links { color:#e2eff1; }
+    .nav-links a:hover,.text-link:hover { color:#57cddf; }
+    .primary { border-radius:8px; box-shadow:none; padding:16px 24px; background:#126be9; }
+    .primary:hover { background:#0752c4; }
+    .login { border-radius:8px; background:#174e60; color:#fff; border-color:#326477; }
+    .hero { padding:94px 0 104px; border:0; background:#07384a; color:#fff; }
+    .hero:after { background:radial-gradient(circle,#0d7182 0,transparent 68%); }
+    .hero-grid { grid-template-columns:1fr; gap:0; }
+    h1 { font-size:clamp(42px,5vw,66px); letter-spacing:-.055em; line-height:1.06; }
+    .lead { color:#d4e7eb; }
+    .eyebrow { background:#0c4354; color:#e0f5f5; border-color:#226579; }
+    .eyebrow i { background:#44c4cc; }
+    .hero .text-link { color:#b9e7ef; }
+    .nav .brand img { filter:none; background:#fff; }
+    .nav, .nav::before { transition:background-color .2s ease, box-shadow .2s ease; }
+    .nav.is-scrolled, .nav.is-scrolled::before { background:#fff; box-shadow:0 1px 12px #18213620; }
+    .nav.is-scrolled { color:#182136; }
+    .nav.is-scrolled .brand img { filter:none; }
+    .nav.is-scrolled .nav-links { color:#182136; }
+    .nav.is-scrolled .login, .nav.is-scrolled .language-menu summary { background:#f1f4f7; color:#182136; border-color:#e5e9f0; }
+
+    .language-menu summary { display:flex; align-items:center; justify-content:center; gap:6px; min-width:48px; color:#e2eff1; background:#0d4556; border-color:#2d6878; }
+    .language-menu .language-globe { font-size:18px; line-height:1; }
+    .language-menu .language-current { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%); white-space:nowrap; }
+    .language-menu .language-options { color:#1c2938; text-align:left; }
+    .text-link { color:#1464ca; }
+    section { padding:100px 0; }
+    .section-title h2 { letter-spacing:-.045em; }
+    .feature,.role { border-color:#e9edf3; border-radius:16px; box-shadow:0 6px 25px #1a355508; transition:transform .22s ease,box-shadow .22s ease; }
+    .feature:hover,.role:hover { transform:translateY(-4px); box-shadow:0 15px 35px #1a355516; }
+    .icon { background:#edf5ff; color:#1769dd; }
+    .workflow-wrap { background:#182b49; }
+    .workflow .section-kicker { color:#92c5ff; }
+    .step-no { background:#29466b; color:#b8d8ff; }
+    .role .role-icon { color:var(--accent); }
+    .cta { background:#edf5ff; border-color:#dceafd; }
+    @media (prefers-reduced-motion:reduce) { html { scroll-behavior:auto; } *,*::before,*::after { animation-duration:.01ms!important; animation-iteration-count:1!important; transition-duration:.01ms!important; } }
+    @media (max-width:780px) { .shell{width:calc(100% - 32px)} .hero{padding:52px 0 64px} section{padding:68px 0} .hero-grid{gap:32px} }
   </style>
 </head>
 <body>
@@ -67,8 +104,7 @@
      <a class="brand" href="/"><img src="/assets/beinone-wordmark.png" alt="BeinOne" width="110" height="22" style="display:inline-block;width:110px;max-width:100%;height:auto;vertical-align:middle;border-radius:4px"></a>
     <nav class="nav-links"><a href="#imkanlar" data-copy="features">Features</a><a href="#nece-isleyir" data-copy="how">How it works</a><a href="/news" data-copy="news">News</a><a href="/nece-baslamaq" data-copy="startGuide">Getting started</a></nav>
     <a class="nav-links support-link" href="/?lang=en" data-copy="support">Support</a>
-    <details class="language-menu"><summary aria-label="Choose language">English ▾</summary><div class="language-options" aria-label="Choose language"><a href="/?site_lang=en" data-site-language="en">English</a><a href="/?site_lang=az" data-site-language="az">Azərbaycan</a><a href="/?site_lang=ru" data-site-language="ru">Русский</a></div></details>
-    <a class="login" href="/connector/?lang=en" data-copy="connect">BeinOne Connect <span>→</span></a>
+    <details class="language-menu"><summary aria-label="Choose language"><span class="language-globe" aria-hidden="true">◎</span><span class="language-current">English</span><span aria-hidden="true">⌄</span></summary><div class="language-options" aria-label="Choose language"><a href="/?site_lang=en" data-site-language="en">English</a><a href="/?site_lang=az" data-site-language="az">Azərbaycan</a><a href="/?site_lang=ru" data-site-language="ru">Русский</a></div></details>
     <a class="login" href="/login" data-copy="login">Sign in <span>→</span></a>
   </header>
 
@@ -81,7 +117,6 @@
           <p class="lead"><strong>BeinOne</strong> gündəlik iş axınını sadələşdirən BeinSystems platformasıdır: müştəri müraciətləri, sövdələşmələr, tapşırıqlar və əməkdaşların işi bir ekranda.</p>
           <div class="hero-actions"><a class="primary" href="/register">Pulsuz başla <span>→</span></a><a class="text-link" href="/nece-baslamaq">Necə başlamaq olar →</a></div>
         </div>
-<div class="flow-demo"><header><b>BeinOne</b><span lang="en">Interactive demo</span><span lang="az">İnteraktiv demo</span><span lang="ru">Интерактивное демо</span></header><h2>Atlas Studio</h2><details name="demo-workflow" open><summary><span lang="en">WhatsApp conversation</span><span lang="az">WhatsApp dialoqu</span><span lang="ru">Диалог WhatsApp</span></summary><p><span lang="en">Could you arrange a product demo?</span><span lang="az">Məhsulun demosunu təşkil edə bilərsiniz?</span><span lang="ru">Можно записаться на демонстрацию?</span></p></details><details name="demo-workflow" ><summary><span lang="en">Linked Kommo lead</span><span lang="az">Əlaqəli Kommo sövdələşməsi</span><span lang="ru">Связанная сделка Kommo</span></summary><p><span lang="en">Demo request · Negotiation</span><span lang="az">Demo sorğusu · Danışıqlar</span><span lang="ru">Заявка на демонстрацию · Переговоры</span></p></details><details name="demo-workflow" ><summary><span lang="en">Follow-up task</span><span lang="az">Növbəti tapşırıq</span><span lang="ru">Следующая задача</span></summary><p><span lang="en">Arrange a demo · Today, 15:00</span><span lang="az">Demo təşkil et · Bu gün, 15:00</span><span lang="ru">Согласовать демонстрацию · Сегодня, 15:00</span></p></details></div>
       </div>
     </section>
 
@@ -90,7 +125,7 @@
       <div class="features">
         <article class="feature"><div class="icon">◫</div><h3>Sövdələşmələr</h3><p>Yeni müraciətdən satışa qədər mərhələləri izləyin, məsul şəxsi və növbəti addımı aydın görün.</p></article>
         <article class="feature"><div class="icon">✓</div><h3>Tapşırıqlar</h3><p>Tapşırıq yaradın, icraçı və vaxt təyin edin. Prioritetlər və gecikən işlər diqqətdən kənarda qalmasın.</p></article>
-        <article class="feature"><div class="icon">◌</div><h3>Vahid çat tarixçəsi</h3><p>WhatsApp, Instagram və digər qoşulmuş mənbələrdən yazışmalar bir müştəri kartında toplanır. Foto, video və səsli mesajlar da görünür.</p></article>
+        <article class="feature"><div class="icon">◌</div><h3>Vahid çat tarixçəsi</h3><p>Qoşulmuş və əlçatan mənbələr üzrə dialoqlara, o cümlədən foto, video və səsli mesajlara baxın.</p></article>
         <article class="feature"><div class="icon">✦</div><h3>AI cavabçı və xülasə</h3><p>AI menecerə göndərilməzdən əvvəl cavab qaralaması hazırlayır, dialoqu və səsli mesajları xülasə edir. Xülasəni bir toxunuşla tapşırıq və ya qeyd edin.</p></article>
         <article class="feature"><div class="icon">↗</div><h3>Kommo inteqrasiyası</h3><p>Kommo-dakı müştərilər, vərəqlər, mərhələlər, tapşırıqlar və qeydlər iş prosesinə uyğun sinxronlaşır — əməkdaş ayrıca CRM öyrənmir.</p></article>
         <article class="feature"><div class="icon">◫</div><h3>Linear inteqrasiyası</h3><p>Direktor üçün seçilmiş Linear tapşırıqları ayrıca Təsdiq siyahısında görünür. Bir toxunuşla təsdiq edin, müzakirəyə qaytarın və ya Linear-da açın.</p></article>
@@ -98,6 +133,39 @@
         <article class="feature"><div class="icon">◉</div><h3>Rol və icazələr</h3><p>Hər istifadəçi yalnız öz işinə aid bölmələri və məlumatı görür. Administrator isə bütün prosesi idarə edir.</p></article>
         <article class="feature"><div class="icon">♟</div><h3>Ağıllı bildirişlər</h3><p>Yeni müraciət, tapşırıq və vacib dəyişikliklər düzgün əməkdaşa çatır. Heç bir lead diqqətdən kənarda qalmır.</p></article>
       </div>
+    </div></section>
+
+    <section class="product-extra"><div class="shell">
+      <div class="section-title">
+        <h2 lang="en">More ways to work together</h2><h2 lang="az">Birgə iş üçün daha çox imkan</h2><h2 lang="ru">Больше возможностей для совместной работы</h2>
+      </div>
+      <div class="features">
+        <article class="feature"><div class="icon">◉</div><h3 lang="en">Customer conversations</h3><h3 lang="az">Müştəri dialoqları</h3><h3 lang="ru">Диалоги с клиентами</h3><p lang="en">Manage conversations, assign an operator, transfer work and leave internal comments for your team.</p><p lang="az">Dialoqları idarə edin, əməkdaş təyin edin, ötürün və komanda üçün daxili qeydlər əlavə edin.</p><p lang="ru">Принимайте и передавайте диалоги, назначайте сотрудников и оставляйте внутренние комментарии.</p></article>
+        <article class="feature"><div class="icon">◎</div><h3 lang="en">Support cases</h3><h3 lang="az">Müraciətlər</h3><h3 lang="ru">Обращения</h3><p lang="en">Create support cases from a conversation and track their status and responsible employee.</p><p lang="az">Dialoqdan müraciət yaradın, statusu və məsul əməkdaşı izləyin.</p><p lang="ru">Создавайте обращения из диалога, отслеживайте статус и ответственного.</p></article>
+        <article class="feature"><div class="icon">✦</div><h3 lang="en">AI agents</h3><h3 lang="az">AI agentlər</h3><h3 lang="ru">AI-агенты</h3><p lang="en">Configure assistants and knowledge to help your team work with customer requests.</p><p lang="az">Müştəri sorğuları ilə iş üçün köməkçiləri və bilikləri tənzimləyin.</p><p lang="ru">Настраивайте помощников и базу знаний для работы с запросами клиентов.</p></article>
+        <article class="feature"><div class="icon">◫</div><h3 lang="en">Companies and contacts</h3><h3 lang="az">Şirkətlər və kontaktlar</h3><h3 lang="ru">Компании и контакты</h3><p lang="en">Keep customer information connected to conversations and work in CRM.</p><p lang="az">Müştəri məlumatlarını dialoqlar və CRM işləri ilə əlaqələndirin.</p><p lang="ru">Связывайте данные клиентов с перепиской и работой в CRM.</p></article>
+        <article class="feature"><div class="icon">☎</div><h3 lang="en">WhatsApp calling</h3><h3 lang="az">WhatsApp zəngləri</h3><h3 lang="ru">Звонки WhatsApp</h3><p lang="en">Handle calls alongside customer conversations on supported connected channels.</p><p lang="az">Dəstəklənən qoşulmuş kanallarda zəngləri dialoqlarla birlikdə idarə edin.</p><p lang="ru">Работайте со звонками и перепиской в поддерживаемых подключённых каналах.</p></article>
+        <article class="feature"><div class="icon">▥</div><h3 lang="en">Reports and oversight</h3><h3 lang="az">Hesabatlar və nəzarət</h3><h3 lang="ru">Отчёты и контроль</h3><p lang="en">Review team activity and results with reports available to authorized employees.</p><p lang="az">Səlahiyyətli əməkdaşlar üçün hesabatlarla komandanın işini izləyin.</p><p lang="ru">Отслеживайте работу команды и результаты в доступных сотруднику отчётах.</p></article>
+        <article class="feature"><div class="icon">◷</div><h3 lang="en">Reminders and approvals</h3><h3 lang="az">Xatırlatmalar və təsdiqlər</h3><h3 lang="ru">Напоминания и согласования</h3><p lang="en">Keep follow-ups visible and review work awaiting approval.</p><p lang="az">Növbəti addımları izləyin və təsdiq gözləyən işlərə baxın.</p><p lang="ru">Следите за следующими действиями и работой, ожидающей согласования.</p></article>
+        <article class="feature"><div class="icon">▤</div><h3 lang="en">Knowledge and AI testing</h3><h3 lang="az">Bilik bazası və AI testləri</h3><h3 lang="ru">База знаний и тестирование AI</h3><p lang="en">Organize knowledge and test assistants against your team’s scenarios.</p><p lang="az">Bilikləri sistemləşdirin və köməkçiləri komandanın ssenariləri ilə yoxlayın.</p><p lang="ru">Управляйте знаниями и проверяйте работу помощников на сценариях команды.</p></article>
+        <article class="feature"><div class="icon">⇄</div><h3 lang="en">Connected channels</h3><h3 lang="az">Qoşulmuş kanallar</h3><h3 lang="ru">Подключённые каналы</h3><p lang="en">Work with available WhatsApp, TikTok and website conversations in your workspace.</p><p lang="az">İş məkanınızda mövcud WhatsApp, TikTok və sayt dialoqları ilə işləyin.</p><p lang="ru">Работайте с доступными диалогами WhatsApp, TikTok и чата сайта в рабочем пространстве.</p></article>
+        <article class="feature"><div class="icon">▧</div><h3 lang="en">Orders and finances</h3><h3 lang="az">Sifarişlər və maliyyə</h3><h3 lang="ru">Заказы и финансы</h3><p lang="en">Follow orders and financial information available to your team.</p><p lang="az">Komandanız üçün əlçatan sifarişləri və maliyyə məlumatlarını izləyin.</p><p lang="ru">Отслеживайте заказы и финансовые данные, доступные вашей команде.</p></article>
+        <article class="feature"><div class="icon">◈</div><h3 lang="en">AI analytics</h3><h3 lang="az">AI analitika</h3><h3 lang="ru">AI-аналитика</h3><p lang="en">Review customer risks and conversations with sources available to your team.</p><p lang="az">Komandanız üçün əlçatan mənbələrlə müştəri risklərini və dialoqları nəzərdən keçirin.</p><p lang="ru">Изучайте риски клиентов и проблемные диалоги с доступными команде источниками.</p></article>
+        <article class="feature"><div class="icon">▦</div><h3 lang="en">Sales pipelines</h3><h3 lang="az">Satış qıfları</h3><h3 lang="ru">Воронки продаж</h3><p lang="en">View deals by stage and manage the pipeline as work progresses.</p><p lang="az">Sövdələşmələri mərhələlər üzrə görün və satış prosesini idarə edin.</p><p lang="ru">Просматривайте сделки по этапам и управляйте воронкой по мере работы.</p></article>
+        <article class="feature"><div class="icon">◌</div><h3 lang="en">Media and group chats</h3><h3 lang="az">Media və qrup dialoqları</h3><h3 lang="ru">Медиа и групповые чаты</h3><p lang="en">Work with photos, video and voice messages, and collaborate in available WhatsApp groups.</p><p lang="az">Foto, video və səsli mesajlarla işləyin, əlçatan WhatsApp qruplarında əməkdaşlıq edin.</p><p lang="ru">Работайте с фото, видео и голосовыми сообщениями, участвуйте в доступных группах WhatsApp.</p></article>
+        <article class="feature"><div class="icon">↗</div><h3 lang="en">Integrations and notifications</h3><h3 lang="az">İnteqrasiyalar və bildirişlər</h3><h3 lang="ru">Интеграции и уведомления</h3><p lang="en">Connect supported services and receive updates through available notification channels.</p><p lang="az">Dəstəklənən xidmətləri qoşun və mövcud bildiriş kanalları ilə yenilikləri alın.</p><p lang="ru">Подключайте поддерживаемые сервисы и получайте события через доступные каналы уведомлений.</p></article>
+<article class="feature"><div class="icon">✉</div><h3 lang="en">Queue and unread messages</h3><h3 lang="az">İş növbəsi və oxunmamış mesajlar</h3><h3 lang="ru">Очередь и непрочитанные</h3><p lang="en">Review new conversations and manage your assigned work.</p><p lang="az">Yeni dialoqlara baxın və sizə təyin edilmiş işi idarə edin.</p><p lang="ru">Просматривайте новые диалоги и работу, назначенную сотрудникам.</p></article>
+<article class="feature"><div class="icon">↪</div><h3 lang="en">Conversation transfers</h3><h3 lang="az">Dialoqun ötürülməsi</h3><h3 lang="ru">Передача диалогов</h3><p lang="en">Transfer conversations to colleagues with their history.</p><p lang="az">Dialoqları tarixçəsi ilə birlikdə əməkdaşlara ötürün.</p><p lang="ru">Передавайте диалоги сотрудникам вместе с историей.</p></article>
+<article class="feature"><div class="icon">✎</div><h3 lang="en">Internal notes</h3><h3 lang="az">Daxili qeydlər</h3><h3 lang="ru">Внутренние комментарии</h3><p lang="en">Keep team notes in the conversation, separate from customer messages.</p><p lang="az">Komanda qeydlərini müştəri mesajlarından ayrı saxlayın.</p><p lang="ru">Оставляйте заметки для коллег внутри переписки.</p></article>
+<article class="feature"><div class="icon">☑</div><h3 lang="en">Case tracking</h3><h3 lang="az">Müraciətin izlənməsi</h3><h3 lang="ru">Работа с обращениями</h3><p lang="en">Track case status, priority and ownership.</p><p lang="az">Müraciətin statusunu, prioritetini və məsul şəxsi izləyin.</p><p lang="ru">Отслеживайте статус, приоритет и ответственного обращения.</p></article>
+<article class="feature"><div class="icon">↗</div><h3 lang="en">Developer collaboration</h3><h3 lang="az">Tərtibatçı ilə əməkdaşlıq</h3><h3 lang="ru">Работа с разработчиками</h3><p lang="en">Coordinate support cases with your development team.</p><p lang="az">Dəstək müraciətlərini inkişaf komandası ilə əlaqələndirin.</p><p lang="ru">Передавайте обращения в работу разработчикам и отслеживайте их.</p></article>
+<article class="feature"><div class="icon">◷</div><h3 lang="en">Follow-ups and deadlines</h3><h3 lang="az">Xatırlatmalar və son tarixlər</h3><h3 lang="ru">Напоминания и сроки</h3><p lang="en">Set reminders and keep track of task deadlines.</p><p lang="az">Xatırlatmalar qurun və tapşırıqların son tarixlərini izləyin.</p><p lang="ru">Создавайте напоминания и следите за сроками задач.</p></article>
+<article class="feature"><div class="icon">≡</div><h3 lang="en">Search and filters</h3><h3 lang="az">Axtarış və filtrlər</h3><h3 lang="ru">Поиск и фильтры</h3><p lang="en">Find the conversations, tasks and deals available to you.</p><p lang="az">Sizin üçün əlçatan dialoqları, tapşırıqları və sövdələşmələri axtarın.</p><p lang="ru">Находите доступные диалоги, задачи и сделки.</p></article>
+<article class="feature"><div class="icon">☺</div><h3 lang="en">Reactions and replies</h3><h3 lang="az">Reaksiyalar və cavablar</h3><h3 lang="ru">Реакции и ответы</h3><p lang="en">Reply to messages and use reactions in supported channels.</p><p lang="az">Dəstəklənən kanallarda mesajlara cavab verin və reaksiyalardan istifadə edin.</p><p lang="ru">Отвечайте на сообщения и ставьте реакции в поддерживаемых каналах.</p></article>
+<article class="feature"><div class="icon">▣</div><h3 lang="en">Client context</h3><h3 lang="az">Müştəri məlumatları</h3><h3 lang="ru">Контекст клиента</h3><p lang="en">Access linked company and contact information alongside a conversation.</p><p lang="az">Dialoqda əlaqəli şirkət və kontakt məlumatlarına baxın.</p><p lang="ru">Просматривайте связанные компании и контакты рядом с диалогом.</p></article>
+<article class="feature"><div class="icon">▤</div><h3 lang="en">Night shift report</h3><h3 lang="az">Gecə növbəsi hesabatı</h3><h3 lang="ru">Отчёт ночной смены</h3><p lang="en">Review the night shift report when enabled for your workspace.</p><p lang="az">İş məkanınızda aktivdirsə, gecə növbəsi hesabatına baxın.</p><p lang="ru">Просматривайте отчёт ночной смены, если он доступен команде.</p></article>
+      </div>
+      <p lang="en" style="color:var(--muted);margin-top:24px">Availability depends on your workspace, connected services and employee permissions.</p><p lang="az" style="color:var(--muted);margin-top:24px">İmkanların mövcudluğu iş məkanından, qoşulmuş xidmətlərdən və əməkdaşın icazələrindən asılıdır.</p><p lang="ru" style="color:var(--muted);margin-top:24px">Доступность функций зависит от рабочего пространства, подключённых сервисов и прав сотрудника.</p>
     </div></section>
 
     <section id="nece-isleyir" class="workflow-wrap"><div class="shell workflow">
@@ -118,7 +186,7 @@
       </div>
     </div></section>
 
-    <section><div class="shell cta"><h2>İşinizi daha aydın idarə edin.</h2><p>BeinOne satış, xidmət və operativ komandalara gündəlik işi sistemli şəkildə aparmağa kömək edir.</p><a class="primary" href="/register">Şirkətini qurmağa başla →</a><p><a class="text-link" href="/connector/?lang=az">WhatsApp kanalları üçün BeinOne Connect ilə tanış olun →</a></p></div></section>
+    <section><div class="shell cta"><h2>İşinizi daha aydın idarə edin.</h2><p>BeinOne satış, xidmət və operativ komandalara gündəlik işi sistemli şəkildə aparmağa kömək edir.</p><a class="primary" href="/register">Şirkətini qurmağa başla →</a></div></section>
   </main>
   <footer class="shell"><div class="footer-line"><span>© 2026 BeinSystems</span><span>BeinOne · Biznes üçün iş və müştəri idarəetmə sistemi</span></div></footer>
   <script src="/assets/landing-language.js" defer></script>
