@@ -134,6 +134,180 @@
   function t(key,params={}){let value=copy[key]?.[index[language]]||key;for(const [name,text] of Object.entries(params))value=value.replaceAll('{'+name+'}',String(text));return value;}
   const reasonKeys={assignment_required:'assignmentRequired',agent_selection_required:'agentSelectionRequired',manager_replied:'reasonManagerReplied',verified_employee_reply:'reasonHumanHandoff',operator_agent_assigned:'reasonOperatorAgentAssigned',operator_manual_control:'reasonManualControl',group_channel_requires_resume:'groupChannelResume',group_authorship_unresolved:'groupAuthorship',group_assignment_required:'groupMissing',group_assignment_changed:'groupMissing',group_assignment_required_or_ambiguous:'groupMissing',legacy_channel_ambiguous:'reasonLegacyChannel',server_ai_disabled:'reasonServerAiDisabled',ai_agents_server_disabled:'reasonServerAiDisabled',company_ai_disabled:'reasonCompanyAiDisabled',emergency_stop:'reasonEmergencyStop',ai_emergency_stop:'reasonEmergencyStop',tenant_ai_unavailable:'reasonTenantUnavailable',agent_not_found:'reasonAgentNotFound',agent_disabled:'reasonAgentDisabled',manual_mode:'reasonAgentManualMode',outside_schedule:'reasonAgentOutsideSchedule',connect_policy_blocked:'reasonPolicyBlocked',connect_admission_blocked:'reasonConnectAdmissionBlocked',channel_inactive:'reasonChannelInactive',ambiguous_channel:'reasonAmbiguousChannel',group_messages_not_allowed:'reasonGroupNotAllowed',no_connect_scope:'reasonNoConnectScope',human_handoff:'reasonHumanHandoff',operator_handoff:'reasonHumanHandoff',manager_pause:'reasonManagerPause',customer_requested_manager:'reasonCustomerRequestedManager',integration_disconnected:'reasonIntegrationDisconnected',tenant_not_active:'reasonTenantNotActive',untracked_dialog:'reasonUnknown',conversation_human_or_paused:'reasonUnknown',newer_inbound:'reasonUnknown',trigger_reply_sent_then_handoff:'reasonHumanHandoff'};
   function reason(value){return reasonKeys[String(value||'')]?t(reasonKeys[String(value||'')]):t('reasonUnknown');}
+  Object.assign(copy, {
+  "workspaceLeads": [
+    "Сделки",
+    "Sövdələşmələr",
+    "Leads"
+  ],
+  "workspaceCreateLead": [
+    "+ Создать сделку",
+    "+ Sövdələşmə yarat",
+    "+ Create lead"
+  ],
+  "workspaceLeadSource": [
+    "Источник сделки",
+    "Sövdələşmə mənbəyi",
+    "Lead source"
+  ],
+  "workspaceStage": [
+    "Этап",
+    "Mərhələ",
+    "Stage"
+  ],
+  "workspaceAllStages": [
+    "Все этапы",
+    "Bütün mərhələlər",
+    "All stages"
+  ],
+  "workspaceSearchLeadsCustomersOrStages": [
+    "Поиск по сделке, клиенту или этапу",
+    "Sövdələşmə, müştəri və ya mərhələ axtarın",
+    "Search leads, customers or stages"
+  ],
+  "workspaceOrders": [
+    "Заказы",
+    "İsti sifarişlər",
+    "Orders"
+  ],
+  "workspaceCompanyOrders": [
+    "ЗАКАЗЫ КОМПАНИИ",
+    "ŞİRKƏT SİFARİŞLƏRİ",
+    "COMPANY ORDERS"
+  ],
+  "workspaceNewOrder": [
+    "+ Заказ",
+    "+ Sifariş",
+    "+ New order"
+  ],
+  "workspaceRefresh": [
+    "Обновить",
+    "Yenilə",
+    "Refresh"
+  ],
+  "workspacePrevious": [
+    "← Назад",
+    "← Əvvəlki",
+    "← Previous"
+  ],
+  "workspaceNext": [
+    "Далее →",
+    "Növbəti →",
+    "Next →"
+  ],
+  "workspaceCompanies": [
+    "Компании",
+    "Şirkətlər",
+    "Companies"
+  ],
+  "workspaceCustomerCompaniesAndRelatedCrmRecords": [
+    "Компании клиентов и связанные записи CRM.",
+    "Müştəri şirkətləri və əlaqəli CRM qeydləri.",
+    "Customer companies and related CRM records."
+  ],
+  "workspaceCreateCompany": [
+    "+ Создать компанию",
+    "+ Şirkət yarat",
+    "+ Create company"
+  ],
+  "workspaceApprovals": [
+    "Согласования",
+    "Təsdiq",
+    "Approvals"
+  ],
+  "workspaceSystemApprovals": [
+    "Системные согласования",
+    "Sistem təsdiqləri",
+    "System approvals"
+  ],
+  "workspaceFinance": [
+    "Финансы",
+    "Maliyyə",
+    "Finance"
+  ],
+  "workspaceSaasTransactionLogBalancesFromThe": [
+    "Журнал операций SaaS. Балансы прежнего кабинета сюда не перенесены. Банковские переводы не выполняются.",
+    "SaaS əməliyyat jurnalı. Köhnə kabinetin balansları buraya köçürülməyib. Real bank köçürməsi edilmir.",
+    "SaaS transaction log. Balances from the previous workspace were not transferred. Entries do not initiate bank transfers."
+  ]
+});
+  Object.assign(copy, {
+  "linearUiSearchlinear": [
+    "Поиск в Linear",
+    "Linear-da axtarış",
+    "Search Linear"
+  ],
+  "linearUiFind": [
+    "Найти",
+    "Axtar",
+    "Search"
+  ],
+  "linearUiAllstates": [
+    "Все статусы",
+    "Bütün statuslar",
+    "All statuses"
+  ],
+  "linearUiColumns": [
+    "Столбцы",
+    "Sütunlar",
+    "Columns"
+  ],
+  "linearUiSelectcolumns": [
+    "Выберите видимые столбцы статусов.",
+    "Status sütunlarının görünüşünü seçin.",
+    "Choose which status columns to show."
+  ],
+  "linearUiAllcolumns": [
+    "Показать все столбцы",
+    "Bütün sütunları göstər",
+    "Show all columns"
+  ],
+  "linearUiTask": [
+    "+ Задача",
+    "+ Tapşırıq",
+    "+ Task"
+  ],
+  "linearUiMore": [
+    "Показать ещё",
+    "Daha çox",
+    "Show more"
+  ],
+  "linearUiBoard": [
+    "Доска задач Linear",
+    "Linear tapşırıq lövhəsi",
+    "Linear task board"
+  ],
+  "linearUiClose": [
+    "Закрыть",
+    "Bağla",
+    "Close"
+  ],
+  "linearUiSave": [
+    "Сохранить",
+    "Saxla",
+    "Save"
+  ],
+  "linearUiStatuscolumns": [
+    "Столбцы статусов",
+    "Status sütunları",
+    "Status columns"
+  ],
+  "linearUiRefresh": [
+    "Обновить",
+    "Yenilə",
+    "Refresh"
+  ],
+  "linearUiCount": [
+    "Загружено: {loaded} · Видно: {visible}",
+    "Yüklənib: {loaded} · Görünür: {visible}",
+    "Loaded: {loaded} · Visible: {visible}"
+  ],
+  "linearUiLoading": [
+    "Загрузка…",
+    "Yüklənir…",
+    "Loading…"
+  ]
+});
   const reverse=new Map();for(const [key,values] of Object.entries(copy))for(const value of values)if(value)reverse.set(value,key);
   const nodes=[];const captured=new WeakSet();
   function capture(root){if(!root)return;const walker=document.createTreeWalker(root,NodeFilter.SHOW_TEXT);let node;while(node=walker.nextNode()){if(captured.has(node)||node.parentElement?.closest('script,style,textarea,input,[data-user-content]'))continue;const key=reverse.get(node.textContent.trim());if(key){captured.add(node);nodes.push([node,key]);}}translate();}
@@ -161,7 +335,7 @@
       'Bu dialoqda AI qaralamaları davam etsin? Cavablar avtomatik göndərilmir.',
       'Resume AI drafts in this conversation? Replies will not be sent automatically.']
   });
-  function translate(){for(const [node,key] of nodes)if(node.isConnected)node.textContent=t(key);document.querySelectorAll('[data-i18n]').forEach(node=>{const value=t(node.dataset.i18n);if(node.textContent!==value)node.textContent=value;});document.querySelectorAll('[data-i18n-placeholder]').forEach(node=>node.placeholder=t(node.dataset.i18nPlaceholder));}
+  function translate(){for(const [node,key] of nodes)if(node.isConnected)node.textContent=t(key);document.querySelectorAll('[data-i18n]').forEach(node=>{const value=t(node.dataset.i18n);if(node.textContent!==value)node.textContent=value;});document.querySelectorAll('[data-i18n-aria]').forEach(node=>node.setAttribute('aria-label',t(node.dataset.i18nAria)));document.querySelectorAll('[data-i18n-placeholder]').forEach(node=>node.placeholder=t(node.dataset.i18nPlaceholder));}
   function setLanguage(value){if(!supported.includes(value))return;language=value;document.documentElement.lang=value;try{localStorage.setItem('tenant-app-language',value);localStorage.setItem('crm.site.language',value);}catch{}translate();document.dispatchEvent(new CustomEvent('tenant-language',{detail:{language}}));}
   window.tenantI18n={t,reason,capture,translate,setLanguage,get language(){return language},date:value=>value?new Date(value).toLocaleString({ru:'ru-RU',az:'az-AZ',en:'en-GB'}[language]):'—',source:value=>reverse.has(String(value))?t(reverse.get(String(value))):String(value||'')};
   document.documentElement.lang=language;
