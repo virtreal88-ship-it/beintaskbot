@@ -157,7 +157,6 @@ async def process_one(*, env, transaction, model, client, now=clock):
                 try:
                     await transaction(lambda cur:enroll(cur,scope,job,snapshot,now()))
                 except Exception:
-                    import logging
                     logging.getLogger(__name__).warning("TikTok repeat-contact admission unavailable")
         return state
     except Exception:
@@ -168,7 +167,6 @@ async def process_one(*, env, transaction, model, client, now=clock):
 
 
 def install(app, wake, *, env=None, connection=None):
-    import logging
     from tenant_zernio_direct_fresh_guard import direct_client
     from tenant_zernio_staff_send_pilot import ScopedSession
     from tenant_zernio_automatic_model import model_turn

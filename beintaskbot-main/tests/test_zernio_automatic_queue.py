@@ -96,3 +96,24 @@ def test_exact_agent_settings_and_current_thread_are_required(db):
         cur.execute("""UPDATE saas_zernio_tiktok_direct_work SET state='accepted',operator_id=11
            WHERE tenant_id=%s::uuid AND source_id=%s::uuid""",(A,CA))
         assert authorize(cur,receiver,job,now=now,enabled_since=since)==(None,"conversation_changed")
+
+
+def test_existing_queue_migration_preserves_turn_and_records_one_trigger_event(db):
+    with db.cursor() as cur:
+        epoch, receiver = setup(cur)
+        now = datetime.now(timezone.utc)
+        receive(cur, epoch, receiver, now)
+        cur.execute(f"ALTER TABLE {queue.TABLE} DROP COLUMN timeline_event")
+        queue.provision(cur)
+        queue.provision(cur)
+        row = queue.claim(cur, receiver, now=now + timedelta(seconds=1),
+                          enabled_since=now - timedelta(minutes=1))
+        assert row["timeline_event"] is None
+        event = {"trigger_name": "Synthetic handoff", "reason": "trigger_handoff"}
+        assert queue.finish(cur, receiver, row["request_id"], row["lease_token"],
+                            state="skipped", reason="trigger_handoff", timeline_event=event)
+        assert not queue.finish(cur, receiver, row["request_id"], row["lease_token"],
+                                state="skipped", timeline_event={"trigger_name": "Duplicate"})
+        cur.execute(f"SELECT state, stop_reason, timeline_event FROM {queue.TABLE}")
+        assert cur.fetchall() == [{"state": "skipped", "stop_reason": "trigger_handoff",
+                                   "timeline_event": event}]

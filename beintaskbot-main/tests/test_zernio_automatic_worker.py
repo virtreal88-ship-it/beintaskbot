@@ -19,13 +19,13 @@ from types import SimpleNamespace
 from tenant_linear_policy import TenantLinearError
 
 
-@pytest.mark.parametrize("takeover,handoff,repeat_mode", [(False,False,None),(False,False,"continued"),(False,False,"stale_after"),(False,False,"history_unavailable"),(True,False,None),(False,True,None),(False,False,"accepted"),(False,False,"staff"),(False,False,"incoming"),(False,False,"unknown"),(False,False,"builder_multi"),(False,False,"builder_takeover"),(False,False,"builder_stage"),(False,False,"builder_closed"),(False,False,"builder_closed_incoming"),(False,False,"builder_closed_staff_reply"),(False,False,"builder_dismissed")])
+@pytest.mark.parametrize("takeover,handoff,repeat_mode", [(False,False,None),(False,False,"continued"),(False,False,"stale_after"),(False,False,"history_unavailable"),(True,False,None),(False,True,None),(False,True,"immediate"),(False,True,"model_declines"),(False,False,"accepted"),(False,False,"staff"),(False,False,"incoming"),(False,False,"unknown"),(False,False,"builder_multi"),(False,False,"builder_takeover"),(False,False,"builder_stage"),(False,False,"builder_closed"),(False,False,"builder_closed_incoming"),(False,False,"builder_closed_staff_reply"),(False,False,"builder_dismissed")])
 def test_signed_tiktok_arrival_can_send_once_or_stop_after_takeover(db,monkeypatch,takeover,handoff,repeat_mode):
     if repeat_mode=='builder_stage':
         from tenant_platform_core import _ensure_schema
         _ensure_schema(db)
         db.commit()
-    context_mode=repeat_mode if repeat_mode in {'continued','stale_after','history_unavailable'} else None
+    context_mode=repeat_mode if repeat_mode in {'continued','stale_after','history_unavailable','immediate','model_declines'} else None
     if context_mode:
         repeat_mode=None
     with db.cursor() as cur:
@@ -48,8 +48,9 @@ def test_signed_tiktok_arrival_can_send_once_or_stop_after_takeover(db,monkeypat
             cur.execute("""INSERT INTO saas_ai_agent_triggers
               (tenant_id,id,agent_id,trigger_type,name,condition,actions,enabled,updated_at)
               VALUES(%s::uuid,%s::uuid,%s::uuid,'phrase','Synthetic handoff',%s::jsonb,
-               '["handoff_after_reply"]'::jsonb,true,%s)""",
-              (A,uuid4(),AGENT,json.dumps({"phrase":"Synthetic"}),since))
+               %s::jsonb,true,%s)""",
+              (A,uuid4(),AGENT,json.dumps({"phrase":"Synthetic"}),
+               json.dumps(["handoff" if context_mode=="immediate" else "handoff_after_reply"]),since))
         if repeat_mode:
             from tenant_zernio_direct_work import provision_repeat_close
             provision_repeat_close(cur)
@@ -124,7 +125,7 @@ def test_signed_tiktok_arrival_can_send_once_or_stop_after_takeover(db,monkeypat
             assert lines[:-1]==[{"speaker":"customer","text":"Hello"},
                                {"speaker":"operator","text":"Do you have a printer?"}]
         calls.append("model")
-        return "Synthetic reply",{"input_tokens":20,"output_tokens":6,"total_tokens":26}
+        return ("[NO_REPLY]" if context_mode=="model_declines" else "Synthetic reply"),{"input_tokens":20,"output_tokens":6,"total_tokens":26}
     monkeypatch.setattr(modeling,"generate",fake_generate)
 
     async def transaction(fn):
@@ -183,9 +184,9 @@ def test_signed_tiktok_arrival_can_send_once_or_stop_after_takeover(db,monkeypat
         outcome=await worker.process_one(env=env,transaction=transaction,model=model,client=Provider())
         retry=await worker.process_one(env=env,transaction=transaction,model=model,client=Provider())
         return outcome,retry
-    skipped=takeover or context_mode in {'stale_after','history_unavailable'}
+    skipped=takeover or context_mode in {'stale_after','history_unavailable','immediate','model_declines'}
     assert asyncio.run(run())==("skipped" if skipped else "sent",None)
-    expected=[] if context_mode=='history_unavailable' else (["model"] if skipped else ["model","send"])
+    expected=[] if context_mode in {'history_unavailable','immediate'} else (["model"] if skipped else ["model","send"])
     assert calls==expected
     rows=db.execute("SELECT state,agent_ref::text AS agent FROM saas_zernio_tiktok_outbox")
     assert rows==([] if skipped else [{"state":"accepted","agent":AGENT}])
@@ -197,7 +198,10 @@ def test_signed_tiktok_arrival_can_send_once_or_stop_after_takeover(db,monkeypat
     if handoff:
         assert len(events)==1
         assert events[0]["timeline_event"]["trigger_name"]=="Synthetic handoff"
-        assert events[0]["timeline_event"]["reason"]=="trigger_reply_sent_then_handoff"
+        assert events[0]["timeline_event"]["reason"]=={
+            "immediate":"trigger_handoff",
+            "model_declines":"trigger_handoff_without_reply",
+        }.get(context_mode,"trigger_reply_sent_then_handoff")
     else:
         assert events==[]
 
