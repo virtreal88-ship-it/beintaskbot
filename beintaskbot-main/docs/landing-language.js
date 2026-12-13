@@ -69,4 +69,8 @@
     history.replaceState(null, '', `/?site_lang=${link.dataset.siteLanguage}`);
   }));
   document.addEventListener('click', event => { if (!event.target.closest('.language-menu')) document.querySelector('.language-menu').open = false; });
+  const header = document.querySelector('.nav');
+  const updateHeader = () => header.classList.toggle('is-scrolled', window.scrollY > 24);
+  window.addEventListener('scroll', updateHeader, { passive: true });
+  updateHeader();
 })();
