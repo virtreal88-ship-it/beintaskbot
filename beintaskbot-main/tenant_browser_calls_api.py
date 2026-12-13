@@ -59,6 +59,9 @@ async def body(request,limit):
 
 
 def handler(member,origin,logger,resource='browser'):
+    from tenant_call_events import CallWakeBus, stream
+    bus = CallWakeBus() if resource == 'events' else None
+
     def profile_for(request):
         profile=member(request)
         if not profile:raise TenantLinearError('Войдите в программу.',403)
@@ -80,6 +83,14 @@ def handler(member,origin,logger,resource='browser'):
                         result=await asyncio.to_thread(store.save_recording,cfg,request.query.get('call_id'),raw)
                     else:
                         result=await asyncio.to_thread(store.sync,cfg,json.loads(raw))
+            elif resource=='events':
+                async def authorized_status():
+                    async with _browser_slot(BROWSER_POLL_SLOTS):
+                        current = await asyncio.to_thread(profile_for,request)
+                        return await asyncio.to_thread(store.status,current,None,False)
+                if not (await authorized_status()).get('enabled'):
+                    raise TenantLinearError('call_access_denied',403)
+                return await stream(request,request.query['expected_tenant_id'],bus,authorized_status)
             elif resource=='preferences':
                 async with _browser_slot(BROWSER_COMMAND_SLOTS,live=True):
                     profile=await asyncio.to_thread(profile_for,request)
