@@ -102,10 +102,16 @@ const {fixture,server,message,launch,deferred}=require('./visible_media_fixture.
    assert.equal(s.upstream.length,1);assert.equal(s.paidOrSend,0);assert.equal(f.state.navigations,1);assert.deepEqual(f.errors,[]);console.log('PASS incremental receipts '+width+': sent/delivered/read/pending/failed/unknown, exact source/removal; selection/focus/player stay unchanged');
   }finally{await f.context.close();}
  }
- // Retain meaningful loading and error feedback while removing only success.
+ // Hold the response before any bytes: waiting is quiet, but failures still
+ // communicate once the server responds. The streamed-body suite checks progress.
  for(const status of [200,503]){
   const s=server(),gate=deferred();s.status=status;s.gates.set('voice-a',gate);const f=await fixture(browser,s);try{
-   await f.open();await f.page.waitForFunction(()=>document.querySelector('[data-native-audio]')?.dataset.audioState==='loading');assert.ok((await f.card('voice-a').locator('[data-media-load-status]').innerText()).trim());gate.release();
+   await f.open();
+   const voice=f.card('voice-a');
+   await f.page.waitForFunction(()=>document.querySelector('[data-native-audio] [data-media-open]')?.getAttribute('aria-busy')==='true');
+   assert.notEqual(await voice.getAttribute('data-audio-state'),'loading');
+   assert.doesNotMatch(await voice.locator('[data-media-load-status]').innerText(),/Загрузка|Yüklənir|Loading…/i);
+   gate.release();
    if(status===200){await f.loaded('voice-a');assert.equal((await f.card('voice-a').locator('[data-media-load-status]').innerText()).trim(),'');}
    else{await f.page.waitForFunction(()=>document.querySelector('[data-native-audio]')?.dataset.audioState==='retryable');assert.ok((await f.card('voice-a').locator('[data-media-load-status]').innerText()).trim());}
    assert.equal(s.paidOrSend,0);
