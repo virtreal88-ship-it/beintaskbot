@@ -45,12 +45,21 @@ const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'playwright'),root=path.
  await page.evaluate(()=>{Object.defineProperty(document,'hidden',{value:true,configurable:true});document.dispatchEvent(new Event('visibilitychange'));Object.defineProperty(document,'hidden',{value:false,configurable:true});document.dispatchEvent(new Event('visibilitychange'));});
  await page.waitForFunction(()=>document.querySelector('audio.operator-native-audio')?.getAttribute('src')?.startsWith('blob:'));
  assert.equal(await page.evaluate(()=>window.mediaCount),1);
+ await voice().locator('[data-chat-attachment]').evaluate(host=>{
+   const fresh=host.cloneNode(true),audio=fresh.querySelector('audio');
+   audio.removeAttribute('src');delete audio.dataset.mediaPreview;
+   host.replaceWith(fresh);
+   document.dispatchEvent(new CustomEvent('tenant-chat-attachments-ready'));
+ });
+ assert.equal(await voice().locator('audio').getAttribute('src'),null,'same version on a replacement node does not get old bytes without validation');
+ assert.equal(await page.evaluate(()=>window.mediaCount),1);
+ await voice().locator('[data-media-open]').evaluate(n=>n.click());await page.waitForFunction(()=>window.mediaCount===2);
  await page.evaluate(()=>{window.partial=false;window.testRoute.phone='';window.testMessages[0].media_version='b'.repeat(64);});
  await page.evaluate(()=>window.tenantOperator.openDialog(window.testRoute));
  assert.equal(await voice().locator('audio').getAttribute('src'),null,'changed source version cannot reuse old bytes');
  assert.doesNotMatch(await page.locator('.operator-client-phone').innerText(),/123456789012345|994500001234/,'explicit blank and LID never fabricate phone');
- await page.evaluate(()=>{window.rateLimit=true;});await voice().locator('[data-media-open]').evaluate(n=>n.click());await page.waitForFunction(()=>window.mediaCount===2);
- await voice().locator('[data-media-open]').evaluate(n=>n.click());assert.equal(await page.evaluate(()=>window.mediaCount),2,'429 cooldown prevents repeated downloads');
+ await page.evaluate(()=>{window.rateLimit=true;});await voice().locator('[data-media-open]').evaluate(n=>n.click());await page.waitForFunction(()=>window.mediaCount===3);
+ await voice().locator('[data-media-open]').evaluate(n=>n.click());assert.equal(await page.evaluate(()=>window.mediaCount),3,'429 cooldown prevents repeated downloads');
  await page.evaluate(()=>{document.dispatchEvent(new CustomEvent('tenant-profile',{detail:{member:{tenant_id:'other-tenant',telegram_id:34,role:'owner',active:true}}}));});
  assert.equal(await page.locator('audio[src^="blob:"]').count(),0,'identity change revokes previous previews even when the dialog is removed');
  assert.equal((await page.evaluate(()=>window.requests)).filter(u=>/copilot|transcrib|\/asr|\/send/.test(u)).length,0);

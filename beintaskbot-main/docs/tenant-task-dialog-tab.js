@@ -235,7 +235,8 @@
             query.get('expected_user_id')===String(scope.expected_user_id)){
           const card=node('div','operator-media-card');
           Object.assign(card.dataset,{chatAttachment:messageId,attachmentLeadId:query.get('lead_id'),channelId:query.get('channel_id'),
-            conversationId:query.get('conversation_id'),linkedTaskId:String(row.id),mediaKind:kind,connectMedia:String(attachmentRoute.provider==='connect')});
+            conversationId:query.get('conversation_id'),linkedTaskId:String(row.id),mediaKind:kind,connectMedia:String(attachmentRoute.provider==='connect'),
+            mediaVersion:attachmentRoute.provider==='connect'&&(query.get('expected_media_version')||'')||''});
           const load=node('button','outline',c.attachment);load.type='button';load.dataset.mediaOpen='';
           const status=node('span','');status.dataset.mediaLoadStatus='';status.setAttribute('role','status');
           card.append(load,status);article.append(card);

@@ -197,6 +197,57 @@ class Api(unittest.IsolatedAsyncioTestCase):
         self.load.return_value={**item,'row':{**item['row'],'raw':{'mediaId':'other'}}}
         self.assertEqual((await self.handle(request))['status'],409)
 
+    async def test_task_validator_is_bound_to_task_viewer_and_range_remains_authorized(self):
+        from tenant_media_evidence import media_version
+        item={'provider':'connect','route':{'channel_id':'source','conversation_id':'chat'},
+              'row':{'id':'row','raw':{'mediaId':'media'},'message_type':'audio'}}
+        self.load.return_value=item
+        key=self.module._media_key(SESSION,item,'7','msg')
+        self.module._cache_put(key,(b'bytes of voice','audio/ogg','v.ogg'))
+        task='dddddddd-dddd-4ddd-addd-dddddddddddd'
+        query={**self.query,'channel_id':'source','conversation_id':'chat','linked_task_id':task,
+               'expected_media_version':media_version(item['row']['raw'])}
+        first=await self.handle(SimpleNamespace(query=query))
+        tag=first['headers']['ETag']
+        conditional={'If-None-Match':tag}
+        validated=await self.handle(SimpleNamespace(query=query,headers=conditional))
+        self.assertEqual(validated['status'],304)
+        self.assertNotIn('body',validated)
+        self.assertEqual(validated['headers']['Cache-Control'],'no-store')
+        self.assertEqual(self.load.call_args.kwargs['linked_task_id'],task)
+        other={**query,'linked_task_id':'eeeeeeee-eeee-4eee-aeee-eeeeeeeeeeee'}
+        other_task=await self.handle(SimpleNamespace(query=other,headers=conditional))
+        self.assertEqual(other_task['body'],b'bytes of voice')
+        self.assertNotEqual(other_task['headers']['ETag'],tag)
+        foreign_session={**SESSION,'tenant_id':'cccccccc-cccc-4ccc-accc-cccccccccccc'}
+        foreign_handle=self.module.handler(lambda _:foreign_session,self.provider,Mock())
+        denied=await foreign_handle(SimpleNamespace(query=query,headers=conditional))
+        self.assertEqual(denied['status'],409)
+        self.assertNotIn('ETag',denied['headers'])
+        self.assertNotIn('body',denied)
+        ranged=await self.handle(SimpleNamespace(query=query,headers={**conditional,'Range':'bytes=2-6'}))
+        self.assertEqual(ranged['status'],206)
+        self.assertEqual(ranged['headers']['Content-Range'],'bytes 2-6/14')
+        self.assertEqual(ranged['body'],b'tes o')
+        self.assertNotIn('ETag',ranged['headers'])
+        self.load.side_effect=TenantLinearError('Task permission revoked',403)
+        revoked=await self.handle(SimpleNamespace(query=query,headers=conditional))
+        self.assertEqual(revoked['status'],403)
+        self.assertNotIn('ETag',revoked['headers'])
+        self.assertNotIn('body',revoked)
+        self.download.assert_not_called()
+
+    async def test_cache_only_miss_never_issues_validator(self):
+        from tenant_media_evidence import media_version
+        item={'provider':'connect','route':{'channel_id':'source','conversation_id':'chat'},
+              'row':{'id':'row','raw':{'mediaId':'media'},'message_type':'image'}}
+        self.load.return_value=item
+        query={**self.query,'cache_only':'1','expected_media_version':media_version(item['row']['raw'])}
+        result=await self.handle(SimpleNamespace(query=query))
+        self.assertEqual(result['status'],204)
+        self.assertNotIn('ETag',result['headers'])
+        self.download.assert_not_called()
+
     async def test_cache_only_hit_still_rechecks_authority(self):
         await self.handle(SimpleNamespace(query=self.query))
         self.query['cache_only']='1'
