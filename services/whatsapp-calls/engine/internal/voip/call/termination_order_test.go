@@ -6,6 +6,7 @@ import (
 	"go.mau.fi/whatsmeow/types"
 	"log/slog"
 	"testing"
+	"time"
 	"wacalls/internal/voip/core"
 	"wacalls/internal/voip/media"
 )
@@ -54,5 +55,34 @@ func TestEndedCallbackFollowsLocalMediaCleanup(t *testing.T) {
 				t.Fatal("missing terminal confirmation")
 			}
 		})
+	}
+}
+
+type silentHoursSocket struct {
+	terminalSocket
+	queried chan struct{}
+}
+
+func (s silentHoursSocket) Query(context.Context, waBinary.Node) (*waBinary.Node, error) {
+	select {
+	case s.queried <- struct{}{}:
+	default:
+	}
+	return nil, nil
+}
+
+func TestClosedHoursLocalEndDoesNotSignalProvider(t *testing.T) {
+	sock := silentHoursSocket{queried: make(chan struct{}, 1)}
+	m := NewCallManager(sock, slog.Default())
+	m.currentCall = NewIncomingCall("test-call", "12345@lid", "12345@lid", "", core.CallMediaTypeAudio)
+	ended := false
+	m.OnEnded = func(c *CallInfo) { ended = c.IsEnded() }
+	if err := m.EndCallLocally(core.EndCallReasonUserEnded); err != nil || !ended {
+		t.Fatalf("local end failed: %v", err)
+	}
+	select {
+	case <-sock.queried:
+		t.Fatal("silent shutdown sent a provider query")
+	case <-time.After(25 * time.Millisecond):
 	}
 }

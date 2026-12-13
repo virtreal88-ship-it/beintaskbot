@@ -323,3 +323,27 @@ async def test_slow_video_read_has_own_slot_and_preserves_normal_messaging(tmp_p
             assert await (await video).read() == b'video'
     finally:
         await client.close()
+
+
+@pytest.mark.asyncio
+async def test_call_hours_push_fences_company_revision_and_does_not_restart(tmp_path):
+    supervisor,client=await client_for(tmp_path)
+    headers={'Authorization':'Bearer '+TOKEN};endpoint='/v1/sources/'+SOURCE
+    try:
+        assert (await client.post(endpoint,json=BINDING,headers=headers)).status==200
+        supervisor.launch.reset_mock();supervisor.engine.reset_mock()
+        path=tmp_path/SOURCE/'call-hours-policy.json'
+        path.write_text('malformed')
+        policy={'tenant_id':BINDING['tenant_id'],'revision':3,'schedule':None}
+        assert (await client.post(endpoint+'/call-hours',json=policy)).status==403
+        assert (await client.post(endpoint+'/call-hours',json={**policy,'tenant_id':str(uuid.UUID(int=10))},headers=headers)).status==400
+        assert (await client.post(endpoint+'/call-hours',json=policy,headers=headers)).status==200
+        assert (await client.post(endpoint+'/call-hours',json={**policy,'revision':2},headers=headers)).status==200
+        assert json.loads(path.read_text())=={'revision':3,'schedule':None}
+        supervisor.sources[SOURCE]['data']['disabled']=True
+        assert (await client.post(endpoint+'/call-hours',json={**policy,'revision':4},headers=headers)).status==200
+        assert supervisor.sources[SOURCE]['data']['disabled'] is True
+        supervisor.launch.assert_not_called()
+        supervisor.engine.assert_not_called()
+    finally:
+        await client.close()

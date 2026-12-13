@@ -198,6 +198,11 @@ func (s *Session) onIncomingOffer(ctx context.Context, evt *events.CallOffer) {
 		s.diag.historicalOffers.Add(1)
 		return
 	}
+	if gateway := s.mgr.nativeGateway; gateway != nil && gateway.appliesCallHours(s) && !gateway.callsOpen(time.Now()) {
+		// The shared WhatsApp device stays connected for messages. No
+		// provider rejection, call allocation, or CRM wake is sent for offers.
+		return
+	}
 	s.diag.offers.Add(1)
 	s.diag.lastOffer.Store(time.Now().UnixMilli())
 	node := wrapCall(evt.From, evt.Data)
@@ -419,6 +424,28 @@ func (s *Session) teardownAllCalls(cause ...string) {
 		s.mgr.broker.setCallDiagnostic(ac.id, ac.audioDiagnostic())
 		if h := ac.recording.Load(); h != nil {
 			h.finish(false)
+		}
+		ac.launchMu.Unlock()
+	}
+}
+
+func (s *Session) closeCallsForSchedule(ctx context.Context, graceful bool) {
+	for _, ac := range s.reg.drain() {
+		ac.launchMu.Lock()
+		ac.markEnd("outside_work_hours")
+		if graceful && ctx.Err() == nil {
+			_ = ac.cm.EndCall(ctx, core.EndCallReasonUserEnded)
+		} else {
+			ac.interrupted.Store(true)
+			_ = ac.cm.EndCallLocally(core.EndCallReasonUserEnded)
+		}
+		if bridge := ac.bridge.Swap(nil); bridge != nil {
+			bridge.Close()
+		}
+		s.mgr.broker.setCallDiagnostic(ac.id, ac.audioDiagnostic())
+		s.mgr.broker.endCall(ac.id, "outside_work_hours")
+		if h := ac.recording.Load(); h != nil {
+			h.finish(graceful && !ac.interrupted.Load())
 		}
 		ac.launchMu.Unlock()
 	}

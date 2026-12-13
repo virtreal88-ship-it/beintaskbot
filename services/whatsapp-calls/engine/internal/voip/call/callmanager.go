@@ -243,6 +243,16 @@ func (m *CallManager) RejectCall(ctx context.Context, callID string, reason core
 }
 
 func (m *CallManager) EndCall(ctx context.Context, reason core.EndCallReason) error {
+	return m.endCall(ctx, reason, true)
+}
+
+// EndCallLocally closes media and reports local termination without emitting
+// a provider RPC. It is the last-resort boundary guard after graceful time.
+func (m *CallManager) EndCallLocally(reason core.EndCallReason) error {
+	return m.endCall(context.Background(), reason, false)
+}
+
+func (m *CallManager) endCall(ctx context.Context, reason core.EndCallReason, signal bool) error {
 	m.mu.Lock()
 	call := m.currentCall
 	if call == nil || call.IsEnded() {
@@ -250,12 +260,18 @@ func (m *CallManager) EndCall(ctx context.Context, reason core.EndCallReason) er
 		return nil
 	}
 	_ = call.ApplyTransition(Transition{Type: TransitionTerminated, Reason: reason})
-	node := signaling.BuildTerminateStanza(wanode.MustJID(call.PeerJid), call.CallID, wanode.MustJID(call.CallCreator))
 	ended := call
 	m.emitState()
 	m.mu.Unlock()
 
-	go func() { _, _ = m.sock.Query(ctx, node) }()
+	if signal && ctx.Err() == nil {
+		node := signaling.BuildTerminateStanza(wanode.MustJID(call.PeerJid), call.CallID, wanode.MustJID(call.CallCreator))
+		go func() {
+			if ctx.Err() == nil {
+				_, _ = m.sock.Query(ctx, node)
+			}
+		}()
+	}
 	m.cleanupMedia()
 	if m.OnEnded != nil {
 		m.OnEnded(ended)

@@ -70,6 +70,9 @@ func releaseWork(slot *os.File) {
 
 func (g *appGateway) uploadRecording(ctx context.Context, provider, call string) {
 	defer g.uploading.Store(false)
+	if !g.callsOpen(time.Now()) {
+		return
+	}
 	slot, err := g.server.recordings.acquireWork(false)
 	if err != nil {
 		return
@@ -77,11 +80,30 @@ func (g *appGateway) uploadRecording(ctx context.Context, provider, call string)
 	defer releaseWork(slot)
 	defer debug.FreeOSMemory()
 	data, err := g.bundle(provider)
-	if err != nil {
+	if err != nil || !g.callsOpen(time.Now()) {
 		return
 	}
 	_, _ = g.request(ctx, "/recording?call_id="+url.QueryEscape(call), "application/zip", data)
 	// Only the subsequent authenticated sync acknowledgement permits disposal.
+}
+
+// A closed weekend can exceed the Worker's ordinary 24-hour offer window.
+// Only the identities of genuinely retained recordings are advertised,
+// never audio or metadata from another source.
+func (g *appGateway) pendingCallRecordingIDs() []string {
+	rows, err := g.server.recordings.db.Query("SELECT call_id FROM recordings WHERE session_id=? AND state IN ('ready','incomplete') AND encrypted IS NOT NULL AND expires_at>? ORDER BY created_at DESC LIMIT 20", g.cfg.Session, time.Now().UnixMilli())
+	if err != nil {
+		return nil
+	}
+	defer rows.Close()
+	var ids []string
+	for rows.Next() {
+		var id string
+		if rows.Scan(&id) == nil {
+			ids = append(ids, id)
+		}
+	}
+	return ids
 }
 
 func (g *appGateway) canUpload(provider string) bool {

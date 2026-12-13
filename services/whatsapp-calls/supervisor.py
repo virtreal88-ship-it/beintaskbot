@@ -157,6 +157,7 @@ class Supervisor:
             gateway['messaging']={'scope':{'tenant':b['tenant_id'],'source':b['channel_id'],
                 'account':b['account_jid'],'generation':cfg['generation']},
                 'key':base64.b64encode(bytes.fromhex(cfg['key'])).decode('ascii')}
+        gateway['call_hours_path']=str(folder/'call-hours-policy.json')
         atomic_json(folder/'gateway.json',gateway)
         atomic_json(folder/'recordings.json',{'capacity_dir':str(self.root),'managed':True,'account_jid':b['account_jid'],'allowed_peers':[],
                     'signing_seed':data['signing_seed'],'encryption_key':data['encryption_key']})
@@ -298,6 +299,49 @@ class Supervisor:
         result=await self.engine(source,'/internal/status')
         result['messaging_generation']=entry['data'].get('messaging',{}).get('generation')
         return web.json_response(result,headers={'Cache-Control':'no-store'})
+
+    async def call_hours(self,request):
+        source,entry=self.entry(request)
+        try:
+            data=await request.json()
+            if (not isinstance(data,dict) or data.get('tenant_id')!=entry['data']['binding']['tenant_id']
+                    or type(data.get('revision')) is not int or not 0<=data['revision']<2**53):
+                raise ValueError()
+            if data.get('invalid') is True:
+                if set(data)!={'tenant_id','revision','invalid'}:raise ValueError()
+            else:
+                if set(data)!={'tenant_id','revision','schedule'}:raise ValueError()
+                schedule=data['schedule']
+                if schedule is not None:
+                    if (not isinstance(schedule,dict) or set(schedule)!={'timezone','days'}
+                            or not isinstance(schedule['timezone'],str) or not 1<=len(schedule['timezone'])<=80
+                            or not isinstance(schedule['days'],list) or len(schedule['days'])!=7):
+                        raise ValueError()
+                    from zoneinfo import ZoneInfo
+                    ZoneInfo(schedule['timezone'])
+                    if all(day is None for day in schedule['days']):
+                        raise ValueError()
+                    for day in schedule['days']:
+                        if day is not None and (not isinstance(day,dict) or set(day)!={'start','end'} or
+                            any(not isinstance(day[k],str) or not re.fullmatch(r'(?:[01][0-9]|2[0-3]):[0-5][0-9]',day[k]) for k in ('start','end'))
+                            or day['start']==day['end']):
+                            raise ValueError()
+        except (ValueError,TypeError,KeyError,UnicodeError):
+            raise web.HTTPBadRequest(text='call_hours_invalid') from None
+        policy={k:v for k,v in data.items() if k!='tenant_id'}
+        async with self.lock:
+            path=self.root/source/'call-hours-policy.json'
+            try:
+                old=json.loads(path.read_text())
+                if not isinstance(old,dict) or type(old.get('revision')) is not int:
+                    old=None
+            except (FileNotFoundError,ValueError,UnicodeError):
+                old=None
+            if old is None or old['revision']<policy['revision']:
+                atomic_json(path,policy)
+            elif old['revision']==policy['revision'] and old!=policy:
+                raise web.HTTPConflict(text='call_hours_revision_conflict')
+        return web.json_response({'applied':True},headers={'Cache-Control':'no-store'})
 
     async def messages(self,request):
         source,entry=self.entry(request)
@@ -470,6 +514,7 @@ def make_app(supervisor):
     app.router.add_get('/healthz',lambda r:web.json_response({'ok':True}))
     app.router.add_post('/v1/sources/{source}',supervisor.provision)
     app.router.add_get('/v1/sources/{source}',supervisor.status)
+    app.router.add_post('/v1/sources/{source}/call-hours',supervisor.call_hours)
     app.router.add_post('/v1/sources/{source}/disconnect',supervisor.disconnect)
     app.router.add_post('/v1/sources/{source}/messages',supervisor.messages)
     app.router.add_post('/v1/sources/{source}/messages/status',supervisor.messages)

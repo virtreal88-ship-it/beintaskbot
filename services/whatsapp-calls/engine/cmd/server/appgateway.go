@@ -27,13 +27,14 @@ import (
 )
 
 type appGatewayConfig struct {
-	Messaging *managedMessagingConfig `json:"messaging,omitempty"`
-	Managed   bool                    `json:"managed"`
-	Endpoint  string                  `json:"endpoint"`
-	Token     string                  `json:"token"`
-	Session   string                  `json:"session_id"`
-	Account   string                  `json:"account_jid"`
-	Peers     []string                `json:"allowed_peers"`
+	CallHoursPath string                  `json:"call_hours_path"`
+	Messaging     *managedMessagingConfig `json:"messaging,omitempty"`
+	Managed       bool                    `json:"managed"`
+	Endpoint      string                  `json:"endpoint"`
+	Token         string                  `json:"token"`
+	Session       string                  `json:"session_id"`
+	Account       string                  `json:"account_jid"`
+	Peers         []string                `json:"allowed_peers"`
 }
 type appCommand struct {
 	ID         string `json:"id"`
@@ -57,6 +58,7 @@ type appResult struct {
 	NotStarted bool   `json:"not_started,omitempty"`
 }
 type appGateway struct {
+	callHours             appCallHoursState
 	providerDiagnostics   labDiagnostics
 	groups                *managedGroups
 	avatars               managedAvatars
@@ -165,6 +167,9 @@ func newAppGateway(s *server, path string) (*appGateway, error) {
 			return nil, err
 		}
 	}
+	if err := g.initCallHours(); err != nil {
+		return nil, err
+	}
 	return g, nil
 }
 func randomUUID() string {
@@ -183,6 +188,20 @@ func (g *appGateway) allowed(peer string) bool {
 	return false
 }
 func (g *appGateway) request(ctx context.Context, path, mime string, data []byte) ([]byte, error) {
+	now := time.Now()
+	if !g.callsOpen(now) {
+		return nil, errors.New("gateway_outside_work_hours")
+	}
+	// Bound in-flight call HTTP requests (including large recordings) by any
+	// approaching close. Messaging uses its independent transport.
+	for boundary := now.Truncate(time.Minute).Add(time.Minute); boundary.Sub(now) <= 90*time.Second; boundary = boundary.Add(time.Minute) {
+		if !g.callsOpen(boundary) {
+			var cancel context.CancelFunc
+			ctx, cancel = context.WithDeadline(ctx, boundary)
+			defer cancel()
+			break
+		}
+	}
 	req, err := http.NewRequestWithContext(ctx, "POST", g.cfg.Endpoint+path, bytes.NewReader(data))
 	if err != nil {
 		return nil, err
@@ -273,9 +292,10 @@ func (g *appGateway) snapshot(sess *Session) map[string]any {
 // The idle heartbeat keeps the same authenticated endpoint and v1 contract.
 // The Worker has always treated absent call IDs as no update, not closure.
 type appSyncResult struct {
-	AckSeq         *int64       `json:"ack_seq"`
-	Commands       []appCommand `json:"commands"`
-	RejectIncoming []string     `json:"reject_incoming"`
+	CallHours      *appCallHoursPolicy `json:"call_hours"`
+	AckSeq         *int64              `json:"ack_seq"`
+	Commands       []appCommand        `json:"commands"`
+	RejectIncoming []string            `json:"reject_incoming"`
 	Recordings     []struct {
 		CallID     string `json:"call_id"`
 		ProviderID string `json:"provider_id"`
@@ -298,6 +318,8 @@ func (g *appGateway) runSync(ctx context.Context, pollInterval, repairInterval t
 	timer := time.NewTicker(pollInterval)
 	defer timer.Stop()
 	flushResults := false
+	retentionRevision := int64(-2)
+	var nextRetentionCheck time.Time
 	for {
 		flushing := flushResults
 		flushResults = false
@@ -322,6 +344,34 @@ func (g *appGateway) runSync(ctx context.Context, pollInterval, repairInterval t
 			lastIdleState = nil
 			continue
 		}
+		now := time.Now()
+		if !g.callsOpen(now) {
+			// No call HTTP, even for control cleanup. Preserve results in
+			// memory/journal, and recordings in the existing durable spool.
+			// The process-retirement fence repairs old boots after restart.
+			sess.closeCallsForSchedule(ctx, false)
+			if revision := g.callHoursRevision(); retentionRevision != revision && !now.Before(nextRetentionCheck) {
+				if g.deferQuietRecordings(now) {
+					retentionRevision = revision
+				} else {
+					nextRetentionCheck = now.Add(time.Minute)
+				}
+			}
+			lastIdleState = nil
+			lastOK = now
+			continue
+		}
+		retentionRevision = -2
+		nextRetentionCheck = time.Time{}
+		if boundary := now.Truncate(time.Minute).Add(time.Minute); boundary.Sub(now) <= 4*time.Second &&
+			!g.callsOpen(boundary) && sess.reg.count() > 0 {
+			// Best effort finish BEFORE closing. If capacity stalls us past the
+			// boundary, local teardown below sends no provider request.
+			closeCtx, cancel := context.WithDeadline(ctx, boundary)
+			sess.closeCallsForSchedule(closeCtx, true)
+			// EndCall dispatches best effort signaling under closeCtx.
+			time.AfterFunc(time.Until(boundary), cancel)
+		}
 		snapshot := g.snapshot(sess)
 		active := snapshot["active"].([]map[string]any)
 		var idleState []byte
@@ -337,8 +387,13 @@ func (g *appGateway) runSync(ctx context.Context, pollInterval, repairInterval t
 		if !full {
 			snapshot["ended"] = []map[string]any{}
 			delete(snapshot, "closed_process_boots")
+		} else if g.cfg.Managed && len(active) == 0 && len(results) == 0 {
+			if recoverable := g.pendingCallRecordingIDs(); len(recoverable) > 0 {
+				snapshot["retained_recordings"] = recoverable
+			}
 		}
 		snapshot["results"] = results
+		snapshot["call_hours_revision"] = g.callHoursRevision()
 		raw, err := json.Marshal(snapshot)
 		if err != nil {
 			lastIdleState = nil
@@ -361,7 +416,10 @@ func (g *appGateway) runSync(ctx context.Context, pollInterval, repairInterval t
 		}
 		result := envelope.Result
 		lastOK = time.Now()
-		if result.AckSeq != nil && len(result.RejectIncoming) > 0 &&
+		if result.AckSeq != nil && result.CallHours != nil {
+			g.rememberCallHours(result.CallHours)
+		}
+		if g.callsOpen(time.Now()) && result.AckSeq != nil && len(result.RejectIncoming) > 0 &&
 			len(result.RejectIncoming) <= 20 && g.rejectingOutsideHours.CompareAndSwap(false, true) {
 			// A slow provider decline must not delay active calls, command
 			// pickup, or the heartbeat. An unchanged ringing offer is still
@@ -384,6 +442,9 @@ func (g *appGateway) runSync(ctx context.Context, pollInterval, repairInterval t
 		}
 		results = []appResult{}
 		for _, command := range result.Commands {
+			if !g.callsOpen(time.Now()) {
+				break
+			}
 			results = append(results, g.execute(ctx, sess, command))
 		}
 		// At most one extra sync per regular tick. Once a command is
@@ -397,7 +458,7 @@ func (g *appGateway) runSync(ctx context.Context, pollInterval, repairInterval t
 				g.acknowledgeRecording(item.ProviderID)
 				continue
 			}
-			if !g.canUpload(item.ProviderID) {
+			if !g.callsOpen(time.Now()) || !g.canUpload(item.ProviderID) {
 				continue
 			}
 			if g.uploading.CompareAndSwap(false, true) {
