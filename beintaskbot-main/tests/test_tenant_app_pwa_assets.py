@@ -80,7 +80,10 @@ class TenantAppPwaAssets(unittest.IsolatedAsyncioTestCase):
                          'nece-baslamaq.html', 'news.html', 'onboarding.html', 'integration-tour.html'):
             with self.subTest(page=filename):
                 html=(ROOT / 'docs' / filename).read_text(encoding='utf-8')
-                self.assertIn('src="/assets/beinone-wordmark.png" alt="BeinOne"', html)
+                if filename == 'landing.html':
+                    self.assertIn('<span class="brand-wordmark">Bein<span>One</span></span>', html)
+                else:
+                    self.assertIn('src="/assets/beinone-wordmark.png" alt="BeinOne"', html)
                 self.assertIn('href="/app/favicon.ico?v=beinone"', html)
         auth=(ROOT / 'docs' / 'auth.html').read_text(encoding='utf-8')
         self.assertIn("connectProduct ? 'connect' : 'beintaskbot'", auth)
