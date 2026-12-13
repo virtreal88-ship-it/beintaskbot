@@ -312,7 +312,11 @@
     const host=$('supportActionLog');if(!host)return;
     const title=document.createElement('h3');title.textContent=actionLogText('title');host.replaceChildren(title);
     const empty=document.createElement('p');empty.className='support-action-empty';
-    if(!activity?.available){empty.textContent=actionLogText('unavailable');host.append(empty);return;}
+    if(!activity?.available){
+      empty.textContent=activity?.loading?t('loading'):actionLogText('unavailable');
+      if(activity?.loading)empty.setAttribute('role','status');
+      host.append(empty);return;
+    }
     const items=Array.isArray(activity.events)?activity.events:[];
     if(!items.length){empty.textContent=actionLogText('empty');host.append(empty);return;}
     if(activity.omitted){empty.textContent=actionLogText('omitted');host.append(empty);}
@@ -342,13 +346,30 @@
       flow.renderRelated(host,result.tasks,source);
     }catch{}
   }
-  async function refreshCaseActivity(state){
+  async function refreshCaseActivity(state,{restart=false}={}){
     if(!activeTicket(state))return;
-    if(state.activityFlight)return state.activityFlight;
-    const ticketId=state.ticket.id,query=scopedParams();query.set('case_activity','1');
-    const flight=api('/'+encodeURIComponent(ticketId)+'?'+query,'GET').then(result=>{
-      if(activeTicket(state)&&String(result.ticket?.id)===String(ticketId)){renderCaseActionLog(result.activity);void loadCaseTasks(state);}
-    }).catch(()=>{}).finally(()=>{if(state.activityFlight===flight)state.activityFlight=null;});
+    if(state.activityFlight&&!restart)return state.activityFlight;
+    state.activityRequest?.abort();
+    const request=new AbortController(),ticketId=state.ticket.id,query=caseActivityQuery('activity_only');
+    state.activityRequest=request;
+    const current=()=>activeTicket(state)&&state.activityRequest===request&&!request.signal.aborted;
+    const flight=api('/'+encodeURIComponent(ticketId)+'?'+query,'GET',undefined,request.signal).then(result=>{
+      if(!current())return;
+      if(String(result.ticket_id??result.ticket?.id)!==String(ticketId))throw Error(t('error'));
+      renderCaseActionLog(result.activity);
+    }).catch(error=>{
+      if(!current())return;
+      if([401,403,404,409].includes(error.status)){
+        // An access loss discovered after the primary paint must remove the
+        // previously authorized card rather than leave it visible.
+        disposeDetail();
+        renderOpeningCard(null,error.message||t('error'),()=>open(ticketId));
+        return;
+      }
+      renderCaseActionLog(null);
+    }).finally(()=>{
+      if(state.activityRequest===request){state.activityFlight=null;state.activityRequest=null;}
+    });
     state.activityFlight=flight;return flight;
   }
   const tabText=key=>({
@@ -663,7 +684,10 @@
     caseTabs.set(identity(member)+':'+selected,name);
     if(persist&&new URLSearchParams(location.search).get('support_ticket_id')===selected){const url=new URL(location.href);url.searchParams.set('support_ticket_tab',name);history.replaceState(history.state,'',url.pathname+url.search+url.hash);}
     if(name==='dialog')void showCaseDialog(detailData);
-    if(name==='overview'&&previous&&previous!=='overview')void refreshCaseActivity(detailData);
+    if(name==='overview'&&previous&&previous!=='overview'){
+      void refreshCaseActivity(detailData);
+      void loadCaseTasks(detailData);
+    }
   }
   function renderCaseClient(ticket){
     const host=$('supportCaseClient'),operator=window.tenantOperator;
@@ -710,9 +734,10 @@
       if(next!==undefined){event.preventDefault();selectCaseTab(names[next],{focus:true,clearReply:true});}
     };
   }
-  function caseActivityQuery(){
+  function caseActivityQuery(mode){
     const query=scopedParams();
     query.set('case_activity','1');
+    query.set(mode,'1');
     return query;
   }
   async function apiAt(base,path='',method='GET',data,signal){
@@ -946,7 +971,13 @@
     title.title=ticket.id;
     $('supportClose').replaceWith(template.content.querySelector('.support-header-actions'));
     $('supportOpening').replaceWith(template.content);
-    installCaseTabs(ticket);renderCaseActionLog(result.activity);void loadCaseTasks(state);
+    installCaseTabs(ticket);
+    renderCaseActionLog(result.activity_deferred===true?{loading:true}:result.activity);
+    afterCasePaint(()=>{
+      if(!activeTicket(state))return;
+      void loadCaseTasks(state);
+      if(result.activity_deferred===true)void refreshCaseActivity(state);
+    });
     if(ticket.channel_name==='Instagram')void window.tenantInstagramCrm?.origins($('supportCaseOverviewTitle')?.parentElement,'ticket',ticket.id,()=>activeTicket(state),closeTicketModal);
     const overviewTitle=$('supportCaseOverviewTitle'),storedTitle=String(ticket.title||'').trim();
     if(storedTitle){overviewTitle.textContent=storedTitle;overviewTitle.hidden=false;}
@@ -1026,6 +1057,7 @@
     detailData=null;
     if(!state)return;
     state.historyRequest?.abort();
+    state.activityRequest?.abort();
     clearTimeout(state.linkTimer);
     releaseCaseDialog(state);
     state.companyPanel?.clear();
@@ -1222,7 +1254,7 @@
       directTicketKey=epoch+':'+id+':'+focus;
     }
     const current=()=>version===epoch&&revision===detailRevision&&selected===id&&modalOpen&&!request.signal.aborted;
-    const query=caseActivityQuery();
+    const query=caseActivityQuery('defer_case_activity');
     if(focus)query.set('message_id',focus);
     if(notificationId)query.set('notification_id',notificationId);
     try{
@@ -1342,7 +1374,8 @@
       renderCaseStatus(state.ticket);
       if(save||!state.ticket.support_update_allowed)setDescriptionEditing(state,false);
       if(save){updateOriginalDescription(state.ticket);saveDraft(id);}
-      void refreshCaseActivity(state);
+      void refreshCaseActivity(state,{restart:true});
+      void loadCaseTasks(state);
       void load();
     }catch(error){
       if(activeTicket(state)){

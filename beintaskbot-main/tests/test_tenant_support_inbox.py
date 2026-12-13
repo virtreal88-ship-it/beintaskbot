@@ -1033,6 +1033,52 @@ def test_http_origin_identity_and_tenant_scope(db):
     asyncio.run(scenario())
 
 
+def test_case_card_and_journal_independently_authorize_exact_ticket_without_loading_transcript(db):
+    import asyncio
+    import logging
+    from aiohttp import web
+    from aiohttp.test_utils import TestClient,TestServer
+    from tenant_support_inbox_api import handler
+
+    ticket=manual()['ticket']
+    case_id=ticket['id']
+    async def scenario():
+        current=dict(PROFILE)
+        app=web.Application()
+        app.router.add_get('/tickets/{ticket_id}',handler(lambda _:current,'https://crm.test',logging.getLogger(__name__),'ticket'))
+        async with TestClient(TestServer(app)) as client:
+            path='/tickets/'+case_id
+            scope={'expected_tenant_id':A,'expected_user_id':11,'case_activity':'1'}
+            activity={'available':True,'events':[{'id':'exact-case-action'}],'omitted':False}
+            with patch('tenant_support_case_activity.project',return_value=activity) as project, \
+                 patch('tenant_support_case_context.messages',side_effect=AssertionError('No transcript reads')):
+                response=await client.get(path,params={**scope,'defer_case_activity':'1'})
+                assert response.status==200 and response.headers['Cache-Control']=='no-store'
+                card=(await response.json())['result']
+                assert card['ticket']['id']==case_id
+                assert card['ticket']['description']=='Internet is down'
+                assert card['activity_deferred'] is True and 'activity' not in card
+                assert card['messages']==[]
+                project.assert_not_called()
+                with patch.object(store,'eligible_members',side_effect=AssertionError('No staff editor query')):
+                    response=await client.get(path,params={**scope,'activity_only':'1'})
+                assert response.status==200
+                assert (await response.json())['result']=={'ticket_id':case_id,'activity':activity}
+                assert str(project.call_args.args[3]['id'])==case_id and project.call_args.args[2]==A
+                response=await client.get(path,params=scope)
+                assert response.status==200 and (await response.json())['result']['activity']==activity
+                assert project.call_count==2, 'legacy combined case metadata and journal remain supported'
+                assert (await client.get(path,params={**scope,'defer_case_activity':'1','activity_only':'1'})).status==400
+                assert (await client.get(path,params={**scope,'activity_only':'1','message_id':case_id})).status==400
+                current.update(tenant_id=B,telegram_id=22)
+                assert (await client.get(path,params={**scope,'activity_only':'1'})).status==409
+                other={**scope,'expected_tenant_id':B,'expected_user_id':22}
+                for mode in ('defer_case_activity','activity_only'):
+                    assert (await client.get(path,params={**other,mode:'1'})).status==404
+                assert project.call_count==2,'no denied request can run or reveal the case activity projection'
+    asyncio.run(scenario())
+
+
 def test_case_action_denial_identifies_verified_session(monkeypatch):
     import asyncio
     import logging
