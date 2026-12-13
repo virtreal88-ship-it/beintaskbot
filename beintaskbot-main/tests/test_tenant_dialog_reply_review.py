@@ -135,6 +135,9 @@ def test_only_accepted_semi_automatic_mode_enters_draft_generator(monkeypatch,mo
         monkeypatch.setattr(review,'_review_acceptance',lambda *a:('accepted',1))
     route={'provider':'connect','channel_id':'source','conversation_id':'customer','lead_id':31}
     get_history=Mock(return_value={'dialog':{**route,'can_send':True},'messages':[]})
+    evidence=Mock(return_value=([{'id':'new','body':'help','direction':'incoming'}],'episode-proof'))
+    monkeypatch.setattr('tenant_ai_reply_episode.review_connect_messages',evidence)
+    monkeypatch.setattr('tenant_dialog_lifecycle._transition_source',lambda *a,**k:(True,True))
     model=Mock(return_value={'text':'Staff may edit this draft.'})
     monkeypatch.setattr('tenant_operator_dialogs.history',get_history)
     monkeypatch.setattr('tenant_tiktok_ai_draft.generate_for_route',model)
@@ -143,6 +146,12 @@ def test_only_accepted_semi_automatic_mode_enters_draft_generator(monkeypatch,mo
         assert result=={'text':'Staff may edit this draft.'}
         model.assert_called_once()
         assert model.call_args.kwargs['review'] is True
+        get_history.assert_not_called()
+        current=model.call_args.args[6]
+        assert current(Mock())[2]['draft_context_identity']=='episode-proof'
+        evidence.return_value=([], 'new-proof')
+        with pytest.raises(TenantLinearError,match='ai_tool_context_changed'):
+            current(Mock())
     else:
         assert result=={'available':False}
         get_history.assert_not_called()

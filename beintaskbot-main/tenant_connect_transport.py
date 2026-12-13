@@ -1382,7 +1382,8 @@ def _ingest_once(raw: bytes, signature: str, event: dict, *, _native_reference=N
                             # not store a fake non-empty placeholder: that
                             # would make every text look like an attachment and
                             # can incorrectly affect later AI context.
-                            (uuid.uuid4(),tenant,lead_id,external,'connect:'+channel_id,author_name,str(data.get('text') or ''),str(data.get('type') or 'text'),'',occurred,_json(data)))
+                            (uuid.uuid4(),tenant,lead_id,external,'connect:'+channel_id,author_name,str(data.get('text') or ''),str(data.get('type') or 'text'),'',occurred,
+                             _json({**data,'_crm_provider_time_verified':bool(event.get('occurred_at'))})))
                 message_inserted=bool(cur.fetchone())
                 accepted = True
                 queued_payload = (tenant, channel_id, conversation, lead_id, str(data.get('id') or event_id), event_id,

@@ -153,6 +153,15 @@ def draft(profile, command):
     provider,channel,conversation,lead,review=_command(command)
     route=(provider,channel,conversation,lead)
     accepted=None
+    episode_identity=None
+    messages=None
+
+    def connect_evidence(cur, tenant, actor):
+        from tenant_ai_reply_episode import review_connect_messages
+        from tenant_dialog_lifecycle import _transition_source
+        if not _transition_source(cur,tenant,channel,check_send=True)[1]:
+            raise TenantLinearError('ai_permission_required',403)
+        return review_connect_messages(cur,tenant,channel,conversation,lead,actor,accepted[0])
     def check_acceptance(cur):
         from tenant_operator_access import access
         tenant,actor,_=access(cur,profile,'dialogs','update')
@@ -163,24 +172,39 @@ def draft(profile, command):
         value=_route_context(cur,profile,route,respect_schedule=review)
         if review and value[3]['mode']!='review':
             raise TenantLinearError('ai_review_dialog_unavailable',409)
+        if episode_identity is not None:
+            _, identity = connect_evidence(cur,*value[:2])
+            if identity != episode_identity:
+                raise TenantLinearError('ai_tool_context_changed',409)
+            return (*value[:2],{**value[2],'draft_context_identity':episode_identity},value[3])
         return value
     if review:
         from tenant_platform import _connect
         try:
             with _connect() as conn, conn.cursor() as cur:
                 accepted=check_acceptance(cur)
-                if _route_context(cur,profile,route)[3]['mode']!='review':
+                tenant,actor,_,agent=_route_context(cur,profile,route)
+                if agent['mode']!='review':
                     return {'available':False}
+                if provider=='connect':
+                    messages,episode_identity=connect_evidence(cur,tenant,actor)
         except TenantLinearError as error:
             if error.status in {403,404,409}:
                 return {'available':False}
             raise
-    page=history(profile,provider,lead,channel,conversation,message_limit=16)
-    dialog=page.get('dialog') or {}
-    if not dialog.get('can_send') or (str(dialog.get('channel_id')),str(dialog.get('conversation_id')),int(dialog.get('lead_id') or 0))!=(channel,conversation,lead):
-        raise TenantLinearError('ai_permission_required',403)
-    return generate_for_route(profile,provider,channel,conversation,command.get('request_id'),page['messages'],
+    if messages is None:
+        page=history(profile,provider,lead,channel,conversation,message_limit=16)
+        dialog=page.get('dialog') or {}
+        if not dialog.get('can_send') or (str(dialog.get('channel_id')),str(dialog.get('conversation_id')),int(dialog.get('lead_id') or 0))!=(channel,conversation,lead):
+            raise TenantLinearError('ai_permission_required',403)
+        messages=page['messages']
+    def recheck_episode():
+        with _connect() as conn, conn.cursor() as cur:
+            current(cur)
+
+    return generate_for_route(profile,provider,channel,conversation,command.get('request_id'),messages,
                               current,review=review,
+                              **({'recheck':recheck_episode} if episode_identity is not None else {}),
                               tool_route={'kind':'dialog','provider':provider,'channel_id':channel,
                                           'conversation_id':conversation,'lead_id':lead} if provider in ('connect','operator_widget') else None)
 
