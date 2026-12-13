@@ -55,6 +55,8 @@ class WorkerVoice(unittest.IsolatedAsyncioTestCase):
         self.stack = ExitStack()
         self.addCleanup(self.stack.close)
         self.rows = [row()]
+        self.freshness_rows = None
+        self.close_id = ''
         self.claims = {}
         self.reserved = set()
         self.active = True
@@ -79,7 +81,19 @@ class WorkerVoice(unittest.IsolatedAsyncioTestCase):
                 source['transcript'] = text
         def mocked(obj, name, **kwargs):
             return self.stack.enter_context(patch.object(obj, name, **kwargs))
-        mocked(adapter, 'history', side_effect=lambda *_: self.rows)
+        def history(tenant, lead_id, channel_id, *, reply_route=None):
+            # Fixture supplies already scoped synthetic rows. Assert that the
+            # worker gives the real adapter the route it needs to find a close.
+            self.assertEqual((tenant,lead_id,channel_id),(TENANT,JOB['lead_id'],CHANNEL))
+            # The final freshness read intentionally considers all new
+            # activity, not only rows that are eligible for the prompt.
+            if reply_route is not None:
+                self.assertEqual(reply_route,{'conversation_id':JOB['conversation_id']})
+                reply_route['close_id']=self.close_id
+            elif self.freshness_rows is not None:
+                return self.freshness_rows
+            return self.rows
+        self.read_history=mocked(adapter, 'history', side_effect=history)
         mocked(runs, 'load_agent_config', side_effect=lambda *_, **__: CONFIG if self.active else None)
         mocked(worker, 'assert_job_allowed')
         mocked(worker, '_next_open', return_value=None)
@@ -135,6 +149,23 @@ class WorkerVoice(unittest.IsolatedAsyncioTestCase):
 
     async def process(self, job=None):
         await worker.process_connect_one(job or JOB, Mock())
+
+    async def test_closed_history_can_be_seen_by_freshness_check_but_not_the_model(self):
+        self.close_id=RUN
+        self.rows=[row(mid='current-greeting',kind='text',text='Salam',at='2026-10-16T00:59:00Z'),
+                   row(kind='text',text='Kömək lazım')]
+        old=row(mid='old-episode',kind='text',text='OLD_PRICE_AND_ACCOUNT',
+                at='2026-10-16T00:45:00Z')
+        self.freshness_rows=[old,*self.rows]
+        with patch.object(adapter,'group_context',return_value=self.freshness_rows) as merged:
+            await self.process()
+        merged.assert_not_called()
+        self.generate.assert_called_once()
+        texts=[line['text'] for line in self.generate.call_args.args[3]]
+        assert texts==['Salam','Kömək lazım']
+        assert not self.read_history.call_args.kwargs
+        self.send.assert_called_once()
+        assert self.send.call_args.kwargs['expected_reply_close']==RUN
 
     async def test_prepared_voice_reaches_assigned_agent_before_existing_send(self):
         await self.process()

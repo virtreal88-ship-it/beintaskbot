@@ -675,7 +675,7 @@ def extend_episode(cur,tenant,leads,channel,rows,history_limit,*,latest_request=
             AND (COALESCE(happened_at,created_at),external_id)<(SELECT at,external_id FROM latest_customer)
           ORDER BY COALESCE(happened_at,created_at) DESC,external_id DESC LIMIT 1
         ) SELECT m.external_id,direction,body,message_type,COALESCE(happened_at,created_at) AS happened_at,
-            created_at,channel,raw,kommo_lead_id AS _stored_lead_id FROM saas_crm_messages m,latest_customer latest
+            m.happened_at AS provider_at,created_at,channel,raw,kommo_lead_id AS _stored_lead_id FROM saas_crm_messages m,latest_customer latest
           WHERE tenant_id=%s::uuid AND kommo_lead_id=ANY(%s::bigint[]) AND channel=%s
             AND direction='incoming' AND raw->>'verified_employee_id' IS NULL
             AND raw->>'ai_authored' IS DISTINCT FROM 'true'

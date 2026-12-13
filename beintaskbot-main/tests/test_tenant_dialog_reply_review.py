@@ -40,6 +40,12 @@ def test_crm_review_uses_only_normal_route_and_never_sends(monkeypatch,provider)
     monkeypatch.setattr('tenant_operator_dialogs.history',get_history)
     monkeypatch.setattr('tenant_tiktok_ai_draft.generate_for_route',model)
     member={'tenant_id':str(uuid4()),'telegram_id':3}
+    fake=Mock()
+    from contextlib import nullcontext
+    fake.cursor.return_value=nullcontext(Mock())
+    monkeypatch.setattr('tenant_platform._connect',lambda:nullcontext(fake))
+    monkeypatch.setattr(review,'_route_context',lambda *a,**kw:(member['tenant_id'],3,{},{}))
+    monkeypatch.setattr('tenant_ai_reply_episode.display_route_close',lambda *a:None)
     command={**{key:dialog[key] for key in ('provider','lead_id','channel_id','conversation_id')},
              'action':'reply_draft','request_id':str(uuid4())}
     assert review.draft(member,command)=={'text':'Editable proposal'}
@@ -168,6 +174,10 @@ def test_explicit_draft_is_mode_independent_and_ignores_schedule(monkeypatch,pro
         assert route==(provider,'source','chat',31)
         return profile['tenant_id'],profile['telegram_id'],{}, {'id':'synthetic','mode':mode}
     monkeypatch.setattr(review,'_route_context',context)
+    from contextlib import nullcontext
+    fake=Mock(); fake.cursor.return_value=nullcontext(Mock())
+    monkeypatch.setattr('tenant_platform._connect',lambda:nullcontext(fake))
+    monkeypatch.setattr('tenant_ai_reply_episode.display_route_close',lambda *a:None)
     def generate(*args,**kwargs):
         assert kwargs['review'] is False
         assert args[6](None)[3]['mode']==mode

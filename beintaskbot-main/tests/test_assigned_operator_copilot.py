@@ -699,3 +699,34 @@ def test_case_developer_ai_only_polishes_draft_for_the_open_session(ready, monke
     with pytest.raises(TenantLinearError,match='support_developer_chat_closed'):
         copilot.format_saved_case_description(PROFILE,ticket,payload)
     generated.assert_called_once()
+
+
+def test_manual_reply_excludes_dialogue_before_finish_and_stale_cached_draft(ready):
+    db,_,generated,data=ready
+    from tenant_dialog_lifecycle import migrate
+    with db.cursor() as cur:
+        migrate(cur)
+        cur.execute('''INSERT INTO saas_dialog_episodes
+            (tenant_id,id,channel_id,conversation_id,lead_id,accepted_by,operator_id,accepted_at,closed_at)
+            VALUES(%s,%s,%s,'client',41,11,11,'2026-01-15 08:00Z','2026-01-15 09:00Z')''',
+            (A,str(uuid.uuid4()),CA))
+        cur.execute("DELETE FROM saas_crm_messages WHERE tenant_id=%s AND kommo_lead_id=41",(A,))
+        for ident,body,at in (
+                ('old','Synthetic private quote','2026-01-15 08:20Z'),
+                ('one','Hello','2026-01-15 09:02Z'),
+                ('two','I need printer support','2026-01-15 09:03Z')):
+            cur.execute('''INSERT INTO saas_crm_messages
+                (tenant_id,id,kommo_lead_id,external_id,channel,direction,body,happened_at)
+                VALUES(%s,%s,41,%s,%s,'incoming',%s,%s)''',
+                (A,str(uuid.uuid4()),ident,'connect:'+CA,body,at))
+    db.commit()
+    copilot.run(PROFILE,data)
+    assert [line['text'] for line in generated.call_args.args[3]]==['Hello','I need printer support']
+    db.execute('''INSERT INTO saas_dialog_episodes
+        (tenant_id,id,channel_id,conversation_id,lead_id,accepted_by,operator_id,accepted_at,closed_at)
+        VALUES(%s,%s,%s,'client',41,11,11,'2026-01-15 09:04Z','2026-01-15 10:00Z')''',
+        (A,str(uuid.uuid4()),CA))
+    db.commit()
+    with pytest.raises(TenantLinearError):
+        copilot.run(PROFILE,data)
+    generated.assert_called_once()

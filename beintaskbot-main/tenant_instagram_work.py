@@ -79,6 +79,20 @@ WORK = """SELECT w.*,m.display_name AS employee_name FROM saas_instagram_dialog_
     LEFT JOIN saas_tenant_members m ON m.tenant_id=w.tenant_id AND m.telegram_id=w.operator_id"""
 
 
+def after_close(at,close,*,first_seen=None):
+    if close is None:
+        return True
+    return type(at) is int and (at>close or (at//1_000_000==close//1_000_000
+        and type(first_seen) is int and first_seen>close))
+
+
+def last_close_us(cur,key):
+    cur.execute('''SELECT floor(extract(epoch FROM created_at)*1000000)::bigint AS at_us
+        FROM saas_instagram_dialog_events WHERE tenant_id=%s AND source_id=%s AND thread=%s
+        AND source_revision=%s AND action='close' ORDER BY revision DESC LIMIT 1''',key)
+    return (cur.fetchone() or {}).get('at_us')
+
+
 def _read_locked(cur,key):
     cur.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s,0))",
                 ('instagram-work:'+json.dumps(key,separators=(',',':')),))

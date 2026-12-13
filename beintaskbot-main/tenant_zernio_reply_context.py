@@ -47,7 +47,14 @@ def local_history(cur, scope, thread):
       ) replies WHERE direction='outgoing' OR sender_id=%s
       ORDER BY sent_at DESC,platform_message_id DESC LIMIT %s""",
         (*binding, thread, *params, proof['participant_id'], LIMIT))
-    return (_stamp(proof['activated_at']), proof['participant_id'], list(cur.fetchall()))
+    local=list(cur.fetchall())
+    from tenant_zernio_direct_work import EVENTS, KEY, _key
+    cur.execute('SELECT to_regclass(%s) IS NOT NULL AS ready',(EVENTS,))
+    closed=None
+    if cur.fetchone()['ready']:
+        cur.execute(f"SELECT created_at FROM {EVENTS} WHERE {KEY} AND action='close' ORDER BY created_at DESC,id DESC LIMIT 1",_key(scope,thread))
+        closed=(cur.fetchone() or {}).get('created_at')
+    return (_stamp(proof['activated_at']), proof['participant_id'], local, _stamp(closed))
 
 
 async def provider_page(client, account, thread):
@@ -65,7 +72,10 @@ def combine(history, page, account, thread, inbound, *, automatic, now=None):
     rows = page.get('messages') if isinstance(page, dict) else None
     if history is None or not isinstance(rows, list) or not 1 <= len(rows) <= LIMIT:
         return None
-    activated, participant, local = history
+    activated, participant, local = history[:3]
+    closed = history[3] if len(history)>3 else None
+    if closed is not None:
+        local=[row for row in local if _stamp(row['sent_at'])>closed]
     now = now or datetime.now(timezone.utc)
     anchors = [row for row in local if row['platform_message_id'] == inbound and row['direction'] == 'incoming']
     if len(anchors) != 1:
@@ -85,7 +95,7 @@ def combine(history, page, account, thread, inbound, *, automatic, now=None):
             alias = _id(row.get('platformMessageId'), optional=True)
             ids = {ident, alias} - {None}
             stamp = _date(row.get('sentAt'))
-            if stamp < activated:
+            if stamp < activated or (closed is not None and stamp<=closed):
                 continue
             if ids & known or stamp > now:
                 return None

@@ -321,7 +321,7 @@ def test_old_pilot_decision_hands_off_without_new_developer_message_or_public_li
     async def inline_to_thread(fn,*args,**kwargs):return fn(*args,**kwargs)
     monkeypatch.setattr(worker.asyncio,'to_thread',inline_to_thread)
     monkeypatch.setattr(worker,'assert_job_allowed',lambda *_:None)
-    monkeypatch.setattr(connect,'history',lambda *_:[source])
+    monkeypatch.setattr(connect,'history',lambda *_, reply_route=None:[source])
     monkeypatch.setattr(connect,'scope_matches',lambda scopes,channel:channel in scopes)
     monkeypatch.setattr(connect,'group_context',lambda *_:[source])
     monkeypatch.setattr(connect,'finish_sent_after_reply_handoff',lambda *_:None)
@@ -1044,7 +1044,7 @@ def test_queued_group_developer_reply_keeps_archived_case_without_sending(db,mon
     quote='Customer reported 50; system showed 49.9992.'
     generated='{"action":"group_answer","message":"The customer reported 50, while the system displayed 49.9992.","evidence_quote":"'+quote+'"}'
     monkeypatch.setattr(worker,'assert_job_allowed',lambda *_args,**_kwargs:None)
-    monkeypatch.setattr(connect_ai,'history',lambda *_args:history_rows)
+    monkeypatch.setattr(connect_ai,'history',lambda *_args, reply_route=None:history_rows)
     monkeypatch.setattr(connect_ai,'group_context',lambda *_args:context_rows)
     monkeypatch.setattr(worker,'enabled_triggers',lambda *_args:[])
     monkeypatch.setattr(worker,'handoff_reason',lambda *_args:None)

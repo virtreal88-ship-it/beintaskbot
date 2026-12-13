@@ -13,6 +13,10 @@ def last_connect_close(cur, tenant, channel, conversation, lead, *, accepted_at=
     An absent boundary is valid for the first conversation, not for an
     inconsistent route or an episode overlapping the current acceptance.
     """
+    # Legacy installations/tests without CRM lifecycle storage have no close to read.
+    cur.execute("SELECT to_regclass('saas_dialog_episodes') IS NOT NULL AS ready")
+    if not (cur.fetchone() or {}).get('ready'):
+        return None
     cur.execute("""SELECT id::text AS id, lead_id, closed_at
         FROM saas_dialog_episodes
         WHERE tenant_id=%s::uuid AND channel_id=%s::uuid AND conversation_id=%s
@@ -23,6 +27,21 @@ def last_connect_close(cur, tenant, channel, conversation, lead, *, accepted_at=
                      (accepted_at is not None and boundary['closed_at'] >= accepted_at)):
         raise TenantLinearError('ai_tool_context_changed', 409)
     return boundary
+
+
+def display_route_close(cur,tenant,actor,provider,channel,conversation,lead):
+    if provider=='connect':
+        from tenant_ai_dialog_scope import lock_dialog
+        lock_dialog(cur,tenant,provider,channel,conversation)
+        closed=last_connect_close(cur,tenant,channel,conversation,lead)
+        return closed['closed_at'] if closed else None
+    if provider=='operator_widget':
+        from tenant_operator_widget_queue import authorized
+        work,_,_=authorized(cur,{'tenant_id':tenant,'telegram_id':actor},
+            {'provider':provider,'channel_id':channel,'conversation_id':conversation,'lead_id':lead},
+            update=True,lock=True)
+        return work.get('closed_at')
+    return None
 
 
 def review_connect_messages(cur, tenant, channel, conversation, lead, actor, episode_id):

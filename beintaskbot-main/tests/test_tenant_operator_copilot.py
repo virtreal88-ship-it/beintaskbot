@@ -15,6 +15,7 @@ def identity_policy_boundary(monkeypatch):
     # has its own real-PostgreSQL coverage; its internal reads must not consume
     # the mocked integration/usage rows intended for Copilot.
     monkeypatch.setattr('tenant_connect_identity.conflicted',Mock(return_value=False))
+    monkeypatch.setattr(copilot,'_reply_close',Mock(return_value=None))
     # SQL authority/race coverage lives in test_assigned_operator_copilot.
     monkeypatch.setattr('tenant_episode_media.ManualExecution.check',Mock())
     monkeypatch.setattr('tenant_ai_agent_run_store.knowledge_context', Mock(return_value=[]))

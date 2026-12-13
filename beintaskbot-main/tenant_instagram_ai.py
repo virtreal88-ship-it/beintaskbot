@@ -82,11 +82,12 @@ def _snapshot(profile,route,page):
         if direction=='unknown':
             continue
         messages.append({'id':item['id'],'body':item.get('body') or '','direction':direction,
-                         'message_type':item.get('kind') or 'attachment'})
+                         'message_type':item.get('kind') or 'attachment','_gateway_ts':item.get('ts')})
     # Never draft against an earlier inbound when the newest gateway row was unverified.
     latest=messages[-1] if messages and rows[-1].get('direction')!='unknown' else {}
     evidence={'actor':int(profile['telegram_id']),'proof':proof,'message':message_identity(latest,max_id_length=MESSAGE_ID_LIMIT),
               'last_incoming':dialog.get('last_incoming'),'incoming_at':dialog.get('incoming_at'),
+              'incoming_first_seen_us':dialog.get('incoming_first_seen_us'),
               'incoming_body':latest.get('body') if latest.get('direction')=='incoming' and latest.get('message_type')=='text' else None}
     return evidence,messages
 
@@ -119,7 +120,9 @@ def _bind(profile,route,evidence):
     with _connect() as conn, conn.cursor() as cur:
         work=require_live(cur,str(profile['tenant_id']),route,evidence)
         assignment=work['assignment'].get('revision',0)
-        return {**evidence,'work_revision':work['revision'],'state':'accepted',
+        from tenant_instagram_work import last_close_us
+        closed=last_close_us(cur,(str(profile['tenant_id']),route['channel_id'],route['conversation_id'],evidence['proof']['source_revision']))
+        return {**evidence,'reply_close_us':closed,'work_revision':work['revision'],'state':'accepted',
                 'assignment_revision':assignment,
                 'revision':f"{evidence['proof']['source_revision']}:{work['revision']}:{assignment}"}
 
@@ -193,7 +196,15 @@ async def draft(profile,mode,data):
             raise TenantLinearError('ai_tool_context_changed',409)
         return await asyncio.to_thread(_assign,profile,route,data,evidence)
     _check_input(data,evidence)
-    if messages[-1]['message_type']!='text' or not evidence['incoming_body']:
+    if evidence.get('reply_close_us') is not None:
+        cutoff=evidence['reply_close_us']
+        from tenant_instagram_work import after_close
+        def is_current(m):
+            if m['id']==evidence['last_incoming']:
+                return after_close(evidence['incoming_at'],cutoff,first_seen=evidence['incoming_first_seen_us'])
+            return after_close(m.get('_gateway_ts'),cutoff)
+        messages=[m for m in messages if is_current(m)]
+    if not messages or messages[-1]['id']!=evidence['last_incoming'] or messages[-1]['message_type']!='text' or not evidence['incoming_body']:
         raise TenantLinearError('ai_no_text_history',409)
 
     def context(cur):

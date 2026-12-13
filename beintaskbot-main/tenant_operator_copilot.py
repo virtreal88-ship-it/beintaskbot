@@ -363,10 +363,15 @@ def _hash(command, *, media_selection_version='current-episode-v6-shared-media-c
     return hashlib.sha256(json.dumps(value, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
 
 
+def _reply_close(cur,tenant,command):
+    from tenant_ai_reply_episode import last_connect_close
+    return last_connect_close(cur,tenant,command['channel_id'],command['conversation_id'],command['lead_id'])
+
+
 def _read_history(cur,tenant,actor,command,consultation_evidence=None,original_rows=None):
     thread_key=(tenant,actor,command['channel_id'],command['conversation_id'])
     cur.execute('''SELECT external_id,direction,body,message_type,COALESCE(happened_at,created_at) AS happened_at,channel,raw,
-                          raw->'voice_transcription' AS voice_transcription
+                          raw->'voice_transcription' AS voice_transcription,happened_at AS provider_at
           FROM saas_crm_messages m
       WHERE tenant_id=%s::uuid AND kommo_lead_id=%s AND channel=%s
       ORDER BY COALESCE(happened_at,created_at) DESC,external_id DESC LIMIT 20''',
@@ -374,6 +379,11 @@ def _read_history(cur,tenant,actor,command,consultation_evidence=None,original_r
     rows = list(reversed(cur.fetchall()))
     from tenant_episode_media import extend_episode
     rows=original_rows if consultation_evidence is not None else extend_episode(cur,tenant,[command['lead_id']],command['channel_id'],rows,20,latest_request=command['mode']=='reply')
+    if consultation_evidence is None and command['mode']=='reply':
+        boundary=_reply_close(cur,tenant,command)
+        if boundary:
+            rows=[row for row in rows if row.get('provider_at') is not None and row['provider_at']>boundary['closed_at']
+                  and (row.get('raw') or {}).get('_crm_provider_time_verified') is not False]
     if not rows:
         raise TenantLinearError('В диалоге пока нет сообщений.', 409)
     if consultation_evidence is None:command['_latest_source_id']=str(rows[-1].get('external_id') or '')
@@ -387,7 +397,8 @@ def _read_history(cur,tenant,actor,command,consultation_evidence=None,original_r
     # new agent's memory. Old rows lack a binding and are excluded.
     turns = [turn for turn in turns if isinstance(turn, dict)
              and turn.get('agent_binding') == command['_agent_binding']]
-    return rows,turns
+    # Unsent Copilot turns are not evidence for the reply shown to a customer.
+    return rows,[] if command['mode']=='reply' else turns
 
 
 def _draft_context(tenant,actor,command,config,connection,secret,model,agent_context,rows,turns,consultation_evidence=None,*,saved_only=False):
@@ -656,6 +667,9 @@ def run(profile, data, *, consultation_reply_id=None, developer_question=None,ca
                 raise TenantLinearError('У назначенного агента не выбрана корректная модель. Проверьте настройки агента.', 409)
             command['_agent_binding'] = _agent_binding(agent_context)
             command['_agent_id'] = str(agent_context['agent_id'])
+            if command['mode']=='reply' and not any((consultation_evidence,developer_question,case_description)):
+                boundary=_reply_close(cur,tenant,command)
+                command['_reply_close_id']=str(boundary['id']) if boundary else ''
             digest = _hash(command)
             cur.execute('SELECT requested_by,input_hash,status,result,config_version FROM saas_chat_ai_runs WHERE tenant_id=%s::uuid AND request_id=%s::uuid FOR UPDATE', (tenant, command['request_id']))
             existing = cur.fetchone()
@@ -846,6 +860,10 @@ def _finish(tenant, command, actor, result, turns, request, answer, *, coverage_
                 if ((not case_description and not current_policy.can_use_chat_ai())
                         or _agent_binding(_assigned_context(cur, tenant, command)) != command['_agent_binding']):
                     raise TenantLinearError('Назначение агента или доступ изменились. Результат AI скрыт.', 409)
+                if '_reply_close_id' in command:
+                    boundary=_reply_close(cur,tenant,command)
+                    if (str(boundary['id']) if boundary else '') != command['_reply_close_id']:
+                        raise TenantLinearError('Диалог уже завершён. Запросите актуальный черновик.',409)
                 if coverage_manifest is not None:coverage_manifest.validate(cur,tenant,command['channel_id'],command['lead_id'],lines=coverage_lines)
                 if command.get('_developer_question'):
                     from tenant_developer_question_draft import validate

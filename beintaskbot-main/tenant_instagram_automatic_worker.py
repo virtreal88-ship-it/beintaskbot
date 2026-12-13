@@ -91,7 +91,7 @@ def _blocked(trace,reason):
     return None
 
 
-def _history(item,page,trace=None):
+def _history(item,page,trace=None,*,close_us=None):
     dialog=page.get('dialog') or {}
     peer,thread=item['peer'],item['thread']
     proof=attest({'provider':'instagram','channel_id':str(item['source_id']),'conversation_id':thread,'lead_id':0},
@@ -109,6 +109,11 @@ def _history(item,page,trace=None):
         return _blocked(trace,'history_latest_not_text_incoming')
     if any(m.get('thread')!=thread or (m.get('direction')=='incoming' and m.get('sender')!=peer) for m in messages):
         return _blocked(trace,'history_scope_mismatch')
+    if close_us is not None:
+        from tenant_instagram_work import after_close
+        if not after_close(item['ts_us'],close_us,first_seen=item['seen_us']):
+            return _blocked(trace,'closed_history_anchor')
+        messages=[m for m in messages if m is latest or after_close(m.get('ts'),close_us)]
     lines=[{'speaker':'customer' if m['direction']=='incoming' else 'operator','text':m['body'][:1200]}
            for m in messages if m.get('direction') in ('incoming','outgoing') and m.get('kind')=='text' and m.get('body')]
     return lines,hashlib.sha256(latest['body'].encode()).hexdigest(),latest['body']
@@ -232,6 +237,8 @@ def _authorise(cur,active,item,trace=None):
         return _blocked(trace,'reply_rules_changed')
     agent['reply_rules']=reply_rules
     agent['resumed_us']=(selected or {}).get('resumed_us') or 0
+    from tenant_instagram_work import last_close_us
+    agent['reply_close_us']=last_close_us(cur,key)
     # The notice carries the admitted provider event time and its independent
     # first-seen time. Only the event time anchors the configured wait;
     # first-seen still fences policy, resume and gateway dispatch evidence.
@@ -247,7 +254,7 @@ def _authorise(cur,active,item,trace=None):
     if cur.fetchone()['n']>=settings['max_replies_per_chat']:return _blocked(trace,'conversation_reply_limit')
     version=(settings['updated_at'],settings['credential_version'],agent['id'],agent['version'],
              agent['updated_at'],(selected or {}).get('revision'),
-             tuple((rule['id'],rule['version']) for rule in all_rules),work.get('revision',0))
+             tuple((rule['id'],rule['version']) for rule in all_rules),work.get('revision',0),agent['reply_close_us'])
     instructions='\n'.join((settings['company_instructions'],agent['instructions'],rules[0].get('instructions') or ''))
     return settings,agent,version,instructions
 
@@ -437,7 +444,8 @@ async def deliver():
                 await asyncio.to_thread(_complete,item,'skipped',trace[-1] if trace else stage)
                 continue
             stage='history'
-            snapshot=_history(item,await _fetch(url,headers,{'thread':item['thread'],'limit':'8'}),trace)
+            snapshot=_history(item,await _fetch(url,headers,{'thread':item['thread'],'limit':'8'}),trace,
+                              close_us=prepared[1]['reply_close_us'])
             if not snapshot:
                 await asyncio.to_thread(_complete,item,'skipped',trace[-1] if trace else stage)
                 continue
