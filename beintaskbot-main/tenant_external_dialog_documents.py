@@ -289,6 +289,19 @@ def operate(profile,proof,data,*,zernio=False):
                     ORDER BY created_at DESC,id DESC LIMIT %s""", (*keys,PAGE_LIMIT))
                 notes=[_event(row) for row in reversed(cur.fetchall())]
                 system_events=_tiktok_created_events(cur,tenant,actor,proof,route_id) if zernio else []
+                if zernio:
+                    from tenant_zernio_webhook import configured_receiver
+                    from tenant_zernio_automatic_queue import TABLE
+                    receiver=configured_receiver()
+                    cur.execute("SELECT EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid=to_regclass(%s) AND attname='timeline_event' AND NOT attisdropped) AS ready",(TABLE,))
+                    if receiver and cur.fetchone()['ready']:
+                        cur.execute(f'''SELECT request_id::text AS id,timeline_event FROM {TABLE}
+                            WHERE tenant_id=%s::uuid AND source_id=%s::uuid AND incarnation=%s::uuid
+                              AND account_id=%s AND conversation_id=%s AND timeline_event IS NOT NULL
+                            ORDER BY created_at DESC LIMIT 40''',
+                            (*receiver.scope,receiver.account_id,proof['conversation_id']))
+                        system_events.extend({'id':'ai-trigger:'+row['id'],'kind':'ai_dialog_transferred',
+                                              **row['timeline_event']} for row in cur.fetchall())
                 conn.commit()
                 return {'notes':notes,'system_events':system_events,'route_revision':proof['source_revision'],
                         'can_comment':proof.get('can_comment',False) if zernio else source_access(current,'update')}

@@ -3,6 +3,7 @@
 Provision explicitly; do not mount or claim work until the dedicated worker,
 its current authorization and sending path are available and tested.
 """
+import json
 from datetime import datetime, timedelta
 from uuid import uuid4
 
@@ -29,6 +30,7 @@ def provision(cur):
             ON DELETE CASCADE,
         CHECK ((state='processing') = (lease_token IS NOT NULL AND lease_until IS NOT NULL))
     )""")
+    cur.execute(f"ALTER TABLE {TABLE} ADD COLUMN IF NOT EXISTS timeline_event jsonb")
     cur.execute(f"""CREATE INDEX IF NOT EXISTS zernio_tiktok_automatic_ready
         ON {TABLE}(tenant_id,source_id,incarnation,created_at,request_id)
         WHERE state IN ('queued','processing')""")
@@ -84,9 +86,14 @@ def claim(cur, receiver, *, now, enabled_since):
     return cur.fetchone()
 
 
-def finish(cur, receiver, request_id, lease, *, state, reason=None):
+def finish(cur, receiver, request_id, lease, *, state, reason=None, timeline_event=None):
     if state not in {'skipped','sent','unknown'}:
         raise ValueError('invalid_terminal_state')
+    if timeline_event is not None:
+        cur.execute(f"""UPDATE {TABLE} SET timeline_event=%s::jsonb
+            WHERE tenant_id=%s::uuid AND source_id=%s::uuid AND incarnation=%s::uuid AND account_id=%s
+              AND request_id=%s::uuid AND lease_token=%s::uuid AND state='processing'""",
+            (json.dumps(timeline_event), *_scope(receiver), request_id, lease))
     cur.execute(f"""UPDATE {TABLE} SET state=%s,stop_reason=%s,lease_token=NULL,lease_until=NULL
         WHERE tenant_id=%s::uuid AND source_id=%s::uuid AND incarnation=%s::uuid AND account_id=%s
           AND request_id=%s::uuid AND lease_token=%s::uuid AND state='processing' RETURNING state""",

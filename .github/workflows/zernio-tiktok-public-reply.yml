@@ -19,6 +19,20 @@ jobs:
   isolated-replies:
     runs-on: ubuntu-latest
     timeout-minutes: 12
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
+    env:
+      BEINTASKBOT_TEST_POSTGRES_DSN: host=127.0.0.1 port=5432 user=postgres password=postgres dbname=postgres
     defaults:
       run:
         working-directory: beintaskbot-main
@@ -57,3 +71,5 @@ jobs:
           tests/test_tenant_zernio_staff_access.py
           tests/test_tenant_zernio_staff_reply.py
           tests/test_tenant_zernio_unread.py
+      - name: Verify TikTok queue upgrade on native PostgreSQL
+        run: python -m pytest -q --tb=short tests/test_zernio_automatic_postgres.py

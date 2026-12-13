@@ -1,5 +1,6 @@
 """One scoped TikTok Direct turn. No runtime mount until explicit opt-in."""
 import asyncio
+import logging
 from datetime import datetime, timedelta, timezone
 import os
 
@@ -60,16 +61,19 @@ def current(cur, scope, since, job, now, env):
     return authorize(cur,scope,job,now=now,enabled_since=since)
 
 
-def _human_after_reply(cur,scope,job,snapshot,status):
+def _human_after_reply(cur,scope,job,snapshot,reason):
     agent=snapshot["agent"]
     cur.execute("""INSERT INTO saas_ai_conversation_state AS s
           (tenant_id,provider,channel_id,conversation_id,agent_id,state,reason)
           VALUES(%s::uuid,'tiktok',%s,%s,%s::uuid,'human',%s)
           ON CONFLICT (tenant_id,provider,channel_id,conversation_id) DO UPDATE
           SET state='human',reason=excluded.reason,revision=s.revision+1,updated_at=clock_timestamp()
-          WHERE s.state='active' AND (s.agent_id IS NULL OR s.agent_id=excluded.agent_id)""",
+          WHERE s.state='active' AND (s.agent_id IS NULL OR s.agent_id=excluded.agent_id) RETURNING state""",
         (scope.tenant_id,scope.source_id,job["conversation_id"],agent["id"],
-         "trigger_reply_sent_then_handoff" if status=="sent" else "tiktok_automatic_send_unknown"))
+         reason))
+    if not cur.fetchone():
+        return None
+    return {"trigger_name":snapshot.get("trigger_name"),"reason":reason}
 
 
 async def process_one(*, env, transaction, model, client, now=clock):
@@ -87,8 +91,14 @@ async def process_one(*, env, transaction, model, client, now=clock):
     if job is None:
         return None
 
-    def finish(cur,state,reason):
-        return queue.finish(cur,scope,job["request_id"],job["lease_token"],state=state,reason=reason)
+    def finish(cur,state,reason,event=None):
+        kwargs={"state":state,"reason":reason}
+        if event is not None:
+            kwargs["timeline_event"] = {**event,"at":now().isoformat()}
+        committed=queue.finish(cur,scope,job["request_id"],job["lease_token"],**kwargs)
+        if committed and state=="skipped":
+            logging.getLogger(__name__).info("TikTok automatic reply skipped: %s (request %s)",reason,job["request_id"])
+        return committed
 
     def recheck(cur,item,instant):
         return current(cur,scope,since,item,instant,env)
@@ -102,19 +112,43 @@ async def process_one(*, env, transaction, model, client, now=clock):
             await transaction(lambda cur:finish(cur,"skipped",reason))
             return "skipped"
 
+        if snapshot.get("handoff_immediate"):
+            def transfer(cur):
+                active,_=recheck(cur,job,now())
+                if not active or active["fingerprint"]!=snapshot["fingerprint"]:
+                    return finish(cur,"skipped","conversation_changed")
+                event=_human_after_reply(cur,scope,job,active,"trigger_handoff")
+                return finish(cur,"skipped","trigger_handoff",event)
+            await transaction(transfer)
+            return "skipped"
+
         def admit_model(cur):
             there,_=recheck(cur,job,now())
             return there if there and there["fingerprint"]==snapshot["fingerprint"] else None
 
-        text=await model(scope,job,snapshot,transaction=transaction,admit_model=admit_model)
+        from tenant_zernio_automatic_model import ReplyDeclined
+        try:
+            text=await model(scope,job,snapshot,transaction=transaction,admit_model=admit_model)
+        except ReplyDeclined as exc:
+            def decline(cur):
+                event=None
+                if snapshot.get("handoff") and str(exc) in {"model_explicit_no_reply","model_empty_reply","model_reply_rejected"}:
+                    active,_=recheck(cur,job,now())
+                    if active and active["fingerprint"]==snapshot["fingerprint"]:
+                        event=_human_after_reply(cur,scope,job,active,"trigger_handoff_without_reply")
+                return finish(cur,"skipped",str(exc),event)
+            await transaction(decline)
+            return "skipped"
         if not text:
             await transaction(lambda cur:finish(cur,"skipped","model_declined"))
             return "skipped"
         state,reason=await send_turn(scope,job,snapshot,text,transaction=transaction,current=recheck,client=client)
         def record(cur):
+            event=None
             if snapshot["handoff"] and state in {"sent","unknown"}:
-                _human_after_reply(cur,scope,job,snapshot,state)
-            return finish(cur,state,reason)
+                handoff_reason="trigger_reply_sent_then_handoff" if state=="sent" else "tiktok_automatic_send_unknown"
+                event=_human_after_reply(cur,scope,job,snapshot,handoff_reason)
+            return finish(cur,state,reason,event)
         committed=await transaction(record)
         if committed and state=="sent" and not snapshot["handoff"]:
             from tenant_ai_repeat_contact_live import enabled as repeat_enabled
@@ -123,7 +157,6 @@ async def process_one(*, env, transaction, model, client, now=clock):
                 try:
                     await transaction(lambda cur:enroll(cur,scope,job,snapshot,now()))
                 except Exception:
-                    import logging
                     logging.getLogger(__name__).warning("TikTok repeat-contact admission unavailable")
         return state
     except Exception:
@@ -134,7 +167,6 @@ async def process_one(*, env, transaction, model, client, now=clock):
 
 
 def install(app, wake, *, env=None, connection=None):
-    import logging
     from tenant_zernio_direct_fresh_guard import direct_client
     from tenant_zernio_staff_send_pilot import ScopedSession
     from tenant_zernio_automatic_model import model_turn
