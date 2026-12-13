@@ -505,7 +505,7 @@ def _tools(cur,cfg,name,args):
         if name=='support_media_campaign_control':
             if set(args)!={'campaign_id','expected_version','action'} or args.get('action') not in {'pause','resume','stop'}:
                 raise TenantLinearError('Only pause, resume or stop is available for this media grant.',400)
-            campaigns.control(profile,identifier(args['campaign_id']),args['expected_version'],args['action'])
+            campaigns.control(profile,identifier(args['campaign_id']),args['expected_version'],args['action'],case_only=True)
             return campaigns.get(profile,identifier(args['campaign_id']))
         raise TenantLinearError('Unsupported support-media action.',404)
     if name.startswith('support_case') or name=='support_cases_list':

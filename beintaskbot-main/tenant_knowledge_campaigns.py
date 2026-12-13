@@ -61,13 +61,20 @@ def _configured_photo_model(cur, tenant, agent_id):
     return model
 
 
-def prepare(profile, data):
+HISTORY_RETIRED = 'Анализ истории больше недоступен.'
+WORKER_MODES = ('case_media', 'case_media_batch', 'single_message')
+CASE_MODES = WORKER_MODES[:2]
+
+
+def prepare(profile, data, *, case_only=False):
     allowed={'request_id','channel_ids','analysis_agent_id','max_calls','max_tokens','case_id',
       'all_existing_cases','max_cost_microusd','video_model','acknowledge_prior_unknown'} | FIELDS
     if not isinstance(data,dict) or set(data)-allowed:
         raise TenantLinearError('Некорректные параметры.')
-    key=identifier(data.get('request_id'))
     all_cases=data.get('all_existing_cases') is True
+    if case_only and not all_cases and not data.get('case_id'):
+        raise TenantLinearError(HISTORY_RETIRED,410)
+    key=identifier(data.get('request_id'))
     if not all_cases and any(k in data for k in ('max_cost_microusd','video_model')):
         raise TenantLinearError('Monetary grant settings are available only for the fixed current-case snapshot.',400)
     if 'all_existing_cases' in data and type(data['all_existing_cases']) is not bool:
@@ -193,7 +200,7 @@ def prepare(profile, data):
     return key
 
 
-def control(profile, campaign_id, expected_version, action):
+def control(profile, campaign_id, expected_version, action, *, case_only=False):
     if action not in {'pause','resume','stop'} or type(expected_version) is not int:
         raise TenantLinearError('Некорректное действие.')
     with _connect() as conn:
@@ -202,6 +209,8 @@ def control(profile, campaign_id, expected_version, action):
             cur.execute('SELECT * FROM saas_knowledge_campaigns WHERE tenant_id=%s::uuid AND id=%s::uuid FOR UPDATE',(tenant,identifier(campaign_id)))
             row=cur.fetchone()
             if not row: raise TenantLinearError('Процесс не найден.',404)
+            if case_only and action=='resume' and (row.get('progress') or {}).get('mode') not in WORKER_MODES:
+                raise TenantLinearError(HISTORY_RETIRED,410)
             if row['version']!=expected_version: raise TenantLinearError('Обновите состояние процесса.',409)
             if action=='resume' and (row['status']!='paused' or not row['approved_at']):
                 raise TenantLinearError('Нужно отдельное подтверждение бюджета и источников.',409)
@@ -538,7 +547,7 @@ def _current_limit_diagnostics(cur,tenant,campaign,credential_source=None):
       'utc_token_usage':tokens,'tenant_token_limit':token_cap or None,'next_token_reservation':next_tokens}
 
 
-def get(profile, campaign_id=None):
+def get(profile, campaign_id=None, *, case_only=False):
     with _connect() as conn:
         # The shared initializer owns campaign and quality tables. Repeating
         # campaign DDL here lets concurrent reads deadlock on lock upgrades.
@@ -550,7 +559,9 @@ def get(profile, campaign_id=None):
             # remains exact and is never substituted with another campaign.
             cur.execute('''SELECT * FROM saas_knowledge_campaigns WHERE tenant_id=%s::uuid
               AND (%s::uuid IS NULL OR id=%s::uuid)
-              ORDER BY CASE WHEN status <> 'stopped' THEN 0 ELSE 1 END, created_at DESC, id DESC LIMIT 1''',(tenant,campaign_id,campaign_id))
+              AND (NOT %s OR progress->>'mode'=ANY(%s::text[]))
+              ORDER BY CASE WHEN status <> 'stopped' THEN 0 ELSE 1 END, created_at DESC, id DESC LIMIT 1''',
+                        (tenant,campaign_id,campaign_id,case_only,list(CASE_MODES)))
             row=cur.fetchone()
             if not row:return {'campaign':None}
             cur.execute('''SELECT status,count(*) AS n FROM saas_knowledge_campaign_fragments
@@ -723,7 +734,7 @@ class CampaignStartReadbackFailed(Exception):
         self.error_class = error_class
 
 
-def approve(profile,campaign_id,data):
+def approve(profile,campaign_id,data,*,case_only=False):
     """Explicit source/budget confirmation, never called by deployment/startup."""
     required={'expected_version','channel_ids','max_calls','max_tokens','confirm_external_processing','media_policy'}
     valid_shapes=(required,required|{'case_id','case_plan_hash'},
@@ -739,6 +750,8 @@ def approve(profile,campaign_id,data):
             cur.execute('SELECT * FROM saas_knowledge_campaigns WHERE tenant_id=%s::uuid AND id=%s::uuid FOR UPDATE',(tenant,identifier(campaign_id)))
             row=cur.fetchone()
             if not row:raise TenantLinearError('Процесс не найден.',404)
+            if case_only and (row.get('progress') or {}).get('mode') not in CASE_MODES:
+                raise TenantLinearError(HISTORY_RETIRED,410)
             if row['status'] not in {'awaiting_budget','budget_exhausted'} or row['version']!=data['expected_version']:
                 raise TenantLinearError('Обновите план перед подтверждением.',409)
             if not isinstance(data['channel_ids'],list) or row['sources']!=sorted(set(data['channel_ids'])):
