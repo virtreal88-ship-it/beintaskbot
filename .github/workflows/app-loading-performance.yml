@@ -115,6 +115,7 @@ jobs:
         run: |
           node tests/test_stable_background_refresh_browser.cjs
           node tests/test_dialog_legacy_renewal_browser.cjs
+          node tests/test_dialog_history_abort_browser.cjs
           node tests/test_dialog_list_refresh_browser.cjs
           node tests/test_dialog_list_paging_browser.cjs
           node tests/test_stable_deals_refresh_browser.cjs
