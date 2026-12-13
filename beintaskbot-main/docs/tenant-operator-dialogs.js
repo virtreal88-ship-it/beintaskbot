@@ -6965,16 +6965,18 @@ if(changed){colleagueChoicesFlight=null;if($('operatorColleague')){$('operatorCo
   document.addEventListener('tenant-auth-pending',()=>{if(caseLinkPending){cancelCaseLink();caseLinkKey='';}listFlight=null;listRevision++;lastListAt=0;if($('operatorDialogs'))$('operatorDialogs').style.visibility='hidden';});
   document.addEventListener('tenant-view',event=>{if(event.detail.view==='dialogs'){restoreDialogCompany();refresh(false,true);scheduleAutoRefresh();}else{if(currentDialog?.colleague_read_only)closeDialog(false,true);closeDuplicateSearch(true);closeDialogDiagnostics(false);stopRowContacts();if(currentDialog?.archive_read_only&&member?.role!=='owner')paintArchiveCompany(null);if(currentDialog&&$('operatorWorkspace')?.dataset.selected==='true'&&selectedDialogOwner===identity(member)){viewReturnDialog={...currentDialog};viewReturnDialogOwner=identity(member);}if($('operatorCopilot')&&!$('operatorCopilot').hidden)closeCopilotPanel(true);scheduleAutoRefresh();cancelCaseLink();if(pendingDialogRoute||$('operatorTransferConfirmation'))closeDialog(false,true);}});
   document.addEventListener('tenant-dialog-reauthorized',()=>{
-    // A list issued before the fresh profile may still be in flight.
-    listFlight=null;
+    // Reauthorize a concealed list. A visible list can keep its usual update
+    // schedule while the selected conversation proves its own access.
+    const needsList=!displayedListScope||listConcealed;
+    if(needsList)listFlight=null;
     if(resumeSuspended()){
-      void refresh(false,false,{listOnly:true,keepPages:true,tabReturn:true});
-      scheduleAutoRefresh();
-      return;
+      if(needsList)void refresh(false,false,{listOnly:true,keepPages:true,tabReturn:true});
+    }else{
+      const pending=pendingDialogRoute;
+      if(pending)void openDialog(pending,true,'',{revalidateAccess:true});
+      if(needsList)void refresh(false,false,{revalidateSelected:!pending,keepPages:true,tabReturn:true});
+      else if(!pending&&currentDialog)void openDialog(currentDialog,true,'',{revalidateAccess:true});
     }
-    const pending=pendingDialogRoute;
-    if(pending)void openDialog(pending,true,'',{revalidateAccess:true});
-    void refresh(false,false,{revalidateSelected:!pending,keepPages:true,tabReturn:true});
     scheduleAutoRefresh();
   });
   document.addEventListener('visibilitychange',()=>{
