@@ -64,6 +64,8 @@
     [data-zernio-direct] #operatorCompanyPanel [data-zernio-create-actions] button{margin:0}
     [data-zernio-direct] .zernio-internal-comment{display:flex;align-items:flex-end;gap:7px;padding:6px 10px;border-top:1px solid var(--line);background:var(--card)}
     [data-zernio-direct] .zernio-internal-comment[hidden]{display:none}
+    [data-zernio-direct] .operator-compose-modes{display:flex;gap:6px;padding:4px 10px}
+    [data-zernio-direct] .operator-compose-modes [aria-pressed=true]{border-bottom:2px solid currentColor}
     [data-zernio-direct] .zernio-internal-comment textarea{flex:1;min-width:0;min-height:34px;max-height:96px;resize:vertical;border:0!important;outline:0!important;box-shadow:none!important;background:transparent}
     [data-zernio-direct] .zernio-internal-comment [role=status]{margin:0;font-size:12px;color:var(--muted)}
     [data-zernio-direct] .zernio-system-event{align-self:center;max-width:92%;margin:5px auto;padding:3px 9px;border-radius:8px;background:color-mix(in srgb,var(--paper) 82%,transparent);color:var(--muted);font-size:12px;text-align:center}
@@ -488,11 +490,30 @@
     shell.append(contact,sidebar);
     const reply=el('form','','operator-composer'); reply.hidden=true;
     reply.dataset.zernioReply='';
-    footer.append(reply);
+    const modes=el('div','','operator-compose-modes');
+    const messageMode=el('button','TikTok','outline');
+    const commentMode=el('button',({ru:'Комментарий',az:'Şərh',en:'Comment'})[window.tenantI18n?.language]||'Comment','outline');
+    modes.append(messageMode,commentMode);
+    commentMode.disabled=true;
+    messageMode.setAttribute('aria-pressed','true');
+    commentMode.setAttribute('aria-pressed','false');
+    const replyPanel=el('div');
+    replyPanel.append(reply);
+    footer.append(modes,replyPanel);
     const draftKey=JSON.stringify([ctx.key,row.thread,row.journal_source_revision]);
     const view=chat={ctx,row,route,exactRoute,peer,header,profile,shell,log,scroll:log,status,earlier,workBar,workButton,workBadge,workStatus,pilotButton,
       reply,contact,contactButton,sidebar,panelButton,dealButton,documents,documentStatus,company,companyLabel,companySummary,companyBody,taskButton,taskStatus,draftKey,abort:new AbortController(),nodes:new Map(),messages:[],localReplies:new Map()};
     Object.assign(view,{createActions,footer,commentForm,commentInput,commentButton,commentStatus,systemEvents:new Map(),internalComments:new Map(),timelineNodes:new Map()});
+    view.selectComment=(selected)=>{
+      view.commentSelected=Boolean(selected&&view.commentAllowed);
+      commentMode.disabled=!view.commentAllowed;
+      replyPanel.hidden=view.commentSelected;
+      commentForm.hidden=!view.commentSelected;
+      messageMode.setAttribute('aria-pressed',String(!view.commentSelected));
+      commentMode.setAttribute('aria-pressed',String(view.commentSelected));
+    };
+    messageMode.onclick=()=>view.selectComment(false);
+    commentMode.onclick=()=>{view.selectComment(true);commentInput.focus();};
     commentForm.addEventListener('submit',event=>{event.preventDefault();void sendInternalComment(view);});
     company.addEventListener('toggle',()=>{
       if(chat!==view)return;
@@ -676,7 +697,7 @@
       view.commentRevision=commentRevision;
       view.notesRequest=null;
       view.commentAllowed=false;
-      view.commentForm.hidden=true;
+      view.selectComment(false);
     }
     view.workButton.hidden=!view.action;
     view.workButton.disabled=!!(view.pending||view.mutating);
@@ -1167,12 +1188,12 @@
       }
       view.commentAllowed=result.can_comment===true&&revision!==null&&revision!==undefined;
       if(view.commentAllowed&&!view.commentForm.isConnected)view.footer.append(view.commentForm);
-      view.commentForm.hidden=!view.commentAllowed;
+      view.selectComment(view.commentSelected);
       renderTimeline(view);
     }catch(error){
       if(current()&&[401,403,404,409].includes(error.status)){
         view.commentAllowed=false;
-        view.commentForm.hidden=true;
+        view.selectComment(false);
       }
     }finally{
       if(view.notesRequest===request)view.notesRequest=null;
@@ -1288,7 +1309,7 @@
     setText(view.workStatus,''); view.workStatus.hidden=true;
     view.peer=null; showPeer(view);
     view.log.replaceChildren(); view.nodes.clear(); view.messages.length=0; view.systemEvents.clear();view.internalComments.clear();view.timelineNodes.clear();view.notesRequest=null;
-    view.commentAllowed=false;view.commentForm.hidden=true;view.checked=false; view.next=null; view.tail=null; view.earlier.hidden=true;
+    view.commentAllowed=false;view.selectComment(false);view.checked=false; view.next=null; view.tail=null; view.earlier.hidden=true;
     view.status.textContent=words()[6]; view.status.hidden=false;
   }
   async function markVisibleRead(view) {
