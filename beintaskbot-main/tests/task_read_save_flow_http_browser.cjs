@@ -108,7 +108,13 @@ assert(origin&&mode&&actor&&initialTask,'Isolated task fixture is required');
    await openRow('kommo','501');const bound=page.url();assert.equal(new URL(bound).searchParams.get('task_tenant'),tenantA);await closeCard();await control('hold');const start=taskReads.length;
    await page.locator('#tasksList [data-task-flow-open="501"]').click();let state;for(let i=0;i<100;i++){state=await control('state');if(state.pending)break;await new Promise(r=>setTimeout(r,20));}assert(state.pending>0,'Actual authorized JSON body is pending');
    const held=taskReads.slice(start).find(r=>new URL(r.url()).searchParams.get('task_id')==='501');assert(held);const response=await held.response();assert.equal(response.status(),200);
-   await control('session?identity=company_b');await page.evaluate(()=>window.tenantRequestCoordinator.revalidateProfile());await current(tenantB);await settled();await control('release');await response.finished();await page.evaluate(()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r))));
+   // Hold the old body through the tenant switch. The browser must now abort it,
+   // rather than wait for a successful response that can no longer finish.
+   const cancelled=page.waitForEvent('requestfailed',{predicate:r=>r===held,timeout:9000});
+   await Promise.all([cancelled,(async()=>{await control('session?identity=company_b');await page.evaluate(()=>window.tenantRequestCoordinator.revalidateProfile());await current(tenantB);await settled();})()]);
+   assert.match(held.failure()?.errorText||'',/abort/i);
+   await control('release');
+   await page.evaluate(()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r))));
    for(const id of ['taskFlowCardTitle','taskFlowCardBody','taskFlowCardActions','taskFlowCardNotice'])assert.equal((await page.locator('#'+id).textContent()).trim(),'','Old tenant private DOM clears: '+id);
    assert.equal(await page.locator('#taskFlowCard.show').count(),0);await page.goto(bound);await current(tenantB);await page.locator('#tasksFlowNotice[data-task-binding-error=true]').waitFor();assert.equal(await page.locator('#taskFlowCard.show').count(),0);assert.equal(writes.length,0);
   }else{

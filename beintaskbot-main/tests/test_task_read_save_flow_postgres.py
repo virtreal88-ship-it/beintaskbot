@@ -282,6 +282,35 @@ def _native_command(*, request_id=None, deal=DEALS[0], target=41, text='Isolated
             'request_id': request_id or str(uuid.uuid4()), **_identity()}
 
 
+def test_detail_with_filter_membership_keeps_native_acl_and_unfiltered_card(task_flow):
+    f = task_flow
+    cookie = f['session'].issue(A, 11)
+    async def scenario():
+        async with TestClient(TestServer(_app(f))) as http:
+            _, listing = await _get(http, cookie)
+            row = listing['tasks'][0]
+            ident, state = row['id'], row['status']
+            args = {'task_id': ident, 'filter_match': '1', 'match_status': state,
+                    'match_search': row['text']}
+            status, matching = await _get(http, cookie, extra=args)
+            assert status == 200 and matching['matches_filters'] is True
+            assert matching['task']['id'] == ident
+            assert 'matches_filters' not in matching['task']
+            for miss in ({'match_status': 'completed' if state == 'open' else 'open'},
+                         {'match_search': 'definitely absent fixture'}):
+                status, detail = await _get(http, cookie, extra={**args, **miss})
+                assert status == 200 and detail['matches_filters'] is False
+                assert detail['task'] == matching['task']
+            status, miss = await _get(http, cookie, extra={**args, 'task_id': str(uuid.uuid4())})
+            assert status == 404 and 'task' not in miss
+            status, miss = await _get(http, cookie, tenant=B, extra=args)
+            assert status == 409 and 'task' not in miss
+            for source, extra in [('kommo',args), ('native',{'filter_match':'1'})]:
+                assert (await _get(http, cookie, source, extra=extra))[0] == 400
+    asyncio.run(scenario())
+    assert f['provider'].calls == []
+
+
 def test_plain_flow_reads_and_legacy_reload_never_enqueue_sync_or_call_provider(task_flow):
     f = task_flow
     cookie = f['session'].issue(A, 11)

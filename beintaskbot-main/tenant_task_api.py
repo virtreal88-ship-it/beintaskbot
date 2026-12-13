@@ -87,12 +87,16 @@ def handlers(context: TaskApiContext) -> dict[str, Callable]:
                 if 'refresh' in request.rel_url.query or 'full' in request.rel_url.query:
                     raise TaskFlowError('task_invalid_query')
                 query = request.rel_url.query
-                search = str(query.get('search') or '').strip()[:160]
+                check_match = params.get('filter_match') == '1'
+                search = str(query.get('match_search' if check_match else 'search') or '').strip()[:160]
                 options = dict(source=params.get('source'), task_id=params.get('task_id'),
-                               request_id=params.get('request_id'), search=search, status=query.get('status'),
+                               request_id=params.get('request_id'), search=search,
+                               status=query.get('match_status' if check_match else 'status'),
                                offset=params.get('offset', 0), recent=params.get('order') == 'recent')
                 if 'deal_filter' in params:
                     options['deal_filter'] = params['deal_filter']
+                if check_match:
+                    options['include_filter_match'] = True
                 result = await record_read_io.run(read_flow, profile, **options)
                 # A local-completion card and its post-save refresh remain usable
                 # without the external catalog. Normal Kommo sync is unchanged.

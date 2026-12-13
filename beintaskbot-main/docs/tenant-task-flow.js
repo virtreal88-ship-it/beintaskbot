@@ -146,7 +146,11 @@
       }
     });
   }
-  const read = (source, extra={},scope=capture()) => api('/api/platform/crm/tasks?'+new URLSearchParams({flow:'1',source,...extra}),{scope});
+  const read = (source, extra={},scope=capture(),signal) => api('/api/platform/crm/tasks?'+new URLSearchParams({flow:'1',source,...extra}),{scope,signal});
+  let cardDetailRead=null;
+  function abortCardRead(){const previous=cardDetailRead;cardDetailRead=null;previous?.abort();}
+  function beginCardRead(){abortCardRead();return cardDetailRead=new AbortController();}
+  function finishCardRead(controller){if(cardDetailRead===controller)cardDetailRead=null;}
   const cleanText = value => String(value||'').replace(/\n?\[CRM:[a-f0-9]{32}\]/g,'');
   function rowValid(source,row){return row&&row.source===source&&typeof row.id==='string'&&taskId(source,row.id)&&['open','completed'].includes(row.status)&&typeof row.text==='string';}
   const date = value => value && !Number.isNaN(new Date(value).getTime()) ? new Date(value).toLocaleString(window.tenantI18n?.language||'az',{dateStyle:'medium',timeStyle:'short'}) : text().none;
@@ -379,8 +383,8 @@
     if(creationSource()==='native')return window.tenantTaskBridge?.openCreate();
     return window.tenantExternalTasks?.open();
   }
-  function hide(modal,focus=true){if(modal?.id==='taskFlowCard')resetCardTabs();modal.classList.remove('show');if(focus&&allowed())(opener?.isConnected?opener:$('nativeTaskCreate'))?.focus();}
-  function clearCardPrivate(){resetCardTabs();for(const id of ['taskFlowCardTitle','taskFlowCardBody','taskFlowCardNotice','taskFlowCardActions'])$(id)?.replaceChildren();$('taskFlowCardNotice')?.classList.remove('show');}
+  function hide(modal,focus=true){if(modal?.id==='taskFlowCard'){abortCardRead();resetCardTabs();}modal.classList.remove('show');if(focus&&allowed())(opener?.isConnected?opener:$('nativeTaskCreate'))?.focus();}
+  function clearCardPrivate(){abortCardRead();resetCardTabs();for(const id of ['taskFlowCardTitle','taskFlowCardBody','taskFlowCardNotice','taskFlowCardActions'])$(id)?.replaceChildren();$('taskFlowCardNotice')?.classList.remove('show');}
   function clear(){dealOrigin=null;$('taskFlowCard')?.removeAttribute('data-task-deal-origin');preferenceSerial++;preferenceRead=null;statusSerial++;preferenceBusy=false;preferenceMessage='';epoch++;routeRevision++;cardRevision++;editorProofSerial++;editorPaused=false;card=null;for(const value of Object.values(rows)){value.serial++;value.rows=[];value.page=null;value.query=null;value.search='';value.phase='idle';value.promise=null;}$('taskFlowCard')?.classList.remove('show');clearCardPrivate();if(!proving||receiptContext!==`${profile?.member?.tenant_id}:${profile?.member?.telegram_id}`)$('taskSavedNotice').hidden=true;render();}
   const style=document.createElement('style');style.textContent='body .task-flow-modal[data-linked-context=true].show{z-index:10002}body #taskFlowCard[data-task-deal-origin].show{z-index:10030}#view-tasks [hidden],.task-flow-modal [hidden]{display:none!important}#view-tasks .top{flex-wrap:wrap}#view-tasks .task-source-panel{margin-top:0;min-width:0}#view-tasks .task-flow-row{display:flex;justify-content:space-between;gap:12px;padding:16px;border-bottom:1px solid var(--line)}#view-tasks .task-flow-row>div{min-width:0}.task-flow-row[data-task-open-surface]{cursor:pointer}.task-feed-client{color:var(--app-accent,#0284c7);font-weight:500}.task-feed-company{display:inline-block;max-width:100%;margin-block:3px 5px;padding:3px 9px;border:1px solid var(--app-line,var(--line));border-radius:7px;background:var(--app-raised,var(--paper));color:var(--app-ink,var(--ink));font-size:13px;font-weight:650;overflow-wrap:anywhere}#view-tasks .task-flow-row button{min-height:44px;overflow-wrap:anywhere}#view-tasks .task-flow-open{text-align:left;background:none;border:0;color:var(--ink);font:inherit;font-weight:700}#view-tasks input,#view-tasks select{min-height:44px;min-width:0;max-width:100%}.task-flow-modal .modal-card{max-width:680px;width:calc(100% - 24px);max-height:calc(100dvh - 24px);overflow:auto;box-sizing:border-box}.task-flow-modal button{min-height:44px;max-width:100%;white-space:normal}.task-flow-modal .modal-head{align-items:start}.task-flow-modal .modal-head h2{overflow-wrap:anywhere;min-width:0}.task-flow-modal .crm-modal-actions{display:flex;gap:10px;flex-wrap:wrap}.task-flow-modal p{overflow-wrap:anywhere}.task-flow-modal :focus-visible,#view-tasks :focus-visible{outline:3px solid #087c5c;outline-offset:3px}';document.head.append(style);
   // The rest of the controller uses only authorized exact-read responses.
@@ -611,21 +615,21 @@
   async function openLinkedTask(id,source,origin=null){
     origin=origin||activeRecordOrigin();
     if(!taskId('native',id)||!allowed())return false;
-    const scope=capture(),serial=++cardRevision,modal=ensureCard();
+    const scope=capture(),serial=++cardRevision,modal=ensureCard(),controller=beginCardRead();
     resetCardTabs();opener=document.activeElement;card=null;attachDealOrigin(modal,origin);
     $('taskFlowCardTitle').textContent=text().loading;
     $('taskFlowCardBody').replaceChildren();$('taskFlowCardActions').replaceChildren();
     modal.dataset.linkedContext='true';modal.classList.add('show');
     try{
-      const response=await api(linkedPath(id,{linked_from:JSON.stringify(source)}),{scope});
+      const response=await api(linkedPath(id,{linked_from:JSON.stringify(source)}),{scope,signal:controller.signal});
       if(!current(scope)||serial!==cardRevision||origin&&!origin.current())return false;
       if(!rowValid('native',response.task)||response.task.id!==id)throw Error('invalid_task');
       card={source:'native',id,task:response.task,actions:{},linked:true};
       renderCard();modal.querySelector('[data-task-card-close]').focus();return true;
     }catch{
-      if(current(scope)&&serial===cardRevision)$('taskFlowCardTitle').textContent=text().unavailable;
+      if(!controller.signal.aborted&&current(scope)&&serial===cardRevision)$('taskFlowCardTitle').textContent=text().unavailable;
       return false;
-    }
+    }finally{finishCardRead(controller);}
   }
 
   function openLinkedDocument(task,kind){
@@ -1642,8 +1646,8 @@
   async function open(source,id,{push=true,revision=routeRevision,handoff=null,origin=null,linkedFallback=null}={}){
     id=taskId(source,id);if(!id||!allowed()||!(visible()||origin?.current())||handoff&&!handoff.isCurrent())return false;
     const target=routeTarget();if(target?.error){bindingNotice(true);return false;}
-    const scope=capture(),serial=++cardRevision,modal=ensureCard();
-    const relevant=()=>current(scope)&&serial===cardRevision&&revision===routeRevision&&(origin?origin.current():visible())&&
+    const scope=capture(),serial=++cardRevision,modal=ensureCard(),controller=beginCardRead();
+    const relevant=()=>!controller.signal.aborted&&current(scope)&&serial===cardRevision&&revision===routeRevision&&(origin?origin.current():visible())&&
       (handoff?handoff.isCurrent():modal.classList.contains('show'));
     const prepare=()=>{
       resetCardTabs();opener=document.activeElement;card={source,id,task:null};delete modal.dataset.linkedContext;attachDealOrigin(modal,origin);
@@ -1653,7 +1657,7 @@
     };
     if(!handoff){prepare();modal.classList.add('show');}
     try{
-      const data=await read(source,{task_id:id},scope);
+      const data=await read(source,{task_id:id},scope,controller.signal);
       if(!relevant())return false;
       if(data.sources?.find(value=>value.source===source)?.view!==true||data.source!==source||!rowValid(source,data.task)||data.task.id!==id)throw new Error('invalid_task');
       if(handoff)prepare();
@@ -1667,7 +1671,7 @@
       if(linkedFallback&&source==='native')return openLinkedTask(id,linkedFallback,origin);
       if(!handoff){$('taskFlowCardTitle').textContent=text().unavailable;$('taskFlowCardBody').replaceChildren();const box=$('taskFlowCardNotice');box.textContent=text().unavailable;box.classList.add('show');}
       if(error.status===403||error.status===409)void proveAccess();return false;
-    }
+    }finally{finishCardRead(controller);}
   }
   function edit(id){if(card?.source==='native'&&card.actions?.update===true){hide($('taskFlowCard'),false);return window.tenantTaskBridge?.edit(id);}}
   async function changeState(id,action){
@@ -1691,15 +1695,21 @@
     }
 
     $('taskFlowCardActions').querySelectorAll('button').forEach(button=>button.disabled=true);
-    try{const data=await api('/api/platform/crm/native/tasks/'+encodeURIComponent(id),{method:'POST',scope,body:{action,...identity(),expected_updated_at:snapshot.task.updated_at,...(action==='complete'&&snapshot.resolutionDraft?.trim()?{resolution:snapshot.resolutionDraft.trim()}:{}),...(salesOutcome?{sales_outcome:salesOutcome}:{}),...(selection?{linked_deal_stage:selection}:{})}});if(!current(scope)||serial!==cardRevision||card!==snapshot)return;if(action==='archive'){if(data.archived!==true)throw Object.assign(new Error('invalid_receipt'),{unknown:true});snapshot.stateSaving=false;const origin=dealOrigin;closeCard({force:true});if(origin?.current())origin.button.closest('[data-feed-item]')?.remove();await refreshSource('native',{force:true});return;}if(!rowValid('native',{...data.task,source:'native',status:data.task?.status})||data.task.id!==id||data.task.status!==(action==='complete'?'completed':'open')||(salesOutcome&&data.task.sales_outcome!==salesOutcome)||!taskDealStageReceipt(data.task,selection))throw Object.assign(new Error('invalid_receipt'),{unknown:true});closeNativeCompletion();card={...snapshot,...(selection?{linkedDealStage:undefined,linkedDealStageDraft:null}:{}),stateSaving:false,completing:false,salesOutcomeDraft:'',resolutionDraft:'',task:{...data.task,source:'native'},actions:taskActions('native',data.task,snapshot.actions)};renderCard();confirmed('native',data.task);
+    try{const data=await api('/api/platform/crm/native/tasks/'+encodeURIComponent(id),{method:'POST',scope,body:{action,...identity(),expected_updated_at:snapshot.task.updated_at,...(action==='complete'&&snapshot.resolutionDraft?.trim()?{resolution:snapshot.resolutionDraft.trim()}:{}),...(salesOutcome?{sales_outcome:salesOutcome}:{}),...(selection?{linked_deal_stage:selection}:{})}});if(!current(scope)||serial!==cardRevision||card!==snapshot)return;if(action==='archive'){if(data.archived!==true)throw Object.assign(new Error('invalid_receipt'),{unknown:true});snapshot.stateSaving=false;const origin=dealOrigin;closeCard({force:true});if(origin?.current())origin.button.closest('[data-feed-item]')?.remove();await refreshSource('native',{force:true});return;}if(!rowValid('native',{...data.task,source:'native',status:data.task?.status})||data.task.id!==id||data.task.status!==(action==='complete'?'completed':'open')||(salesOutcome&&data.task.sales_outcome!==salesOutcome)||!taskDealStageReceipt(data.task,selection))throw Object.assign(new Error('invalid_receipt'),{unknown:true});closeNativeCompletion();card={...snapshot,...(selection?{linkedDealStage:undefined,linkedDealStageDraft:null}:{}),stateSaving:false,completing:false,salesOutcomeDraft:'',resolutionDraft:'',task:{...data.task,source:'native'},actions:taskActions('native',data.task,snapshot.actions)};renderCard();
       const confirmedCard=card;
       try{
-        const latest=await read('native',{task_id:id},scope);
-        if(current(scope)&&card===confirmedCard&&rowValid('native',latest.task)&&latest.task.id===id&&latest.task.status===data.task.status&&(!salesOutcome||latest.task.sales_outcome===salesOutcome)){
+        const latest=await confirmed('native',data.task,{detail:true});
+        if(current(scope)&&card===confirmedCard&&!confirmedCard.stateSaving&&!confirmedCard.nativeSaving&&!confirmedCard.contactSaving&&
+          latest&&validTaskDetail('native',id,latest)&&latest.task.status===data.task.status&&
+          !(Date.parse(latest.task.updated_at)<Date.parse(data.task.updated_at))&&(!salesOutcome||latest.task.sales_outcome===salesOutcome)){
           card={...confirmedCard,task:latest.task,actions:taskActions('native',latest.task,latest.sources?.find(row=>row.source==='native')||{})};
           renderCard();
         }
-      }catch{}}
+      }catch(error){
+        if(current(scope)&&card===confirmedCard&&[401,403,404].includes(error.status)){
+          card=null;cardRevision++;clearCardPrivate();$('taskFlowCard')?.classList.remove('show');
+        }
+      }}
     catch(error){if(!current(scope)||serial!==cardRevision||card!==snapshot||error.stale)return;const box=$('taskFlowCardNotice');box.textContent=error.unknown?text().unknown:error.code==='task_conflict'?text().conflict:text().writeDenied;box.classList.add('show');if(action==='complete'){snapshot.completionError=box.textContent;showNativeCompletionError(snapshot,box.textContent);}const button=document.createElement('button');button.type='button';button.className='outline';button.textContent=text().readAgain;button.onclick=()=>open('native',id,{push:false});$('taskFlowCardActions').replaceChildren(button);if(error.status===403||error.status===409&&error.code!=='task_conflict')void proveAccess();}
     finally{snapshot.stateSaving=false;}
   }
@@ -1711,48 +1721,67 @@
   async function checkRequest(source,request){const data=await read(source,{request_id:request});if(data.source!==source||data.sources?.find(row=>row.source===source)?.view!==true||!validCommand(source,data.command,request))throw new Error('invalid_command');rows[source].page={...rows[source].page,sources:data.sources,limit:data.limit};return data.command;}
   function savedRoute(source,id){if(!visible()||!allowed()||!taskId(source,id))return;const previous=routeTarget();if(previous?.error)return;updateRoute(source,id,{push:previous?.source!==source||previous?.id!==id});}
   const rowReads = new Map();
-  async function refreshSavedRow(source,id){
+  const validTaskDetail=(source,id,page)=>page?.sources?.find(row=>row.source===source)?.view===true
+    &&page.source===source&&rowValid(source,page.task)&&String(page.task.id)===String(id);
+  async function refreshSavedRow(source,id,{detail=false}={}){
     const state=rows[source], scope=capture(), query=filters(), key=queryKey(query);
-    if(!visible()||state.query!==key)return;
+    const readDetail=async()=>{
+      if(!detail||!current(scope))return;
+      const readback=await read(source,{task_id:id},scope);
+      if(!validTaskDetail(source,id,readback))throw Object.assign(Error('invalid_task_row'),{status:403});
+      return readback;
+    };
+    if(!visible()||state.query!==key)return readDetail();
     const slot=source+':'+id, token={};
     rowReads.set(slot,token);
     const relevant=()=>rowReads.get(slot)===token&&current(scope)&&state.query===key&&queryKey(filters())===key;
     try{
       if(state.promise)await state.promise;
-      if(!relevant())return;
+      if(!relevant())return readDetail();
       const serial=state.serial;
-      let updated=null;
+      let updated=null, readback;
       try{
-        const page=await read(source,{task_id:id,...query},scope);
-        if(page.source!==source||!rowValid(source,page.task)||String(page.task.id)!==String(id))throw Error('invalid_task_row');
-        updated=page.task;
+        const page=await read(source,{task_id:id,...(detail?{filter_match:'1',match_search:query.search,match_status:query.status}:query)},scope);
+        if(!validTaskDetail(source,id,page))throw Object.assign(Error('invalid_task_row'),{status:403});
+        if(detail){
+          readback=page;
+          // Mixed deployments: an older backend may ignore filter_match;
+          // use the authorized detail but don't guess the filtered membership.
+          if(typeof page.matches_filters!=='boolean')return readback;
+        }
+        if(!detail||page.matches_filters)updated=page.task;
       }catch(error){
-        if(!relevant()||serial!==state.serial)return;
+        if(!relevant()||serial!==state.serial){if(detail)throw error;return;}
         if(error.status===401||error.status===403){
           state.phase='forbidden';state.rows=[];state.page=null;
-          enforcePrivateAccess();render();return;
+          enforcePrivateAccess();render();if(detail)throw error;return;
         }
         if(error.status!==404){
           state.phase='stale';
           if(error.status===409)void proveAccess();
-          render();return;
+          render();if(detail)throw error;return;
         }
+        if(detail)readback=error;
       }
-      if(!relevant()||serial!==state.serial)return;
+      if(!relevant()||serial!==state.serial){if(readback instanceof Error)throw readback;return readback;}
       const index=state.rows.findIndex(row=>String(row.id)===String(id));
       // A direct link can open a row beyond the loaded prefix. Only the next page owns it.
-      if(index<0&&state.page?.has_more)return;
+      if(index<0&&state.page?.has_more){if(readback instanceof Error)throw readback;return readback;}
       if(index>=0)state.rows.splice(index,1);
       if(updated)state.rows.splice(index<0?0:index,0,updated);
       if(Number.isSafeInteger(state.page?.next_offset))state.page.next_offset=Math.max(0,state.page.next_offset+Number(!!updated)-Number(index>=0));
       render();
+      if(readback instanceof Error)throw readback;
+      return readback;
     }finally{if(rowReads.get(slot)===token)rowReads.delete(slot);}
   }
-  function confirmed(source,task){
+  function confirmed(source,task,{detail=false}={}){
     const message=saveFeedback(text().saved+text()[task.status||(task.completed?'completed':'open')]);
     if(message)operationMessage(message);
     else{const box=$('taskSavedNotice');box.hidden=true;box.classList.remove('show');box.textContent='';}
-    savedRoute(source,task.id);void refreshSavedRow(source,task.id);
+    savedRoute(source,task.id);
+    const readback=refreshSavedRow(source,task.id,{detail});
+    if(detail)return readback;
   }
   function commandNotice(command){
     if(command.state==='created'&&command.task){confirmed(command.source,command.task);void open(command.source,command.task_id,{push:false});return;}
@@ -1788,7 +1817,7 @@
       throw error;
     }
   }
-  async function route(){const revision=++routeRevision;if(!visible()||!allowed())return;const target=routeTarget();bindingNotice(!!target?.error);if(target?.error){cardRevision++;card=null;$('taskFlowCard')?.classList.remove('show');clearCardPrivate();return;}const url=new URL(location.href);$('taskSearch').value=url.searchParams.get('task_q')||'';$('taskStatus').value=taskStatus();render();if(target){if(target.source==='native'&&$('nativeTaskModal').classList.contains('show')&&$('nativeTaskId').value===target.id)return;if(card?.source===target.source&&card.id===target.id&&card.task&&$('taskFlowCard')?.classList.contains('show'))return;await open(target.source,target.id,{push:false,revision});}else{resetCardTabs();$('taskFlowCard')?.classList.remove('show');cardRevision++;card=null;}if(history.state?.taskScroll&&!target)window.scrollTo?.(0,history.state.taskScroll);}
+  async function route(){const revision=++routeRevision;if(!visible()||!allowed())return;const target=routeTarget();bindingNotice(!!target?.error);if(target?.error){cardRevision++;card=null;$('taskFlowCard')?.classList.remove('show');clearCardPrivate();return;}const url=new URL(location.href);$('taskSearch').value=url.searchParams.get('task_q')||'';$('taskStatus').value=taskStatus();render();if(target){if(target.source==='native'&&$('nativeTaskModal').classList.contains('show')&&$('nativeTaskId').value===target.id)return;if(card?.source===target.source&&card.id===target.id&&card.task&&$('taskFlowCard')?.classList.contains('show'))return;await open(target.source,target.id,{push:false,revision});}else{abortCardRead();resetCardTabs();$('taskFlowCard')?.classList.remove('show');cardRevision++;card=null;}if(history.state?.taskScroll&&!target)window.scrollTo?.(0,history.state.taskScroll);}
   function beginEditor(){editorProofSerial++;editorPaused=false;const box=$('tasksFlowNotice');if(box.dataset.taskEditorProof==='true'){box.replaceChildren();box.classList.remove('show');delete box.dataset.taskEditorProof;}}
   async function proveEditor({fromOptions=false}={}){const id=$('nativeTaskId').value,modal=$('nativeTaskModal');if(!id||!modal.classList.contains('show')||!allowed())return;const serial=++editorProofSerial,scope=capture(),token=window.tenantTaskBridge.snapshot();editorPaused=true;modal.style.visibility='hidden';window.tenantTaskBridge.render();const box=$('tasksFlowNotice');box.dataset.taskEditorProof='true';box.textContent=text().auth;box.classList.add('show');
     const relevant=()=>serial===editorProofSerial&&current(scope)&&window.tenantTaskBridge.same(token)&&$('nativeTaskId').value===id&&modal.classList.contains('show');
@@ -1811,7 +1840,7 @@
   document.addEventListener('tenant-profile',event=>apply(event.detail));
   document.addEventListener('tenant-auth-pending',()=>{paused=true;clear();});document.addEventListener('tenant-auth-invalid',()=>{paused=true;profile=null;key='';clear();});
   document.addEventListener('tenant-language',()=>{render();renderCard();});document.addEventListener('tenant-chakra-ready',render);
-  document.addEventListener('tenant-view',()=>{if(visible()){void route();void revisit();}else{resetCardTabs();$('taskFlowCard')?.classList.remove('show');cardRevision++;window.tenantTaskBridge?.leave();window.tenantExternalTasks?.leave();window.tenantTaskCompletion?.leave();}});
+  document.addEventListener('tenant-view',()=>{if(visible()){void route();void revisit();}else{abortCardRead();resetCardTabs();$('taskFlowCard')?.classList.remove('show');cardRevision++;window.tenantTaskBridge?.leave();window.tenantExternalTasks?.leave();window.tenantTaskCompletion?.leave();}});
   window.addEventListener('popstate',()=>{if(!visible()){const origin=history.state?.taskOrigin;if(origin&&origin.tenant===profile?.member?.tenant_id&&origin.actor===String(profile?.member?.telegram_id)&&['deal','company'].includes(origin.type)&&uuid(origin.id))void window.tenantTaskBridge?.restoreOrigin(origin.type,origin.id);}void route();if(visible() && selectedSources().some(source=>rows[source].query!==queryKey(filters())))void refreshSelection({force:true});});
   document.addEventListener('tenant-crm-refresh-failed',()=>{if(visible()&&allowed())for(const source of selectedSources())if(rows[source].page){rows[source].phase='stale';renderSource(source);}});
   document.addEventListener('tenant-crm-reauthorized',()=>{if(visible()&&allowed())void refreshSelection();});

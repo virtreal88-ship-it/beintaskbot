@@ -19,6 +19,7 @@ function installFixture(config={}){
   window.fetch=async(input,options={})=>{
     const url=new URL(String(input),location.href),method=options.method||'GET',body=options.body?JSON.parse(options.body):null;f.calls.push({path:url.pathname,url:url.pathname+url.search,method,body});
     const pair=body?.expected_tenant_id?body:Object.fromEntries(url.searchParams),mismatch=pair.expected_tenant_id&&pair.expected_tenant_id!==f.profile.member.tenant_id||pair.expected_user_id&&pair.expected_user_id!==String(f.profile.member.telegram_id);
+    if(method==='GET'&&(url.searchParams.has('task_id')||url.searchParams.has('linked_from')))f.lastDetailSignal=options.signal;
     if(url.pathname==='/api/platform/me')return success(JSON.parse(JSON.stringify(f.profile)));
     if(mismatch)return response({success:false,error:'task_context_changed'},409);
     if(url.pathname==='/api/platform/crm/task-view-preferences'){
@@ -42,7 +43,15 @@ function installFixture(config={}){
       const source=url.searchParams.get('source'),items=f[source];if(f.readErrors[source])return response({success:false,error:'task_unavailable'},503);if(!f.flags.find(row=>row.source===source)?.view)return response({success:false,error:'task_forbidden'},403);
       result={source,sources:f.flags,shown:items.length,limit:source==='native'?100:200,has_more:config.hasMore===true,scope:'tenant',state:items.length?'ready':'empty'};
       if(url.searchParams.has('request_id')){const request=url.searchParams.get('request_id');result.command=f.commands[request]||{source,request_id:request,state:'not_confirmed',task_id:null,task:null,cache_state:'not_applicable'};}
-      else if(url.searchParams.has('task_id')){result.task=items.find(row=>row.id===url.searchParams.get('task_id'));if(!result.task)return response({success:false,error:'task_not_found'},404);}
+      else if(url.searchParams.has('task_id')){
+        result.task=items.find(row=>row.id===url.searchParams.get('task_id'));
+        if(!result.task)return response({success:false,error:'task_not_found'},404);
+        if(url.searchParams.get('filter_match')==='1'){
+          const status=url.searchParams.get('match_status')||'all', needle=(url.searchParams.get('match_search')||'').toLowerCase();
+          result.matches_filters=(status==='all'||result.task.status===status)&&result.task.text.toLowerCase().includes(needle);
+          if(f.transformFilterMatch)result=f.transformFilterMatch(result);
+        }
+      }
       else if (config.pageSize) {
         const status=url.searchParams.get('status')||'all', offset=Number(url.searchParams.get('offset')||0);
         const needle=(url.searchParams.get('search')||'').toLowerCase();
