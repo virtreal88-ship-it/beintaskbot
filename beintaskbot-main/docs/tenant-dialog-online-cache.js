@@ -102,18 +102,17 @@
   function revoke() { activate(lastProfile, true); }
   function suspend(reason){revokeViews(reason);}
   window.addEventListener('offline',()=>suspend('offline'));
-  document.addEventListener('visibilitychange',()=>{if(document.hidden)suspend('hidden');});
   document.addEventListener('tenant-auth-pending',()=>suspend('profile'));
   function startCheck(){
     return {owner:active,epoch:viewEpoch,start:performance.now(),wall:Date.now()};
   }
   function remaining(grant){
-    if(!grant||grant.owner!==active||grant.epoch!==viewEpoch||!online()||grant.key&&grants.get(grant.key)!==grant)return 0;
+    if(!grant||grant.owner!==active||grant.epoch!==viewEpoch||navigator.onLine===false||grant.key&&grants.get(grant.key)!==grant)return 0;
     const elapsed=Math.max(performance.now()-grant.start,Date.now()-grant.wall);
     return Math.max(0,15000-elapsed);
   }
   function grant(key,check,windowMs){
-    if(windowMs!==15000||!check.owner||!remaining(check))return null;
+    if(windowMs!==15000||!online()||!check.owner||!remaining(check))return null;
     const previous=grants.get(key);
     if(previous?.start>check.start)return null;
     if(previous?.start===check.start&&previous.wall===check.wall&&remaining(previous))return previous;
@@ -124,7 +123,7 @@
   }
   function permission(key){
     const entry=grants.get(key);
-    if(remaining(entry))return entry;
+    if(remaining(entry))return online()?entry:null;
     grants.delete(key);return null;
   }
   async function observeSources(hit, channels) {

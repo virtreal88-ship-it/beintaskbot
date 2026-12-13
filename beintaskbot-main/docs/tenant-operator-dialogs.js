@@ -1489,7 +1489,7 @@
     if(!last||embeddedConversation)return;
     // Keep identifiers and geometry only. The transcript itself is withheld
     // until the server independently authorizes the restored pages.
-    suspendedRoute=['hidden','offline','expired','profile'].includes(reason)&&
+    suspendedRoute=['offline','expired','profile'].includes(reason)&&
       !last.colleague_read_only&&!last.search_overview_read_only?{
       provider:last.provider,channel_id:last.channel_id,lead_id:last.lead_id,conversation_id:last.conversation_id,owner:identity(member),
       readingPosition:dialogReadingPosition($('chatRows'),displayedPage),
@@ -1541,16 +1541,6 @@
       suspendedRoute=null;selectedDialog=null;selectedDialogOwner='';viewReturnDialog=null;viewReturnDialogOwner='';
       dialogPageCache.clear();clearDialogPreviewCache();
       document.dispatchEvent(new CustomEvent('tenant-chat-history-reset',{detail:{dropCache:true}}));
-    }
-    // Tab visibility revokes the transcript grant. The online list remains
-    // mounted in this tab, with identity and access still checked on return.
-    if(reason==='hidden'){
-      if(listFlight){
-        listRevision++;listFlight=null;
-        $('operatorRows')?.setAttribute('aria-busy','false');
-        setSearchLoading(false);
-      }
-      return;
     }
     if((serverWindows||['offline','revoked','sources'].includes(reason))&&['revoked','sources','offline','profile'].includes(reason)){
       if(reason!=='sources'){listRevision++;listFlight=null;}
@@ -7052,12 +7042,22 @@ if(changed){colleagueChoicesFlight=null;if($('operatorColleague')){$('operatorCo
       const pending=pendingDialogRoute;
       if(pending)void openDialog(pending,true,'',{revalidateAccess:true});
       if(needsList)void refresh(false,false,{revalidateSelected:!pending,keepPages:true,tabReturn:true});
-      else if(!pending&&currentDialog)void openDialog(currentDialog,true,'',{revalidateAccess:true});
+      else if(!pending&&currentDialog){
+        const access=separateFor(currentDialog);
+        if(access){access.resume();resumeSuspended();}
+        else if(activeReadWindow){armReadWindow(currentDialog,activeReadWindow);}
+        else void openDialog(currentDialog,true,'',{revalidateAccess:true});
+      }
     }
     scheduleAutoRefresh();
   });
   document.addEventListener('visibilitychange',()=>{
     if($('operatorRows'))hydrateRowContacts();
+    if(document.hidden&&listFlight){
+      listRevision++;listFlight=null;
+      $('operatorRows')?.setAttribute('aria-busy','false');
+      setSearchLoading(false);
+    }
     if(document.hidden){if(window.Notification?.permission==='granted')scheduleAutoRefresh();else stopAutoRefresh();}
     else if(embeddedConversation)void refreshEmbeddedConversation();
     else if(!window.tenantRequestCoordinator){refresh();scheduleAutoRefresh();if($('view-dialogs')?.classList.contains('active'))void markDialogReadIfVisible(currentPage);}

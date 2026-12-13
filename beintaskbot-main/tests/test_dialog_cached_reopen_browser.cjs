@@ -205,12 +205,11 @@ function percentile(values,p){const sorted=[...values].sort((a,b)=>a-b);return s
       assert.equal(await visible(),0,'reconnect must wait for a new server confirmation');
       historyGate=null;reconnect.release();await waitForFull(a);await assertReadingWindow();
       await page.evaluate(()=>{Object.defineProperty(document,'hidden',{configurable:true,value:true});document.dispatchEvent(new Event('visibilitychange'));});
-      assert.equal(await visible(),0,'a sleeping tab drops its transcript');
-      const wake=gate();historyGate={channel_id:a.channel_id,gate:wake,persistent:true};
+      assert.equal(await visible(),1,'a short tab switch keeps the already authorized transcript');
+      await assertReadingWindow();
       await page.evaluate(()=>{Object.defineProperty(document,'hidden',{configurable:true,value:false});document.dispatchEvent(new Event('visibilitychange'));});
-      await Promise.race([wake.waiting,new Promise((_,reject)=>setTimeout(()=>reject(Error('Resume did not reauthorize')),6000))]);
-      assert.equal(await visible(),0,'wake waits for authorization even inside the old window');
-      historyGate=null;wake.release();await waitForFull(a);await assertReadingWindow();
+      assert.equal(await visible(),1,'return within the original grant keeps the transcript');
+      await assertReadingWindow();
       await openAndWait(b);await settled();
       const denial=gate();historyGate={channel_id:a.channel_id,gate:denial};deniedChannel=a.channel_id;
       await openRoute(a);await denial.waiting;assert.equal(await visible(),1);denial.release();
