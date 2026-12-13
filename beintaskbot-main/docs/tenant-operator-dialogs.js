@@ -35,7 +35,7 @@
  #operatorAdvanced #operatorSourceFilter input[type=checkbox]{width:16px;height:16px;min-height:0;margin:0;accent-color:var(--brand)}
  #operatorRows:has(:is([data-zernio-trial-rows],[data-instagram-dialog-rows]) button.operator-row) [data-empty-dialog-list]{display:none}#operatorFiltersToggle[data-active=true]{color:var(--brand);border-color:var(--brand)}
   `;document.head.append(filterStyle);
-  const searchLoadingStyle=document.createElement('style');searchLoadingStyle.textContent='#operatorSearchLoading{display:flex;align-items:center;gap:7px;min-height:18px;margin:2px 2px 6px;color:var(--muted);font-size:11px}#operatorSearchLoading[hidden]{display:none!important}#operatorRows[data-native-list-concealed]>:not([data-zernio-trial-rows]):not([data-instagram-dialog-rows]){visibility:hidden;pointer-events:none}.operator-search-spinner{display:inline-block;width:14px;height:14px;box-sizing:border-box;border:2px solid color-mix(in srgb,var(--brand) 25%,var(--line));border-top-color:var(--brand);border-radius:50%;animation:operator-search-spin .7s linear infinite}@keyframes operator-search-spin{to{transform:rotate(360deg)}}@media(prefers-reduced-motion:reduce){.operator-search-spinner{animation:none}}';document.head.append(searchLoadingStyle);
+  const searchLoadingStyle=document.createElement('style');searchLoadingStyle.textContent='.operator-row-heading{display:flex;align-items:center;min-width:0}.operator-row-source-icon{display:none;flex:none}#operatorRows[data-multiple-sources] .operator-row-source-icon{display:inline-block;width:14px;height:14px;margin-inline-end:5px;color:var(--muted)}#operatorSearchLoading{display:flex;align-items:center;gap:7px;min-height:18px;margin:2px 2px 6px;color:var(--muted);font-size:11px}#operatorSearchLoading[hidden]{display:none!important}#operatorRows[data-native-list-concealed]>:not([data-zernio-trial-rows]):not([data-instagram-dialog-rows]){visibility:hidden;pointer-events:none}.operator-search-spinner{display:inline-block;width:14px;height:14px;box-sizing:border-box;border:2px solid color-mix(in srgb,var(--brand) 25%,var(--line));border-top-color:var(--brand);border-radius:50%;animation:operator-search-spin .7s linear infinite}@keyframes operator-search-spin{to{transform:rotate(360deg)}}@media(prefers-reduced-motion:reduce){.operator-search-spinner{animation:none}}';document.head.append(searchLoadingStyle);
   let filterPopoverCleanup=()=>{},filterPreferencesLoaded=false,filterPreferencesFlight=null,filterSaveQueue=Promise.resolve();
   let embeddedConversation=null;
   const ownerWorkFilter=()=>!embeddedConversation&&member?.role==='owner'?$('operatorColleague')?.value||'':'';
@@ -114,6 +114,7 @@
     const known=new Set(listedDialogueSources);
     if(capabilities.tiktok_zernio_read?.dialogs&&capabilities.tiktok_zernio_read.source_id)known.add('tiktok');
     if(capabilities.instagram_inbox)known.add('instagram');
+    $('operatorRows')?.toggleAttribute('data-multiple-sources',dialogueSources.filter(source=>known.has(source)).length>1);
     for(const source of dialogueSources){
       const control=group.querySelector('[data-source-filter="'+source+'"]');
       control.nextElementSibling.textContent=names[source];
@@ -3262,11 +3263,23 @@
     }
   };
   const rowPaintObserver=window.MutationObserver?.prototype?.takeRecords?new MutationObserver(invalidateRowPaints):null;
-  function dialogRowContent({name,identityText,timeText,avatar,lifecycle,unread,companyName,sourceLabel,preview,pendingMissedCall,needsEmployee=false,extraStatus=''}) {
+  const dialogSourceIcons={
+    connect:'<path d="M20 11a8 8 0 0 1-12 7l-4 1 1-4a8 8 0 1 1 15-4Z"/><path d="m9 8-1 1c0 3 3 6 6 6l1-1-2-2-1 1-2-2 1-1Z"/>',
+    tiktok:'<path d="M14 4v12a4 4 0 1 1-4-4m4-8a5 5 0 0 0 6 5"/>',
+    instagram:'<rect x="3" y="3" width="18" height="18" rx="5"/><circle cx="12" cy="12" r="4"/><path d="M17 7h.01"/>',
+    operator_widget:'<path d="M4 5h16v11H9l-5 4Z"/><path d="M8 10h8"/>',
+    kommo:'<path d="M4 6h16v12H4Z"/><circle cx="9" cy="11" r="2"/><path d="M7 15h4m3-5h3m-3 4h3"/>'
+  };
+  function dialogSourceIcon(source){
+    if(!dialogueSources.includes(source))return '';
+    const label=esc({connect:'WhatsApp',tiktok:'TikTok',instagram:'Instagram',operator_widget:sourceFilterCopy()[2],kommo:'Kommo'}[source]);
+    return `<svg class="operator-row-source-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="${label}"><title>${label}</title>${dialogSourceIcons[source]}</svg>`;
+  }
+  function dialogRowContent({name,source,identityText,timeText,avatar,lifecycle,unread,companyName,sourceLabel,preview,pendingMissedCall,needsEmployee=false,extraStatus=''}) {
     const previewMarkup=preview?`<span class="operator-row-preview${pendingMissedCall?' operator-row-preview-missed-pending':''}" data-user-content>${esc(preview)}</span>`:'';
     return `<span class="operator-row-avatar" aria-hidden="true">${avatar}</span>
         <span class="operator-row-body">
-          <span class="operator-row-copy"><span class="operator-row-title" data-user-content>${esc(name)}</span><span class="operator-row-sub" data-user-content>${esc(identityText)}</span></span>
+          <span class="operator-row-copy"><span class="operator-row-heading">${dialogSourceIcon(source)}<span class="operator-row-title" data-user-content>${esc(name)}</span></span><span class="operator-row-sub" data-user-content>${esc(identityText)}</span></span>
           <span class="operator-row-meta"><span class="operator-row-indicators">${lifecycle}${unread?`<span class="operator-unread-count" aria-label="${unread} ${esc(({ru:'непрочитанных',az:'oxunmamış',en:'unread'})[i18n.language]||'unread')}" title="${unread}">${unread>99?'99+':unread}</span>`:''}</span>${timeText?`<time class="operator-row-time">${esc(timeText)}</time>`:''}</span>
           ${companyLabelMarkup(companyName)}
           ${sourceLabel?`<span class="operator-row-preview">${esc(sourceLabel)}</span>`:''}
@@ -3316,7 +3329,7 @@
       const extraStatus=capabilities.dialog_company_binding===true?'':`<span class="operator-state operator-row-status" data-state="${esc(row.agent_status||row.display_state)}">${esc(agentModeLabel(row))}</span>`;
 
       return `<button type="button" role="option" class="operator-row" data-list-message-at="${esc(row.last_message_at||'')}" aria-selected="${selected?'true':'false'}" data-open-operator="${index}">
-        ${dialogRowContent({name,identityText,timeText,avatar,lifecycle,unread,companyName,preview,pendingMissedCall,needsEmployee,
+        ${dialogRowContent({name,source:row.provider,identityText,timeText,avatar,lifecycle,unread,companyName,preview,pendingMissedCall,needsEmployee,
           sourceLabel:row.provider==='operator_widget'?row.channel_name:'',extraStatus})}
       </button>`;
     });
@@ -6926,7 +6939,7 @@ function closeDialog(forget=true,fromHistory=false,preserveRows=false,preserveCo
   function profileChanged(data){
     if($('operatorDialogs'))$('operatorDialogs').style.visibility='';
     const next=data.member||null,changed=identity(next)!==identity(member)||JSON.stringify(next?.permissions)!==JSON.stringify(member?.permissions)||next?.role!==member?.role||next?.active!==member?.active||next?.department_id!==member?.department_id||JSON.stringify(data.capabilities)!==JSON.stringify(capabilities)||JSON.stringify(data.role_permissions)!==permissionScope;
-    if(changed){forgetDialogList();navigationSerial++;if(commentsSession)closeComments();instagramCommentUnread=0;instagramCommentReadThrough=0;nativeListCount=0;window.tenantZernioTrial?.reset();setTikTokUnread(0);}
+    if(changed){listedDialogueSources.clear();forgetDialogList();navigationSerial++;if(commentsSession)closeComments();instagramCommentUnread=0;instagramCommentReadThrough=0;nativeListCount=0;window.tenantZernioTrial?.reset();setTikTokUnread(0);}
     permissionScope=JSON.stringify(data.role_permissions);
     member=next;capabilities=data.capabilities||{};loadSoundPreference();
     if(changed){stopMessageUpdates();messageRevision='';companyRevision='';mergeRequests.clear();closeDuplicateSearch(true);avatarRetryAfter.clear();}syncDuplicateButton();
