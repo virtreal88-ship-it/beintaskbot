@@ -11,24 +11,24 @@
   <header class="nav"><a class="brand" href="/"><img src="/assets/beinone-wordmark.png" alt="BeinOne" width="110" height="22" style="display:inline-block;width:110px;max-width:100%;height:auto;vertical-align:middle;border-radius:4px"></a><a class="back" href="/"><span data-setup-copy>Ana səhifə</span></a></header>
 
   <section id="register-view">
-    <div class="hero"><span class="eyebrow">BeinOne</span><h1>CRM-i Kommo ilə birləşdirin.</h1><p>Əvvəlcə Kommo hesabınızı qoşun. Sonra AI bir neçə sadə sualla CRM-i işinizə uyğun hazırlayacaq.</p></div>
+    <div class="hero"><span class="eyebrow">BeinOne</span><h1><span data-setup-copy>CRM-i Kommo ilə birləşdirin.</span></h1><p><span data-setup-copy>Əvvəlcə Kommo hesabınızı qoşun. Sonra AI bir neçə sadə sualla CRM-i işinizə uyğun hazırlayacaq.</span></p></div>
     <div class="card"><div class="steps"><i class="step on"></i><i class="step"></i><i class="step"></i><i class="step"></i></div>
-      <p class="notice">Başlamaq üçün Telegram vasitəsilə sahib kimi təsdiqlənin. Şirkət adı, fəaliyyət sahəsi və digər məlumatları AI sonrakı addımda sizdən soruşacaq.</p>
+      <p class="notice"><span data-setup-copy>Başlamaq üçün Telegram vasitəsilə sahib kimi təsdiqlənin. Şirkət adı, fəaliyyət sahəsi və digər məlumatları AI sonrakı addımda sizdən soruşacaq.</span></p>
       <div id="telegram-login" style="margin-top:16px"></div><div id="register-error" class="error hidden"></div>
     </div>
   </section>
 
   <section id="login-view" class="hidden">
-    <div class="hero"><span class="eyebrow">Əməkdaş girişi</span><h1>Telegram ilə daxil olun.</h1><p>Dəvət linki ilə ilk dəfə qoşulduqdan sonra sistem hüquqlarınızı avtomatik yoxlayacaq.</p></div>
+    <div class="hero"><span class="eyebrow"><span data-setup-copy>Əməkdaş girişi</span></span><h1><span data-setup-copy>Telegram ilə daxil olun.</span></h1><p><span data-setup-copy>Dəvət linki ilə ilk dəfə qoşulduqdan sonra sistem hüquqlarınızı avtomatik yoxlayacaq.</span></p></div>
     <div class="card"><div id="login-telegram"></div><div id="login-company-select" class="hidden"></div><div id="login-error" class="error hidden"></div></div>
   </section>
 
   <section id="invite-view" class="hidden">
-    <div class="hero"><span class="eyebrow">Əməkdaş dəvəti</span><h1>Komandaya qoşulun.</h1><p>Email ilə təhlükəsiz giriş yaradın və ya Telegram hesabınızı təsdiqləyin.</p></div>
+    <div class="hero"><span class="eyebrow"><span data-setup-copy>Əməkdaş dəvəti</span></span><h1><span data-setup-copy>Komandaya qoşulun.</span></h1><p><span data-setup-copy>Email ilə təhlükəsiz giriş yaradın və ya Telegram hesabınızı təsdiqləyin.</span></p></div>
     <div class="card">
-      <form id="invite-email-form"><label>Ad və soyad<input name="name" required maxlength="120" autocomplete="name"></label><label>Email<input name="email" required type="email" autocomplete="email"></label><button class="btn" type="submit">Email təsdiqi göndər</button></form>
+      <form id="invite-email-form"><label><span data-setup-copy>Ad və soyad</span><input name="name" required maxlength="120" autocomplete="name"></label><label>Email<input name="email" required type="email" autocomplete="email"></label><button class="btn" type="submit"><span data-setup-copy>Email təsdiqi göndər</span></button></form>
       <div id="invite-email-message" class="notice"></div>
-      <p class="small">Artıq hesabınız var? <a id="invite-login" href="/login">Daxil olun</a></p>
+      <p class="small"><span data-setup-copy>Artıq hesabınız var? </span><a id="invite-login" href="/login"><span data-setup-copy>Daxil olun</span></a></p>
       <div id="invite-telegram"></div><div id="invite-error" class="error hidden"></div>
     </div>
   </section>
@@ -59,6 +59,20 @@ const setupLanguage = requestedSetupLanguage || sessionStorage.getItem('beinone.
   || localStorage.getItem('crm.site.language') || navigator.language;
 const englishSetup = /^en(?:-|$)/i.test(setupLanguage);
 const setupEnglish = {
+  "CRM-i Kommo ilə birləşdirin.": "Connect your CRM to Kommo",
+  "Əvvəlcə Kommo hesabınızı qoşun. Sonra AI bir neçə sadə sualla CRM-i işinizə uyğun hazırlayacaq.": "Connect your Kommo account, then answer a few questions to set up your workspace.",
+  "Başlamaq üçün Telegram vasitəsilə sahib kimi təsdiqlənin. Şirkət adı, fəaliyyət sahəsi və digər məlumatları AI sonrakı addımda sizdən soruşacaq.": "Sign in with Telegram as the workspace owner. The setup assistant will ask about your company in the next step.",
+  "Əməkdaş girişi": "Employee sign-in",
+  "Telegram ilə daxil olun.": "Sign in with Telegram",
+  "Dəvət linki ilə ilk dəfə qoşulduqdan sonra sistem hüquqlarınızı avtomatik yoxlayacaq.": "Join using your invitation link. Your workspace permissions are checked when you sign in.",
+  "Əməkdaş dəvəti": "Employee invitation",
+  "Komandaya qoşulun.": "Join your team",
+  "Email ilə təhlükəsiz giriş yaradın və ya Telegram hesabınızı təsdiqləyin.": "Register with email or verify your Telegram account.",
+  "Ad və soyad": "Full name",
+  "Email təsdiqi göndər": "Send verification email",
+  "Artıq hesabınız var? ": "Already have an account? ",
+  "Daxil olun": "Sign in",
+
   "AI quraşdırma köməkçisi": "AI setup assistant",
   "AI sizə bir-bir sadə sual verəcək. Texniki ayarları sistem özü hazırlayır.": "Answer one question at a time. BeinOne uses your answers to prepare your settings.",
   "Salam! Şirkətinizin adı və əsas fəaliyyət sahəsi nədir?": "What is your company called, and what does it do?",
@@ -134,11 +148,11 @@ const setupEnglish = {
   ". Yenidən cəhd edin.": ". Please try again."
 };
 function setupText(value) { return englishSetup ? (setupEnglish[value] || value) : value; }
-if (englishSetup && location.pathname === '/setup') {
+if (englishSetup) {
   document.documentElement.lang = 'en';
   const aiInput=document.getElementById('ai-message');
   aiInput.placeholder=setupText(aiInput.placeholder);
-  document.title = 'BeinOne — Workspace setup';
+  document.title = 'BeinOne — ' + (location.pathname.startsWith('/invite/') ? 'Employee invitation' : location.pathname.startsWith('/login') ? 'Sign in' : location.pathname === '/register' ? 'Register' : 'Workspace setup');
   document.getElementById('wizard-label').textContent = '1 / 4 · Kommo connection';
   document.querySelectorAll('[data-setup-copy]').forEach(node => { node.textContent = setupText(node.textContent); });
 }

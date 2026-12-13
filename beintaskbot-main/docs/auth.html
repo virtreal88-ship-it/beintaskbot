@@ -19,31 +19,65 @@
 <body>
   <main class="card">
     <h1 id="brand"><img src="/assets/beinone-wordmark.png" alt="BeinOne" width="152" height="31" style="display:inline-block;width:152px;max-width:100%;height:auto;vertical-align:middle;border-radius:4px"><span id="brand-product"></span></h1>
-    <p id="subtitle">Создайте рабочее пространство компании.</p>
+    <p id="subtitle"><span data-auth-copy>Создайте рабочее пространство компании.</span></p>
     <form id="register">
-      <label>Ваше имя<input name="name" required maxlength="120" autocomplete="name"></label>
-      <label>Название компании<input name="company_name" required maxlength="120" autocomplete="organization"></label>
-      <label>Телефон<input name="phone" required placeholder="+994…" autocomplete="tel"></label>
+      <label><span data-auth-copy>Ваше имя</span><input name="name" required maxlength="120" autocomplete="name"></label>
+      <label><span data-auth-copy>Название компании</span><input name="company_name" required maxlength="120" autocomplete="organization"></label>
+      <label><span data-auth-copy>Телефон</span><input name="phone" required placeholder="+994…" autocomplete="tel"></label>
       <label>Email<input name="email" required type="email" autocomplete="email"></label>
-      <button id="register-submit" type="submit">Продолжить</button>
+      <button id="register-submit" type="submit"><span data-auth-copy>Продолжить</span></button>
     </form>
     <form id="login" hidden>
       <label>Email կամ login<input name="email" required autocomplete="username"></label>
-      <label>Пароль<input name="password" required type="password" autocomplete="current-password"></label>
-      <label id="company-picker" hidden>Компания<select name="tenant_id" id="tenant_id"></select></label>
-      <button id="login-submit" type="submit">Войти</button>
-      <button type="button" class="link" id="forgot">Восстановить пароль</button>
+      <label><span data-auth-copy>Пароль</span><input name="password" required type="password" autocomplete="current-password"></label>
+      <label id="company-picker" hidden><span data-auth-copy>Компания</span><select name="tenant_id" id="tenant_id"></select></label>
+      <button id="login-submit" type="submit"><span data-auth-copy>Войти</span></button>
+      <button type="button" class="link" id="forgot"><span data-auth-copy>Восстановить пароль</span></button>
     </form>
     <p class="notice" id="notice" role="status" aria-live="polite"></p>
-    <button type="button" class="link" id="toggle">У меня уже есть аккаунт</button>
-    <p class="muted" id="telegram-link"><a class="muted" href="/login/telegram">Войти через Telegram</a></p>
+    <button type="button" class="link" id="toggle"><span data-auth-copy>У меня уже есть аккаунт</span></button>
+    <p class="muted" id="telegram-link"><a class="muted" href="/login/telegram"><span data-auth-copy>Войти через Telegram</span></a></p>
   </main>
   <script>
+    const authParams = new URLSearchParams(location.search);
+    const authLanguage = authParams.get('lang') || authParams.get('site_lang') || localStorage.getItem('crm.site.language') || navigator.language;
+    const authEnglish = /^en(?:-|$)/i.test(authLanguage);
+    const authMessages = {
+      "BeinOne — вход": "BeinOne — Sign in",
+      "Ваше имя": "Your name",
+      "Название компании": "Company name",
+      "Телефон": "Phone",
+      "Продолжить": "Continue",
+      "Пароль": "Password",
+      "Компания": "Company",
+      "Войти": "Sign in",
+      "Восстановить пароль": "Reset password",
+      "У меня уже есть аккаунт": "I already have an account",
+      "Войти через Telegram": "Sign in with Telegram",
+      "Операция не выполнена": "The request could not be completed.",
+      "Создать новый аккаунт": "Create an account",
+      "Войдите в BeinOne, чтобы продолжить в Connect.": "Sign in to BeinOne to continue to Connect.",
+      "Создайте аккаунт для BeinOne Connect.": "Create a BeinOne Connect account.",
+      "Войдите в кабинет компании.": "Sign in to your workspace.",
+      "Создайте рабочее пространство компании.": "Create your company workspace.",
+      "Отправляем письмо…": "Sending email…",
+      "Проверьте email: мы отправили одноразовую ссылку для создания пароля.": "Check your email for a one-time link to set your password.",
+      "Входим…": "Signing in…",
+      "Выберите компанию и нажмите «Войти» ещё раз.": "Select a company and choose Sign in again.",
+      "Если этот email зарегистрирован, ссылка для восстановления отправлена.": "If this email is registered, a password reset link has been sent."
+};
+    function authCopy(text) { return authEnglish ? (authMessages[text] || text) : text; }
+    if (authEnglish) {
+      document.documentElement.lang = 'en';
+      document.title = authCopy(document.title);
+      document.querySelectorAll('[data-auth-copy]').forEach(el => { el.textContent = authCopy(el.textContent); });
+    }
+
     const $ = id => document.getElementById(id);
     const call = async (url, data) => {
       const response = await fetch(url, {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(data)});
       const result = await response.json().catch(() => ({}));
-      if (!response.ok || !result.success) throw Error(result.error || 'Операция не выполнена');
+      if (!response.ok || !result.success) throw Error(result.error || authCopy('Операция не выполнена'));
       return result;
     };
     const setBusy = (button, busy, waitingText) => {
@@ -67,8 +101,8 @@
       $('toggle').hidden = connectorLogin;
       $('telegram-link').hidden = connectorLogin;
       $('brand-product').textContent = connectProduct ? ' Connect' : '';
-      $('toggle').textContent = login ? 'Создать новый аккаунт' : 'У меня уже есть аккаунт';
-      $('subtitle').textContent = connectProduct ? (login ? 'Войдите в BeinOne, чтобы продолжить в Connect.' : 'Создайте аккаунт для BeinOne Connect.') : login ? 'Войдите в кабинет компании.' : 'Создайте рабочее пространство компании.';
+      $('toggle').textContent = login ? authCopy('Создать новый аккаунт') : authCopy('У меня уже есть аккаунт');
+      $('subtitle').textContent = connectProduct ? (login ? authCopy('Войдите в BeinOne, чтобы продолжить в Connect.') : authCopy('Создайте аккаунт для BeinOne Connect.')) : login ? authCopy('Войдите в кабинет компании.') : authCopy('Создайте рабочее пространство компании.');
       $('notice').textContent = '';
     }
     view();
@@ -77,22 +111,22 @@
     $('toggle').onclick = () => { login = !login; view(); };
     $('register').onsubmit = async event => {
       event.preventDefault(); const button = $('register-submit');
-      setBusy(button, true, 'Отправляем письмо…');
+      setBusy(button, true, authCopy('Отправляем письмо…'));
       try {
         await call('/api/platform/auth/email/register', Object.fromEntries(new FormData(event.target)));
-        notice('Проверьте email: мы отправили одноразовую ссылку для создания пароля.', true);
+        notice(authCopy('Проверьте email: мы отправили одноразовую ссылку для создания пароля.'), true);
       } catch (error) { notice(error.message); } finally { setBusy(button, false); }
     };
     $('login').onsubmit = async event => {
       event.preventDefault(); const button = $('login-submit');
-      setBusy(button, true, 'Входим…');
-      try { const form = Object.fromEntries(new FormData(event.target)); if(inviteToken) form.invite_token = inviteToken; const result = await call('/api/platform/auth/email/login', form); if(result.select_company){const picker=$('company-picker'),select=$('tenant_id');select.replaceChildren(...result.companies.map(c=>{const option=document.createElement('option');option.value=c.id;option.textContent=c.name;return option}));picker.hidden=false;notice('Выберите компанию и нажмите «Войти» ещё раз.',true);return} location.href = inviteToken && !result.invite_accepted ? '/invite/'+encodeURIComponent(inviteToken) : (safeNext || result.redirect || '/app'); }
+      setBusy(button, true, authCopy('Входим…'));
+      try { const form = Object.fromEntries(new FormData(event.target)); if(inviteToken) form.invite_token = inviteToken; const result = await call('/api/platform/auth/email/login', form); if(result.select_company){const picker=$('company-picker'),select=$('tenant_id');select.replaceChildren(...result.companies.map(c=>{const option=document.createElement('option');option.value=c.id;option.textContent=c.name;return option}));picker.hidden=false;notice(authCopy('Выберите компанию и нажмите «Войти» ещё раз.'),true);return} location.href = inviteToken && !result.invite_accepted ? '/invite/'+encodeURIComponent(inviteToken) : (safeNext || result.redirect || '/app'); }
       catch (error) { notice(error.message); } finally { setBusy(button, false); }
     };
     $('forgot').onclick = async () => {
       const button = $('forgot'); const email = $('login').email.value;
-      setBusy(button, true, 'Отправляем письмо…');
-      try { await call('/api/platform/auth/password/reset', {email, destination_product: destination}); notice('Если этот email зарегистрирован, ссылка для восстановления отправлена.', true); }
+      setBusy(button, true, authCopy('Отправляем письмо…'));
+      try { await call('/api/platform/auth/password/reset', {email, destination_product: destination}); notice(authCopy('Если этот email зарегистрирован, ссылка для восстановления отправлена.'), true); }
       catch (error) { notice(error.message); } finally { setBusy(button, false); }
     };
   </script>

@@ -10,11 +10,30 @@
   </style>
 <link rel="icon" href="/app/favicon.ico?v=beinone" sizes="any"></head>
 <body><main>
-  <h1>Подключить email</h1>
-  <p>Вы уже вошли в рабочую CRM через Telegram. Подключите email, чтобы входить в BeinOne и Connect по паролю.</p>
-  <form id="form"><label>Email<input id="email" type="email" autocomplete="email" required></label><button id="submit">Отправить письмо</button></form>
+  <h1><span data-auth-copy>Подключить email</span></h1>
+  <p><span data-auth-copy>Вы уже вошли в рабочую CRM через Telegram. Подключите email, чтобы входить в BeinOne и Connect по паролю.</span></p>
+  <form id="form"><label>Email<input id="email" type="email" autocomplete="email" required></label><button id="submit"><span data-auth-copy>Отправить письмо</span></button></form>
   <p id="notice" class="notice" role="status"></p>
 </main><script>
+const pageLanguage = new URLSearchParams(location.search).get('lang') || localStorage.getItem('crm.site.language') || navigator.language;
+const pageEnglish = /^en(?:-|$)/i.test(pageLanguage);
+const pageMessages = {
+  "Подключите email": "Link your email",
+  "BeinOne — подключить email": "BeinOne — Link email",
+  "Подключить email": "Link email",
+  "Вы уже вошли в рабочую CRM через Telegram. Подключите email, чтобы входить в BeinOne и Connect по паролю.": "You signed in with Telegram. Link your email to sign in to BeinOne and Connect with a password.",
+  "Отправить письмо": "Send email",
+  "Отправляем…": "Sending…",
+  "Не удалось отправить письмо.": "Could not send the email.",
+  "Письмо отправлено. Откройте последнюю ссылку из письма и создайте пароль.": "Email sent. Open the link in the latest email and create a password."
+};
+function pageCopy(text) { return pageEnglish ? (pageMessages[text] || text) : text; }
+if (pageEnglish) {
+  document.documentElement.lang = 'en';
+  document.title = pageCopy(document.title);
+  document.querySelectorAll('[data-auth-copy]').forEach(el => { el.textContent = pageCopy(el.textContent); });
+}
+</script><script>
   const form=document.getElementById('form'),email=document.getElementById('email'),button=document.getElementById('submit'),notice=document.getElementById('notice');
-  form.onsubmit=async event=>{event.preventDefault();button.disabled=true;notice.className='notice';notice.textContent='Отправляем…';try{const response=await fetch('/api/legacy-auth/email/link/request',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({email:email.value})}),data=await response.json().catch(()=>({}));if(!response.ok||!data.success)throw Error(data.error||'Не удалось отправить письмо.');notice.className='notice ok';notice.textContent='Письмо отправлено. Откройте последнюю ссылку из письма и создайте пароль.'}catch(error){notice.textContent=error.message}finally{button.disabled=false}};
+  form.onsubmit=async event=>{event.preventDefault();button.disabled=true;notice.className='notice';notice.textContent=pageCopy('Отправляем…');try{const response=await fetch('/api/legacy-auth/email/link/request',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({email:email.value})}),data=await response.json().catch(()=>({}));if(!response.ok||!data.success)throw Error(data.error||pageCopy('Не удалось отправить письмо.'));notice.className='notice ok';notice.textContent=pageCopy('Письмо отправлено. Откройте последнюю ссылку из письма и создайте пароль.')}catch(error){notice.textContent=error.message}finally{button.disabled=false}};
 </script></body></html>
