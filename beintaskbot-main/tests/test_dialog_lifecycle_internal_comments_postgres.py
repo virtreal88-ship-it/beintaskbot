@@ -69,5 +69,16 @@ def test_comment_follows_dialogue_through_transfer_close_and_start(episodes, mon
     archive = read(PROFILE, include_internal_comments=True)
     assert archive['internal_comments'] == [receipt['comment']]
     assert archive['dialog']['can_add_internal_comment'] is False
+    closed = read(next_operator, include_internal_comments=True)
+    assert closed['dialog']['can_add_internal_comment'] is True
+    closed_note = {**note, 'note': 'Private note after completion', 'request_id': str(uuid4())}
+    with pytest.raises(TenantLinearError):
+        save(PROFILE, closed_note)
+    closed_receipt = save(next_operator, closed_note)
+    reloaded = read(next_operator, include_internal_comments=True)
+    assert reloaded['internal_comments'] == [receipt['comment'], closed_receipt['comment']]
+    assert reloaded['dialog']['lifecycle']['state'] == 'closed'
+    assert reloaded['dialog']['can_send'] is False
+    assert reloaded['messages'] == closed['messages']
     mutate(next_operator, payload('start', 3))
-    assert read(next_operator, include_internal_comments=True)['internal_comments'] == [receipt['comment']]
+    assert read(next_operator, include_internal_comments=True)['internal_comments'] == reloaded['internal_comments']

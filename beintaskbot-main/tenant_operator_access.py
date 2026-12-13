@@ -95,7 +95,7 @@ def authorize_observer(cur,tenant,policy,operator_id):
     return target_policy
 
 
-def assert_route(cur,tenant,policy,provider,conversation='',channel='',lead_id=None,*,allow_merged=False,action='view',allow_closed_archive=False,owner_overview=False,search_overview=False,observed_operator_id=None):
+def assert_route(cur,tenant,policy,provider,conversation='',channel='',lead_id=None,*,allow_merged=False,action='view',allow_closed_archive=False,owner_overview=False,search_overview=False,observed_operator_id=None,internal_comment=False):
     if policy is None: raise TenantLinearError('Нет доступа.',403)
     if observed_operator_id is not None and (
             provider!='connect' or action!='view' or not (channel and conversation and lead_id)):
@@ -114,7 +114,8 @@ def assert_route(cur,tenant,policy,provider,conversation='',channel='',lead_id=N
         protected = require_access(cur,tenant,int(policy.profile['telegram_id']),'connect',str(route['connect_channel_id']),route['conversation_id'],action,
             allow_closed_archive=allow_closed_archive,owner_overview=bool(owner_overview and exact and policy.profile.get('role')=='owner'),
             search_overview=bool(search_overview and exact and action=='view'),
-            owner=policy.profile.get('role')=='owner',observed_operator_id=observed_operator_id)
+            owner=policy.profile.get('role')=='owner',observed_operator_id=observed_operator_id,
+            internal_comment=internal_comment)
         if protected:
             # Retain the caller's raw proof: rollback may detach it while the
             # canonical route remains valid. Never authorize that stale proof.
