@@ -18,6 +18,11 @@ def handler(member_from_request, origin: str, logger):
                 if getattr(request, 'query', {}).get('resource') == 'summary_language':
                     from tenant_summary_language import read
                     result = {'summary_language': await asyncio.to_thread(read, profile)}
+                elif getattr(request, 'query', {}).get('resource') == 'work_hours':
+                    from tenant_ai_agents_api import _expected
+                    from tenant_company_work_hours import company_settings
+                    _expected(request.query, profile)
+                    result = {'work_hours': await asyncio.to_thread(company_settings, profile)}
                 else:
                     result = {'companies': await asyncio.to_thread(list_owned, profile)}
             else:
@@ -25,7 +30,15 @@ def handler(member_from_request, origin: str, logger):
                 data = await request.json()
                 if not isinstance(data, dict):
                     return web.json_response({'success': False, 'error': 'Sorğu düzgün deyil.'}, status=400)
-                if data.get('action') == 'summary_language':
+                if data.get('action') == 'work_hours':
+                    from tenant_ai_agents_api import _expected
+                    from tenant_company_work_hours import company_settings
+                    _expected(data, profile)
+                    if set(data) != {'action', 'work_hours', 'expected_tenant_id', 'expected_user_id'}:
+                        raise TenantLinearError('Недопустимая настройка графика.', 400)
+                    result = {'work_hours': await asyncio.to_thread(
+                        company_settings, profile, writing=True, value=data['work_hours'])}
+                elif data.get('action') == 'summary_language':
                     from tenant_ai_agents_api import _expected
                     from tenant_summary_language import save
                     _expected(data, profile)

@@ -12,6 +12,7 @@ import uuid
 from datetime import datetime, timezone
 
 from tenant_call_recording_bundle import timestamp, MANAGED_MAX_SECONDS, MAX_SECONDS
+from tenant_company_work_hours import next_open_at, open_now as company_open_now
 from tenant_linear_policy import TenantLinearError
 from tenant_operator_access import access, assert_route
 from tenant_platform import _connect, _json
@@ -70,6 +71,8 @@ def migrate(cur):
       tenant_id UUID NOT NULL REFERENCES saas_tenants(id) ON DELETE CASCADE,
       gateway_id UUID NOT NULL, boot_id UUID NOT NULL,
       retired_at TIMESTAMPTZ NOT NULL DEFAULT now(), PRIMARY KEY(tenant_id,gateway_id,boot_id))''')
+    from tenant_company_work_hours import migrate as migrate_work_hours
+    migrate_work_hours(cur)
     from tenant_call_sources import migrate as migrate_sources
     migrate_sources(cur)
     from tenant_call_diagnostics import migrate as migrate_diagnostics
@@ -233,7 +236,7 @@ def _public(row,actor):
 def status(profile,request_id=None,heartbeat=True):
     configured=configurations(profile)
     if not configured:return {'enabled':False}
-    sources=[];calls=[];paused=False
+    sources=[];calls=[];paused=False;resume_at=None;availability=None
     from tenant_dialog_access import require_source
     for c in configured:
         # Sync/action take this gateway fence before touching call rows or
@@ -245,14 +248,25 @@ def status(profile,request_id=None,heartbeat=True):
             tenant,actor,policy=access(cur,profile,'dialogs')
             try:require_source(cur,tenant,policy,'connect',c['channel_id'],'view')
             except TenantLinearError:continue
-            paused=not _calls_enabled(cur,tenant)
+            if availability is None:
+                manual_pause=not _calls_enabled(cur,tenant)
+                outside_hours=not company_open_now(cur,tenant)
+                availability=(manual_pause,outside_hours)
+                if outside_hours and not manual_pause:
+                    resume=next_open_at(cur,tenant)
+                    if resume:
+                        resume_at=resume.isoformat()
+            manual_pause,outside_hours=availability
+            paused=manual_pause or outside_hours
             source,items=_source_status(cur,profile,c,tenant,actor,request_id,heartbeat)
             if paused:
                 source['admission_paused']=True
+                if outside_hours and not manual_pause:
+                    source['outside_work_hours']=True
                 items=[item for item in items if item['owned']]
             sources.append(source);calls.extend(items)
     return {'enabled':bool(sources),'online':any(s['online'] for s in sources),'sources':sources,'admission_paused':paused,
-            'test_number':sources[0]['number'] if len(sources)==1 else '',
+            'admission_resume_at':resume_at, 'test_number':sources[0]['number'] if len(sources)==1 else '',
             'calls':calls,'max_seconds':max((s['max_seconds'] for s in sources),default=MAX_SECONDS),'retention_hours':sources[0]['retention_hours'] if len(sources)==1 else 720}
 
 
@@ -329,6 +343,8 @@ def action(profile,data):
             _lock_preferences(cur,c['tenant_id'])
             if not _calls_enabled(cur,c['tenant_id']):
                 raise TenantLinearError('Звонки WhatsApp отключены владельцем компании.',409)
+            if not company_open_now(cur,c['tenant_id']):
+                raise TenantLinearError('Звонки WhatsApp доступны в рабочие часы компании.',409)
             if c.get('managed'):
                 cur.execute('SELECT pg_advisory_xact_lock_shared(hashtextextended(%s,0))',
                     ('whatsapp-source-mode:'+c['tenant_id']+':'+c['channel_id'],))
@@ -473,10 +489,14 @@ def sync(c,data):
             if result.get('sdp_answer') and (not isinstance(result['sdp_answer'],str) or not result['sdp_answer'].startswith('v=0') or len(result['sdp_answer'])>24000):raise ValueError()
     except (ValueError,KeyError,TypeError):raise TenantLinearError('gateway_snapshot_invalid',400) from None
     with _connect() as conn,conn.cursor() as cur:
+        has_inbound=any(item['direction']=='inbound' and item['state']!='ended' for item in active)
+        outside_hours=False
         admitting=True
-        if any(item['direction']=='inbound' and item['state']!='ended' for item in active):
+        reject_incoming=[]
+        if has_inbound:
             _lock_preferences(cur,c['tenant_id'])
-            admitting=_calls_enabled(cur,c['tenant_id'])
+            outside_hours=not company_open_now(cur,c['tenant_id'])
+            admitting=not outside_hours and _calls_enabled(cur,c['tenant_id'])
         _lock(cur,c)
         cur.execute('SELECT 1 FROM saas_browser_call_retired_boots WHERE tenant_id=%s::uuid AND gateway_id=%s::uuid AND boot_id=%s::uuid',(c['tenant_id'],c['gateway_id'],boot))
         if cur.fetchone():raise TenantLinearError('gateway_retired_process',409)
@@ -575,6 +595,10 @@ def sync(c,data):
                 if row:
                     if str(row['boot_id'])!=boot or row['peer_jid']!=item['peer_jid']:raise TenantLinearError('gateway_call_mismatch',409)
                     if row['state'] in FINAL:continue
+                    if (outside_hours and row['direction']=='inbound' and row['state']=='incoming'
+                            and row['actor_id'] is None and item['state']=='ringing'):
+                        reject_incoming.append(item['provider_id'])
+                        continue
                     if c.get('managed') and item.get('caller'):
                         from tenant_call_identity import enrich
                         enrich(cur,c,item['peer_jid'],item['caller'],expected=row['conversation_id'])
@@ -582,6 +606,8 @@ def sync(c,data):
                         # A remote answer stops ringback while audio is still connecting.
                         state='starting' if row['direction']=='outbound' and item.get('remote_answered') else item['state']
                         cur.execute('UPDATE saas_browser_calls SET state=%s,updated_at=now() WHERE id=%s::uuid',(state,str(row['id'])))
+                elif item['direction']=='inbound' and outside_hours and item['state']=='ringing':
+                    reject_incoming.append(item['provider_id'])
                 elif item['direction']=='inbound' and admitting:
                     cur.execute("SELECT 1 FROM saas_browser_calls WHERE tenant_id=%s::uuid AND gateway_id=%s::uuid AND state NOT IN ('ended','failed')",(c['tenant_id'],c['gateway_id']))
                     if cur.fetchone():continue
@@ -627,6 +653,20 @@ def sync(c,data):
         commands=[]
         for row in cur.fetchall():
             if row['state']=='pending':
+                if row['op'] in {'start','accept'} and (outside_hours or not company_open_now(cur,c['tenant_id'])):
+                    # This command has never been delivered to the gateway.
+                    # Do not infer an outcome for a previously dispatched call.
+                    cur.execute('''UPDATE saas_browser_call_commands SET state='done',payload='{}'::jsonb,
+                      result='{"ok":false,"error_code":"outside_work_hours"}'::jsonb WHERE id=%s::uuid''',(str(row['id']),))
+                    if row['op']=='start':
+                        cur.execute("UPDATE saas_browser_calls SET state='failed',recording_state='none',ended_at=now(),updated_at=now() WHERE id=%s::uuid AND provider_id IS NULL",(str(row['call_id']),))
+                    elif row['provider_id']:
+                        # No browser accept was delivered. Keep the
+                        # request visible to its owner for failure/cleanup,
+                        # and queue the normal durable provider decline.
+                        cur.execute("UPDATE saas_browser_calls SET state='ending',consent=FALSE,recording_state='none',updated_at=now() WHERE id=%s::uuid AND state='starting'",(str(row['call_id']),))
+                        _command(cur,c,{'id':row['call_id'],'boot_id':boot},'reject')
+                    continue
                 cur.execute("UPDATE saas_browser_call_commands SET state='dispatched' WHERE id=%s::uuid AND state='pending'",(str(row['id']),))
             commands.append({'id':str(row['id']),'call_id':str(row['call_id']),'op':row['op'],
                 'provider_id':row['provider_id'],'peer_jid':row['peer_jid'],'payload':row['payload'],
@@ -639,7 +679,10 @@ def sync(c,data):
               AND (boot_id=%s::uuid OR %s) AND consent=TRUE AND provider_id IS NOT NULL
               AND created_at>now()-interval '24 hours' ORDER BY (recording_id IS NULL) DESC,created_at ASC LIMIT 20''',(c['tenant_id'],c['gateway_id'],boot,bool(c.get('managed'))))
             recordings=[{'call_id':str(r['id']),'provider_id':r['provider_id'],'saved':bool(r['recording_id'])} for r in cur.fetchall()]
-        return {'commands':commands,'recordings':recordings,'ack_seq':seq}
+        response={'commands':commands,'recordings':recordings,'ack_seq':seq}
+        if reject_incoming:
+            response['reject_incoming']=sorted(set(reject_incoming))
+        return response
 
 
 def save_recording(c,call_id,bundle):
