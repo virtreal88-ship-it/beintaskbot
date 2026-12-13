@@ -1678,6 +1678,12 @@
             };
             const note=(labels[window.tenantI18n?.language]||labels.en)[comment.historical_only?0:1];
             controls.append(el('small',note,'operator-comment-reply-unavailable'));
+            const url=publicationUrl(row);
+            if(url){
+              const openLabels={ru:'Открыть публикацию в TikTok',az:'Paylaşımı TikTok-da aç',en:'Open post on TikTok'};
+              const link=el('a',openLabels[window.tenantI18n?.language]||openLabels.en,'operator-comment-open-original');
+              link.href=url;link.target='_blank';link.rel='noopener noreferrer';controls.append(link);
+            }
           }
           content.append(bubble,controls,children);line.append(avatar,content);target.append(line);
         }

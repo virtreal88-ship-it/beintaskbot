@@ -110,7 +110,9 @@ const modeStyle=mode=>mode.evaluate(button=>{
      const tiktokLink=detail.locator('[data-publication-caption] a');
      await tiktokLink.waitFor({state:'hidden'});
      const captionToggle=detail.locator('.operator-publication-caption-trigger:visible');
-     assert.equal((await captionToggle.textContent()).trim(),'⋯');
+     assert.equal((await captionToggle.textContent()).trim(),title);
+     assert(await captionToggle.evaluate(button=>button.scrollWidth>button.clientWidth
+       &&getComputedStyle(button).textOverflow==='ellipsis'&&getComputedStyle(button).whiteSpace==='nowrap'));
      await captionToggle.click();
      await tiktokLink.waitFor();
      await captionToggle.click();
