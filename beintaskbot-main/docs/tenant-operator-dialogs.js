@@ -1542,10 +1542,20 @@
       dialogPageCache.clear();clearDialogPreviewCache();
       document.dispatchEvent(new CustomEvent('tenant-chat-history-reset',{detail:{dropCache:true}}));
     }
-    if((serverWindows||['offline','revoked','sources'].includes(reason))&&['revoked','sources','offline','hidden','profile'].includes(reason)){
+    // Tab visibility revokes the transcript grant. The online list remains
+    // mounted in this tab, with identity and access still checked on return.
+    if(reason==='hidden'){
+      if(listFlight){
+        listRevision++;listFlight=null;
+        $('operatorRows')?.setAttribute('aria-busy','false');
+        setSearchLoading(false);
+      }
+      return;
+    }
+    if((serverWindows||['offline','revoked','sources'].includes(reason))&&['revoked','sources','offline','profile'].includes(reason)){
       if(reason!=='sources'){listRevision++;listFlight=null;}
       lastListAt=0;
-      if(reason==='hidden'||reason==='offline')concealDialogList();
+      if(reason==='offline')concealDialogList();
       else{
         forgetDialogList();rows=[];nextOffset=null;
         $('operatorRows')?.replaceChildren();
@@ -2497,7 +2507,7 @@
   }
   let lastUnreadCount=null,readRefreshAfterListFlight=false,tikTokUnread=0,instagramUnread=0;
   let nativeListCount=0,zernioListCount=0,zernioListHasMore=false,instagramListCount=0,instagramListHasMore=false;
-  let displayedListScope='',completeListScope='',listConcealed=false,listRetryTimer=null,listRestoreDepth=null;
+  let displayedListScope='',displayedListSelection='',completeListScope='',listConcealed=false,listRetryTimer=null,listRestoreDepth=null;
   const listSelection=()=>JSON.stringify([identity(member),filterSnapshot(),searchValue($('operatorSearch')).trim(),ownerWorkFilter(),colleagueId(),ownerOverviewMode()]);
   const listFirstPageSize=20,listMorePageSize=10;
   // Page size and offset are transport details, not part of the authorized list scope.
@@ -2531,7 +2541,7 @@
   }
   function forgetDialogList(){
     clearTimeout(listRetryTimer);listRetryTimer=null;
-    displayedListScope='';completeListScope='';listConcealed=false;listRestoreDepth=null;nativeListCount=0;syncListVisibility();
+    displayedListScope='';displayedListSelection='';completeListScope='';listConcealed=false;listRestoreDepth=null;nativeListCount=0;syncListVisibility();
   }
   function paintDialogueListCount(){
     const label=$('operatorResultsCount');if(!label)return;
@@ -2659,7 +2669,7 @@
       if(observed){
         rows=(append?rows:[]).concat((result.dialogs||[]).map(row=>({...row,observed_operator_id:observed})));
         nextOffset=result.next_offset;lastListKey=key;lastListAt=Date.now();
-        displayedListScope=scope;completeListScope=groupsPending?'':scope;listConcealed=false;
+        displayedListScope=scope;displayedListSelection=selection;completeListScope=groupsPending?'':scope;listConcealed=false;
         nativeListCount=Number(result.total_count)||0;paintDialogueListCount();
         setOptions('operatorChannel',result.channels,'allChannels');renderRows();notice('');
         if(currentDialog?.colleague_read_only&&!pendingDialogRoute)
@@ -2668,7 +2678,7 @@
       }
       const retainListNodes=displayedListScope===scope;
       const selectedChanged=observeLatestMessages(result.dialogs);rows=append?[...new Map(rows.concat(result.dialogs).map(row=>[dialogListKey(row),row])).values()]:result.dialogs;nextOffset=result.next_offset;
-      displayedListScope=scope;completeListScope=groupsPending?'':scope;listConcealed=false;
+      displayedListScope=scope;displayedListSelection=selection;completeListScope=groupsPending?'':scope;listConcealed=false;
       reconcileLifecycleRows();lastListKey=key;lastListAt=Date.now();
       if(result.reset_channel===true){$('operatorChannel').value='';updateFilterIndicator();}
       nativeListCount=Number(result.total_count)||0;paintDialogueListCount();badge(result.unread_count);setOptions('operatorChannel',result.channels,'allChannels');setOptions('operatorAgent',result.agents,'allAgents');renderRows(groupsPending,retainListNodes||options.messageChangeOnly===true);notice(groupsPending&&rows.length?t('dialogGroupsPending'):'');
@@ -6986,10 +6996,11 @@ if(changed){colleagueChoicesFlight=null;if($('operatorColleague')){$('operatorCo
   for(const event of ['tenant-chat-render','tenant-chat-close','tenant-auth-invalid','tenant-auth-pending','tenant-view'])document.addEventListener(event,()=>{document.querySelectorAll('audio[data-test-call-audio]').forEach(audio=>{audio.pause();audio.removeAttribute('src');audio.load();});});
   document.addEventListener('tenant-auth-pending',()=>{if(caseLinkPending){cancelCaseLink();caseLinkKey='';}listFlight=null;listRevision++;lastListAt=0;if($('operatorDialogs'))$('operatorDialogs').style.visibility='hidden';});
   document.addEventListener('tenant-view',event=>{if(event.detail.view==='dialogs'){restoreDialogCompany();refresh(false,true);scheduleAutoRefresh();}else{if(currentDialog?.colleague_read_only)closeDialog(false,true);closeDuplicateSearch(true);closeDialogDiagnostics(false);stopRowContacts();if(currentDialog?.archive_read_only&&member?.role!=='owner')paintArchiveCompany(null);if(currentDialog&&$('operatorWorkspace')?.dataset.selected==='true'&&selectedDialogOwner===identity(member)){viewReturnDialog={...currentDialog};viewReturnDialogOwner=identity(member);}if($('operatorCopilot')&&!$('operatorCopilot').hidden)closeCopilotPanel(true);scheduleAutoRefresh();cancelCaseLink();if(pendingDialogRoute||$('operatorTransferConfirmation'))closeDialog(false,true);}});
+  document.addEventListener('tenant-dialog-refresh-failed',()=>{if(displayedListScope)concealDialogList();});
   document.addEventListener('tenant-dialog-reauthorized',()=>{
     // Reauthorize a concealed list. A visible list can keep its usual update
     // schedule while the selected conversation proves its own access.
-    const needsList=!displayedListScope||listConcealed;
+    const needsList=!displayedListScope||listConcealed||displayedListSelection!==listSelection();
     if(needsList)listFlight=null;
     if(resumeSuspended()){
       if(needsList)void refresh(false,false,{listOnly:true,keepPages:true,tabReturn:true});
