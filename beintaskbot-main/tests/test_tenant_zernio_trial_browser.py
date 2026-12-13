@@ -189,7 +189,7 @@ def test_owner_reads_both_existing_panes_and_never_polls_old_gateway(width,actio
                   delete document.hidden;
                   document.dispatchEvent(new Event('visibilitychange'));
                 }""")
-                await row.get_by_text("Resumed preview").wait_for()
+                assert not await row.get_by_text("Resumed preview").count()
                 async with page.expect_response(lambda res:
                     res.url.startswith(ORIGIN+TRIAL+"dialogs?") and "thread=" not in res.url):
                     preview="Fresh preview"
@@ -650,7 +650,7 @@ def test_staff_work_hints_and_revocation(width,offer):
                 await page.clock.fast_forward(1000)
                 await page.evaluate("delete document.hidden;document.dispatchEvent(new Event('visibilitychange'))")
                 await page.wait_for_timeout(100)
-                if width>900:assert list_reads()>before_return,'return must revalidate in the background without rebuilding the list'
+                assert list_reads()==before_return,'return with a valid grant must not request the TikTok list'
                 await page.wait_for_function('window.nativeListWaiters.length>0')
                 assert await page.locator('#operatorRows').evaluate("el=>el.hasAttribute('data-native-list-concealed')")
                 if width>900:
