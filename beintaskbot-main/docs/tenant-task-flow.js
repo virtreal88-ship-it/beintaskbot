@@ -1740,6 +1740,8 @@
       }
       if(!relevant()||serial!==state.serial)return;
       const index=state.rows.findIndex(row=>String(row.id)===String(id));
+      // A direct link can open a row beyond the loaded prefix. Only the next page owns it.
+      if(index<0&&state.page?.has_more)return;
       if(index>=0)state.rows.splice(index,1);
       if(updated)state.rows.splice(index<0?0:index,0,updated);
       if(Number.isSafeInteger(state.page?.next_offset))state.page.next_offset=Math.max(0,state.page.next_offset+Number(!!updated)-Number(index>=0));

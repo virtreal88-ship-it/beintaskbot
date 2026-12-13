@@ -27,6 +27,32 @@ async function reachNextPage(page, footer) {
   }
 }
 
+async function checkOffPageSave(browser){
+  const page=await browser.newPage();
+  try{
+    await page.addInitScript(installFixture,{pageSize:2,kommo:[]});
+    await page.addInitScript(()=>{
+      const f=window.taskFlowFixture;
+      const sample=f.native[0];
+      f.native=['A','B','C','D','E'].map((text,i)=>({...sample,text,id:'10000000-0000-4000-8000-'+String(i+1).padStart(12,'0')}));
+    });
+    await page.route('**/*',route=>route.request().isNavigationRequest()?route.fulfill({contentType:'text/html',body:appHtml()}):route.abort());
+    await page.goto('https://fixture.test/app?view=tasks&lang=ru&task_source=native&task_id='+nativeId(4));
+    const rows=page.locator('#nativeTasksList [data-task-flow-open]');
+    await page.waitForFunction(()=>document.querySelectorAll('#nativeTasksList [data-task-flow-open]').length===2);
+    const card=page.locator('#taskFlowCard.show');
+    await card.locator('[data-task-description]').fill('D saved');
+    await card.locator('[data-crm-header-save]').click();
+    await page.waitForFunction(()=>taskFlowFixture.native[3].text==='D saved');
+    await page.keyboard.press('Escape');
+    await card.waitFor({state:'hidden'});
+    assert.equal(await rows.count(),2);
+    await reachNextPage(page,'#nativeTasksMore');
+    await page.waitForFunction(()=>taskFlowFixture.calls.some(c=>new URL(c.url,location.href).searchParams.get('offset')==='2'));
+    await page.waitForFunction(()=>document.querySelectorAll('#nativeTasksList [data-task-flow-open]').length===4);
+    assert.deepEqual(await rows.evaluateAll(nodes=>nodes.map(n=>n.getAttribute('data-task-flow-open'))),[1,2,3,4].map(nativeId));
+  }finally{await page.close();}
+}
 async function checkTasks(browser, width) {
   const page = await browser.newPage({ viewport: { width, height: width>1000 ? 2400 : 800 } });
   let saved = { source: 'native' };
@@ -149,6 +175,7 @@ async function checkDeals(browser, width) {
     executablePath:process.env.CHROMIUM_EXECUTABLE_PATH || '/usr/bin/chromium', args:['--no-sandbox']
   });
   try {
+    await checkOffPageSave(browser);
     for (const width of [390, 1440]) {
       await checkTasks(browser, width);
       await checkDeals(browser, width);
