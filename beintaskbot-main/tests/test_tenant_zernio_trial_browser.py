@@ -263,6 +263,8 @@ def test_owner_reads_both_existing_panes_and_never_polls_old_gateway(width,actio
                 if actions is True:
                     await page.wait_for_timeout(300)
                     assert document_actions, f"internal notes were not requested: {observed}"
+                    assert not await inbox.locator(".zernio-internal-comment textarea").is_visible()
+                    await inbox.get_by_role("button",name="Комментарий",exact=True).click()
                     await inbox.locator(".zernio-internal-comment textarea").wait_for(state="visible")
                     composer=inbox.locator(".zernio-internal-comment")
                     editor=composer.locator("textarea")
@@ -314,6 +316,8 @@ def test_owner_reads_both_existing_panes_and_never_polls_old_gateway(width,actio
                     assert await inbox.locator(".zernio-system-event").get_by_text("Operator · Внутренний комментарий",exact=True).count()==1
                     assert document_actions[0]["action"]=="zernio_notes"
                     assert [item["action"] for item in document_actions].count("zernio_comment")==1
+                    await inbox.get_by_role("button",name="TikTok",exact=True).click()
+                    assert not await editor.is_visible()
                 assert await inbox.locator("[data-zernio-detail-status]").inner_text()=="В работе"
                 if actions=="conflict":
                     await inbox.get_by_text("Диалог принят",exact=True).wait_for()
