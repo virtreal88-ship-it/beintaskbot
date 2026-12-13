@@ -14,6 +14,7 @@ MANAGED_MAX_SECONDS = 900
 MAX_AUDIO = 44 + 16000 * 4 * MAX_SECONDS
 MAX_MANAGED_BUNDLE = 44 + 16000 * 4 * MANAGED_MAX_SECONDS + 16384
 MAX_BUNDLE = MAX_AUDIO + 16384
+MAX_DEFERRED_UPLOAD_HOURS = 7*24+2
 
 
 def denied():
@@ -36,7 +37,7 @@ def _unique_object(pairs):
     return result
 
 
-def decode(data, public_key, *, now=None, retention_hours=24, max_seconds=MAX_SECONDS):
+def decode(data, public_key, *, now=None, retention_hours=24, max_seconds=MAX_SECONDS, deferred_upload=False):
     """Signature authenticates the exact manifest; its hash authenticates WAV.
 
     Caller pins the public key to one configured source and checks the route.
@@ -49,6 +50,9 @@ def decode(data, public_key, *, now=None, retention_hours=24, max_seconds=MAX_SE
             raise ValueError('retention policy')
         if type(max_seconds) is not int or max_seconds not in (MAX_SECONDS, MANAGED_MAX_SECONDS):
             raise ValueError('duration policy')
+        if type(deferred_upload) is not bool or deferred_upload and retention_hours != 720:
+            raise ValueError('upload policy')
+        max_age = MAX_DEFERRED_UPLOAD_HOURS if deferred_upload else 24
         max_audio = 44 + 16000 * 4 * max_seconds
         if not isinstance(data, bytes) or not 100 < len(data) <= max_audio + 16384:
             raise ValueError('size')
@@ -78,7 +82,7 @@ def decode(data, public_key, *, now=None, retention_hours=24, max_seconds=MAX_SE
         if not re.fullmatch(r'[0-9]{5,20}@(lid|s\.whatsapp\.net)', manifest.get('peer_jid', '')):
             raise ValueError('peer')
         start, end, expiry = [timestamp(manifest.get(k)) for k in ('started_at', 'ended_at', 'expires_at')]
-        if not (now - timedelta(hours=24) < start <= end <= now + timedelta(seconds=30)
+        if not (now - timedelta(hours=max_age) < start <= end <= now + timedelta(seconds=30)
                 and end-start <= timedelta(seconds=max_seconds+5) and now < expiry <= start + timedelta(hours=retention_hours)):
             raise ValueError('time bounds')
         duration = manifest.get('duration_ms')

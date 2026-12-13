@@ -518,3 +518,72 @@ def test_owner_work_hours_are_company_scoped_and_allow_overnight(gateway,monkeyp
         assert hours.open_now(cur,B,now=monday)
         assert hours.open_now(cur,A,now=datetime(2026,12,12,23,59,tzinfo=timezone.utc))
         assert not hours.open_now(cur,A,now=datetime(2026,12,13,0,0,tzinfo=timezone.utc))
+
+
+def test_explicit_retained_managed_spool_can_recover_after_weekend_without_cross_scope(gateway,monkeypatch):
+    from datetime import datetime,timedelta,timezone
+    import tenant_call_audio_storage
+    db,key,cfg=gateway
+    expected=str(uuid.uuid4())
+    outsider=str(uuid.uuid4())
+    synthetic_binding=[]
+    # This fixture checks the full signed import and persistence. Compression
+    # is stubbed; the separate encoder suite exercises actual FFmpeg.
+    monkeypatch.setattr(tenant_call_audio_storage,'compress',lambda wav:b'OggS'+wav)
+    def exact_authority(cur,profile,row,config,write=False):
+        assert write and profile=={'tenant_id':A,'telegram_id':11} and config['gateway_id']==GATEWAY
+        assert (str(row['channel_id']),row['conversation_id'],row['lead_id'])==(CA,CONVERSATION,41)
+        synthetic_binding.append(str(row['id']))
+        return 11,None
+    monkeypatch.setattr(calls,'authorize',exact_authority)
+    db.execute('INSERT INTO saas_company_work_hours(tenant_id,schedule) VALUES(%s::uuid,NULL)',(A,))
+    for call_id,tenant,gateway_id,provider_id,age in (
+        (expected,A,GATEWAY,'deferred-weekend',3),
+        (str(uuid.uuid4()),A,GATEWAY,'unlisted-weekend',3),
+        (str(uuid.uuid4()),A,GATEWAY,'expired-weekend',31),
+        (outsider,B,str(uuid.uuid4()),'other-tenant',3),
+    ):
+        db.execute('''INSERT INTO saas_browser_calls
+          (id,tenant_id,gateway_id,boot_id,channel_id,conversation_id,lead_id,peer_jid,
+           actor_id,provider_id,direction,state,consent,created_at)
+           VALUES(%s::uuid,%s::uuid,%s::uuid,%s::uuid,%s::uuid,%s,41,%s,
+            11,%s,'outbound','ended',TRUE,now()-(%s * interval '1 day'))''',
+          (call_id,tenant,gateway_id,BOOT,CA if tenant==A else CB,CONVERSATION,CONVERSATION,provider_id,age))
+    db.execute('UPDATE saas_browser_call_gateways SET recordings_offered_at=NULL')
+    db.commit()
+    managed={**cfg,'managed':True}
+    started=datetime.now(timezone.utc)-timedelta(days=3)
+    manifest={'call_id':'deferred-weekend','peer_jid':CONVERSATION,'started_at':started.isoformat(),
+      'ended_at':(started+timedelta(seconds=1)).isoformat(),'expires_at':(started+timedelta(days=30)).isoformat()}
+    raw,wav=bundle(key,**manifest)
+    with pytest.raises(TenantLinearError):calls.save_recording(managed,expected,raw)
+    request={**snapshot(2),'retained_recordings':['deferred-weekend','expired-weekend','other-tenant']}
+    assert not calls.sync(managed,request)['recordings'] # disabled hours never grant a grace receipt
+    with pytest.raises(TenantLinearError):calls.save_recording(managed,expected,raw)
+    db.execute('UPDATE saas_company_work_hours SET schedule=%s::jsonb WHERE tenant_id=%s::uuid',
+      (json.dumps({'timezone':'UTC','days':[{'start':'08:00','end':'18:00'}]*5+[None,None]}),A))
+    db.execute("UPDATE saas_browser_call_gateways SET recordings_offered_at=NULL")
+    db.commit()
+    request['seq']=3
+    assert calls.sync(managed,request)['recordings']==[
+        {'call_id':expected,'provider_id':'deferred-weekend','saved':False}
+    ]
+    with pytest.raises(TenantLinearError):calls.sync(cfg,{**request,'seq':4})
+    with pytest.raises(TenantLinearError):calls.save_recording(cfg,expected,raw)
+    with pytest.raises(TenantLinearError):calls.save_recording(managed,outsider,raw)
+    bad_peer=bundle(key,**{**manifest,'peer_jid':PEER})[0]
+    with pytest.raises(TenantLinearError):calls.save_recording(managed,expected,bad_peer)
+    bad_time=started-timedelta(minutes=10)
+    bad_timestamp=bundle(key,**{**manifest,'started_at':bad_time.isoformat(),
+        'ended_at':(bad_time+timedelta(seconds=1)).isoformat(),'expires_at':(bad_time+timedelta(days=30)).isoformat()})[0]
+    with pytest.raises(TenantLinearError):calls.save_recording(managed,expected,bad_timestamp)
+    first=calls.save_recording(managed,expected,raw)
+    again=calls.save_recording(managed,expected,raw)
+    assert first['duplicate'] is False and again=={'id':first['id'],'duplicate':True}
+    assert synthetic_binding==[expected,expected]
+    assert db.execute("SELECT count(*) AS n FROM saas_test_call_recordings")[0]['n']==1
+    db.execute("UPDATE saas_browser_calls SET recording_deferred_until=now()-interval '1 minute' WHERE id=%s::uuid",(expected,))
+    db.execute("UPDATE saas_browser_call_gateways SET recordings_offered_at=NULL")
+    db.commit()
+    assert not calls.sync(managed,{**request,'seq':4})['recordings']
+    with pytest.raises(TenantLinearError):calls.save_recording(managed,expected,raw)

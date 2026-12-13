@@ -29,6 +29,8 @@ on:
       - 'beintaskbot-main/tests/test_whatsapp_native*'
       - 'beintaskbot-main/docs/tenant-call-sources.js'
       - 'beintaskbot-main/tests/test_call_sources*'
+      - 'beintaskbot-main/tests/test_call_quiet_hours_ui.cjs'
+      - 'beintaskbot-main/tenant_company_work_hours.py'
       - 'beintaskbot-main/tests/test_call_audio_storage.py'
       - 'services/whatsapp-calls/**'
       - 'beintaskbot-main/docs/*browser-call*.js'
@@ -88,6 +90,7 @@ jobs:
       - run: python -m pytest -q tests/test_browser_calls_postgres.py tests/test_call_diagnostics.py tests/test_whatsapp_native_inbox_postgres.py tests/test_whatsapp_native_transition_postgres.py
         env:
           BEINTASKBOT_TEST_POSTGRES_DSN: host=127.0.0.1 port=55439 user=postgres dbname=postgres
+      - run: node tests/test_call_quiet_hours_ui.cjs
       - run: node tests/test_browser_calls_audio_worklet.cjs
       - run: node tests/test_browser_calls_ui.cjs
       - run: node tests/test_native_source_pairing_ui.cjs

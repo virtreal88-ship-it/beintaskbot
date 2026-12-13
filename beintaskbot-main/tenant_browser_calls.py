@@ -55,6 +55,7 @@ def migrate(cur):
       ended_at TIMESTAMPTZ, recording_id UUID, recording_state TEXT NOT NULL DEFAULT 'none',
       browser_seen TIMESTAMPTZ NOT NULL DEFAULT now(),
       UNIQUE(tenant_id,gateway_id,provider_id), UNIQUE(tenant_id,actor_id,client_request))''')
+    cur.execute('ALTER TABLE saas_browser_calls ADD COLUMN IF NOT EXISTS recording_deferred_until TIMESTAMPTZ')
     cur.execute("CREATE UNIQUE INDEX IF NOT EXISTS saas_browser_calls_one_active ON saas_browser_calls(tenant_id,gateway_id) WHERE state NOT IN ('ended','failed')")
     cur.execute('''CREATE TABLE IF NOT EXISTS saas_browser_call_commands (
       id UUID PRIMARY KEY, tenant_id UUID NOT NULL REFERENCES saas_tenants(id) ON DELETE CASCADE, call_id UUID NOT NULL REFERENCES saas_browser_calls(id) ON DELETE CASCADE,
@@ -465,6 +466,10 @@ def sync(c,data):
         boot=str(uuid.UUID(data['boot_id']));seq=data['seq']
         active=data['active'];ended=data['ended'];results=data.get('results',[])
         closed=data.get('closed_process_boots',[])
+        retained=data.get('retained_recordings',[])
+        if (not isinstance(retained,list) or len(retained)>20 or (retained and not c.get('managed'))
+            or any(not isinstance(item,str) or not ID.fullmatch(item) for item in retained)):
+            raise ValueError()
         if not isinstance(closed,list) or len(closed)>16 or (closed and not c.get('managed')):raise ValueError()
         closed=[str(uuid.UUID(value)) for value in closed]
         if boot in closed or len(set(closed))!=len(closed):raise ValueError()
@@ -675,11 +680,33 @@ def sync(c,data):
         # Upload offers are not on the signaling path. The engine retries
         # unacknowledged uploads; keep recovery across restarts and lost polls.
         if offer_recordings:
+            if retained:
+                from tenant_call_recording_bundle import MAX_DEFERRED_UPLOAD_HOURS
+                # A versioned authenticated managed-engine offer names exact
+                # retained sources. Allocate one short, non-renewable receipt
+                # only for consented calls of this gateway, never a global
+                # age extension or authorization for legacy/bundle fields.
+                cur.execute('''UPDATE saas_browser_calls b SET recording_deferred_until=
+                  LEAST(now()+interval '2 hours',b.created_at+(%s * interval '1 hour'))
+                  WHERE b.tenant_id=%s::uuid AND b.gateway_id=%s::uuid AND b.provider_id=ANY(%s::text[])
+                  AND b.recording_deferred_until IS NULL AND b.recording_id IS NULL AND b.state='ended'
+                  AND b.consent=TRUE AND b.actor_id IS NOT NULL
+                  AND b.created_at>now()-(%s * interval '1 hour') AND b.created_at<=now()-interval '24 hours'
+                  AND EXISTS(SELECT 1 FROM saas_company_work_hours h WHERE h.tenant_id=b.tenant_id AND h.schedule IS NOT NULL)''',
+                  (MAX_DEFERRED_UPLOAD_HOURS,c['tenant_id'],c['gateway_id'],retained,MAX_DEFERRED_UPLOAD_HOURS))
             cur.execute('''SELECT id,provider_id,recording_id FROM saas_browser_calls WHERE tenant_id=%s::uuid AND gateway_id=%s::uuid
               AND (boot_id=%s::uuid OR %s) AND consent=TRUE AND provider_id IS NOT NULL
-              AND created_at>now()-interval '24 hours' ORDER BY (recording_id IS NULL) DESC,created_at ASC LIMIT 20''',(c['tenant_id'],c['gateway_id'],boot,bool(c.get('managed'))))
+              AND (created_at>now()-interval '24 hours' OR
+                  (provider_id=ANY(%s::text[]) AND recording_deferred_until>now()))
+              ORDER BY (provider_id=ANY(%s::text[])) DESC,(recording_id IS NULL) DESC,created_at ASC LIMIT 20''',
+              (c['tenant_id'],c['gateway_id'],boot,bool(c.get('managed')),retained,retained))
             recordings=[{'call_id':str(r['id']),'provider_id':r['provider_id'],'saved':bool(r['recording_id'])} for r in cur.fetchall()]
         response={'commands':commands,'recordings':recordings,'ack_seq':seq}
+        if 'call_hours_revision' in data:
+            from tenant_company_work_hours import gateway_policy
+            policy = gateway_policy(cur, c['tenant_id'])
+            if data['call_hours_revision'] != policy['revision']:
+                response['call_hours'] = policy
         if reject_incoming:
             response['reject_incoming']=sorted(set(reject_incoming))
         return response
@@ -690,8 +717,20 @@ def save_recording(c,call_id,bundle):
     from tenant_call_recordings import persist
     try:call_id=str(uuid.UUID(str(call_id)))
     except (ValueError,TypeError):raise TenantLinearError('recording_call_invalid',400) from None
-    manifest,wav=decode(bundle,bytes.fromhex(c['public_key']),retention_hours=720 if c.get('managed') else 24,
-                        max_seconds=MANAGED_MAX_SECONDS if c.get('managed') else MAX_SECONDS)
+    managed=bool(c.get('managed'))
+    deferred=False
+    if managed:
+        # Resolve the receipt using authenticated tenant/source and exact call
+        # before requesting a wider decoder age. Never trust an upload flag
+        # or interpret a missing/expired receipt as deferred.
+        with _connect() as conn,conn.cursor() as cur:
+            cur.execute('''SELECT 1 FROM saas_browser_calls
+              WHERE tenant_id=%s::uuid AND gateway_id=%s::uuid AND id=%s::uuid
+              AND state='ended' AND consent=TRUE AND actor_id IS NOT NULL AND recording_deferred_until>now()''',
+              (c['tenant_id'],c['gateway_id'],call_id))
+            deferred=bool(cur.fetchone())
+    manifest,wav=decode(bundle,bytes.fromhex(c['public_key']),retention_hours=720 if managed else 24,
+                        max_seconds=MANAGED_MAX_SECONDS if managed else MAX_SECONDS,deferred_upload=deferred)
     encoded=None
     if c.get('managed'):
         from tenant_call_audio_storage import compress
@@ -703,6 +742,12 @@ def save_recording(c,call_id,bundle):
         if (not row or row['state']!='ended' or row['consent'] is not True or not row['actor_id']
                 or row['provider_id']!=manifest['call_id'] or row['peer_jid']!=manifest['peer_jid']
                 or manifest['account_jid']!=c['account_jid']):raise TenantLinearError('recording_call_mismatch',409)
+        if deferred:
+            cur.execute('''SELECT 1 FROM saas_browser_calls b WHERE b.id=%s::uuid
+              AND b.tenant_id=%s::uuid AND b.gateway_id=%s::uuid AND b.recording_deferred_until>now()
+              AND abs(extract(epoch FROM (b.created_at-%s::timestamptz)))<=300''',
+              (call_id,c['tenant_id'],c['gateway_id'],manifest['started_at']))
+            if not cur.fetchone():raise TenantLinearError('recording_deferred_receipt_invalid',409)
         profile={'tenant_id':c['tenant_id'],'telegram_id':row['actor_id']}
         actor,_=authorize(cur,profile,row,c,write=True)
         selected={'connect_channel_id':row['channel_id'],'conversation_id':row['conversation_id'],'lead_id':row['lead_id']}

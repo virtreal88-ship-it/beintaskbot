@@ -126,7 +126,7 @@ async function main(){
   calls=[{id:'over-editor',channel_id:'source',conversation_id:'994102135103@s.whatsapp.net',lead_id:41,state:'incoming',direction:'inbound',claimed:false}];
   await p.evaluate(()=>{
     document.dispatchEvent(new Event('tenant-auth-invalid'));
-    window.tenantProfileSnapshot={member:{...tenantOperator.member,active:true}};
+    window.tenantProfileSnapshot={member:{...tenantOperator.member,active:true},call_work_hours:{known:true,schedule:null}};
     document.dispatchEvent(new Event('tenant-dialog-reauthorized'));
   });
   const panel=p.locator('.browser-call-panel');
@@ -176,7 +176,15 @@ async function main(){
   assert(posts.filter(x=>x.op==='end').length>beforeBusyStop,'persistent capacity errors must still stop audio and request fenced end');busyReads=0;
   deny=true;await p.evaluate(()=>document.dispatchEvent(new Event('visibilitychange')));await p.locator('dialog').waitFor({state:'detached'});assert(await p.evaluate(()=>streams.every(s=>s.getTracks().every(t=>t.readyState==='ended'))));
   await p.setViewportSize({width:390,height:844});const rect=await phone.boundingBox();assert(rect&&rect.x>=0&&rect.x+rect.width<=390);
-  const refreshBeforeIdentity=await p.evaluate(()=>window.refreshes||0);for(const c of calls){c.recording_id='after-revocation';c.recording_state='ready';}deny=false;await p.evaluate(()=>{tenantOperator.member={tenant_id:'other-tenant',telegram_id:12};document.dispatchEvent(new Event('tenant-profile'));});await p.waitForResponse(r=>r.url().includes('expected_tenant_id=other-tenant'));assert.equal(await p.evaluate(()=>window.refreshes||0),refreshBeforeIdentity,'revocation and company change discard pending recording refreshes');
+  const refreshBeforeIdentity=await p.evaluate(()=>window.refreshes||0);for(const c of calls){c.recording_id='after-revocation';c.recording_state='ready';}deny=false;
+  let otherTenantRequests=0;
+  const countOtherTenant=request=>{if(request.url().includes('expected_tenant_id=other-tenant'))otherTenantRequests++;};
+  p.on('request',countOtherTenant);
+  await p.evaluate(()=>{tenantOperator.member={tenant_id:'other-tenant',telegram_id:12};document.dispatchEvent(new Event('tenant-profile'));});
+  await p.waitForTimeout(250);assert.equal(otherTenantRequests,0,'stale profile must not authorize call polling for a different company');
+  const scopedResponse=p.waitForResponse(r=>r.url().includes('expected_tenant_id=other-tenant'));
+  await p.evaluate(()=>{window.tenantProfileSnapshot={member:{...tenantOperator.member,active:true},call_work_hours:{known:true,schedule:null}};document.dispatchEvent(new Event('tenant-profile'));});
+  await scopedResponse;p.off('request',countOtherTenant);assert.equal(await p.evaluate(()=>window.refreshes||0),refreshBeforeIdentity,'revocation and company change discard pending recording refreshes');
   holdAnswer=true;
   const priorTones=await p.evaluate(()=>window.ringbackStarts);
   await phone.click();await p.getByRole('button',{name:'Позвонить',exact:true}).click();
