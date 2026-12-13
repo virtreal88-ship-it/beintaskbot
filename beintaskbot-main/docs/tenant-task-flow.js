@@ -1007,7 +1007,9 @@
       input.dataset.taskContactSearch='';input.placeholder=labels.hint;input.setAttribute('aria-label',labels.hint);
       input.disabled=busy;input.value=value.contactTerm??phone??'';
       const results=document.createElement('section');results.dataset.taskContactMatches='';results.hidden=true;
-      wrap.append(input,results);group.append(wrap);
+      wrap.append(input,results);
+      const display=document.createElement('div');
+      display.append(wrap);group.append(display);
       const scope=capture();
       let timer,search=0;
       const currentField=()=>card===value&&card.task===row&&current(scope)&&input.isConnected&&!input.disabled&&activeTaskTab==='details';
@@ -1046,7 +1048,12 @@
           onSaved:customer=>{if(uuid(customer?.id))void changeTaskContact(value,customer.id);}
         });
       });
-      if(value.source==='kommo'&&((!retained&&(name||phone||row.has_local_customer_link))||localDetach))addDetach(group);
+      if(value.source==='kommo'&&((!retained&&(name||phone||row.has_local_customer_link))||localDetach)){
+        wrap.style.flex='1';
+        wrap.style.minWidth='0';
+        input.style.width='100%';
+        addDetach(display);
+      }
       if(value.focusContact){value.focusContact=false;queueMicrotask(()=>{if(currentField())input.focus();});}
     }else{
       const display=document.createElement('div');display.textContent=[name,phone].filter(Boolean).join(' · ')||text().none;if(localDetach)addDetach(display);group.append(display);
