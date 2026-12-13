@@ -27,6 +27,24 @@ async function main(){
    throw Error('Unexpected action');
  });
  try{
+  const foreground=await context.newPage(),background=await context.newPage();
+  await foreground.addInitScript(()=>Object.defineProperty(document,'hidden',{get:()=>false}));
+  await background.addInitScript(()=>Object.defineProperty(document,'hidden',{get:()=>true}));
+  let backgroundReads=0;
+  background.on('request',request=>{if(request.method()==='GET'&&request.url().includes('/browser-calls?'))backgroundReads++;});
+  await foreground.goto(origin);await background.goto(origin);
+  await foreground.waitForResponse(r=>r.url().includes('/browser-calls?'));
+  const beforeIdle=backgroundReads;
+  for(let i=0;i<3;i++)await foreground.waitForResponse(r=>r.url().includes('/browser-calls?'));
+  assert(backgroundReads-beforeIdle<=1,'idle background tab reuses visible heartbeat');
+  const incoming=id=>({id,channel_id:'source',conversation_id:'994102135103@s.whatsapp.net',lead_id:41,state:'incoming',direction:'inbound',claimed:false});
+  calls=[incoming('wake-visible')];
+  await Promise.all([foreground,background].map(tab=>tab.getByRole('button',{name:'Принять',exact:true}).waitFor({timeout:8000})));
+  calls=[];await background.locator('dialog').waitFor({state:'detached'});
+  await foreground.close();calls=[incoming('wake-after-close')];
+  await background.getByRole('button',{name:'Принять',exact:true}).waitFor({timeout:8000});
+  assert.equal(posts.length,0,'incoming notices must not accept or start calls');
+  await background.close();calls=[];
   const p=await context.newPage();await p.goto(origin);await p.waitForResponse(r=>r.url().includes('/browser-calls?')).catch(()=>{});
   const phone=p.getByRole('button',{name:'Звонок WhatsApp',exact:true});await phone.waitFor();
   const positions=await p.evaluate(()=>[document.querySelector('#operatorBrowserCallHost').getBoundingClientRect().right,document.querySelector('#more').getBoundingClientRect().left]);assert(positions[0]<=positions[1]);
