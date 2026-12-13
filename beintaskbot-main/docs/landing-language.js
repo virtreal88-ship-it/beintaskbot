@@ -5,7 +5,7 @@
     en: {
       '.nav-links:not(.language-switch) a':['Features','How it works','News','Getting started'], '.support-link':['Support'], '.language-menu summary':['English ▾'],
       '.login[data-copy="login"]':['Sign in →'],
-      '.eyebrow':['One workspace for your business'], 'h1':['Manage sales, customers, and your team in one place.'], '.lead':['BeinOne brings your daily work together: customer requests, deals, tasks, and team activity on one screen.'],
+      '.eyebrow':['One workspace for your business'], 'h1':['Customer conversations, sales and support in one CRM.'], '.lead':['Bring messages from WhatsApp, TikTok and supported website chats into one inbox. Assign a colleague, link a deal or open a support case from the conversation.'],
       '.hero-actions .primary':['Start for free →'], '.hero-actions .text-link':['How to get started →'], '.dash-top span:first-child':['BeinOne · Today at a glance'], '.metric:nth-child(1) small':['New requests'], '.metric:nth-child(2) small':['Active tasks'],
       '.deal-card:nth-child(1) small':['Deal'], '.deal-card:nth-child(1) b':['Customer follow-up'], '.deal-card:nth-child(1) .tag':['In progress'], '.deal-card:nth-child(2) small':['Task'], '.deal-card:nth-child(2) b':['Today’s top priority'], '.deal-card:nth-child(2) .tag':['Today'],
       '#imkanlar .section-title span':['One platform'], '#imkanlar h2':['Every stage of your workflow, in view'], '#imkanlar .section-title p':['Your team’s essential tools work together, so information stays in one system.'],
@@ -18,7 +18,7 @@
     ru: {
       '.nav-links:not(.language-switch) a':['Возможности','Как это работает','Новости','Начало работы'], '.support-link':['Поддержка'], '.language-menu summary':['Русский ▾'],
       '.login[data-copy="login"]':['Войти →'],
-      '.eyebrow':['Единая рабочая система для бизнеса'], 'h1':['Управляйте продажами, клиентами и командой в одном месте.'], '.lead':['BeinOne — платформа BeinSystems, которая упрощает ежедневную работу: обращения клиентов, сделки, задачи и работа команды на одном экране.'],
+      '.eyebrow':['Единая рабочая система для бизнеса'], 'h1':['Диалоги с клиентами, продажи и поддержка в одной CRM.'], '.lead':['Собирайте сообщения из WhatsApp, TikTok и подключённых чатов сайта в одной очереди. Назначайте сотрудника, связывайте сделку или создавайте обращение прямо из диалога.'],
       '.hero-actions .primary':['Начать бесплатно →'], '.hero-actions .text-link':['Как начать →'], '.dash-top span:first-child':['BeinOne · Обзор на сегодня'], '.metric:nth-child(1) small':['Новые обращения'], '.metric:nth-child(2) small':['Активные задачи'],
       '.deal-card:nth-child(1) small':['Сделка'], '.deal-card:nth-child(1) b':['Связаться с клиентом'], '.deal-card:nth-child(1) .tag':['В работе'], '.deal-card:nth-child(2) small':['Задача'], '.deal-card:nth-child(2) b':['Главный приоритет дня'], '.deal-card:nth-child(2) .tag':['Сегодня'],
       '#imkanlar .section-title span':['Одна платформа'], '#imkanlar h2':['Все этапы рабочего процесса под контролем'], '#imkanlar .section-title p':['Основные инструменты команды работают вместе, а данные остаются в одной системе.'],
