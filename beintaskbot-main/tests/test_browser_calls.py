@@ -429,3 +429,92 @@ def test_company_pause_blocks_preexisting_incoming_and_cannot_be_changed_by_empl
         calls.action(PROFILE, command('accept', call_id=incoming['id']))
     assert not db.execute("SELECT id FROM saas_browser_call_commands WHERE op='accept'")
     db.commit()
+
+
+
+def test_company_work_hours_gate_calls_and_preserve_existing_controls(gateway, monkeypatch):
+    from datetime import datetime, timezone
+    import tenant_company_work_hours as hours
+    db, _, cfg=gateway
+    monkeypatch.setattr(hours, '_connect', lambda: db)
+    now=datetime(2026, 12, 14, 5, 59, tzinfo=timezone.utc)  # Monday 09:59 in Baku
+    monkeypatch.setattr(calls, 'company_open_now', lambda cur, tenant: hours.open_now(cur,tenant,now=now))
+    other={'tenant_id':B,'telegram_id':22}
+    assert hours.company_settings(PROFILE) is None
+    schedule={'timezone':'Asia/Baku','days':[{'start':'10:00','end':'18:00'},None,None,None,None,None,None]}
+    assert hours.company_settings(PROFILE,writing=True,value=schedule)==schedule
+    assert hours.company_settings(other) is None
+    with pytest.raises(TenantLinearError,match='рабочие часы'):
+        calls.action(PROFILE,command())
+    outside=provider()
+    response=calls.sync(cfg,snapshot(2,active=[outside]))
+    assert response['reject_incoming']==[outside['provider_id']]
+    status=calls.status(PROFILE)
+    assert status['admission_paused'] and status['sources'][0]['outside_work_hours'] and not status['calls']
+    assert db.execute("SELECT count(*) AS n FROM saas_browser_calls")[0]['n']==0
+    assert db.execute("SELECT count(*) AS n FROM saas_browser_call_commands")[0]['n']==0
+    db.commit()
+    now=now.replace(hour=6,minute=0)
+    request=command(); outgoing=calls.action(PROFILE,request)
+    start=calls.sync(cfg,snapshot(3))['commands'][0]
+    active=provider('connected',CONVERSATION,'outbound','provider-open')
+    calls.sync(cfg,snapshot(4,active=[active],results=[
+        {'id':start['id'],'ok':True,'provider_id':active['provider_id'],'sdp_answer':SDP}]))
+    now=now.replace(hour=14)
+    status=calls.status(PROFILE,request['request_id'])
+    assert status['admission_paused'] and status['calls'][0]['state']=='connected'
+    assert 'reject_incoming' not in calls.sync(cfg,snapshot(5,active=[active]))
+    calls.action(PROFILE,{**request,'op':'end','call_id':outgoing['id']})
+    assert calls.sync(cfg,snapshot(6))['commands'][0]['op']=='end'
+    assert calls.sync(cfg,snapshot(7,ended=[{**active,'state':'ended'}]))['recordings'][0]['call_id']==outgoing['id']
+    assert hours.company_settings(PROFILE,writing=True,value=None) is None
+    assert not calls.status(PROFILE)['admission_paused']
+
+
+def test_company_closing_blocks_queued_start_and_unadmitted_incoming(gateway,monkeypatch):
+    db,_,cfg=gateway
+    open_now=True
+    monkeypatch.setattr(calls,'company_open_now',lambda *_:open_now)
+    outgoing=calls.action(PROFILE,command())
+    open_now=False
+    assert calls.sync(cfg,snapshot(2))['commands']==[]
+    assert calls.status(PROFILE)['calls'][0]['id']==outgoing['id']
+    assert calls.status(PROFILE)['calls'][0]['state']=='failed'
+    open_now=True
+    offer=provider(id='pending-provider')
+    calls.sync(cfg,snapshot(3,active=[offer]))
+    incoming=next(c for c in calls.status(PROFILE)['calls'] if c['state']=='incoming')
+    open_now=False
+    with pytest.raises(TenantLinearError,match='рабочие часы'):
+        calls.action(PROFILE,command('accept',call_id=incoming['id']))
+    assert calls.sync(cfg,snapshot(4,active=[offer]))['reject_incoming']==[offer['provider_id']]
+    assert all(c['state']!='incoming' for c in calls.status(PROFILE)['calls'])
+    open_now=True
+    accept=command('accept',call_id=incoming['id'])
+    calls.action(PROFILE,accept)
+    open_now=False
+    assert calls.sync(cfg,snapshot(5,active=[offer]))['commands']==[]
+    assert calls.status(PROFILE,accept['request_id'])['calls'][0]['error_code']=='outside_work_hours'
+    assert calls.sync(cfg,snapshot(6,active=[offer]))['commands'][0]['op']=='reject'
+
+
+def test_owner_work_hours_are_company_scoped_and_allow_overnight(gateway,monkeypatch):
+    from datetime import datetime, timezone
+    import tenant_company_work_hours as hours
+    db,_,_=gateway
+    monkeypatch.setattr(hours,'_connect',lambda:db)
+    saturday={'timezone':'Asia/Baku','days':[None,None,None,None,None,{'start':'22:00','end':'04:00'},None]}
+    assert hours.company_settings(PROFILE,writing=True,value=saturday)==saturday
+    db.execute("INSERT INTO saas_tenant_members(tenant_id,telegram_id,role,display_name) VALUES(%s::uuid,31,'admin','User')",(A,))
+    db.commit()
+    with pytest.raises(TenantLinearError) as denied:
+        hours.company_settings({'tenant_id':A,'telegram_id':31,'role':'owner'},writing=True,value=None)
+    assert denied.value.status==403
+    with pytest.raises(TenantLinearError):
+        hours.company_settings(PROFILE,writing=True,value={**saturday,'timezone':'Invalid/Zone'})
+    with db.cursor() as cur:
+        monday=datetime(2026,12,14,1,tzinfo=timezone.utc)
+        assert not hours.open_now(cur,A,now=monday)
+        assert hours.open_now(cur,B,now=monday)
+        assert hours.open_now(cur,A,now=datetime(2026,12,12,23,59,tzinfo=timezone.utc))
+        assert not hours.open_now(cur,A,now=datetime(2026,12,13,0,0,tzinfo=timezone.utc))

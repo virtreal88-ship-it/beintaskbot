@@ -57,18 +57,19 @@ type appResult struct {
 	NotStarted bool   `json:"not_started,omitempty"`
 }
 type appGateway struct {
-	providerDiagnostics labDiagnostics
-	groups              *managedGroups
-	avatars             managedAvatars
-	messages            *unified.Journal
-	server              *server
-	cfg                 appGatewayConfig
-	boot                string
-	seq                 int64
-	client              *http.Client
-	mu                  sync.Mutex
-	retired             []string
-	uploading           atomic.Bool
+	providerDiagnostics   labDiagnostics
+	groups                *managedGroups
+	avatars               managedAvatars
+	messages              *unified.Journal
+	server                *server
+	cfg                   appGatewayConfig
+	boot                  string
+	seq                   int64
+	client                *http.Client
+	mu                    sync.Mutex
+	retired               []string
+	uploading             atomic.Bool
+	rejectingOutsideHours atomic.Bool
 }
 
 func newAppGateway(s *server, path string) (*appGateway, error) {
@@ -268,13 +269,33 @@ func (g *appGateway) snapshot(sess *Session) map[string]any {
 	}
 	return result
 }
+
+// The idle heartbeat keeps the same authenticated endpoint and v1 contract.
+// The Worker has always treated absent call IDs as no update, not closure.
+type appSyncResult struct {
+	AckSeq         *int64       `json:"ack_seq"`
+	Commands       []appCommand `json:"commands"`
+	RejectIncoming []string     `json:"reject_incoming"`
+	Recordings     []struct {
+		CallID     string `json:"call_id"`
+		ProviderID string `json:"provider_id"`
+		Saved      bool   `json:"saved"`
+	} `json:"recordings"`
+}
+
 func (g *appGateway) run(ctx context.Context) {
+	g.runSync(ctx, time.Second, 30*time.Second)
+}
+
+func (g *appGateway) runSync(ctx context.Context, pollInterval, repairInterval time.Duration) {
 	if g == nil {
 		return
 	}
 	lastOK := time.Now()
+	var lastFullAck time.Time
+	var lastIdleState []byte
 	results := []appResult{}
-	timer := time.NewTicker(time.Second)
+	timer := time.NewTicker(pollInterval)
 	defer timer.Stop()
 	flushResults := false
 	for {
@@ -285,6 +306,7 @@ func (g *appGateway) run(ctx context.Context) {
 			case <-ctx.Done():
 				return
 			case <-timer.C:
+			case <-g.server.broker.appSyncWake:
 			}
 		} else if ctx.Err() != nil {
 			return
@@ -297,43 +319,80 @@ func (g *appGateway) run(ctx context.Context) {
 		}
 		sess, ok := g.server.sessions.Get(g.cfg.Session)
 		if !ok {
+			lastIdleState = nil
 			continue
 		}
 		snapshot := g.snapshot(sess)
+		active := snapshot["active"].([]map[string]any)
+		var idleState []byte
+		// Marshal the state without the sequence number. A late caller identity
+		// or terminal diagnostic is data too, so it triggers a full exchange.
+		if len(active) == 0 && len(results) == 0 && sess.reg.count() == 0 {
+			seq := snapshot["seq"]
+			delete(snapshot, "seq")
+			idleState, _ = json.Marshal(snapshot)
+			snapshot["seq"] = seq
+		}
+		full := idleState == nil || !bytes.Equal(lastIdleState, idleState) || time.Since(lastFullAck) >= repairInterval
+		if !full {
+			snapshot["ended"] = []map[string]any{}
+			delete(snapshot, "closed_process_boots")
+		}
 		snapshot["results"] = results
-		raw, _ := json.Marshal(snapshot)
-		response, err := g.request(ctx, "/sync", "application/json", raw)
+		raw, err := json.Marshal(snapshot)
 		if err != nil {
+			lastIdleState = nil
+			continue
+		}
+		response, err := g.request(ctx, "/sync", "application/json", raw)
+		var envelope struct {
+			Result *appSyncResult `json:"result"`
+		}
+		if err != nil || json.Unmarshal(response, &envelope) != nil || envelope.Result == nil ||
+			len(envelope.Result.Commands) > 1 ||
+			(envelope.Result.AckSeq != nil && *envelope.Result.AckSeq != g.seq) {
+			// A lost reply might have committed. The next full snapshot repairs
+			// state with a newer sequence and retries durable results safely.
+			lastIdleState = nil
 			if time.Since(lastOK) > 15*time.Second {
 				sess.teardownAllCalls("gateway_sync_timeout")
 			}
 			continue
 		}
-		var envelope struct {
-			Result struct {
-				Commands   []appCommand `json:"commands"`
-				Recordings []struct {
-					CallID     string `json:"call_id"`
-					ProviderID string `json:"provider_id"`
-					Saved      bool   `json:"saved"`
-				} `json:"recordings"`
-			} `json:"result"`
-		}
-		if json.Unmarshal(response, &envelope) != nil || len(envelope.Result.Commands) > 1 {
-			continue
-		}
+		result := envelope.Result
 		lastOK = time.Now()
+		if result.AckSeq != nil && len(result.RejectIncoming) > 0 &&
+			len(result.RejectIncoming) <= 20 && g.rejectingOutsideHours.CompareAndSwap(false, true) {
+			// A slow provider decline must not delay active calls, command
+			// pickup, or the heartbeat. An unchanged ringing offer is still
+			// reported each tick, so later replies can retry a failed decline.
+			go func(ids []string) {
+				defer g.rejectingOutsideHours.Store(false)
+				g.rejectOutsideHours(ctx, sess, ids)
+			}(result.RejectIncoming)
+		}
+		if full {
+			lastIdleState = nil
+			// Do not enter compact mode unless the Worker acknowledged this
+			// exact full sequence. Old Workers can continue using full polling.
+			if result.AckSeq != nil {
+				lastFullAck = lastOK
+				lastIdleState = idleState
+			}
+		} else if result.AckSeq == nil {
+			lastIdleState = nil
+		}
 		results = []appResult{}
-		for _, command := range envelope.Result.Commands {
+		for _, command := range result.Commands {
 			results = append(results, g.execute(ctx, sess, command))
 		}
 		// At most one extra sync per regular tick. Once a command is
 		// executed, publish its result without another one-second wait.
 		flushResults = !flushing && len(results) > 0
-		if sess.reg.count() != 0 || len(envelope.Result.Commands) != 0 {
+		if sess.reg.count() != 0 || len(result.Commands) != 0 {
 			continue
 		}
-		for _, item := range envelope.Result.Recordings {
+		for _, item := range result.Recordings {
 			if item.Saved {
 				g.acknowledgeRecording(item.ProviderID)
 				continue

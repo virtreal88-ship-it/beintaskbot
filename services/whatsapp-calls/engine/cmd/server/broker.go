@@ -52,18 +52,20 @@ type subscriber struct {
 }
 
 type Broker struct {
-	mu      sync.RWMutex
-	subs    map[*subscriber]struct{}
-	calls   map[string]*CallRecord
-	history []CallRecord
+	mu          sync.RWMutex
+	subs        map[*subscriber]struct{}
+	calls       map[string]*CallRecord
+	history     []CallRecord
+	appSyncWake chan struct{}
 
 	SnapshotFn func() []any
 }
 
 func NewBroker() *Broker {
 	return &Broker{
-		subs:  map[*subscriber]struct{}{},
-		calls: map[string]*CallRecord{},
+		subs:        map[*subscriber]struct{}{},
+		calls:       map[string]*CallRecord{},
+		appSyncWake: make(chan struct{}, 1),
 	}
 }
 
@@ -112,6 +114,15 @@ func (b *Broker) emitSessionQR(sessionID, qr string) {
 	b.broadcast(map[string]any{"type": "session-qr", "sessionId": sessionID, "qr": qr})
 }
 
+// Coalesce notifications: the app gateway reads authoritative state after
+// waking, rather than attempting to ship one request per broker event.
+func (b *Broker) wakeAppSync() {
+	select {
+	case b.appSyncWake <- struct{}{}:
+	default:
+	}
+}
+
 func (b *Broker) upsertCall(r CallRecord) {
 	b.mu.Lock()
 	if old := b.calls[r.CallID]; old != nil && old.SessionID == r.SessionID && old.Peer == r.Peer && old.Direction == r.Direction && r.Caller == nil {
@@ -120,6 +131,7 @@ func (b *Broker) upsertCall(r CallRecord) {
 	cp := r
 	b.calls[r.CallID] = &cp
 	b.mu.Unlock()
+	b.wakeAppSync()
 	b.broadcastCallList()
 	b.broadcast(map[string]any{
 		"type": "call-status", "sessionId": r.SessionID, "id": r.CallID, "owner": r.Owner,
@@ -183,6 +195,7 @@ func (b *Broker) endCall(id, reason string) {
 	owner := c.Owner
 	sessionID := c.SessionID
 	b.mu.Unlock()
+	b.wakeAppSync()
 
 	b.broadcast(map[string]any{
 		"type": "call-ended", "sessionId": sessionID, "id": id, "owner": owner, "reason": reason, "endedAt": now,

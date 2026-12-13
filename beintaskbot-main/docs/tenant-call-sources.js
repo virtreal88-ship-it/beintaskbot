@@ -85,12 +85,12 @@
   const mounts=new WeakMap();
   const phone=value=>String(value||'').replace(/\D/g,'');
   const identity=member=>JSON.stringify([member?.tenant_id,member?.telegram_id]);
-  const labels={ru:{paused:'Звонки отключены владельцем',online:'Звонки подключены',offline:'Звонки: источник не в сети',pilot_online:'Звонки: тестовое подключение активно',pilot_offline:'Звонки: тестовое подключение не в сети',unavailable:'Звонки недоступны для этого источника',unknown:'Статус подключения звонков неизвестен',mismatch:'Звонки: номер источника не совпадает'},az:{paused:'Zəngləri şirkət sahibi söndürüb',online:'Zənglər qoşulub',offline:'Zənglər: mənbə oflayndır',pilot_online:'Zənglər: sınaq bağlantısı aktivdir',pilot_offline:'Zənglər: sınaq bağlantısı oflayndır',unavailable:'Bu mənbə üçün zənglər əlçatan deyil',unknown:'Zəng bağlantısının statusu məlum deyil',mismatch:'Zənglər: mənbənin nömrəsi uyğun deyil'},en:{paused:'Calls are off for this company',online:'Calls connected',offline:'Calls: source offline',pilot_online:'Calls: test connection online',pilot_offline:'Calls: test connection offline',unavailable:'Calls unavailable for this source',unknown:'Call connection status unknown',mismatch:'Calls: source number mismatch'}};
+  const labels={ru:{paused:'Звонки отключены владельцем',outside_hours:'Звонки вне рабочих часов компании недоступны',online:'Звонки подключены',offline:'Звонки: источник не в сети',pilot_online:'Звонки: тестовое подключение активно',pilot_offline:'Звонки: тестовое подключение не в сети',unavailable:'Звонки недоступны для этого источника',unknown:'Статус подключения звонков неизвестен',mismatch:'Звонки: номер источника не совпадает'},az:{paused:'Zəngləri şirkət sahibi söndürüb',outside_hours:'Şirkətin iş saatlarından kənar zənglər əlçatan deyil',online:'Zənglər qoşulub',offline:'Zənglər: mənbə oflayndır',pilot_online:'Zənglər: sınaq bağlantısı aktivdir',pilot_offline:'Zənglər: sınaq bağlantısı oflayndır',unavailable:'Bu mənbə üçün zənglər əlçatan deyil',unknown:'Zəng bağlantısının statusu məlum deyil',mismatch:'Zənglər: mənbənin nömrəsi uyğun deyil'},en:{paused:'Calls are off for this company',outside_hours:'Calls are unavailable outside company working hours',online:'Calls connected',offline:'Calls: source offline',pilot_online:'Calls: test connection online',pilot_offline:'Calls: test connection offline',unavailable:'Calls unavailable for this source',unknown:'Call connection status unknown',mismatch:'Calls: source number mismatch'}};
   function state(channel,sources){
     if(!Array.isArray(sources))return 'unknown';
     const matches=sources.filter(s=>String(s.channel_id)===String(channel.id));
     if(!matches.length)return 'unavailable';if(matches.length!==1||channel.phoneConflict)return 'unknown';
-    const source=matches[0];if(source.admission_paused===true)return 'paused';const number=phone(channel.phone),actual=phone(source.number);
+    const source=matches[0];if(source.outside_work_hours===true)return 'outside_hours';if(source.admission_paused===true)return 'paused';const number=phone(channel.phone),actual=phone(source.number);
     if(!number||!actual)return 'unknown';if(number!==actual)return 'mismatch';
     if(source.permanent===false)return source.online===true?'pilot_online':source.online===false?'pilot_offline':'unknown';if(source.permanent!==true)return 'unknown';
     return source.online===true?'online':source.online===false?'offline':'unknown';
@@ -120,4 +120,88 @@
     void refresh();return stop;
   }
   window.tenantCallSourceIndicators={mount,state};
+})();
+
+/* Company Settings owns the schedule; source settings never define a second one. */
+(()=>{
+  'use strict';
+  const host=document.getElementById('companyManagement');
+  if(!host)return;
+  const profile=()=>window.tenantOperator?.member||window.tenantProfileSnapshot?.member;
+  const key=p=>p?.role==='owner'&&p.tenant_id&&p.telegram_id?String(p.tenant_id)+':'+String(p.telegram_id):'';
+  const l10n={
+    ru:['Рабочие часы компании','Новые WhatsApp-звонки доступны только по этому расписанию. Переписка и начатые разговоры не прерываются.','Ограничить рабочими часами','Часовой пояс (например, Asia/Baku)','Сохранить график','График сохранён.','Не удалось загрузить или сохранить график.','Пн Вт Ср Чт Пт Сб Вс','Работает','Открытие','Закрытие','Повторить'],
+    az:['Şirkətin iş saatları','Yeni WhatsApp zəngləri bu qrafiklə məhdudlaşır. Yazışma və davam edən zənglər dayanmır.','İş saatları ilə məhdudlaşdır','Saat qurşağı (məs., Asia/Baku)','Qrafiki saxla','Qrafik saxlanıldı.','Qrafiki yükləmək və ya saxlamaq olmadı.','B.e. Ç.a. Ç. C.a. C. Ş. B.','İş günü','Başlanğıc','Son','Yenidən yoxla'],
+    en:['Company working hours','New WhatsApp calls follow this schedule. Messages and ongoing calls are unaffected.','Limit to working hours','Time zone (e.g. Asia/Baku)','Save hours','Hours saved.','Could not load or save the schedule.','Mon Tue Wed Thu Fri Sat Sun','Working day','Opening','Closing','Try again']
+  };
+  const el=(tag,txt='')=>{const e=document.createElement(tag);e.textContent=txt;return e};
+  const labelled=(txt,input)=>{const label=el('label',txt+' ');label.append(input);return label};
+  let mounted='',request,loaded=false;
+  function refresh(){
+    const owner=profile(),scope=key(owner);
+    if(scope===mounted||!host.isConnected||(scope&&host.hidden))return;
+    request?.abort();mounted=scope;loaded=false;
+    host.querySelector('[data-company-hours]')?.remove();
+    if(!scope)return;
+    const t=l10n[window.tenantI18n?.language||document.documentElement.lang]||l10n.az;
+    const form=el('form');form.dataset.companyHours='';form.className='form-grid';
+    const on=el('input');on.type='checkbox';
+    const body=el('fieldset');body.hidden=true;
+    const zone=el('input');zone.value=Intl.DateTimeFormat().resolvedOptions().timeZone||'Asia/Baku';zone.maxLength=80;
+    body.append(labelled(t[3],zone));
+    const days=t[7].split(' ').map((day,i)=>{
+      const row=el('div');row.style.cssText='display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:6px 0';
+      const work=el('input'),start=el('input'),end=el('input');
+      work.type='checkbox';start.type=end.type='time';work.checked=i<5;
+      start.value='09:00';end.value='18:00';start.setAttribute('aria-label',day+' '+t[9]);end.setAttribute('aria-label',day+' '+t[10]);
+      const active=()=>{start.disabled=end.disabled=!work.checked};
+      work.onchange=active;active();
+      row.append(labelled(day,work),start,end);body.append(row);
+      return {work,start,end,active};
+    });
+    const save=el('button',t[4]);save.type='submit';save.className='primary';save.disabled=true;
+    const retry=el('button',t[11]);retry.type='button';retry.hidden=true;
+    const status=el('p');status.setAttribute('role','status');
+    form.append(el('h2',t[0]),el('p',t[1]),labelled(t[2],on),body,save,retry,status);host.append(form);
+    on.onchange=()=>{body.hidden=!on.checked};
+    const id={expected_tenant_id:owner.tenant_id,expected_user_id:owner.telegram_id};
+    const paint=work=>{
+      on.checked=!!work;body.hidden=!on.checked;
+      if(work){zone.value=work.timezone;work.days.forEach((day,i)=>{
+        const row=days[i];row.work.checked=!!day;
+        if(day){row.start.value=day.start;row.end.value=day.end;}
+        row.active();
+      });}
+    };
+    async function send(write){
+      request?.abort();
+      const current=new AbortController();request=current;
+      const timeout=setTimeout(()=>current.abort(),12000);
+      save.disabled=true;retry.hidden=true;status.textContent='';
+      const query=new URLSearchParams({resource:'work_hours',...id});
+      const valid=()=>form.isConnected&&key(profile())===scope&&request===current;
+      try{
+        const payload=write?{action:'work_hours',...id,work_hours:on.checked?{
+          timezone:zone.value.trim(),days:days.map(d=>d.work.checked?{start:d.start.value,end:d.end.value}:null)
+        }:null}:null;
+        const response=await fetch('/api/platform/companies/manage?'+query,{
+          method:write?'POST':'GET',credentials:'same-origin',cache:'no-store',signal:current.signal,
+          headers:write?{'Content-Type':'application/json'}:undefined,body:write?JSON.stringify(payload):undefined
+        });
+        const data=await response.json();
+        if(!response.ok||!Object.hasOwn(data,'work_hours'))throw Error(data.error||t[6]);
+        if(!valid())return;
+        loaded=true;paint(data.work_hours);
+        if(write){status.textContent=t[5];document.dispatchEvent(new CustomEvent('tenant-calls-updated'));}
+      }catch(error){if(valid()){status.textContent=error.name==='AbortError'?t[6]:error.message;retry.hidden=loaded;}}
+      finally{clearTimeout(timeout);if(valid())save.disabled=!loaded;}
+    }
+    form.onsubmit=e=>{e.preventDefault();if(loaded)void send(true)};
+    retry.onclick=()=>void send(false);void send(false);
+  }
+  document.addEventListener('tenant-profile',refresh);
+  new MutationObserver(refresh).observe(host,{attributes:true,attributeFilter:['hidden']});
+  document.addEventListener('tenant-auth-invalid',()=>{request?.abort();mounted='';host.querySelector('[data-company-hours]')?.remove()});
+  document.addEventListener('tenant-language-change',()=>{mounted='';refresh();});
+  refresh();
 })();
