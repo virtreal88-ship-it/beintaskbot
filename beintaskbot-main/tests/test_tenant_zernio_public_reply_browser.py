@@ -158,7 +158,7 @@ def test_comment_tabs_keep_publications_and_composers_separate(width,staff):
             await detail.get_by_role("button",name="Ответить публично",exact=True).click()
             assert await detail.locator(".operator-publication-footer textarea").is_visible()
             assert await detail.locator(".operator-publication-footer [type=submit]").is_visible()
-            assert await detail.locator("[data-publication-caption]:visible").inner_text()=="TikTok winter"
+            assert await detail.locator("[data-publication-caption]").text_content()=="TikTok winter"
             await detail.locator(".operator-publication-footer").get_by_role("textbox").fill("Not sent")
             if width<900:
                 await detail.get_by_role("button",name="К публикациям").click()
@@ -170,7 +170,7 @@ def test_comment_tabs_keep_publications_and_composers_separate(width,staff):
             assert await detail.locator(".operator-publication-provider:visible").get_by_text("TikTok reader",exact=True).count()==0
             await detail.get_by_text("@spring_ig",exact=True).wait_for()
             await detail.get_by_text("Instagram reader <img src=x>",exact=True).wait_for()
-            assert await detail.locator("[data-publication-caption]:visible").inner_text()=="Instagram spring"
+            assert await detail.locator(".operator-publication-provider:visible [data-publication-caption]").text_content()=="Instagram spring"
             assert not await detail.locator("img[src=x]").count()
             await detail.get_by_role("button",name="Ответить публично").click()
             footer=detail.locator(".operator-publication-provider:visible .operator-publication-footer")
