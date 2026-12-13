@@ -74,7 +74,7 @@
             return terminal('legacy');
           }
           if([401,403,404,409].includes(response.status))return terminal('denied');
-          if(!response.ok||data?.read_window_ms!==hard||!/^[a-f0-9]{64}$/.test(data?.scope||'')||!check.owner||!cache.remaining(check)){
+          if(!response.ok||data?.read_window_ms!==hard||!/^[a-f0-9]{64}$/.test(data?.scope||'')||document.hidden||!check.owner||!cache.remaining(check)){
             retry++;expire();return state;
           }
           if(proof&&proof.scope!==data.scope)return terminal('denied');
@@ -102,9 +102,10 @@
       allows:scope=>valid()&&(!scope||scope===proof.scope),
       routeRevision:()=>valid()?proof.routeRevision:null,
       state:()=>state,
+      resume(){if(valid())schedule();else if(state==='allowed')expire();else void request();},
       ready:()=>valid()?Promise.resolve('allowed'):retry&&!flight?Promise.resolve(state):request(),
       cachedNow(){
-        if(!valid())return;
+        if(document.hidden||!valid())return;
         const hit=cache.peek('page',cacheKey,member.tenant_id,member.telegram_id);
         if(hit?.meta?.proof===proof.scope&&hit.rows?.independent_read_scope===proof.scope)
           return structuredClone(hit.rows);
@@ -112,7 +113,7 @@
       async cached(){
         const memory=view.cachedNow();
         if(memory)return memory;
-        if(!valid())return;
+        if(document.hidden||!valid())return;
         const grantScope=proof.scope;
         const hit=cache.peek('page',cacheKey,member.tenant_id,member.telegram_id)||
           await cache.lookup('page',cacheKey,member.tenant_id,member.telegram_id);
