@@ -50,6 +50,40 @@ def test_exact_generation_and_live_work_claim(setup):
             authorize(cur,_auth(31),origin,write=True,env=env)
 
 
+def test_existing_contact_task_resolves_only_authorized_current_tiktok_dialog(setup, monkeypatch):
+    from tenant_crm_native_tasks import create_task
+    from tenant_native_task_links import task_dialogs
+    from tenant_zernio_contact import materialize_observed
+
+    database, scope, _ = setup
+    for name, value in config(scope.incarnation).items():
+        monkeypatch.setenv(name, value)
+    for module in ('tenant_crm_native_tasks','tenant_native_task_links'):
+        monkeypatch.setattr(module+'._connect',lambda:database)
+    with database.cursor() as cur:
+        cur.execute("""UPDATE saas_tenants SET modules='{"tasks":true,"dialogs":true,"customers":true}'
+            WHERE id=%s::uuid""", (scope.tenant_id,))
+        contact = materialize_observed(cur,scope,'new','Synthetic TikTok contact')
+        owner = _actor(cur,scope,11)
+    database.commit()
+
+    task = create_task(scope.tenant_id,None,'Existing contact-only task',11,actor_id=11,created_by=11,
+                       customer_contact_id=contact,idempotency_key=str(uuid4()))
+    profile = _auth(11)
+    assert task_dialogs(profile,task['id']) == [{
+        'provider':'tiktok','lead_id':0,'channel_id':scope.source_id,'conversation_id':'new',
+        'source_revision':owner.revision('new'),'zernio':True,
+    }]
+    with pytest.raises(TenantLinearError):
+        task_dialogs(_auth(9999),task['id'])
+
+    def deny(*args, **kwargs):
+        raise TenantLinearError('denied',403)
+
+    monkeypatch.setattr('tenant_zernio_task_origin.authorize',deny)
+    assert task_dialogs(profile,task['id']) == []
+
+
 def test_creates_one_task_and_links_exact_chat_without_gateway(setup,monkeypatch):
     from tenant_crm_native_task_api import handler
     from tenant_crm_native_tasks import _row
