@@ -107,6 +107,9 @@ def generate_for_route(profile, provider, source, thread, request, messages, con
     # The caller supplies a server-verified route/history and an access check
     # that is rerun before publishing a draft. This code cannot send messages.
     from tenant_ai_agent_safety import sanitize_draft, server_instructions
+    from tenant_connect_review_text import (REPLY_ONLY_INSTRUCTIONS, REVIEW_CONTRACT, REVIEW_INSTRUCTIONS,
+                                            customer_reply)
+    connect_review = provider == 'connect' and review
     from tenant_ai_agent_key_policy import choose_api_credential, platform_model_allowed, platform_token_limit
     from tenant_ai_agent_models import company_ready
     from tenant_ai_spend_budget import ensure_schema as ensure_spend, standard_response_fallback, reserve, settle
@@ -179,6 +182,9 @@ def generate_for_route(profile, provider, source, thread, request, messages, con
                 if intake_enabled:
                     review_identity.extend([tool_plan['grants_version'],tool_plan['intake'],tool_plan['assignment'],
                                             [(rule['id'],rule['version']) for rule in tool_plan['candidates']]])
+                if connect_review:
+                    # Older cached results were not constrained to customer text.
+                    review_identity.append(REVIEW_CONTRACT)
                 request = str(uuid5(NAMESPACE_URL, json.dumps(review_identity)))
             call_key = provider + '-draft:' + request
             cur.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s,0))", ('tenant-chat-ai:' + tenant,))
@@ -217,7 +223,10 @@ def generate_for_route(profile, provider, source, thread, request, messages, con
             digest = hashlib.sha256(json.dumps(identity).encode()+encoded).hexdigest()
             if prior:
                 if prior['requested_by'] == actor and prior['input_hash'] == digest and prior['status'] == 'completed':
-                    return prior['result']
+                    result = prior['result']
+                    if connect_review and isinstance(result.get('text'), str):
+                        return {**result, 'text':sanitize_draft(customer_reply(result['text']),agent['language'])[:6000]}
+                    return result
                 if review:
                     return {'available':False}
                 raise TenantLinearError('ai_request_already_used', 409)
@@ -272,7 +281,12 @@ def generate_for_route(profile, provider, source, thread, request, messages, con
                 audit_documents(cur,tenant,actor,agent['id'],tool_route,request,len(documents),
                                 mode=document_metadata['mode'],
                                 approved_operation=document_metadata.get('approved_operation'))
-            extra_size = len(json.dumps(extra).encode())+len(instructions.encode())-initial_instruction_size if extra else 0
+            if connect_review:
+                instructions += REVIEW_INSTRUCTIONS
+                if not tool_plan:
+                    instructions += REPLY_ONLY_INSTRUCTIONS
+            extra_size = ((len(json.dumps(extra).encode()) if extra else 0)
+                          + len(instructions.encode())-initial_instruction_size)
             reserved = reserve(cur,tenant,call_key,'operator_copilot',model,len(encoded)+4096+extra_size,cap,
                                **({'_bounded_prices':standard_prices} if standard_prices else {}))
             if native_text_review is not None and not reserved:
@@ -293,6 +307,8 @@ def generate_for_route(profile, provider, source, thread, request, messages, con
                 draft,matched = interpret(draft,tool_plan['candidates'])
             if draft is None:
                 raise ValueError('Invalid semantic trigger result')
+        if connect_review:
+            draft = customer_reply(draft, envelope=not tool_plan)
         result = {'text':sanitize_draft(draft,agent['language'])[:6000], 'agent_name':agent['name']}
         if review:
             result.update({'available':True, 'source_message_id':latest_id})

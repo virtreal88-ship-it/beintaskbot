@@ -191,7 +191,8 @@ def test_model_draft_suggests_one_tool_and_keeps_cached_reply_separate_from_appr
     workspace.commit()
     monkeypatch.setattr(drafts,'_connect',lambda:workspace)
     monkeypatch.setattr(drafts,'_fernet',lambda:cipher)
-    model=Mock(return_value=(runtime._json({'reply':'Tell me what you see','matched':[trigger]}),
+    model=Mock(return_value=(runtime._json({'reply':'**Customer-facing reply:** Tell me what you see\n'
+                                                  '**Internal note:** keep this private','matched':[trigger]}),
                              {'input_tokens':20,'output_tokens':10,'total_tokens':30}))
     monkeypatch.setattr('tenant_chat_ai_provider.generate',model)
 
@@ -204,6 +205,12 @@ def test_model_draft_suggests_one_tool_and_keeps_cached_reply_separate_from_appr
     assert value['text']=='Tell me what you see'
     proposal,=value['tool_operations']
     assert proposal['text']=='Review support issue'
+    assert 'only the words addressed to the customer' in model.call_args.kwargs['instructions']
+    assert draft()==value
+    workspace.execute("""UPDATE saas_chat_ai_runs SET result=jsonb_set(result,'{text}',to_jsonb(%s::text))
+        WHERE tenant_id=%s AND provider='connect'""",
+        ('Tell me what you see\n**Internal note:** legacy replay suffix',A))
+    workspace.commit()
     assert draft()==value
     model.assert_called_once()
     assert task_count(workspace)==0
