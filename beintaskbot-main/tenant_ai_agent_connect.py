@@ -978,7 +978,7 @@ def finish_sent_after_reply_handoff(job: dict, reservation: dict, message_id: st
     return True
 
 
-def history(tenant: str, lead_id: int, channel_id: str) -> list[dict]:
+def history(tenant: str, lead_id: int, channel_id: str, *, reply_route=None) -> list[dict]:
     """Read tenant-local Connect history; never falls back to Kommo."""
     with _connect() as conn:
         ensure_schema(conn)
@@ -1005,6 +1005,13 @@ def history(tenant: str, lead_id: int, channel_id: str) -> list[dict]:
             rows = cur.fetchall()
             from tenant_episode_media import extend_episode
             rows=extend_episode(cur,tenant,history_leads,channel_id,rows,80)
+            if reply_route is not None:
+                from tenant_ai_reply_episode import last_connect_close
+                boundary=last_connect_close(cur,tenant,channel_id,reply_route['conversation_id'],lead_id)
+                reply_route['close_id']=str(boundary['id']) if boundary else ''
+                if boundary:
+                    rows=[row for row in rows if row.get('happened_at') is not None and row['happened_at']>boundary['closed_at']
+                          and (row.get('raw') or {}).get('_crm_provider_time_verified') is not False]
             from tenant_media_evidence import annotate_rows
             annotate_rows(cur, tenant, rows)
     return [{'external_id': str(row.get('external_id') or '').removeprefix('connect:'),

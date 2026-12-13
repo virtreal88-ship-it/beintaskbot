@@ -155,6 +155,7 @@ def draft(profile, command):
     accepted=None
     episode_identity=None
     messages=None
+    ordinary_boundary=None
 
     def connect_evidence(cur, tenant, actor):
         from tenant_ai_reply_episode import review_connect_messages
@@ -166,6 +167,10 @@ def draft(profile, command):
         from tenant_operator_access import access
         tenant,actor,_=access(cur,profile,'dialogs','update')
         return _review_acceptance(cur,tenant,actor,route)
+    def close_boundary(cur, tenant, actor):
+        from tenant_ai_reply_episode import display_route_close
+        return display_route_close(cur,tenant,actor,provider,channel,conversation,lead)
+
     def current(cur):
         if review and check_acceptance(cur)!=accepted:
             raise TenantLinearError('ai_tool_context_changed',409)
@@ -177,6 +182,10 @@ def draft(profile, command):
             if identity != episode_identity:
                 raise TenantLinearError('ai_tool_context_changed',409)
             return (*value[:2],{**value[2],'draft_context_identity':episode_identity},value[3])
+        if ordinary_boundary is not None:
+            if close_boundary(cur,*value[:2])!=ordinary_boundary[0]:
+                raise TenantLinearError('ai_tool_context_changed',409)
+            return (*value[:2],{**value[2],'draft_context_identity':ordinary_boundary[1]},value[3])
         return value
     if review:
         from tenant_platform import _connect
@@ -198,13 +207,25 @@ def draft(profile, command):
         if not dialog.get('can_send') or (str(dialog.get('channel_id')),str(dialog.get('conversation_id')),int(dialog.get('lead_id') or 0))!=(channel,conversation,lead):
             raise TenantLinearError('ai_permission_required',403)
         messages=page['messages']
+        if provider in ('connect','operator_widget'):
+            from datetime import datetime
+            from tenant_platform import _connect
+            with _connect() as conn,conn.cursor() as cur:
+                auth=_route_context(cur,profile,route,respect_schedule=review)
+                closed=close_boundary(cur,*auth[:2])
+            ordinary_boundary=(closed,closed.isoformat() if closed else 'first-dialog')
+            if closed:
+                def after_close(message):
+                    try: return datetime.fromisoformat(message['happened_at'])>closed
+                    except (KeyError,TypeError,ValueError): return False
+                messages=[message for message in messages if after_close(message)]
     def recheck_episode():
         with _connect() as conn, conn.cursor() as cur:
             current(cur)
 
     return generate_for_route(profile,provider,channel,conversation,command.get('request_id'),messages,
                               current,review=review,
-                              **({'recheck':recheck_episode} if episode_identity is not None else {}),
+                              **({'recheck':recheck_episode} if episode_identity is not None or ordinary_boundary is not None else {}),
                               tool_route={'kind':'dialog','provider':provider,'channel_id':channel,
                                           'conversation_id':conversation,'lead_id':lead} if provider in ('connect','operator_widget') else None)
 

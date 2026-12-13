@@ -83,3 +83,22 @@ def test_provider_fetch_only_exact_account_and_bounded_thread():
     read.assert_awaited_once_with('thread',limit=16)
     read.side_effect = TimeoutError
     assert asyncio.run(provider_page(client,'account','thread')) is None
+
+
+@pytest.mark.parametrize("automatic", [True, False])
+def test_previous_closed_dialog_is_not_model_context(automatic):
+    closed = START - timedelta(seconds=4)
+    history = (ACTIVATED, 'customer', [
+        local('current', 'Need help', 0, alias='latest'),
+        local('local-stale', 'Old local reply', -6, outgoing=True),
+        local('hello', 'Hello', -3, alias='wire-hello'),
+    ], closed)
+    page = {'messages': [
+        row('latest', 'Need help', 0),
+        row('old', 'Old provider reply', -5, outgoing=True),
+        row('wire-hello', 'Hello', -3),
+        row('at-close', 'This is not new', -4),
+    ]}
+    messages = combine(history, page, 'account', 'thread', 'current', automatic=automatic, now=NOW)
+    assert [item['body'] for item in messages] == ['Hello', 'Need help']
+    assert combine(history, page, 'account', 'thread', 'local-stale', automatic=automatic, now=NOW) is None

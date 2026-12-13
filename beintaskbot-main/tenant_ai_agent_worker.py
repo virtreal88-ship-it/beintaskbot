@@ -859,7 +859,8 @@ async def process_connect_one(job, logger):
         if any(queued_payload.get(key) is True for key in ('developer_case_followup','pilot_developer_followup')):
             await asyncio.to_thread(skip_job,job,'developer_consultations_retired')
             return
-        rows = await asyncio.to_thread(connect_history, tenant, int(job['lead_id']), str(job['channel_id']))
+        reply_route={'conversation_id':str(job['conversation_id'])}
+        rows = await asyncio.to_thread(connect_history, tenant, int(job['lead_id']), str(job['channel_id']), reply_route=reply_route)
         source_id = str((job.get('payload') or {}).get('message_id') or '')
         source = next((row for row in rows if row['external_id'] == source_id and row['direction'] == 'incoming'), None)
         if not source:
@@ -981,7 +982,8 @@ async def process_connect_one(job, logger):
         # Cached voice text is used in later text/voice turns without another
         # provider call. The history formatter preserves the audio marker.
         from tenant_ai_agent_connect import group_context
-        context = await asyncio.to_thread(group_context, job, rows, source['happened_at'])
+        # Cross-channel merged history has no shared CRM close boundary.
+        context = rows if reply_route.get('close_id') else await asyncio.to_thread(group_context, job, rows, source['happened_at'])
         transcripts = {row['external_id']: row['transcript'] for row in context if row.get('transcript')}
         pilot_payload=payload if isinstance(payload,dict) else {}
         pilot_developer_turn=pilot_payload.get('pilot_developer_followup') is True
@@ -1386,7 +1388,8 @@ async def process_connect_one(job, logger):
             if developer_followup and int((job.get('payload') or {}).get('expected_conversation_revision') or -1)!=int(reservation.get('conversation_revision') or -2):
                 await asyncio.to_thread(finish_superseded,job,reservation,'developer_case_dialog_revision_changed');return
             handoff_after_reply = any('handoff_after_reply' in (trigger.get('actions') or []) for trigger in matched)
-            send_options = {'pilot_scope_fenced':job.get('_pilot_scope_fenced') is True,'coverage_manifest':coverage_manifest}
+            send_options = {'pilot_scope_fenced':job.get('_pilot_scope_fenced') is True,'coverage_manifest':coverage_manifest,
+                            'expected_reply_close':reply_route.get('close_id','')}
             if developer_updates:
                 send_options['developer_reply_ids']=[item['source_id'].removeprefix('case-reply:') for item in developer_updates]
             if developer_followup:

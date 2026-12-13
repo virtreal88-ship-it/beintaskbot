@@ -1797,7 +1797,7 @@ def download_connect_message_media(route: dict, message_id: str, expected_type: 
 def send_ai_reply_if_active(tenant: str, lead_id: int, channel_id: str, conversation_id: str,
                             text: str, run_id: str, expected_revision: int, *, handoff_fingerprint: str = '',
                             pilot_scope_fenced: bool = False, stop_after_reply: bool = False, coverage_manifest=None,
-                            case_followup_binding=None, developer_reply_ids=None) -> str | None:
+                            case_followup_binding=None, developer_reply_ids=None, expected_reply_close=None) -> str | None:
     """Serialize Connect send with an observed human takeover.
 
     The row lock intentionally spans the short Connect request. If the human
@@ -1820,6 +1820,11 @@ def send_ai_reply_if_active(tenant: str, lead_id: int, channel_id: str, conversa
             from tenant_dialog_rollout import guard as rollout_guard
             rollout_guard(cur, tenant)
             lock_dialog(cur, tenant, "connect", channel_id, conversation_id)
+            if expected_reply_close is not None:
+                from tenant_ai_reply_episode import last_connect_close
+                closure=last_connect_close(cur,tenant,channel_id,conversation_id,lead_id)
+                if (str(closure['id']) if closure else '') != expected_reply_close:
+                    return None
             from tenant_dialog_lifecycle import ai_automatic_blocked
             if ai_automatic_blocked(cur, tenant, 'connect', channel_id, conversation_id):
                 return None

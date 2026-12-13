@@ -562,3 +562,23 @@ def test_sales_trigger_coexists_with_instagram_automatic_without_crm_side_effect
         send.assert_not_called()
     for table in ('saas_crm_native_tasks','saas_ai_tool_operations','saas_ai_conversation_state'):
         assert db.execute(f"SELECT count(*) AS n FROM {table} WHERE tenant_id=%s",(A,))==[{'n':0}]
+
+
+def test_history_keeps_only_rows_after_last_dialog_close(pilot):
+    page,payload,_,_=pilot
+    event=payload['events'][0]
+    from tenant_instagram_work import source_revision
+    item={'source_id':SOURCE,'thread':THREAD,'peer':PEER,'generation':GENERATION,
+          'source_revision':source_revision(SOURCE,GENERATION,PEER),
+          'message_id':event['mid'],'ts_us':event['ts'],'seen_us':event['seen']}
+    latest=page['messages'][-1]
+    close=event['ts']-100
+    page['messages']=[
+        {**latest,'id':'old','body':'Old details','ts':close-1},
+        {**latest,'id':'old-unknown','body':'Unproved'},
+        {**latest,'id':'new','body':'Salam','ts':close+1},
+        latest,
+    ]
+    lines,*_=worker._history(item,page,close_us=close)
+    assert [m['text'] for m in lines]==['Salam','Synthetic inquiry']
+    assert worker._history(item,page,close_us=event['seen']+1) is None
