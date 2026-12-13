@@ -4,7 +4,7 @@ const ROOT=path.join(__dirname,'..'),read=file=>fs.readFileSync(path.join(ROOT,f
 const A='00000000-0000-0000-0000-000000000101',B='00000000-0000-0000-0000-000000000102',CA='00000000-0000-0000-0000-000000000201',CC='00000000-0000-0000-0000-000000000901',ID='00000000-0000-0000-0000-000000000401';
 const settle=async()=>{for(let n=0;n<8;n++)await new Promise(resolve=>setImmediate(resolve));};
 async function waitFor(check,label){for(let n=0;n<100;n++){if(check())return;await settle();}throw new Error('Not ready: '+label);}
-function setup(url='https://crm.test/app/night-report',options={}){
+async function setup(url='https://crm.test/app/night-report',options={}){
  const dom=new JSDOM(read('docs/tenant-night-report.html'),{url,runScripts:'outside-only'}),w=dom.window,d=w.document,calls=[],errors=[];
  w.HTMLDialogElement.prototype.showModal=function(){this.open=true;};w.HTMLDialogElement.prototype.close=function(){this.open=false;};w.matchMedia=()=>({matches:false});w.addEventListener('error',e=>errors.push(e.error));
  const member={tenant_id:A,telegram_id:11,role:'owner',active:true};let deny=false,deferred=null,detailDeny=0,detailDeferred=null;
@@ -25,10 +25,11 @@ function setup(url='https://crm.test/app/night-report',options={}){
    return result({access_scope:options.scope||null,access_version:options.missingVersion?null:options.scope?'access-v1':'legacy-v1',history_version:options.scope?'history-v1':'legacy-history-v1',history_scope:options.scope?'ticket_messages':'conversation',ticket:u.pathname.includes('/tickets/')?ticket:null,dialog:{channel_name:channel===CA?'Night WhatsApp':'Second WhatsApp',channel_id:channel,conversation_id:'same-jid',contact_name:'Customer',lead_id:channel===CA?41:43},messages:messages.map(m=>({...m,id:u.searchParams.has('before')?'older':m.id})),next_before:u.searchParams.has('before')?null:'message-1'});
  };
  w.eval(read('docs/tenant-night-report.js'));
+ await settle();assert.equal(calls.filter(c=>c.url.pathname.includes('/ai/night-report')).length,0);d.querySelector('#nrShow').click();
  return {w,d,calls,errors,member,payload,result,ticket,get deny(){return deny;},set deny(value){deny=value;},set defer(value){deferred=value;},set detailDeny(value){detailDeny=value;},set detailDefer(value){detailDeferred=value;}};
 }
 (async()=>{
- const app=setup(),{w,d,calls}=app;await waitFor(()=>d.querySelector('[data-metric=dialogs]'),'initial report');
+ const app=await setup(),{w,d,calls}=app;await waitFor(()=>d.querySelector('[data-metric=dialogs]'),'initial report');
  assert.equal(d.querySelector('[data-metric=dialogs]').textContent,'3');assert.equal(d.querySelectorAll('[data-metric]').length,8);assert.equal(d.querySelector('#nrDate').value,'2026-10-15');assert.equal(d.querySelector('#nrZone').value,'Asia/Baku');assert.equal(d.querySelector('#nrResult img'),null);assert.equal(d.querySelector('#nrResult script'),null);assert.ok(d.querySelector('[data-nr-ticket]').href.includes('tenant_id='+A));
  d.querySelector('[data-nr-ticket]').click();await waitFor(()=>d.querySelector('#nrHistory'),'ticket detail');assert.equal(d.querySelector('#nrDetail').open,true);assert.match(d.querySelector('#nrDetailBody').textContent,/AI suggested restarting router/);assert.equal(d.querySelector('#nrHistory img'),null);assert.ok(calls.some(c=>c.url.pathname.endsWith('/tickets/'+ID)));
  d.querySelector('#nrEarlier').click();await settle();assert.ok(calls.some(c=>c.url.searchParams.get('before')==='message-1'));assert.equal(d.querySelectorAll('#nrHistory article').length,2);d.querySelector('#nrClose').click();assert.equal(d.querySelector('#nrDetail').open,false);
@@ -39,11 +40,11 @@ function setup(url='https://crm.test/app/night-report',options={}){
  const handled=[];w.tenantNightReportNavigation={openTicket:r=>handled.push(r),openDialog:r=>handled.push(r)};d.querySelector('[data-nr-ticket]').click();d.querySelector('[data-nr-dialog]').click();assert.equal(handled[0].id,ID);assert.equal(handled[1].channel_id,CA);assert.ok(handled.every(r=>r.tenant_id===A));delete w.tenantNightReportNavigation;
  d.querySelector('#nrLanguage').value='en';d.querySelector('#nrLanguage').dispatchEvent(new w.Event('change'));await settle();assert.equal(d.querySelector('h1').textContent,'Night shift report');d.querySelector('#nrLanguage').value='az';d.querySelector('#nrLanguage').dispatchEvent(new w.Event('change'));await settle();assert.equal(d.querySelector('h1').textContent,'Gecə növbəsi hesabatı');
  app.deny=true;d.querySelector('#nrForm').dispatchEvent(new w.Event('submit',{cancelable:true}));await settle();assert.equal(d.querySelector('#nrResult').children.length,0);assert.match(d.querySelector('#nrNotice').textContent,/Access revoked/);assert.ok(calls.every(c=>c.method==='GET'),'No state or send mutations from report');assert.equal(app.errors.length,0,String(app.errors[0]));w.close();
- const stale=setup();await waitFor(()=>stale.d.querySelector('[data-metric]'),'stale setup');let resolveOld;stale.defer=()=>new Promise(resolve=>{resolveOld=resolve;});stale.d.querySelector('#nrForm').dispatchEvent(new stale.w.Event('submit',{cancelable:true}));await waitFor(()=>resolveOld,'deferred request');stale.w.document.dispatchEvent(new stale.w.CustomEvent('tenant-profile',{detail:{member:{...stale.member,tenant_id:B}}}));await waitFor(()=>stale.d.querySelector('#nrCompany').textContent==='Company B','new company');resolveOld(stale.result({...stale.payload(A),company_name:'SECRET stale company'}));await settle();assert.equal(stale.d.querySelector('#nrCompany').textContent,'Company B');assert.ok(!stale.d.body.textContent.includes('SECRET'));stale.w.close();
- const deep=setup('https://crm.test/app/night-report?tenant_id='+B+'&ticket_id='+ID);await settle();assert.equal(deep.calls.filter(c=>c.url.pathname.includes('/night-report')).length,0);assert.equal(deep.d.querySelector('#nrResult').children.length,0);deep.w.close();
- const linked=setup('https://crm.test/app/night-report?tenant_id='+A+'&ticket_id='+ID);await waitFor(()=>linked.d.querySelector('#nrHistory'),'direct ticket URL');assert.equal(linked.d.querySelector('#nrDetail').open,true);linked.w.close();
+ const stale=await setup();await waitFor(()=>stale.d.querySelector('[data-metric]'),'stale setup');let resolveOld;stale.defer=()=>new Promise(resolve=>{resolveOld=resolve;});stale.d.querySelector('#nrForm').dispatchEvent(new stale.w.Event('submit',{cancelable:true}));await waitFor(()=>resolveOld,'deferred request');stale.w.document.dispatchEvent(new stale.w.CustomEvent('tenant-profile',{detail:{member:{...stale.member,tenant_id:B}}}));stale.d.querySelector('#nrShow').click();await waitFor(()=>stale.d.querySelector('#nrCompany').textContent==='Company B','new company');resolveOld(stale.result({...stale.payload(A),company_name:'SECRET stale company'}));await settle();assert.equal(stale.d.querySelector('#nrCompany').textContent,'Company B');assert.ok(!stale.d.body.textContent.includes('SECRET'));stale.w.close();
+ const deep=await setup('https://crm.test/app/night-report?tenant_id='+B+'&ticket_id='+ID);await settle();assert.equal(deep.calls.filter(c=>c.url.pathname.includes('/night-report')).length,0);assert.equal(deep.d.querySelector('#nrResult').children.length,0);deep.w.close();
+ const linked=await setup('https://crm.test/app/night-report?tenant_id='+A+'&ticket_id='+ID);await waitFor(()=>linked.d.querySelector('#nrHistory'),'direct ticket URL');assert.equal(linked.d.querySelector('#nrDetail').open,true);linked.w.close();
  for(const [lang,scope,scopeText] of [['ru','self','свои источники'],['az','department','şöbənizin'],['en','all','all company sources']]){
-   const scoped=setup('https://crm.test/app/night-report?site_lang='+lang,{scope});await waitFor(()=>scoped.d.querySelector('.nr-scope'),'scope label '+lang);
+   const scoped=await setup('https://crm.test/app/night-report?site_lang='+lang,{scope});await waitFor(()=>scoped.d.querySelector('.nr-scope'),'scope label '+lang);
    assert.ok(scoped.d.querySelector('.nr-scope').textContent.toLowerCase().includes(scopeText));
    const escaped=[];scoped.w.tenantNightReportNavigation={openTicket:r=>escaped.push(r),openDialog:r=>escaped.push(r)};
    assert.ok(scoped.d.querySelector('[data-nr-dialog]').href.includes('ticket_id='+ID),'Ticket history deep link retains ticket authority');
@@ -60,20 +61,20 @@ function setup(url='https://crm.test/app/night-report',options={}){
    scoped.w.close();
  }
  for(const status of [403,404,409]){
-   const revoked=setup('https://crm.test/app/night-report',{scope:'self'});await waitFor(()=>revoked.d.querySelector('[data-metric]'),'revocation report');
+   const revoked=await setup('https://crm.test/app/night-report',{scope:'self'});await waitFor(()=>revoked.d.querySelector('[data-metric]'),'revocation report');
    revoked.d.querySelector('[data-nr-ticket]').click();await waitFor(()=>revoked.d.querySelector('#nrEarlier'),'revocation detail');
    revoked.detailDeny=status;revoked.d.querySelector('#nrEarlier').click();await settle();
    assert.equal(revoked.d.querySelector('#nrDetail').open,false);assert.equal(revoked.d.querySelector('#nrDetailBody').textContent,'');
    assert.equal(revoked.d.querySelector('#nrDetailTitle').textContent,'');assert.equal(revoked.d.querySelector('#nrResult').textContent,'');
    assert.equal(revoked.d.querySelector('#nrCompany').textContent,'');assert.match(revoked.d.querySelector('#nrNotice').textContent,/revoked/);revoked.w.close();
  }
- const detailRace=setup('https://crm.test/app/night-report',{scope:'department'});await waitFor(()=>detailRace.d.querySelector('[data-metric]'),'detail race');
+ const detailRace=await setup('https://crm.test/app/night-report',{scope:'department'});await waitFor(()=>detailRace.d.querySelector('[data-metric]'),'detail race');
  let resolveDetail;detailRace.detailDefer=()=>new Promise(resolve=>{resolveDetail=resolve;});
  detailRace.d.querySelector('[data-nr-ticket]').click();await waitFor(()=>resolveDetail,'pending detail');
  detailRace.deny=true;detailRace.d.querySelector('#nrForm').dispatchEvent(new detailRace.w.Event('submit',{cancelable:true}));await settle();
  resolveDetail(detailRace.result({ticket:detailRace.ticket,dialog:{contact_name:'SECRET stale detail'},messages:[],next_before:null}));await settle();
  assert.equal(detailRace.d.querySelector('#nrDetail').open,false);assert.ok(!detailRace.d.body.textContent.includes('SECRET'));assert.equal(detailRace.d.querySelector('#nrResult').textContent,'');detailRace.w.close();
- const sameMember=setup('https://crm.test/app/night-report',{scope:'self'});await waitFor(()=>sameMember.d.querySelector('[data-metric]'),'same-member revoke');
+ const sameMember=await setup('https://crm.test/app/night-report',{scope:'self'});await waitFor(()=>sameMember.d.querySelector('[data-metric]'),'same-member revoke');
  let resolveMember;sameMember.defer=()=>new Promise(resolve=>{resolveMember=resolve;});sameMember.d.querySelector('#nrForm').dispatchEvent(new sameMember.w.Event('submit',{cancelable:true}));await waitFor(()=>resolveMember,'old permission response');
  sameMember.deny=true;sameMember.d.dispatchEvent(new sameMember.w.CustomEvent('tenant-profile',{detail:{member:{...sameMember.member,access:{pages:{night_report:false}}}}}));await settle();
  resolveMember(sameMember.result({...sameMember.payload(A),company_name:'SECRET old scope'}));await settle();assert.ok(!sameMember.d.body.textContent.includes('SECRET'));assert.equal(sameMember.d.querySelector('#nrResult').textContent,'');sameMember.w.close();
@@ -87,7 +88,7 @@ function setup(url='https://crm.test/app/night-report',options={}){
    {label:'unversioned legacy continuation',initial:{missingVersion:true},scope:null,version:null},
    {label:'scope changed with unchanged version',initial:{},scope:'self',version:'legacy-v1'}
  ])for(const operation of ['append','detail','earlier']){
-   const changed=setup('https://crm.test/app/night-report',transition.initial);await waitFor(()=>changed.d.querySelector('[data-metric]'),transition.label);
+   const changed=await setup('https://crm.test/app/night-report',transition.initial);await waitFor(()=>changed.d.querySelector('[data-metric]'),transition.label);
    if(operation==='earlier'){
      // Seed an old-version detail as a standalone compatibility scenario. The
      // old null-version report cannot open any continuation, so assert that now.
@@ -109,7 +110,7 @@ function setup(url='https://crm.test/app/night-report',options={}){
    assert.ok(!changed.d.body.textContent.includes('SECRET'));changed.w.close();
  }
  for(const historyVersion of [null,'changed-history']){
-   const historyRace=setup('https://crm.test/app/night-report',{scope:'self'});await waitFor(()=>historyRace.d.querySelector('[data-metric]'),'history version setup');
+   const historyRace=await setup('https://crm.test/app/night-report',{scope:'self'});await waitFor(()=>historyRace.d.querySelector('[data-metric]'),'history version setup');
    historyRace.d.querySelector('[data-nr-ticket]').click();await waitFor(()=>historyRace.d.querySelector('#nrEarlier'),'history version loaded');
    historyRace.w.fetch=async()=>historyRace.result({access_scope:'self',access_version:'access-v1',history_version:historyVersion,
      ticket:historyRace.ticket,dialog:{contact_name:'Customer'},messages:[{body:'SECRET stale history'}],next_before:null});
