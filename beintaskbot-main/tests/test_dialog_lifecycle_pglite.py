@@ -1200,8 +1200,8 @@ def test_ai_review_history_is_exactly_the_current_connected_episode(episodes):
     with episodes.cursor() as cur:
         cur.execute("""INSERT INTO saas_dialog_episodes
             (tenant_id,id,channel_id,conversation_id,lead_id,accepted_by,operator_id,accepted_at,closed_at)
-            VALUES(%s::uuid,%s::uuid,%s::uuid,'client',41,11,11,'2026-12-13 15:00Z','2026-12-13 16:45Z'),
-                  (%s::uuid,%s::uuid,%s::uuid,'client',41,11,11,'2026-12-13 20:42Z',NULL)""",
+            VALUES(%s::uuid,%s::uuid,%s::uuid,'client',41,11,11,'2026-01-15 15:00Z','2026-01-15 16:45Z'),
+                  (%s::uuid,%s::uuid,%s::uuid,'client',41,11,11,'2026-01-15 20:42Z',NULL)""",
             (A,previous,CA,A,current,CA))
         cur.execute("""INSERT INTO saas_dialog_workflows(tenant_id,channel_id,conversation_id,id,state,operator_id)
                        VALUES(%s::uuid,%s::uuid,'client',%s::uuid,'accepted',11)""", (A,CA,current))
@@ -1216,23 +1216,23 @@ def test_ai_review_history_is_exactly_the_current_connected_episode(episodes):
                                VALUES(%s::uuid,%s::uuid,%s::uuid)""", (A,member,ident))
             return ident
 
-        add('old-price','incoming','Old account credentials and price 150 AZN','2026-12-13 16:00Z',previous)
-        add('legacy-old','incoming','Older unbound account credentials','2026-12-13 16:01Z')
-        add('delayed-echo','outgoing','Delayed old operator quote','2026-12-13 20:44Z',previous)
-        add('not-verified','incoming','Missing provider event timestamp','2026-12-13 20:48Z',
+        add('old-price','incoming','Old account credentials and price 150 AZN','2026-01-15 16:00Z',previous)
+        add('legacy-old','incoming','Older unbound account credentials','2026-01-15 16:01Z')
+        add('delayed-echo','outgoing','Delayed old operator quote','2026-01-15 20:44Z',previous)
+        add('not-verified','incoming','Missing provider event timestamp','2026-01-15 20:48Z',
             raw='{"_crm_provider_time_verified": false}')
-        add('wrong-channel','incoming','Wrong source','2026-12-13 20:43Z',channel=CB)
-        add('wrong-lead','incoming','Wrong linked route','2026-12-13 20:43Z',lead=999)
-        add('same-instant','incoming','Boundary is strict','2026-12-13 16:45Z')
-        add('hello','incoming','Salam','2026-12-13 20:41:00Z')
-        request=add('help','incoming','Kömək lazım','2026-12-13 20:41:01Z')
+        add('wrong-channel','incoming','Wrong source','2026-01-15 20:43Z',channel=CB)
+        add('wrong-lead','incoming','Wrong linked route','2026-01-15 20:43Z',lead=999)
+        add('same-instant','incoming','Boundary is strict','2026-01-15 16:45Z')
+        add('hello','incoming','Test: hello','2026-01-15 20:41:00Z')
+        request=add('help','incoming','Test: printer help','2026-01-15 20:41:01Z')
         rows, fingerprint=review_connect_messages(cur,A,CA,'client',41,11,current)
-        assert [row['body'] for row in rows]==['Salam','Kömək lazım']
+        assert [row['body'] for row in rows]==['Test: hello','Test: printer help']
         cur.execute("UPDATE saas_crm_messages SET body='Edited' WHERE id=%s::uuid",(request,))
         rows, edited=review_connect_messages(cur,A,CA,'client',41,11,current)
-        assert [row['body'] for row in rows]==['Salam','Edited']
+        assert [row['body'] for row in rows]==['Test: hello','Edited']
         assert edited!=fingerprint
-        add('current-reply','outgoing','Current verified reply','2026-12-13 20:45Z',current)
+        add('current-reply','outgoing','Current verified reply','2026-01-15 20:45Z',current)
         rows, newer=review_connect_messages(cur,A,CA,'client',41,11,current)
         assert rows[-1]['body']=='Current verified reply' and newer!=edited
         for lead,actor,episode in ((999,11,current),(41,33,current),(41,11,previous)):
