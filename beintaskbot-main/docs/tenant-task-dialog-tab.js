@@ -451,7 +451,7 @@
           if(Array.isArray(result?.dialogs))for(const route of result.dialogs.filter(exactRoute))
             entries.push({key:routeKey(route),kind:route.deal_link_id?'deal-history':'operator',route});
         }
-        if(source==='native'&&uuid(row?.id)&&row?.contact_card_id){
+        if(source==='native'&&uuid(row?.id)&&uuid(row?.related_contact?.id||row?.contact_card_id)){
           try{
             const {result}=await get(linkedTaskUrl(),{linked_dialogues:'1'},controller.signal);
             if(!relevant())return;

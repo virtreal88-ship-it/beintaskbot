@@ -27,8 +27,45 @@ def task_for_read(cur, profile, task_id):
     return profile,row
 
 
+def _tiktok_contact_routes(cur, profile, contact_id):
+    import os
+
+    from tenant_zernio_dialog_read import _rev
+    from tenant_zernio_direct_work import enabled
+    from tenant_zernio_task_origin import authorize
+    from tenant_zernio_webhook import configured_receiver
+
+    scope = configured_receiver(os.environ)
+    if not scope or scope.tenant_id != str(profile['tenant_id']) or not enabled(os.environ):
+        return []
+    # Contact links store the current incarnation and a hash of the original thread.
+    cur.execute("""SELECT c.conversation_id
+        FROM saas_zernio_tiktok_conversations c
+        JOIN saas_crm_native_contact_conversations l
+          ON l.tenant_id=c.tenant_id AND l.channel_id=c.source_id AND l.provider='tiktok'
+         AND l.conversation_id=%s || encode(sha256(convert_to(c.conversation_id,'UTF8')),'hex')
+        WHERE c.tenant_id=%s::uuid AND c.source_id=%s::uuid AND c.account_id=%s
+          AND l.contact_id=%s::uuid
+        ORDER BY c.conversation_id LIMIT 50""",
+        ('zernio:'+scope.incarnation+':', *scope.scope[:2], scope.account_id, contact_id))
+    routes = []
+    for row in cur.fetchall():
+        thread = row['conversation_id']
+        revision = _rev((*scope.scope[:2],scope.account_id),scope.incarnation,thread)
+        origin = {'kind':'dialog','provider':'tiktok','channel_id':scope.source_id,
+                  'conversation_id':thread,'source_revision':revision}
+        try:
+            authorize(cur,profile,origin)
+        except TenantLinearError as error:
+            if error.status not in (401,403,404,409):
+                raise
+            continue
+        routes.append({**{key:value for key,value in origin.items() if key!='kind'},'lead_id':0,'zernio':True})
+    return routes
+
+
 def task_dialogs(profile, task_id):
-    """Return only ordinary-access WhatsApp routes for the task's current contact."""
+    """Return only ordinary-access dialog routes for the task's current contact."""
     import re
     from tenant_crm_native_access import scoped_sql
     from tenant_native_task_context import authorized_route
@@ -44,9 +81,13 @@ def task_dialogs(profile, task_id):
         cur.execute(f"""SELECT c.phone FROM saas_crm_native_contacts c
             WHERE c.tenant_id=%s::uuid AND c.id=%s::uuid AND c.archived_at IS NULL AND ({predicate})""",
             [tenant,task['contact_id'],*args])
-        phone=re.sub(r'[\s().-]','',str((cur.fetchone() or {}).get('phone') or ''))
-        if not re.fullmatch(r'\+[1-9][0-9]{5,14}',phone):
+        contact=cur.fetchone()
+        if not contact:
             return []
+        routes=_tiktok_contact_routes(cur,current,task['contact_id'])
+        phone=re.sub(r'[\s().-]','',str(contact.get('phone') or ''))
+        if not re.fullmatch(r'\+[1-9][0-9]{5,14}',phone):
+            return routes
         cur.execute("""SELECT c.*,ch.name AS channel_name FROM saas_native_task_dialog_routes l
             JOIN saas_connect_conversations c ON c.tenant_id=l.tenant_id AND c.connect_channel_id=l.channel_id
               AND c.conversation_id=l.conversation_id AND c.lead_id=l.lead_id
@@ -54,7 +95,6 @@ def task_dialogs(profile, task_id):
             WHERE l.tenant_id=%s::uuid AND l.task_id=%s::uuid AND l.contact_id=%s::uuid AND l.phone=%s
             ORDER BY l.linked_at DESC,l.lead_id LIMIT 50""",(tenant,task_id,task['contact_id'],phone[1:]))
         rows=cur.fetchall()
-        routes=[]
         for row in rows:
             route=_display_route(row)
             if (verified_phone_jid(cur,tenant,route['channel_id'],route['conversation_id'])!=phone[1:]+'@s.whatsapp.net'
