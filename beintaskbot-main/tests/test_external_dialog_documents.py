@@ -274,7 +274,7 @@ def test_zernio_internal_comment_is_private_and_source_bound(external,monkeypatc
     db,proof=external
     with db.cursor() as cur:provision_schema(cur)
     db.commit()
-    monkeypatch.setattr(tenant_zernio_task_origin,'authorize',lambda cur,profile,origin,write=False:origin)
+    monkeypatch.setattr(tenant_zernio_task_origin,'authorize',lambda cur,profile,origin,write=False,internal_comment=False:{**origin,'can_comment':internal_comment})
     before=db.execute('SELECT id FROM saas_crm_messages ORDER BY id')
     command={'action':'comment','request_id':str(uuid.uuid4()),'fields':{'note':'TikTok staff only'},
              'expected_route_revision':proof['source_revision']}
@@ -291,7 +291,7 @@ def test_zernio_internal_comment_is_private_and_source_bound(external,monkeypatc
 def test_tiktok_created_task_and_deal_appear_as_generic_events(external,monkeypatch):
     import tenant_zernio_task_origin
     db,proof=external
-    monkeypatch.setattr(tenant_zernio_task_origin,'authorize',lambda cur,profile,origin,write=False:proof)
+    monkeypatch.setattr(tenant_zernio_task_origin,'authorize',lambda cur,profile,origin,write=False,internal_comment=False:{**proof,'can_comment':internal_comment})
     task=documents.operate(PROFILE,proof,{'action':'create','kind':'task','request_id':str(uuid.uuid4()),
         'expected_route_revision':proof['source_revision'],'fields':{'text':'Synthetic task','responsible_id':11}},zernio=True)
     deal=documents.operate(PROFILE,proof,{'action':'create','kind':'deal','request_id':str(uuid.uuid4()),
