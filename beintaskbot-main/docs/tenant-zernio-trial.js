@@ -1570,45 +1570,61 @@
     const fallback=({ru:'Без названия',az:'Başlıqsız',en:'Untitled'})[window.tenantI18n?.language]||'Untitled';
     const title=(row)=>String(row.title||row.caption||'').trim()||fallback;
     let selected=null, version=0, loading=false,restoreKey='';
-    const restoreEntries=new Map();
+    const restoreEntries=new Map(), loadedBranches=new Map();
+    let publicationsLoaded=false,refresh;
     panel.bindRestore?.(key=>{restoreKey=key;const entry=restoreEntries.get(key);if(entry){restoreKey='';entry(false);}});
-    const postPage=async before=>{
+    const postPage=async (before,quiet=false)=>{
       if(loading||scope.aborted)return; loading=true;
       try{
         const page=await get(ctx,'comments',{before,limit:25});
         if(scope.aborted)return;
-        posts.querySelector('[data-zernio-more]')?.remove();
-        if(!before){
+        const retain=quiet&&publicationsLoaded;
+        const wasEmpty=!restoreEntries.size;
+        if(!retain)posts.querySelector('[data-zernio-more]')?.remove();
+        if(!before&&!retain){
           posts.replaceChildren();restoreEntries.clear();selected=null;version++;header.hidden=true;panel.footer?.replaceChildren();
           active.replaceChildren(el('p',words()[4]));
         }
+        publicationsLoaded=true;
         for(const row of page.posts){
+          const key=JSON.stringify([source,row.video,row.source_revision]);
+          if(restoreEntries.has(key))continue;
+          posts.querySelector('[data-publications-empty]')?.remove();
           const entry=el('button','','operator-row');entry.type='button';
           entry.append(el('span',title(row),'operator-publication-name'));panel.markPublication?.(entry);
           entry.append(el('span',date(row.observed_at),'operator-publication-date'));
-          const key=JSON.stringify([source,row.video,row.source_revision]);
           const select=focus=>{posts.querySelectorAll('[aria-pressed]').forEach(b=>b.setAttribute('aria-pressed',String(b===entry)));
-            selected=row;version++;heading.textContent=String(row.caption||row.title||'').trim()||fallback;header.hidden=false;
+            selected=row;version++;loadedBranches.clear();heading.textContent=String(row.caption||row.title||'').trim()||fallback;header.hidden=false;
             panel.footer?.replaceChildren();active.replaceChildren();
             panel.select({focus,key}); void branch(row,active,null,null,version);
           };
           entry.onclick=()=>select(true);restoreEntries.set(key,select);
-          entry.setAttribute('aria-pressed','false'); posts.append(entry);
+          entry.setAttribute('aria-pressed','false'); posts.insertBefore(entry,posts.querySelector('[data-zernio-more]'));
         }
         if(restoreKey&&restoreEntries.has(restoreKey)){const select=restoreEntries.get(restoreKey);restoreKey='';select(false);}
-        if(!posts.children.length)posts.append(el('p',words()[5]));
-        if(page.next_before){const more=button(words()[2],()=>postPage(page.next_before));more.dataset.zernioMore='';posts.append(more);}
-      }catch{if(!scope.aborted){posts.replaceChildren(el('p',words()[6]));active.replaceChildren();}}finally{loading=false;}
+        if(!posts.children.length){const empty=el('p',words()[5]);empty.dataset.publicationsEmpty='';posts.append(empty);}
+        if((!retain||wasEmpty)&&page.next_before){const more=button(words()[2],()=>postPage(page.next_before));more.dataset.zernioMore='';posts.append(more);}
+        return true;
+      }catch{
+        if(!scope.aborted&&!publicationsLoaded)posts.replaceChildren(el('p',words()[6]));
+        if(!quiet)refresh?.fail();
+        return false;
+      }finally{loading=false;}
     };
-    const branch=async (row,target,parent,after,stamp)=>{
+    const branch=async (row,target,parent,after,stamp,quiet=false)=>{
       if(scope.aborted||selected!==row||stamp!==version)return;
       try{
         const page=await get(ctx,'comments',{post:row.video,expected_source_revision:row.source_revision,parent,after,limit:10});
         if(scope.aborted||selected!==row||stamp!==version)return;
         target.querySelector(':scope > [data-zernio-more]')?.remove();
-        if(!after)target.replaceChildren();
+        if(!after&&!quiet)target.replaceChildren();
+        loadedBranches.set(target,{row,parent,after,stamp});
+        const existing=new Set([...target.children].map(child=>child.dataset.tiktokComment));
         for(const comment of page.comments){
+          if(existing.has(comment.comment))continue;
+          target.querySelector(':scope > [data-comments-empty]')?.remove();
           const line=el('article','','operator-comment-entry'), content=el('div','','operator-comment-content');
+          line.dataset.tiktokComment=comment.comment;
           const author=comment.username?'@'+comment.username:'TikTok';
           const avatar=el('span',comment.username?.slice(0,1).toUpperCase()||'T','operator-row-avatar');
           avatar.setAttribute('aria-hidden','true');
@@ -1631,19 +1647,28 @@
           }
           content.append(bubble,controls,children);line.append(avatar,content);target.append(line);
         }
-        if(!target.children.length)target.append(el('p',words()[5]));
+        if(!target.children.length){const empty=el('p',words()[5]);empty.dataset.commentsEmpty='';target.append(empty);}
         if(page.next_after){const more=button(words()[2],()=>branch(row,target,parent,page.next_after,stamp));more.dataset.zernioMore='';target.append(more);}
+        return true;
       }catch{if(!scope.aborted&&selected===row&&stamp===version){
-        if(target===active)panel.footer?.replaceChildren();
-        target.replaceChildren(el('p',words()[6]));
+        loadedBranches.set(target,{row,parent,after,stamp});
+        if(!quiet&&!target.children.length){const error=el('p',words()[6]);error.dataset.commentsEmpty='';target.append(error);}
+        if(!quiet)refresh?.fail();
+        return false;
       }}
     };
     active.append(el('p',words()[4]));
-    panel.list.append(button(words()[1],()=>postPage(null)),posts);
+    panel.list.append(posts);
     panel.detail.append(header,active);
     for(const event of ['tenant-auth-pending','tenant-auth-invalid'])
       document.addEventListener(event,()=>{ctx.abort.abort();posts.replaceChildren();active.replaceChildren();},{signal:scope});
-    void postPage(null);
+    refresh=window.tenantCommentRefresh?.(scope,async()=>{
+      const results=await Promise.all([postPage(null,true),...[...loadedBranches].filter(([target])=>target.isConnected&&!target.hidden)
+        .map(([target,item])=>branch(item.row,target,item.parent,item.after,item.stamp,true))]);
+      return !results.includes(false);
+    });
+    if(refresh)panel.list.prepend(refresh.retry);
+    else void postPage(null);
   }
   for(const event of ['tenant-auth-invalid','tenant-auth-pending'])document.addEventListener(event,reset);
   document.addEventListener('tenant-view', e=>{if(e.detail?.view!=='dialogs')reset();});

@@ -71,19 +71,30 @@
       const epoch=version,active=()=>current()&&article.isConnected&&epoch===version;
       const responses=el('div','','operator-comment-replies');responses.hidden=true;
       if(!row.parent){
-        const show=button(({ru:'Ответы на комментарий',az:'Şərhə cavablar',en:'View replies'})[window.tenantI18n?.language]||'Şərhə cavablar',async()=>{
+        const replyIds=new Set();
+        const show=button(({ru:'Ответы на комментарий',az:'Şərhə cavablar',en:'View replies'})[window.tenantI18n?.language]||'Şərhə cavablar',()=>loadReplies(false));
+        async function loadReplies(quiet){
           if(!active()||show.disabled)return;show.disabled=true;
+          const cursor=quiet?lastPage:show.dataset.cursor;
           try{
-            const data=await request({parent:row.id,...(show.dataset.cursor&&{after:show.dataset.cursor})});
+            const data=await request({parent:row.id,...(cursor&&{after:cursor})});
             if(!active()||data.generation!==generation)return;
             responses.hidden=false;
-            for(const reply of data.items)responses.append(card(reply,data));
-            if(!data.items.length&&!responses.childElementCount)responses.append(el('small',t[14]));
+            lastPage=cursor;
+            openReplies.set(row.id,()=>article.isConnected?loadReplies(true):true);
+            for(const reply of data.items){
+              if(replyIds.has(reply.id))continue;
+              replyIds.add(reply.id);responses.querySelector('[data-empty-replies]')?.remove();responses.append(card(reply,data));
+            }
+            if(!data.items.length&&!responses.childElementCount){const empty=el('small',t[14]);empty.dataset.emptyReplies='';responses.append(empty);}
             if(data.next_reply){show.dataset.cursor=data.next_reply;show.textContent=t[3];}
-            else show.hidden=true;
-          }catch{if(active())note.textContent=t[19];}
+            show.hidden=!data.next_reply;
+            return true;
+          }catch{if(active())note.textContent=t[19];return false;}
           finally{show.disabled=false;}
-        });controls.append(show);
+        }
+        let lastPage;
+        controls.append(show);
       }
       let busy=false;
       const requestKey=action=>JSON.stringify(['ig-comment',member.tenant_id,member.telegram_id,generation,row.id,action]);
@@ -194,30 +205,39 @@
       pendingChecks();content.append(controls,note,checks,responses);return article;
     }
     let activePage;
+    const loadedIds=new Set(),openReplies=new Map();
     const publications=panel&&window.tenantCommentPublications({panel,body,ownerJournal:member?.role==='owner',
       identify:row=>({id:row.media,title:row.caption,caption:row.caption}),
       render:row=>card(row,activePage)
     });
-    async function load(append=false){
+    async function load(append=false,quiet=false){
       if(loading||!current())return;
-      loading=true;more.disabled=true;reload.disabled=true;
+      loading=true;more.disabled=true;
       try{
         const page=await request(append&&next?{before:next}:{});
         if(!current())return;
         if(append&&generation!==page.generation){publications?.clear();body.replaceChildren();next=null;status.textContent=t[19];return;}
-        if(!append){panel?.footer?.replaceChildren();body.replaceChildren();version++;}
-        generation=page.generation;next=page.next;
+        const retain=quiet&&generation===page.generation;
+        if(quiet&&!['pending','ok'].includes(page.sync_status)){status.textContent=page.sync_status==='permission_required'?t[18]:t[19];return false;}
+        if(!append&&!retain){publications?.clear();panel?.footer?.replaceChildren();body.replaceChildren();loadedIds.clear();openReplies.clear();version++;}
+        generation=page.generation;
+        if(!retain||!loadedIds.size)next=page.next;
         head=page.summary?.head;mark.hidden=!page.summary?.unread;
         if(page.summary)window.tenantOperator?.setInstagramCommentUnread?.(page.summary);
         activePage=page;
-        if(publications)publications.update(page.items,{append});
-        else for(const row of page.items)body.append(card(row,page));
+        const fresh=page.items.filter(row=>{
+          if(loadedIds.has(row.id))return false;
+          loadedIds.add(row.id);return true;
+        });
+        if(publications)publications.update(fresh,{append:append||retain});
+        else for(const row of fresh)body.append(card(row,page));
         more.hidden=!next;status.textContent=page.sync_status==='permission_required'?t[18]:
           !['pending','ok'].includes(page.sync_status)?t[19]:page.items.length||append?'':t[14];
-      }catch{if(current())status.textContent=t[19];}
-      finally{loading=false;more.disabled=false;reload.disabled=false;}
+        return ['pending','ok'].includes(page.sync_status);
+      }catch{if(current())status.textContent=t[19];return false;}
+      finally{loading=false;more.disabled=false;}
     }
-    const more=button(t[3],()=>load(true)),reload=button(t[2],()=>load());more.hidden=true;
+    const more=button(t[3],()=>load(true));more.hidden=true;
     const mark=button(({ru:'Отметить все прочитанными',az:'Hamısını oxunmuş kimi qeyd et',en:'Mark all as read'})[window.tenantI18n?.language]||'Hamısını oxunmuş kimi qeyd et',async()=>{
       if(!current()||!head)return;
       mark.disabled=true;
@@ -229,9 +249,16 @@
         }
       }catch{if(current())status.textContent=t[19];}finally{mark.disabled=false;}
     });mark.hidden=true;
-    if(panel){panel.list.append(reload,mark,status,more);panel.detail.append(body);}
-    else{box.append(heading,button(t[1],close),reload,mark,status,body,more);document.body.append(box);box.showModal();}
-    void load();
+    if(panel){panel.list.append(mark,status,more);panel.detail.append(body);}
+    else{box.append(heading,button(t[1],close),mark,status,body,more);document.body.append(box);box.showModal();}
+    const refresh=window.tenantCommentRefresh?.(ctrl.signal,async()=>{
+      const result=await load(false,true);
+      if(result===false)return false;
+      const replies=await Promise.all([...openReplies.values()].map(loadReplies=>loadReplies()));
+      return !replies.includes(false);
+    });
+    if(refresh)status.after(refresh.retry);
+    else void load();
   }
   window.tenantInstagramComments={open,title};
 })();

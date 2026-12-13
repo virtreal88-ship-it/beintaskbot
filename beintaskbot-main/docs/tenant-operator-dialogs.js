@@ -2148,10 +2148,11 @@
       #operatorWorkspace #operatorInboxModes>button{flex:0 0 auto;white-space:nowrap}
       #operatorWorkspace #operatorInboxModes>button[hidden]{display:none!important}
       .operator-comment-unread{display:inline-grid;place-items:center;min-width:18px;min-height:18px;padding-inline:3px;margin-inline-start:5px;border-radius:999px;background:#b42318;color:white;font-size:11px;font-weight:650;font-variant-numeric:tabular-nums}
-      #operatorWorkspace[data-inbox-mode=comments] .operator-list-pane>:not(#operatorInboxModes):not(#operatorCommentPublications),
+      #operatorWorkspace[data-inbox-mode=comments] .operator-list-pane>:not(.operator-filters):not(#operatorInboxModes):not(#operatorCommentPublications),
       #operatorWorkspace[data-inbox-mode=comments] #operatorConversationPane>:not(#operatorPublicationConversation){display:none!important}
       #operatorCommentPublications{overflow:auto;min-height:0;min-width:0;width:100%;box-sizing:border-box;flex:1}
       #operatorCommentPublications button.operator-row{display:block;width:100%;box-sizing:border-box;text-align:start;margin:0;white-space:normal;overflow-wrap:anywhere}
+      #operatorCommentPublications button[data-comment-platform][hidden]{display:none}
       #operatorCommentPublications .operator-publication-name{display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden;font-size:14px;font-weight:600}
       #operatorCommentPublications .operator-publication-platform{display:inline-block;margin:2px 0;font-size:11px;color:var(--muted);font-weight:600}
       #operatorCommentPublications button[data-comment-selected=true]{background:color-mix(in srgb,var(--brand) 10%,var(--card));box-shadow:inset 3px 0 var(--brand)}
@@ -2250,7 +2251,7 @@
     $('operatorSourceFilter').addEventListener('change',selectDialogueSource);
     // Search autofill hints and idle protection are shared across the app.
     window.tenantSearchInputs?.protect($('operatorSearch'));
-    const searchInput=$('operatorSearch'),searchClear=$('operatorSearchClear');let searchRefreshTimer=null;const writeSearchValue=value=>{if(window.tenantSearchInputs?.write)window.tenantSearchInputs.write(searchInput,value);else searchInput.value=value;};const scheduleSearchRefresh=(immediate=false)=>{searchClear.hidden=!searchInput.value;clearTimeout(searchRefreshTimer);searchRefreshTimer=null;if(immediate){void refresh();return;}searchRefreshTimer=setTimeout(()=>{searchRefreshTimer=null;void refresh();},250);};searchInput.addEventListener('input',()=>scheduleSearchRefresh());searchInput.addEventListener('search',()=>{if(!searchInput.value)writeSearchValue('');scheduleSearchRefresh(true);});searchClear.addEventListener('click',event=>{event.preventDefault();event.stopPropagation();clearTimeout(searchRefreshTimer);searchRefreshTimer=null;writeSearchValue('');searchClear.hidden=true;setSearchLoading(false);void refresh();searchInput.focus({preventScroll:true});});
+    const searchInput=$('operatorSearch'),searchClear=$('operatorSearchClear');let searchRefreshTimer=null;const writeSearchValue=value=>{if(window.tenantSearchInputs?.write)window.tenantSearchInputs.write(searchInput,value);else searchInput.value=value;};const scheduleSearchRefresh=(immediate=false)=>{searchClear.hidden=!searchInput.value;clearTimeout(searchRefreshTimer);searchRefreshTimer=null;if(inboxMode==='comments'){filterCommentPublications();return;}if(immediate){void refresh();return;}searchRefreshTimer=setTimeout(()=>{searchRefreshTimer=null;void refresh();},250);};searchInput.addEventListener('input',()=>scheduleSearchRefresh());searchInput.addEventListener('search',()=>{if(!searchInput.value)writeSearchValue('');scheduleSearchRefresh(true);});searchClear.addEventListener('click',event=>{event.preventDefault();event.stopPropagation();clearTimeout(searchRefreshTimer);searchRefreshTimer=null;writeSearchValue('');setSearchLoading(false);scheduleSearchRefresh(true);searchInput.focus({preventScroll:true});});
     setOptions('operatorChannel',[],'allChannels');setOptions('operatorAgent',[],'allAgents');setStates();setQueueModes();
     renderSourceBar();
   }
@@ -2288,10 +2289,20 @@
 
   document.addEventListener('tenant-view',event=>{if(event.detail?.view!=='dialogs')closeComments();});
   for(const event of ['tenant-profile','tenant-auth-pending','tenant-auth-invalid'])
-    document.addEventListener(event,()=>{if(commentsSession)closeComments();});
+    document.addEventListener(event,()=>{if(commentsSession)closeComments();publicationSearch='';});
   document.addEventListener('tenant-chat-open',()=>{if(commentsSession)closeComments();});
 
   let inboxMode='chats',commentsSession=null;
+  let chatSearch='',publicationSearch='';
+  function filterPublication(row,query){
+    const title=row.querySelector('.operator-publication-name')?.textContent.toLocaleLowerCase()||'';
+    row.hidden=!title.includes(query);
+  }
+  const publicationQuery=()=>searchValue($('operatorSearch')).trim().toLocaleLowerCase();
+  function filterCommentPublications(){
+    const query=publicationQuery();
+    for(const row of $('operatorCommentPublications').querySelectorAll('button[data-comment-platform]'))filterPublication(row,query);
+  }
   const inboxModes=['chats','tiktok','instagram'];
   const commentSourceAvailable=name=>hasRight('dialogs')&&Boolean(name==='tiktok'
     ?capabilities.tiktok_zernio_read?.comments&&window.tenantZernioTrial
@@ -2384,6 +2395,7 @@
           row.dataset.commentPlatform=name;
           const badge=document.createElement('span');badge.className='operator-publication-platform';badge.textContent=label;
           row.append(badge);
+          if(inboxMode==='comments')filterPublication(row,publicationQuery());
         },
         bindRestore:show=>{item.show=show;if(item.restoreKey)show(item.restoreKey);},
         select:({focus=false,key=''}={})=>{
@@ -2452,6 +2464,16 @@
       button.setAttribute('aria-pressed',String(mode==='chats'?inboxMode==='chats':commentsSession?.provider===mode));
       button.disabled=mode!=='chats'&&!!(embeddedConversation||colleagueId());
       button.hidden=mode!=='chats'&&!commentSourceAvailable(mode);
+    }
+    if(workspace.dataset.inboxMode&&workspace.dataset.inboxMode!==inboxMode){
+      const search=$('operatorSearch');
+      if(inboxMode==='comments')chatSearch=search.value;
+      else publicationSearch=search.value;
+      const value=inboxMode==='comments'?publicationSearch:chatSearch;
+      if(window.tenantSearchInputs?.write)window.tenantSearchInputs.write(search,value);
+      else search.value=value;
+      $('operatorSearchClear').hidden=!value;
+      if(inboxMode==='comments')filterCommentPublications();
     }
     workspace.dataset.inboxMode=inboxMode;
     paintSourceFilter();

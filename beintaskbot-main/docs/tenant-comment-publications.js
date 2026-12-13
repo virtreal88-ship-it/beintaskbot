@@ -3,6 +3,30 @@
   const text=()=>({
     ru:['Без названия','Открыть публикацию'],az:['Başlıqsız','Paylaşımı aç'],en:['Untitled','Open publication']
   }[window.tenantI18n?.language]||['Untitled','Open publication']);
+  const retryText={ru:'Повторить',az:'Təkrar yoxla',en:'Retry'};
+  window.tenantCommentRefresh=(signal,refresh)=>{
+    const retry=document.createElement('button');
+    retry.type='button';retry.className='outline';retry.hidden=true;
+    retry.textContent=retryText[window.tenantI18n?.language]||retryText.az;
+    let pending=false, timer;
+    async function run(){
+      if(signal.aborted||pending)return;
+      pending=true;retry.disabled=true;
+      try{retry.hidden=await refresh()!==false;}
+      finally{pending=false;retry.disabled=false;}
+    }
+    function schedule(){
+      clearInterval(timer);
+      if(document.hidden||signal.aborted)return;
+      void run();
+      timer=setInterval(run,5*60*1000);
+    }
+    retry.onclick=run;
+    document.addEventListener('visibilitychange',schedule,{signal});
+    signal.addEventListener('abort',()=>clearInterval(timer),{once:true});
+    schedule();
+    return {retry,fail:()=>{retry.hidden=false;}};
+  };
   window.tenantCommentPublications=({panel,body,identify,render,ownerJournal=false})=>{
     const groups=new Map(),heading=document.createElement('h3'),list=document.createElement('div');
     heading.dataset.publicationCaption='';

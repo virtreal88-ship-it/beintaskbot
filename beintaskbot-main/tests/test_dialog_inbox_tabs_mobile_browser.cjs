@@ -13,6 +13,8 @@ const modeStyle=mode=>mode.evaluate(button=>{
   for(const width of [360,390,900,901,1024,1440]){
    const page=await browser.newPage({viewport:{width,height:800}});
    page.setDefaultTimeout(8000);
+   await page.clock.install();
+   let revision=0, offline=false;
    await page.route('**/*',async route=>{
     const request=route.request(),url=new URL(request.url());
     if(request.isNavigationRequest())return route.fulfill({contentType:'text/html',body:html});
@@ -21,8 +23,21 @@ const modeStyle=mode=>mode.evaluate(button=>{
     if(url.pathname.endsWith('/me'))return route.fulfill({json:{member:{
       tenant_id:'tenant',telegram_id:33,role:'owner',active:true
     },capabilities:{modules:{dialogs:true},instagram_inbox:'fixture',tiktok_zernio_read:{source_id:'00000000-0000-0000-0000-000000000123',comments:true}}}});
-    if(url.pathname.endsWith('/tiktok/zernio/comments'))return route.fulfill({json:{posts:[{video:'TikTok fixture',source_revision:'a'.repeat(64)}],next_before:null}});
-    if(url.pathname.endsWith('/instagram/comments'))return route.fulfill({json:{generation:'a'.repeat(32),sync_status:'ok',summary:{head:9,unread:2},items:[]}});
+    if(url.pathname.endsWith('/tiktok/zernio/comments')){
+      if(offline)return route.fulfill({status:503});
+      if(url.searchParams.has('post'))return route.fulfill({json:{comments:[
+        {comment:'one',username:'fixture',text:'TikTok one',public_reply_revision:'b'.repeat(64)},
+        ...(revision?[{comment:'two',username:'fixture',text:'TikTok two'}]:[])
+      ],read_only:false}});
+      return route.fulfill({json:{posts:[{video:'TikTok fixture',title:'TikTok fixture',source_revision:'a'.repeat(64)}],next_before:null}});
+    }
+    if(url.pathname.endsWith('/instagram/comments')){
+      if(offline)return route.fulfill({status:503});
+      return route.fulfill({json:{generation:'a'.repeat(32),sync_status:'ok',summary:{head:9,unread:2},can_reply:true,items:[
+        {id:'11',media:'99',caption:'Instagram fixture',body:'Instagram one'},
+        ...(revision>1?[{id:'12',media:'99',caption:'Instagram fixture',body:'Instagram two'}]:[])
+      ]}});
+    }
     if(url.pathname.endsWith('/dialogs/new'))return ok({sources:[{id:'fixture-whatsapp',label:'Fixture WhatsApp'}]});
     if(url.pathname.endsWith('/dialogs/preferences'))return ok({channel:'',agent:'',state:'',lifecycle:'all'});
     if(url.pathname.endsWith('/dialogs'))return ok({dialogs:[],agents:[],channels:[],total_count:457,unread_count:0,next_offset:null});
@@ -76,12 +91,51 @@ const modeStyle=mode=>mode.evaluate(button=>{
    await chats.focus();await chats.press('ArrowRight');await tiktok.press('Enter');
    assert.equal(await tiktok.getAttribute('aria-pressed'),'true');
    await page.locator('section[data-comment-provider="tiktok"]').waitFor();
+   const search=page.locator('#operatorSearch'),publication=page.getByRole('button',{name:/TikTok fixture/});
+   await search.waitFor();
+   await filter.waitFor();
+   await publication.waitFor();
+   await search.fill('no matching title');
+   await publication.waitFor({state:'hidden'});
+   await search.fill('tiktok fixture');
+   await publication.waitFor();
    assert.equal(await page.locator('section[data-comment-provider="instagram"]').count(),0);
    assert.equal(await tiktok.locator('.operator-comment-unread').count(),0);
+   if(width===390||width===1440){
+     await publication.click();
+     const detail=page.locator('#operatorPublicationConversation');
+     await detail.getByText('TikTok one',{exact:true}).waitFor();
+     const history=detail.locator('.operator-chat-history');
+     await history.evaluate(el=>{el.style.overflowY='scroll';el.firstElementChild.style.height='1200px';el.scrollTop=60;});
+     await detail.locator('.operator-comment-actions-popup summary').click();
+     await detail.getByRole('button',{name:/Açıq cavab ver|Ответить публично|Reply publicly/}).click();
+     const draft=detail.locator('textarea');
+     await draft.fill('TikTok draft');
+     const scroll=await history.evaluate(el=>el.scrollTop);
+     assert(scroll>0);
+     revision=1;
+     await page.clock.fastForward(5*60*1000);
+     await detail.getByText('TikTok two',{exact:true}).waitFor();
+     assert.equal(await draft.inputValue(),'TikTok draft');
+     assert.equal(await history.evaluate(el=>el.scrollTop),scroll);
+     assert.equal(await detail.locator('.operator-comment-bubble').getByText('TikTok one',{exact:true}).count(),1);
+     offline=width>900;
+     await page.clock.fastForward(5*60*1000);
+     if(width<900)offline=false;
+     if(width>900){
+       const retry=page.getByRole('button',{name:'Təkrar yoxla',exact:true});
+       await retry.waitFor();
+       offline=false; await retry.click();
+       await retry.waitFor({state:'hidden'});
+       assert.equal(await draft.inputValue(),'TikTok draft');
+     }else await page.locator('[data-publications-back]').click();
+   }
    await page.evaluate(()=>window.tenantOperator.setInstagramCommentUnread({head:9,unread:2}));
    assert.equal(await comments.locator('.operator-comment-unread').textContent(),'2');
    await comments.click();
    await page.locator('section[data-comment-provider="instagram"]').waitFor();
+   await search.waitFor();
+   await filter.waitFor();
    assert.equal(await page.locator('section[data-comment-provider="tiktok"]').count(),0);
    await page.evaluate(()=>window.tenantOperator.setInstagramCommentUnread({head:0,unread:0},9));
    assert.equal(await comments.locator('.operator-comment-unread').count(),0);
@@ -89,6 +143,21 @@ const modeStyle=mode=>mode.evaluate(button=>{
    assert.equal(await comments.locator('.operator-comment-unread').count(),0,'stale poll must not restore read total');
    assert.equal(await comments.getAttribute('aria-pressed'),'true');
    assert.equal(await chats.getAttribute('aria-pressed'),'false');
+   if(width===390||width===1440){
+     const post=page.getByRole('button',{name:/Instagram fixture/});
+     await search.fill('Instagram fixture');await post.click();
+     const detail=page.locator('#operatorPublicationConversation');
+     await detail.getByText('Instagram one',{exact:true}).waitFor();
+     await detail.locator('.operator-comment-actions').getByRole('button',{name:'Açıq cavab ver',exact:true}).first().click();
+     const draft=detail.locator('textarea:visible');
+     await draft.fill('Instagram draft');
+     revision=2;
+     await page.clock.fastForward(5*60*1000);
+     await detail.getByText('Instagram two',{exact:true}).waitFor();
+     assert.equal(await detail.locator('.operator-comment-bubble').getByText('Instagram one',{exact:true}).count(),1);
+     assert.equal(await draft.inputValue(),'Instagram draft');
+     if(width<900)await page.locator('[data-publications-back]').click();
+   }
    {
      assert.equal((await modeStyle(comments)).bg,'rgb(217, 253, 211)');
      assert.notEqual((await modeStyle(chats)).bg,'rgb(217, 253, 211)');
@@ -96,6 +165,7 @@ const modeStyle=mode=>mode.evaluate(button=>{
    await chats.focus();
    await chats.press('Enter');
    assert.equal(await chats.getAttribute('aria-pressed'),'true');
+   assert.equal(await search.inputValue(),'');
    await page.close();
   }
   console.log('PASS dialogue list toolbar and tab styling at mobile and desktop widths, filter and keyboard switching');
