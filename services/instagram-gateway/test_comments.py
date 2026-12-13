@@ -22,6 +22,21 @@ def lead(direct):
     return direct,{'id':'120','request':str(uuid.uuid4()),'generation':generation}
 
 
+def test_media_sync_loads_full_caption_for_existing_comments(lead):
+    direct, _ = lead
+    graph = direct.provider.client.return_value
+    caption = "Spring collection\n" + ("x" * 300) + " Final sentence."
+    graph.request.return_value = {
+        'data': [{'id': '301', 'permalink': 'https://www.instagram.com/reel/example/', 'caption': caption}]
+    }
+
+    assert listing(direct)['items'][0]['caption'] is None
+    sync(direct)
+
+    graph.request.assert_called_once_with('/v27.0/me/media', {'limit': 25, 'fields': 'id,permalink,caption'})
+    assert listing(direct)['items'][0]['caption'] == caption
+
+
 def test_public_reply_uses_exact_comment_and_safe_replay(lead):
     direct,base=lead
     rows=listing(direct)['items']

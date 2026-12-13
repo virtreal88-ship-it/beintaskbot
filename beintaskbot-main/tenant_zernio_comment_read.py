@@ -15,6 +15,7 @@ from typing import Generic, TypeVar
 from tenant_zernio_client import APIError, ProtocolError, ZernioClient, _date, _id, _object, _text
 
 _PAGE_SIZE = 25
+MAX_PUBLICATION_CAPTION = 16000
 _MAX_PAGES = 4
 _SCAN_SECONDS = 8
 _CHECKPOINT_VERSION = 1
@@ -28,6 +29,7 @@ class ObservedPost:
     video_id: str
     published_at: datetime
     title: str = field(default='', repr=False, compare=False)
+    permalink: str = field(default='', repr=False, compare=False)
 
 
 @dataclass(frozen=True)
@@ -84,6 +86,14 @@ def _rows(payload, key, *, limit=_PAGE_SIZE):
     return rows
 
 
+def publication_permalink(value, video_id):
+    if not isinstance(value, str):
+        return ""
+    pattern = rf"https://(?:www\.)?tiktok\.com/@[\w.-]+/(?:video|photo)/{re.escape(video_id)}/?"
+    match = re.fullmatch(pattern, value.split("?", 1)[0].split("#", 1)[0], re.ASCII)
+    return match.group(0) if match else ""
+
+
 def _post(raw, account):
     platforms = _rows(_object(raw), "platforms", limit=25)
     matches = [item for value in platforms if (item := _object(value)).get("platform") == "tiktok"
@@ -98,13 +108,14 @@ def _post(raw, account):
         return None
     title = ""
     if raw.get("contentNotRetained") is not True:
-        for candidate in (raw.get("title"), raw.get("content")):
+        for candidate in (item.get("customContent"), raw.get("content"), raw.get("title")):
             if isinstance(candidate,str) and not any(ch=="\x00" or 0xD800<=ord(ch)<=0xDFFF for ch in candidate):
-                title=" ".join(candidate.split())[:240]
+                title=candidate.strip()[:MAX_PUBLICATION_CAPTION]
                 if title:
                     break
-    return ObservedPost(account, _numeric(item.get("platformPostId"), "invalid_video_id"),
-                        _date(item.get("publishedAt")), title)
+    video_id = _numeric(item.get("platformPostId"), "invalid_video_id")
+    return ObservedPost(account, video_id, _date(item.get("publishedAt")), title,
+                        publication_permalink(item.get("platformPostUrl"), video_id))
 
 
 def _comment(raw, parent):

@@ -15,6 +15,8 @@ const modeStyle=mode=>mode.evaluate(button=>{
    page.setDefaultTimeout(8000);
    await page.clock.install();
    let revision=0, offline=false;
+   const title='TikTok fixture '+ 'long caption '.repeat(35)+'End of the publication';
+   const permalink='https://www.tiktok.com/@fixture/video/12345';
    await page.route('**/*',async route=>{
     const request=route.request(),url=new URL(request.url());
     if(request.isNavigationRequest())return route.fulfill({contentType:'text/html',body:html});
@@ -27,14 +29,14 @@ const modeStyle=mode=>mode.evaluate(button=>{
       if(offline)return route.fulfill({status:503});
       if(url.searchParams.has('post'))return route.fulfill({json:{comments:[
         {comment:'one',username:'fixture',text:'TikTok one',public_reply_revision:'b'.repeat(64)},
-        ...(revision?[{comment:'two',username:'fixture',text:'TikTok two'}]:[])
+        ...(revision?[{comment:'two',username:'fixture',text:'TikTok two',public_reply_revision:'c'.repeat(64)}]:[])
       ],read_only:false}});
-      return route.fulfill({json:{posts:[{video:'TikTok fixture',title:'TikTok fixture',source_revision:'a'.repeat(64)}],next_before:null}});
+      return route.fulfill({json:{posts:[{video:'12345',title,permalink,source_revision:'a'.repeat(64)}],next_before:null}});
     }
     if(url.pathname.endsWith('/instagram/comments')){
       if(offline)return route.fulfill({status:503});
       return route.fulfill({json:{generation:'a'.repeat(32),sync_status:'ok',summary:{head:9,unread:2},can_reply:true,items:[
-        {id:'11',media:'99',caption:'Instagram fixture',body:'Instagram one'},
+        {id:'11',media:'99',caption:'Instagram fixture',permalink:'https://www.instagram.com/p/fixture/',body:'Instagram one'},
         ...(revision>1?[{id:'12',media:'99',caption:'Instagram fixture',body:'Instagram two'}]:[])
       ]}});
     }
@@ -105,13 +107,16 @@ const modeStyle=mode=>mode.evaluate(button=>{
      await publication.click();
      const detail=page.locator('#operatorPublicationConversation');
      await detail.getByText('TikTok one',{exact:true}).waitFor();
+     const tiktokLink=detail.locator('[data-publication-caption] a');
+     assert.equal(await tiktokLink.textContent(),title);
+     assert.equal(await tiktokLink.getAttribute('href'),permalink);
      const placeholder=detail.locator('.operator-comment-idle textarea');
      await placeholder.waitFor();
      assert(await placeholder.isDisabled());
      const history=detail.locator('.operator-chat-history');
      await history.evaluate(el=>{el.style.overflowY='scroll';el.firstElementChild.style.height='1200px';el.scrollTop=60;});
-     await detail.locator('.operator-comment-actions-popup summary').click();
-     await detail.getByRole('button',{name:/Açıq cavab ver|Ответить публично|Reply publicly/}).click();
+     await detail.locator('.operator-comment-bubble').filter({hasText:'TikTok one'}).click();
+     await detail.locator('.operator-comment-quote-parent').getByText('TikTok one',{exact:true}).waitFor();
      const draft=detail.locator('.operator-publication-footer textarea');
      assert(!await placeholder.isVisible());
      await draft.fill('TikTok draft');
@@ -122,6 +127,10 @@ const modeStyle=mode=>mode.evaluate(button=>{
      await detail.getByText('TikTok two',{exact:true}).waitFor();
      assert.equal(await draft.inputValue(),'TikTok draft');
      assert.equal(await history.evaluate(el=>el.scrollTop),scroll);
+     await detail.locator('.operator-comment-bubble').filter({hasText:'TikTok two'}).press('Enter');
+     assert.equal(await draft.inputValue(),'');
+     await detail.locator('.operator-comment-bubble').filter({hasText:'TikTok one'}).press('Enter');
+     assert.equal(await draft.inputValue(),'TikTok draft');
      assert.equal(await detail.locator('.operator-comment-bubble').getByText('TikTok one',{exact:true}).count(),1);
      offline=width>900;
      await page.clock.fastForward(5*60*1000);
@@ -152,13 +161,19 @@ const modeStyle=mode=>mode.evaluate(button=>{
      await search.fill('Instagram fixture');await post.click();
      const detail=page.locator('#operatorPublicationConversation');
      await detail.getByText('Instagram one',{exact:true}).waitFor();
-     await detail.locator('.operator-comment-actions').getByRole('button',{name:'Açıq cavab ver',exact:true}).first().click();
+     const instagramLink=detail.locator('[data-publication-caption] a');
+     assert.equal(await instagramLink.getAttribute('href'),'https://www.instagram.com/p/fixture/');
+     await detail.locator('.operator-comment-bubble').filter({hasText:'Instagram one'}).click();
      const draft=detail.locator('textarea:visible');
      await draft.fill('Instagram draft');
      revision=2;
      await page.clock.fastForward(5*60*1000);
      await detail.getByText('Instagram two',{exact:true}).waitFor();
      assert.equal(await detail.locator('.operator-comment-bubble').getByText('Instagram one',{exact:true}).count(),1);
+     assert.equal(await draft.inputValue(),'Instagram draft');
+     await detail.locator('.operator-comment-bubble').filter({hasText:'Instagram two'}).press('Enter');
+     assert.equal(await draft.inputValue(),'');
+     await detail.locator('.operator-comment-bubble').filter({hasText:'Instagram one'}).press('Enter');
      assert.equal(await draft.inputValue(),'Instagram draft');
      if(width<900)await page.locator('[data-publications-back]').click();
    }
