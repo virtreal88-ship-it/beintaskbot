@@ -1253,3 +1253,34 @@ def test_ai_review_history_accepts_first_dialog_without_a_prior_close(episodes):
         rows, fingerprint=review_connect_messages(cur,A,CA,'client',41,11,state(episodes)['id'])
     assert [row['body'] for row in rows]==['Internet is down']
     assert fingerprint
+
+
+def test_ai_connect_automatic_history_respects_exact_close_and_provider_time(episodes,monkeypatch):
+    import tenant_ai_agent_connect as adapter
+
+    monkeypatch.setattr(adapter,'_connect',lambda: episodes)
+    past=str(uuid.uuid4())
+    with episodes.cursor() as cur:
+        cur.execute("""INSERT INTO saas_dialog_episodes
+            (tenant_id,id,channel_id,conversation_id,lead_id,accepted_by,operator_id,accepted_at,closed_at)
+            VALUES(%s::uuid,%s::uuid,%s::uuid,'client',41,11,11,'2026-12-13 15:00Z','2026-12-13 16:45Z')""",
+            (A,past,CA))
+        for key,channel,lead,time,raw in (
+            ('closed',CA,41,'2026-12-13 16:40Z','{}'),
+            ('at-close',CA,41,'2026-12-13 16:45Z','{}'),
+            ('hello',CA,41,'2026-12-13 20:41:00Z','{}'),
+            ('help',CA,41,'2026-12-13 20:41:01Z','{}'),
+            ('receipt-time',CA,41,'2026-12-13 20:43Z','{"_crm_provider_time_verified":false}'),
+            ('missing-time',CA,41,None,'{}'),
+            ('other-source',CB,41,'2026-12-13 20:44Z','{}'),
+            ('other-lead',CA,700,'2026-12-13 20:44Z','{}'),
+        ):
+            cur.execute("""INSERT INTO saas_crm_messages
+                (id,tenant_id,kommo_lead_id,external_id,channel,direction,body,happened_at,raw)
+                VALUES(%s::uuid,%s::uuid,%s,%s,%s,'incoming',%s,%s::timestamptz,%s::jsonb)""",
+                (str(uuid.uuid4()),A,lead,'connect:'+key,'connect:'+channel,key,time,raw))
+    episodes.commit()
+    route={'conversation_id':'client'}
+    rows=adapter.history(A,41,CA,reply_route=route)
+    assert route['close_id']==past
+    assert [row['body'] for row in rows]==['hello','help']
