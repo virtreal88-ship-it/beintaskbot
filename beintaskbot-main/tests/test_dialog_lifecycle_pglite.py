@@ -1191,3 +1191,65 @@ def test_review_uses_proven_acceptance_and_only_resumes_known_pauses(episodes,mo
     else:
         with pytest.raises(TenantLinearError):
             store.set_conversation_state(PROFILE,'client','active',provider='connect',channel_id=CA)
+
+
+def test_ai_review_history_is_exactly_the_current_connected_episode(episodes):
+    from tenant_ai_reply_episode import review_connect_messages
+
+    previous, current = map(str, (uuid.uuid4(), uuid.uuid4()))
+    with episodes.cursor() as cur:
+        cur.execute("""INSERT INTO saas_dialog_episodes
+            (tenant_id,id,channel_id,conversation_id,lead_id,accepted_by,operator_id,accepted_at,closed_at)
+            VALUES(%s::uuid,%s::uuid,%s::uuid,'client',41,11,11,'2026-12-13 15:00Z','2026-12-13 16:45Z'),
+                  (%s::uuid,%s::uuid,%s::uuid,'client',41,11,11,'2026-12-13 20:42Z',NULL)""",
+            (A,previous,CA,A,current,CA))
+        cur.execute("""INSERT INTO saas_dialog_workflows(tenant_id,channel_id,conversation_id,id,state,operator_id)
+                       VALUES(%s::uuid,%s::uuid,'client',%s::uuid,'accepted',11)""", (A,CA,current))
+        def add(key, direction, body, time, member=None, channel=CA, lead=41, raw='{}'):
+            ident= str(uuid.uuid4())
+            cur.execute("""INSERT INTO saas_crm_messages
+                (id,tenant_id,kommo_lead_id,external_id,channel,direction,body,happened_at,raw)
+                VALUES(%s::uuid,%s::uuid,%s,%s,%s,%s,%s,%s::timestamptz,%s::jsonb)""",
+                (ident,A,lead,key,'connect:'+channel,direction,body,time,raw))
+            if member:
+                cur.execute("""INSERT INTO saas_dialog_episode_messages(tenant_id,episode_id,message_id)
+                               VALUES(%s::uuid,%s::uuid,%s::uuid)""", (A,member,ident))
+            return ident
+
+        add('old-price','incoming','Old account credentials and price 150 AZN','2026-12-13 16:00Z',previous)
+        add('legacy-old','incoming','Older unbound account credentials','2026-12-13 16:01Z')
+        add('delayed-echo','outgoing','Delayed old operator quote','2026-12-13 20:44Z',previous)
+        add('not-verified','incoming','Missing provider event timestamp','2026-12-13 20:48Z',
+            raw='{"_crm_provider_time_verified": false}')
+        add('wrong-channel','incoming','Wrong source','2026-12-13 20:43Z',channel=CB)
+        add('wrong-lead','incoming','Wrong linked route','2026-12-13 20:43Z',lead=999)
+        add('same-instant','incoming','Boundary is strict','2026-12-13 16:45Z')
+        add('hello','incoming','Salam','2026-12-13 20:41:00Z')
+        request=add('help','incoming','Kömək lazım','2026-12-13 20:41:01Z')
+        rows, fingerprint=review_connect_messages(cur,A,CA,'client',41,11,current)
+        assert [row['body'] for row in rows]==['Salam','Kömək lazım']
+        cur.execute("UPDATE saas_crm_messages SET body='Edited' WHERE id=%s::uuid",(request,))
+        rows, edited=review_connect_messages(cur,A,CA,'client',41,11,current)
+        assert [row['body'] for row in rows]==['Salam','Edited']
+        assert edited!=fingerprint
+        add('current-reply','outgoing','Current verified reply','2026-12-13 20:45Z',current)
+        rows, newer=review_connect_messages(cur,A,CA,'client',41,11,current)
+        assert rows[-1]['body']=='Current verified reply' and newer!=edited
+        for lead,actor,episode in ((999,11,current),(41,33,current),(41,11,previous)):
+            with pytest.raises(TenantLinearError,match='ai_tool_context_changed'):
+                review_connect_messages(cur,A,CA,'client',lead,actor,episode)
+        cur.execute("UPDATE saas_dialog_workflows SET state='closed' WHERE tenant_id=%s::uuid AND id=%s::uuid",
+                    (A,current))
+        with pytest.raises(TenantLinearError,match='ai_tool_context_changed'):
+            review_connect_messages(cur,A,CA,'client',41,11,current)
+
+
+def test_ai_review_history_accepts_first_dialog_without_a_prior_close(episodes):
+    from tenant_ai_reply_episode import review_connect_messages
+
+    accepted=command()
+    assert accepted['lifecycle']['state']=='accepted'
+    with episodes.cursor() as cur:
+        rows, fingerprint=review_connect_messages(cur,A,CA,'client',41,11,state(episodes)['id'])
+    assert [row['body'] for row in rows]==['Internet is down']
+    assert fingerprint

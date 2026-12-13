@@ -168,6 +168,8 @@ def generate_for_route(profile, provider, source, thread, request, messages, con
             intake_enabled = tool_plan is not None and tool_plan['intake'] is not None
             if review:
                 review_identity=[tenant,actor,provider,source,thread,latest_id,agent['id'],agent['version']]
+                if config.get('draft_context_identity'):
+                    review_identity.append(config['draft_context_identity'])
                 if native_text_review is not None:
                     review_identity.append(native_text_review(cur))
                 if documents_hash:
@@ -208,6 +210,8 @@ def generate_for_route(profile, provider, source, thread, request, messages, con
                 identity.append('manual-text-only')
             if native_text_review is not None:
                 identity.extend((latest_id,native_text_review(cur)))
+            if config.get('draft_context_identity'):
+                identity.append(config['draft_context_identity'])
             if documents_hash:
                 identity.append(documents_hash)
             digest = hashlib.sha256(json.dumps(identity).encode()+encoded).hexdigest()
