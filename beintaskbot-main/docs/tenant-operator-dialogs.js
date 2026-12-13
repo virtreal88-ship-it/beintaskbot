@@ -2168,8 +2168,8 @@
       #operatorCommentPublications button[data-comment-selected=true]{background:color-mix(in srgb,var(--brand) 10%,var(--card));box-shadow:inset 3px 0 var(--brand)}
       #operatorCommentPublications .operator-publication-date{display:block;font-size:11px;color:var(--muted)}
       #operatorPublicationConversation:not([hidden]),.operator-publication-provider:not([hidden]),.operator-publication-pane:not([hidden]){display:flex;flex-direction:column;flex:1;min-height:0;min-width:0;overflow:hidden}
-      .operator-publication-head{display:flex;align-items:center;gap:8px;padding:8px 12px;border-bottom:1px solid var(--line);min-width:0}
-      .operator-publication-head h3{flex:1;margin:0;font-size:15px;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+      .operator-publication-head{display:flex;flex:none;align-items:flex-start;gap:8px;padding:8px 12px;border-bottom:1px solid var(--line);min-width:0}
+      .operator-publication-head h3{flex:1;margin:0;font-size:15px;min-width:0;overflow-wrap:anywhere}
       .operator-publication-pane>.operator-chat-history{box-sizing:border-box;flex:1;min-height:0;overflow-y:auto;overscroll-behavior:contain;background:var(--paper);padding:12px}
       .operator-publication-pane .operator-comment-entry{margin-block-end:12px}
       .operator-publication-pane .operator-comment-bubble{max-width:min(100%,660px);border:1px solid var(--line);border-radius:4px 14px 14px 14px;background:var(--card)}
@@ -2189,6 +2189,8 @@
       .operator-comment-entry>.operator-row-avatar{flex:none}
       .operator-comment-content{min-width:0;flex:1}
       .operator-comment-bubble{display:inline-block;max-width:min(100%,660px);box-sizing:border-box;padding:8px 12px;border-radius:4px 14px 14px 14px;background:var(--card);color:var(--ink);overflow-wrap:anywhere}
+      .operator-comment-bubble[data-quick-reply]{cursor:pointer}
+      .operator-comment-bubble[data-quick-reply]:focus-visible{outline:2px solid var(--brand);outline-offset:2px}
       .operator-comment-bubble p{margin:3px 0;white-space:pre-wrap}
       .operator-comment-bubble :is(strong,time){display:block}
       .operator-comment-bubble time,.operator-comment-meta{font-size:11px;color:var(--muted)}
@@ -2210,6 +2212,7 @@
       .operator-comment-quote-parent{min-width:0;padding-inline-start:7px;border-inline-start:2px solid var(--brand)}
       .operator-publication-head{max-height:35vh;overflow:auto}
       .operator-publication-head [data-publication-caption]{white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.35}
+      .operator-publication-head [data-publication-caption] a{color:var(--brand);text-decoration:underline;text-underline-offset:2px}
       .operator-comment-actions-popup{display:inline-block;position:relative}
       .operator-comment-actions-popup>summary{min-width:26px;cursor:pointer;padding:3px 6px}
       .operator-comment-composer .operator-comment-send{border-radius:20px;background:var(--brand);color:var(--on-brand,#fff)}
@@ -2460,6 +2463,20 @@
     if(initial)activate(initial);
     else{const empty=document.createElement('p');empty.textContent=labels[2];list.append(empty);}
     inboxMode='comments';renderSourceBar();
+  }
+  function bindPublicCommentReply(bubble,reply,menu){
+    bubble.dataset.quickReply='';
+    bubble.tabIndex=0;
+    bubble.setAttribute('role','button');
+    bubble.addEventListener('click',event=>{
+      if(event.defaultPrevented||menu?.open||event.target.closest('button,a,input,textarea')||window.getSelection()?.isCollapsed===false)return;
+      reply();
+    });
+    bubble.addEventListener('keydown',event=>{
+      if(event.target!==bubble||!['Enter',' '].includes(event.key))return;
+      event.preventDefault();
+      reply();
+    });
   }
   function bindPublicCommentMenu(bubble,menu,signal){
     const eligible=event=>!menu.hidden&&!event.target.closest('button,a,textarea,input,select,summary');
@@ -7182,7 +7199,7 @@ if(changed){colleagueChoicesFlight=null;if($('operatorColleague')){$('operatorCo
     const link=document.createElement('a');link.href=profile;link.target='_blank';link.rel='noopener noreferrer';link.textContent=label+network+' · @'+handle;
     line.append(link);host.append(line);return link;
   }
-  window.tenantOperator={bindPublicCommentMenu,registerDialogLayer,rememberDialogHistory,appendNativeProfile,canCreateSupport,lifecycleText,composerContents,companyPanelFrame,companyPanelButton,headerActionMenu,dialogRowContent,cardLifecycleBadge,formatDialogListTime,messageMarkup,attachmentLabel,decorateLifecycleAction,placeOperatorEvents,bindHistoryMessages,syncMessageDays,updateVisibleHistoryDay,renderHistoryHeader,openDialog,openManualCaseCreate,showReplyContext,openCaseLink,openLearningReviewLink,openLocationCaseLink,closeDialog,changeState,refresh,refreshSentAttachment:refreshSentMessage,hasRight,updateCustomerVoiceDelivery,mountConversation,parkConversation,inDialogsView,setTikTokUnread,setZernioListCount,setInstagramListCount,soundTikTokIncoming,alertTikTokIncoming,setInstagramUnread,setInstagramCommentUnread,soundInstagramIncoming,get resolvingCaseLink(){return caseLinkPending},get dialogRevision(){return openRevision},get member(){return member},get currentDialog(){return currentDialog?{...currentDialog}:null}};
+  window.tenantOperator={bindPublicCommentMenu,bindPublicCommentReply,registerDialogLayer,rememberDialogHistory,appendNativeProfile,canCreateSupport,lifecycleText,composerContents,companyPanelFrame,companyPanelButton,headerActionMenu,dialogRowContent,cardLifecycleBadge,formatDialogListTime,messageMarkup,attachmentLabel,decorateLifecycleAction,placeOperatorEvents,bindHistoryMessages,syncMessageDays,updateVisibleHistoryDay,renderHistoryHeader,openDialog,openManualCaseCreate,showReplyContext,openCaseLink,openLearningReviewLink,openLocationCaseLink,closeDialog,changeState,refresh,refreshSentAttachment:refreshSentMessage,hasRight,updateCustomerVoiceDelivery,mountConversation,parkConversation,inDialogsView,setTikTokUnread,setZernioListCount,setInstagramListCount,soundTikTokIncoming,alertTikTokIncoming,setInstagramUnread,setInstagramCommentUnread,soundInstagramIncoming,get resolvingCaseLink(){return caseLinkPending},get dialogRevision(){return openRevision},get member(){return member},get currentDialog(){return currentDialog?{...currentDialog}:null}};
   if(window.tenantProfileSnapshot){profileChanged(window.tenantProfileSnapshot);scheduleMessageUpdates();}else fetch(window.TENANT_AI_AGENTS_CONFIG?.profileUrl||'/api/platform/me',{credentials:'same-origin',cache:'no-store'}).then(r=>r.ok?r.json():null).then(data=>{if(!member&&data?.member){profileChanged(data);scheduleMessageUpdates();}}).catch(()=>{});
 document.addEventListener('click',event=>{if(event.target?.closest?.('#operatorNotificationToggle'))void requestBrowserNoticePermission();if(event.target?.closest?.('#operatorSoundToggle'))void (async()=>{if(!soundEnabled){soundEnabled=true;await unlockMessageSound();}else if(!soundUnlocked){await unlockMessageSound();}else soundEnabled=false;try{localStorage.setItem(soundPrefKey(),soundEnabled?'on':'off');}catch{}updateSoundButton();})();});document.addEventListener('tenant-view',()=>{if(document.getElementById('view-profile')?.classList.contains('active')){loadSoundPreference();updateBrowserNoticeButton();}});})();
 

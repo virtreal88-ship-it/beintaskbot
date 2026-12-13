@@ -13,7 +13,8 @@ import re
 from tenant_linear_policy import TenantLinearError
 from tenant_zernio_comment_read import (
     ObservedComment, ObservedPage, ObservedPost, ReadCheckpoint,
-    TikTokCommentReader, _CHECKPOINT_VERSION, _MAX_RESUME_PAGES, _PAGE_SIZE,
+    TikTokCommentReader, MAX_PUBLICATION_CAPTION, publication_permalink,
+    _CHECKPOINT_VERSION, _MAX_RESUME_PAGES, _PAGE_SIZE,
 )
 from tenant_zernio_dialog_read import _context
 from tenant_zernio_webhook import Receiver
@@ -226,10 +227,14 @@ def _payload(plan,result):
             ident=_video(row.video_id)
             row_data={"video_id":ident,"published_at":_stamp(row.published_at)}
             if row.title:
-                if (not isinstance(row.title,str) or len(row.title)>240 or
+                if (not isinstance(row.title,str) or len(row.title)>MAX_PUBLICATION_CAPTION or
                         any(ch=="\x00" or 0xD800<=ord(ch)<=0xDFFF for ch in row.title)):
                     return _reject()
                 row_data["title"]=row.title
+            if row.permalink:
+                if not publication_permalink(row.permalink, ident):
+                    return _reject()
+                row_data["permalink"]=row.permalink
         else:
             if (type(row) is not ObservedComment or row.parent_id!=plan.parent
                     or type(row.image_observed) is not bool or type(row.has_inline_replies) is not bool
