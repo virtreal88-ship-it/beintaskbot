@@ -95,7 +95,7 @@ function stageFixture(){
   const warning=create.locator('#nativeDealModalError');
   await warning.waitFor();
   assert.equal(await warning.evaluate(node=>getComputedStyle(node).position),'fixed');
-  assert.equal(await warning.innerText(),'Deal not saved: the server rejected the customer link.');
+  assert.equal(await warning.innerText(),'Lead not saved: the server rejected the customer link.');
   assert.equal(await page.locator('#crmSaveSuccess').isVisible(),false);
   const after=await panel.boundingBox();
   assert.deepEqual(after,before);
