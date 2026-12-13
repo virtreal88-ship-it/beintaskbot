@@ -367,12 +367,39 @@
       s.connectTimer=setTimeout(()=>{if(session===s&&!s.stopping&&!terminal(s.call)&&(!s.pcmSent||s.call.direction==='inbound'&&s.call.state!=='connected')){diagnostic(s,'connect_timeout');s.error='Не удалось подтвердить подключение звука. Завершаем попытку; после подтверждения можно повторить.';void stop(s);}},20000);draw();void poll();
     }catch(e){diagnostic(s,s.sent?'control_unavailable':'audio_setup_failed');release(s);s.preparing=false;s.error=e.message;if(s.sent||s.call&&!terminal(s.call)){if(!s.call)s.call={state:'unknown'};void stop(s);}else{s.call={state:'failed',recording_state:'none'};draw();}}
   }
+  // Peers exchange wake-ups only. Each tab reads call metadata with its own session.
+  let idleChannel=null, lastVisibleIdle=0, lastOwnRead=0, previouslyActive=false;
+  function resetIdleChannel(){
+    idleChannel?.close();idleChannel=null;lastVisibleIdle=0;lastOwnRead=0;previouslyActive=false;
+    if(!identity||typeof window.BroadcastChannel!=='function')return;
+    const scope=identity;
+    try{
+      idleChannel=new BroadcastChannel('bein-call-watch:'+scope);
+      idleChannel.onmessage=({data})=>{
+        if(identity!==scope||key()!==scope)return;
+        if(data==='visible-idle')lastVisibleIdle=performance.now();
+        if(data==='wake'){lastVisibleIdle=0;void poll();}
+      };
+    }catch{idleChannel=null;}
+  }
+  function scheduledPoll(){
+    const now=performance.now();
+    if(document.hidden&&idleChannel&&enabled&&!admissionPaused&&!session&&!modal&&!pendingRecordings.size&&
+       !calls.some(call=>!terminal(call))&&lastVisibleIdle>0&&now-lastVisibleIdle<2500&&
+       lastOwnRead>0&&now-lastOwnRead<15000){schedule();return;}
+    void poll();
+  }
   async function poll(){
     if(polling||!identity)return;polling=true;const generation=revision;
     try{
       const result=await api();if(generation!==revision||key()!==identity)return;
       enabled=result.enabled===true;admissionPaused=result.admission_paused===true;admissionResumeAt=Date.parse(result.admission_resume_at||'')||0;online=result.online===true;testNumber=/^[0-9]{5,22}$/.test(result.test_number||'')?result.test_number:'';calls=result.calls||[];
       sources=Array.isArray(result.sources)?result.sources:[];
+      lastOwnRead=performance.now();
+      const active=calls.some(call=>!terminal(call));
+      if(active&&!previouslyActive)idleChannel?.postMessage('wake');
+      if(!active&&enabled&&!admissionPaused&&!document.hidden)idleChannel?.postMessage('visible-idle');
+      previouslyActive=active;
       const s=session;if(admissionPaused&&!s&&modal)closeModal();if(s){s.controlBusySince=null;s.controlWarning='';}
       if(s&&!s.call?.id){const recovered=calls.find(c=>c.request_matches&&sameRoute(c,s.route));if(recovered)s.call=recovered;}
       if(s?.call?.id){
@@ -410,7 +437,7 @@
     const connecting=s?.sent&&s.call&&!s.stopping&&!terminal(s.call)&&!s.controlBusySince&&
       (!s.answered||!s.pcmSent||s.call.direction==='inbound'&&s.call.state!=='connected');
     const pausedDelay=admissionResumeAt>0?Math.min(30000,Math.max(250,admissionResumeAt-Date.now())):30000;
-    timer=setTimeout(()=>void poll(),!enabled?30000:(admissionPaused&&!s&&!pendingRecordings.size)?pausedDelay:connecting?500:2000);
+    timer=setTimeout(scheduledPoll,!enabled?30000:(admissionPaused&&!s&&!pendingRecordings.size)?pausedDelay:connecting?500:2000);
   }
   function mount(){
     const host=document.getElementById('operatorBrowserCallHost'),route=window.tenantOperator?.currentDialog;if(!host)return;
@@ -421,7 +448,7 @@
     button.innerHTML='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M7 3H4a1 1 0 0 0-1 1c0 9.4 7.6 17 17 17a1 1 0 0 0 1-1v-3l-5-2-2 2a14 14 0 0 1-7-7l2-2-2-5Z"/></svg>';
     button.onclick=()=>{if(session&&terminal(session.call)){release(session);session=null;}show(route);};host.append(button);
   }
-  function changed(){const fresh=key();if(fresh!==identity){revision++;if(session){diagnostic(session,'auth_changed');void stop(session);release(session);session=null;}closeModal();pendingRecordings.clear();identity=fresh;enabled=true;admissionPaused=false;admissionResumeAt=0;calls=[];sources=[];online=false;}mount();void poll();}
+  function changed(){const fresh=key();if(fresh!==identity){revision++;if(session){diagnostic(session,'auth_changed');void stop(session);release(session);session=null;}closeModal();pendingRecordings.clear();identity=fresh;resetIdleChannel();enabled=true;admissionPaused=false;admissionResumeAt=0;calls=[];sources=[];online=false;}mount();void poll();}
   document.addEventListener('tenant-profile',changed);document.addEventListener('tenant-chat-attachments-ready',mount);
   // Returning to a cached workspace can confirm the same login without
   // emitting tenant-profile. Resume promptly after that successful check.
@@ -434,7 +461,7 @@
   document.addEventListener('tenant-dialog-reauthorized',resumeAfterReauthorization);
   document.addEventListener('tenant-crm-reauthorized',resumeAfterReauthorization);
   document.addEventListener('tenant-calls-updated',event=>{enabled=true;const route=window.tenantOperator?.currentDialog;if(route&&String(route.channel_id)===String(event.detail?.channel_id)&&!String(route.conversation_id).endsWith('@g.us'))route.browser_call_available=true;mount();void poll();});
-  document.addEventListener('tenant-auth-invalid',()=>{revision++;clearTimeout(timer);release(session);session=null;identity='';sources=[];pendingRecordings.clear();enabled=false;closeModal();});
+  document.addEventListener('tenant-auth-invalid',()=>{revision++;clearTimeout(timer);release(session);session=null;identity='';resetIdleChannel();sources=[];pendingRecordings.clear();enabled=false;closeModal();});
   window.addEventListener('pagehide',()=>{stopRing();stopRingback();clearTimeout(timer);clearInterval(modal?.clockTimer);if(busy()){diagnostic(session,'page_hidden');void stop(session);}release(session);});
   document.addEventListener('visibilitychange',()=>{if(!document.hidden)void poll();});
   window.addEventListener('pageshow',event=>{if(event.persisted)void poll();});
