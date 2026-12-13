@@ -42,7 +42,7 @@ def _contact_where(profile, search):
     return f"c.archived_at IS NULL AND ({scoped}) AND {match}", [*args, *terms]
 
 
-def deals(cur, profile, search):
+def deals(cur, profile, search, *, lead_id=None):
     tenant = profile['tenant_id']
     policy = TenantPolicy(profile)
     if not policy.kommo_access() or not policy.allows_action('deals', 'view'):
@@ -60,7 +60,9 @@ def deals(cur, profile, search):
           = (p.tenant_id,p.resource,p.external_id,p.account_id,p.connection_generation)
         JOIN saas_crm_native_contacts c ON c.tenant_id=p.tenant_id
           AND c.id::text=l.value->'deal_fields'->>'contact_id'
-        WHERE d.tenant_id=%s::uuid AND d.deleted_at IS NULL AND {contact}""", [tenant, *args])
+        WHERE d.tenant_id=%s::uuid AND d.deleted_at IS NULL AND {contact}
+          {"AND d.kommo_lead_id=%s" if lead_id is not None else ""}""",
+        [tenant, *args, *([lead_id] if lead_id is not None else [])])
     from tenant_kommo_local_deal import project
     from tenant_kommo_deal_customer import _retained_contact_account
     seen, result = {}, []

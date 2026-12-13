@@ -91,6 +91,16 @@ def handler(member_from_request,origin,logger,*,company_relation=False):
                     return web.json_response({'success':True,**_jsonable(result)},headers={'Cache-Control':'no-store'})
                 if not policy.allows_action('deals','view'):
                     return web.json_response({'success':False,'error':'forbidden'},status=403,headers={'Cache-Control':'no-store'})
+                if deal_id and request.query.get('board_row') == '1':
+                    if not {'expected_tenant_id', 'expected_user_id'} <= request.query.keys():
+                        raise CRMContextError('contacts_context_changed', 409)
+                    pipeline = request.query.get('pipeline_id')
+                    if pipeline is not None and (not 1 <= len(pipeline) <= 180 or pipeline != pipeline.strip() or not pipeline.isprintable()):
+                        raise ValueError('invalid_pipeline')
+                    rows = await record_read_io.run(list_deals, tenant_id, request.query.get('search', ''),
+                        1, actor_id=actor, pipeline_id=pipeline, deal_id=deal_id)
+                    return web.json_response({'success': True, 'deal': _jsonable(rows[0]) if rows else None},
+                                             headers={'Cache-Control': 'no-store'})
                 if deal_id and request.query.get('notes')=='1':
                     from tenant_sales_deal_events import notes
                     result=await record_read_io.run(notes,tenant_id,actor,deal_id)
