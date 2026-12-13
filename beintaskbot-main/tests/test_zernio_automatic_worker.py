@@ -193,6 +193,14 @@ def test_signed_tiktok_arrival_can_send_once_or_stop_after_takeover(db,monkeypat
     rows=db.execute("SELECT state FROM saas_ai_conversation_state WHERE tenant_id=%s::uuid AND provider='tiktok'",(A,))
     assert rows==([{"state":"human"}] if handoff else [])
 
+    events=db.execute("SELECT timeline_event FROM saas_zernio_tiktok_automatic_turns WHERE timeline_event IS NOT NULL")
+    if handoff:
+        assert len(events)==1
+        assert events[0]["timeline_event"]["trigger_name"]=="Synthetic handoff"
+        assert events[0]["timeline_event"]["reason"]=="trigger_reply_sent_then_handoff"
+    else:
+        assert events==[]
+
     if repeat_mode:
         first_at=datetime.now(timezone.utc)-timedelta(milliseconds=50)
         def receipt(ident,text,when,direction='outgoing'):

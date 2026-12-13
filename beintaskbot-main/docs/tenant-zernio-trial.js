@@ -602,6 +602,16 @@
     const title=el('span',(item.employee_name?item.employee_name+' · ':'')+label);
     node.append(title);
     if(internal){const body=el('span',item.note,'');body.dataset.internalCommentBody='';node.append(body);}
+    if(!internal&&item.kind==='ai_dialog_transferred'&&item.trigger_name){
+      const reasons={
+        trigger_handoff:['Триггер остановил автоматические ответы','Triqqer avtomatik cavabları dayandırdı','Trigger stopped automatic replies'],
+        trigger_reply_sent_then_handoff:['Передано после ответа AI','AI cavabından sonra ötürüldü','Handed off after the AI reply'],
+        tiktok_automatic_send_unknown:['Отправка не подтверждена, AI остановлен','Göndəriş təsdiqlənmədi, AI dayandırıldı','Delivery unconfirmed, AI stopped'],
+        trigger_handoff_without_reply:['AI не подготовил ответ','AI cavab hazırlamadı','The AI did not produce a reply'],
+      };
+      const reason=reasons[item.reason]?.[({ru:0,az:1,en:2})[language]??0];
+      node.append(el('span',item.trigger_name+(reason?' · '+reason:'')));
+    }
     const time=el('time');time.dateTime=String(item.at||'');
     const parsed=new Date(item.at);time.textContent=Number.isNaN(parsed.getTime())?'':parsed.toLocaleTimeString([], {hour:'2-digit',minute:'2-digit'});
     node.append(time);
@@ -613,7 +623,7 @@
     for(const message of view.messages){const node=view.nodes.get(message.id);if(node)entries.push({at:message.happened_at,node,id:message.id});}
     const addEvent=(item,internal)=>{
       const key=(internal?'note:':'event:')+item.id;
-      const fingerprint=JSON.stringify([item.at,item.kind,item.employee_name,internal?item.note:null,window.tenantI18n?.language]);
+      const fingerprint=JSON.stringify([item.at,item.kind,item.employee_name,internal?item.note:null,item.trigger_name,item.reason,window.tenantI18n?.language]);
       let cached=view.timelineNodes.get(key);
       if(cached?.fingerprint!==fingerprint){
         cached={fingerprint,node:renderTimelineEvent(item,internal)};
