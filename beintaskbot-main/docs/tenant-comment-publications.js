@@ -32,8 +32,8 @@
     let preview=heading.querySelector('.operator-publication-caption-preview');
     if(!trigger){
       const wrapper=document.createElement('span');wrapper.className='operator-publication-caption-control';
-      trigger=document.createElement('button');trigger.type='button';trigger.className='outline operator-publication-caption-trigger';
-      trigger.textContent='⋯';trigger.setAttribute('aria-expanded','false');
+      trigger=document.createElement('button');trigger.type='button';trigger.className='operator-publication-caption-trigger';
+      trigger.setAttribute('aria-expanded','false');
       const labels={ru:'Текст публикации',az:'Paylaşımın mətni',en:'Publication caption'};
       trigger.setAttribute('aria-label',labels[window.tenantI18n?.language]||labels.en);
       preview=document.createElement('span');preview.className='operator-publication-caption-preview';
@@ -56,6 +56,7 @@
       wrapper.append(trigger,preview);heading.replaceChildren(wrapper);
     }
     if(preview.textContent===caption&&(preview.querySelector('a')?.getAttribute('href')||'')===(url||''))return;
+    trigger.textContent=caption;
     trigger.setAttribute('aria-expanded','false');
     if(!url){preview.textContent=caption;return;}
     const link=document.createElement('a');link.href=url;link.target='_blank';

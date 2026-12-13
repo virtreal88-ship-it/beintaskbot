@@ -2201,8 +2201,9 @@
       .operator-comment-quote{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:var(--muted)}
       .operator-comment-quote-parent{min-width:0;padding-inline-start:7px;border-inline-start:2px solid var(--brand)}
       .operator-publication-head{position:relative;z-index:2}
-      .operator-publication-caption-control{display:inline-flex}
-      .operator-publication-caption-trigger{min-width:38px;min-height:34px;padding:2px 8px}
+      .operator-publication-caption-control{display:block;min-width:0}
+      #operatorDialogs .operator-publication-caption-trigger{display:block;box-sizing:border-box;width:100%;min-width:0;min-height:34px;margin:0;padding:2px 0;border:0;background:transparent;box-shadow:none;color:var(--ink);text-align:start;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+      #operatorDialogs .operator-publication-caption-trigger:focus-visible{outline:2px solid var(--brand);outline-offset:2px}
       .operator-publication-caption-preview{display:none;position:absolute;inset-inline:8px;top:calc(100% - 8px);max-width:660px;max-height:45dvh;box-sizing:border-box;overflow:auto;overscroll-behavior:contain;padding:12px;border:1px solid var(--line);border-radius:12px;background:var(--card);color:var(--ink);white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.45}
       .operator-publication-caption-trigger[aria-expanded=true]+.operator-publication-caption-preview{display:block}
       @media(hover:hover){
@@ -2211,7 +2212,8 @@
       .operator-publication-caption-preview a{color:var(--brand);text-decoration:underline;text-underline-offset:2px}
       .operator-comment-actions-popup{display:inline-block;position:relative}
       .operator-comment-actions-popup[open]+.operator-comment-reply-inline>button,.operator-comment-actions:has(.operator-comment-reply-inline>button[hidden])>.operator-comment-actions-popup{display:none}
-      .operator-comment-reply-unavailable{align-self:center;color:var(--muted);font-size:11px}
+      .operator-comment-reply-unavailable,.operator-comment-open-original{align-self:center;font-size:11px}
+      .operator-comment-reply-unavailable{color:var(--muted)}
       .operator-comment-actions-popup>summary{min-width:26px;cursor:pointer;padding:3px 6px}
       .operator-comment-composer .operator-comment-send{border-radius:20px;background:var(--brand);color:var(--on-brand,#fff)}
       .operator-comment-composer .operator-comment-send:disabled{opacity:.55}
