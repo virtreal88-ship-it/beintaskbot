@@ -83,7 +83,7 @@ const server=http.createServer((req,res)=>{const u=new URL(req.url,'http://fixtu
    assert.equal(await modal.locator('#nativeDealResponsible option').first().textContent(),'Не назначен');
    await modal.getByRole('button',{name:'Сохранить',exact:true}).waitFor();
    await page.evaluate(()=>window.tenantI18n.setLanguage('en'));
-   await modal.getByRole('dialog',{name:'Create deal'}).waitFor();
+   await modal.getByRole('dialog',{name:'Create lead'}).waitFor();
    await modal.getByRole('button',{name:'Close',exact:true}).click();
    assert.deepEqual(localized.errors,[]);
  }finally{await localized.context.close()}

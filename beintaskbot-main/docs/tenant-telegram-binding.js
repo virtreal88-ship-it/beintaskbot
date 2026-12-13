@@ -1,6 +1,7 @@
 (() => {
   'use strict';
   let scope = '', card = null, pending = null, hydrated = false, observer = null;
+  const label = (az, en, ru) => ({az, en, ru})[window.tenantI18n?.language] || az;
   const call = async (method, signal) => {
     const response = await fetch('/api/platform/telegram/binding', {method, signal,
       credentials: 'same-origin', cache: 'no-store',
@@ -22,8 +23,8 @@
       const data = await call('GET', operation.signal);
       if (card !== current || operation.signal.aborted) return;
       state.textContent = data.bound ?
-        'Telegram qoşulub. AI məsləhət bildirişləri bu hesab üçün göndərilə bilər.' :
-        'Telegram qoşulmayıb. Bildirişlər yalnız kabinetdə görünəcək.';
+        label('Telegram qoşulub. AI məsləhət bildirişləri bu hesab üçün göndərilə bilər.', 'Telegram is connected. This account can receive AI consultation notifications.', 'Telegram подключён. Аккаунт может получать уведомления об ИИ-консультациях.') :
+        label('Telegram qoşulmayıb. Bildirişlər yalnız kabinetdə görünəcək.', 'Telegram is disconnected. Notifications appear only in your workspace.', 'Telegram не подключён. Уведомления доступны только в кабинете.');
       button.hidden = !!data.bound;
       button.disabled = false;
     } catch (error) {
@@ -48,6 +49,9 @@
     current.className = 'panel';
     current.hidden = true;
     current.innerHTML = '<h2>Telegram bildirişləri</h2><p class="sub" data-state>Yoxlanılır…</p><button class="outline" type="button" data-bind disabled>Telegramı qoş</button>';
+    current.querySelector('h2').textContent = label('Telegram bildirişləri', 'Telegram notifications', 'Уведомления Telegram');
+    current.querySelector('[data-state]').textContent = label('Yoxlanılır…', 'Checking…', 'Проверяем…');
+    current.querySelector('[data-bind]').textContent = label('Telegramı qoş', 'Connect Telegram', 'Подключить Telegram');
     host.append(current);
     observer = new MutationObserver(refresh);
     observer.observe(current, {attributes:true,attributeFilter:['hidden']});
@@ -61,7 +65,7 @@
         if (card !== current || operation.signal.aborted || !visible()) return;
         if (!data.deep_link) throw Error('Bot link is unavailable. Try again after the bot starts.');
         window.open(data.deep_link, '_blank', 'noopener');
-        state.textContent = 'Telegramda açılan bir dəfəlik linki təsdiqləyin. Link 15 dəqiqə qüvvədədir.';
+        state.textContent = label('Telegramda açılan bir dəfəlik linki təsdiqləyin. Link 15 dəqiqə qüvvədədir.', 'Confirm the one-time link in Telegram. It expires in 15 minutes.', 'Подтвердите одноразовую ссылку в Telegram. Она действует 15 минут.');
       } catch (error) {
         if (card === current && !operation.signal.aborted) state.textContent = error.message;
       } finally {
