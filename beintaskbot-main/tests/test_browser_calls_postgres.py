@@ -150,3 +150,70 @@ def test_claimed_inbound_call_does_not_create_missed_dialog_event(managed):
     calls.sync(cfg,snapshot(3,ended=[provider('ended')]))
     assert db.execute("SELECT id FROM saas_crm_messages WHERE message_type='call_missed'")==[]
     db.commit()
+
+def _sse_worker(dsn, tenant, result):
+    import asyncio
+    import sys
+    import tenant_call_events as events
+    events._database_url = lambda: dsn
+    async def receive():
+        async with events.CallWakeBus().subscribe(tenant) as queue:
+            result.put('ready')
+            result.put(await asyncio.wait_for(queue.get(), 12))
+    if sys.platform == 'win32':
+        asyncio.set_event_loop_policy(asyncio.WindowsSelectorEventLoopPolicy())
+    asyncio.run(receive())
+
+
+def test_gateway_commit_wakes_another_worker(managed):
+    import multiprocessing
+    db, _, cfg = managed
+    ctx = multiprocessing.get_context('spawn')
+    result = ctx.Queue()
+    worker = ctx.Process(target=_sse_worker, args=(db.dsn, str(A), result))
+    worker.start()
+    try:
+        assert result.get(timeout=20) == 'ready'
+        calls.sync(cfg, snapshot(2, active=[provider(peer=CONVERSATION)]))
+        assert result.get(timeout=12) is True
+        worker.join(10)
+        assert worker.exitcode == 0
+    finally:
+        if worker.is_alive():
+            worker.terminate()
+            worker.join()
+        result.close()
+
+def test_open_stream_rechecks_permission_before_each_wake():
+    import asyncio
+    from contextlib import asynccontextmanager
+    from aiohttp import web
+    from aiohttp.test_utils import TestClient, TestServer
+    from tenant_call_events import stream
+
+    async def scenario():
+        queue = asyncio.Queue()
+        allowed = True
+
+        class Bus:
+            @asynccontextmanager
+            async def subscribe(self, tenant):
+                yield queue
+
+        async def status():
+            return {'enabled': allowed, 'calls': [{'state': 'incoming'}] if allowed else []}
+
+        async def handler(request):
+            return await stream(request, 'tenant', Bus(), status)
+
+        app = web.Application()
+        app.router.add_get('/events', handler)
+        async with TestClient(TestServer(app)) as client:
+            response = await client.get('/events')
+            queue.put_nowait(True)
+            first = await asyncio.wait_for(response.content.readuntil(b'data: wake\n\n'), 2)
+            assert first.endswith(b'data: wake\n\n')
+            allowed = False
+            queue.put_nowait(True)
+            assert await asyncio.wait_for(response.read(), 2) == b''
+    asyncio.run(scenario())

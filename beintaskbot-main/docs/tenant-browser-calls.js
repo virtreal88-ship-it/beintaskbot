@@ -369,7 +369,31 @@
   }
   // Peers exchange wake-ups only. Each tab reads call metadata with its own session.
   let idleChannel=null, lastVisibleIdle=0, lastOwnRead=0, previouslyActive=false;
+  let events=null, lastPulse=0, reconnectAfter=0, pendingWake=false;
+  function closeEvents(){
+    if(events)events.close();
+    events=null;lastPulse=0;pendingWake=false;
+  }
+  function wakePoll(){
+    if(polling)pendingWake=true;
+    else void poll();
+  }
+  function connectEvents(){
+    if(events||!enabled||!identity||Date.now()<reconnectAfter||typeof EventSource!=='function')return;
+    const source=new EventSource('/api/platform/browser-calls/events?'+query());
+    events=source;
+    source.onopen=()=>{if(events===source){lastPulse=performance.now();wakePoll();}};
+    source.addEventListener('pulse',()=>{if(events===source)lastPulse=performance.now();});
+    source.onmessage=()=>{if(events===source){lastPulse=performance.now();wakePoll();}};
+    source.onerror=()=>{
+      if(events!==source)return;
+      const wasOpen=lastPulse>0;
+      closeEvents();reconnectAfter=Date.now()+15000;
+      if(wasOpen)wakePoll();
+    };
+  }
   function resetIdleChannel(){
+    closeEvents();reconnectAfter=0;
     idleChannel?.close();idleChannel=null;lastVisibleIdle=0;lastOwnRead=0;previouslyActive=false;
     if(!identity||typeof window.BroadcastChannel!=='function')return;
     const scope=identity;
@@ -384,6 +408,11 @@
   }
   function scheduledPoll(){
     const now=performance.now();
+    if(events&&lastPulse>0&&now-lastPulse>16000){closeEvents();reconnectAfter=Date.now()+2000;}
+    if(enabled&&!admissionPaused&&!session&&!modal&&!pendingRecordings.size&&!calls.some(call=>!terminal(call))&&
+       events?.readyState===1&&lastPulse>0&&now-lastPulse<=16000&&lastOwnRead>0&&now-lastOwnRead<30000){
+      schedule();return;
+    }
     if(document.hidden&&idleChannel&&enabled&&!admissionPaused&&!session&&!modal&&!pendingRecordings.size&&
        !calls.some(call=>!terminal(call))&&lastVisibleIdle>0&&now-lastVisibleIdle<2500&&
        lastOwnRead>0&&now-lastOwnRead<15000){schedule();return;}
@@ -395,6 +424,7 @@
       const result=await api();if(generation!==revision||key()!==identity)return;
       enabled=result.enabled===true;admissionPaused=result.admission_paused===true;admissionResumeAt=Date.parse(result.admission_resume_at||'')||0;online=result.online===true;testNumber=/^[0-9]{5,22}$/.test(result.test_number||'')?result.test_number:'';calls=result.calls||[];
       sources=Array.isArray(result.sources)?result.sources:[];
+      if(enabled)connectEvents();else closeEvents();
       lastOwnRead=performance.now();
       const active=calls.some(call=>!terminal(call));
       if(active&&!previouslyActive)idleChannel?.postMessage('wake');
@@ -427,8 +457,8 @@
         if(now-s.controlBusySince<6000){s.controlWarning='Сервер занят. Проверяем состояние звонка…';draw();return;}
         diagnostic(s,'control_unavailable');s.controlWarning='';s.error='Связь управления не восстановлена. Завершаем звонок.';
       }
-      if(s)diagnostic(s,e.status===403?'auth_changed':'control_unavailable');online=false;sources=sources.map(source=>({...source,online:false}));if(e.status===403){enabled=false;release(session);session=null;pendingRecordings.clear();closeModal();}else {if(session&&!session.stopping)void stop(session);if(modal)modal.error.textContent='Связь управления потеряна. Микрофон выключен; проверяем завершение звонка…';}draw();}
-    finally{polling=false;schedule();}
+      if(s)diagnostic(s,e.status===403?'auth_changed':'control_unavailable');online=false;sources=sources.map(source=>({...source,online:false}));if(e.status===403){closeEvents();enabled=false;release(session);session=null;pendingRecordings.clear();closeModal();}else {if(session&&!session.stopping)void stop(session);if(modal)modal.error.textContent='Связь управления потеряна. Микрофон выключен; проверяем завершение звонка…';}draw();}
+    finally{polling=false;if(pendingWake){pendingWake=false;void poll();}else schedule();}
   }
   function schedule(){
     clearTimeout(timer);

@@ -620,6 +620,7 @@ def sync(c,data):
                     cur.execute('''INSERT INTO saas_browser_calls(id,tenant_id,gateway_id,boot_id,channel_id,conversation_id,lead_id,peer_jid,
                       provider_id,direction,state) VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,'inbound','incoming')''',
                       (incoming_id,c['tenant_id'],c['gateway_id'],boot,c['channel_id'],target['conversation_id'],target['lead_id'],item['peer_jid'],item['provider_id']))
+                    cur.execute("SELECT pg_notify('bein_browser_call_incoming',%s)",(str(c['tenant_id']),))
                     if c.get('managed'):
                         from tenant_dialog_lifecycle import note_inbound_call
                         note_inbound_call(cur,c['tenant_id'],c['channel_id'],target['conversation_id'],incoming_id)
