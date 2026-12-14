@@ -513,6 +513,10 @@ function TasksTable({ rows = [], settings = {}, hideCompletion = false }) {
         const clientPhone=String(task.customer_phone??task.phone??'').trim();
         const due=Date.parse(task.due_at||'');
         const overdue=status==='open'&&task.completed!==true&&Number.isFinite(due)&&due<Date.now();
+        const priorityLabel = settings.priorityLabel?.(task);
+        const priorityBadge = priorityLabel && (
+          <span className="task-priority-badge" data-task-priority={task.priority}>{priorityLabel}</span>
+        );
         const deadline=<Text as="span" data-task-feed-deadline="" data-task-feed-overdue={overdue?'':undefined} fontSize="xs"
           color={overdue?'fg.error':'app.muted'} style={overdue?{color:'var(--app-task-overdue,#c73737)'}:undefined} minW="0" overflowWrap="anywhere">
           {labels.due}: {task.due_at ? formatDate(task.due_at) : labels.none}
@@ -535,6 +539,7 @@ function TasksTable({ rows = [], settings = {}, hideCompletion = false }) {
             {!hideCompletion&&deadline}
           </Box>
           {(!hideCompletion||settings.pendingMove?.(task))&&<Flex gap="2" wrap="wrap" align="center">
+            {!hideCompletion&&priorityBadge}
             {!hideCompletion&&<StatusBadge tone={status === 'completed' ? 'gray' : 'green'}>{labels[status]}</StatusBadge>}
             {settings.pendingMove?.(task) && <Button minH="44px" variant="outline" onClick={event=>{event.stopPropagation();settings.onCheckMove?.(id,task);}}>{labels.check || 'Check original request'}</Button>}
             {!hideCompletion && !native && status === 'open' && (settings.canComplete ? settings.canComplete(task) === true : settings.complete !== false) && (settings.completionId ? settings.completionId(id)!==null : Number.isSafeInteger(Number(id))) && <Button minH="44px" colorPalette="brand" variant="outline" data-task-complete={id}>{labels.complete}</Button>}
@@ -544,7 +549,7 @@ function TasksTable({ rows = [], settings = {}, hideCompletion = false }) {
             <Button data-task-flow-open={id} variant="plain" h="auto" minH={hideCompletion?"0":"44px"} p="0" w="100%" whiteSpace="normal" textAlign="start" justifyContent="start" onClick={event=>{event.stopPropagation();settings.onOpen(id,task);}}>
               <Text as="span" data-task-description="" w="100%" fontSize="sm" fontWeight="400" color="app.ink" whiteSpace="pre-wrap" overflowWrap="anywhere">{description}</Text>
             </Button> : <Text data-task-description="" w="100%" fontSize="sm" fontWeight="400" color="app.ink" whiteSpace="pre-wrap" overflowWrap="anywhere">{description}</Text>)}
-          {hideCompletion&&<Flex data-task-card-footer="" w="100%">{deadline}</Flex>}
+          {hideCompletion&&<Flex data-task-card-footer="" w="100%" justify="space-between" align="center" gap="2" wrap="wrap">{deadline}{priorityBadge}</Flex>}
         </Flex>;
       })}
     </Flex>
