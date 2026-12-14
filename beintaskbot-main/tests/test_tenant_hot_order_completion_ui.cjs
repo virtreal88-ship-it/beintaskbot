@@ -13,7 +13,7 @@ class Element {
 const nav=new Element(),$=id=>elements.get(id),posts=[],session=new Map();
 const document={getElementById:$,querySelector:()=>nav,querySelectorAll:()=>[],createElement:()=>new Element(),head:new Element(),body:new Element(),
   addEventListener:(name,listener)=>events[name]=listener,dispatchEvent:event=>events[event.type]?.(event)};
-const profile=(tenant='company-a',role='owner',enabled=true)=>({success:true,member:{tenant_id:tenant,telegram_id:20,role},capabilities:{modules:{hot_orders:enabled,tasks:enabled}}});
+const profile=(tenant='company-a',role='owner',enabled=true)=>({success:true,member:{tenant_id:tenant,telegram_id:20,role},capabilities:{modules:{hot_orders:enabled,tasks:enabled},actions:{hot_orders:{update:enabled&&role==='owner'}}}});
 const row={id:'aaaaaaaa-aaaa-4aaa-aaaa-aaaaaaaaaaaa',client_name:'<Client>',service_name:'Təmir',description:'<unsafe>',result_text:'<Result>',updated_at:'2026-10-08T12:00:00+00:00',actions:{complete:true,approve:true,reject:true}};
 let current=profile(),fails=true,deferred=null,uuid=0;
 const reply=(data,status=200)=>({ok:status===200,status,json:async()=>data});
