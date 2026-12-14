@@ -17691,6 +17691,11 @@ async def serve_deal_page(request: web.Request) -> web.Response:
     return web.FileResponse(html_path)
 
 
+async def serve_support_page(request: web.Request) -> web.FileResponse:
+    from public_integration_pages import localized_page
+    return localized_page(request, "support")
+
+
 async def serve_privacy_policy(request: web.Request) -> web.Response:
     from public_integration_pages import localized_page
     localized = localized_page(request, "privacy")
@@ -19007,6 +19012,7 @@ def _register_tenant_web_routes(app_web: web.Application) -> None:
     app_web.router.add_get("/webapp/", serve_webapp)
     app_web.router.add_get("/{filename:manifest\\.json|sw\\.js|icon-192\\.png|icon-512\\.png|apple-touch-icon\\.png}", serve_web_asset)
     app_web.router.add_get("/deal.html", serve_deal_page)
+    app_web.router.add_get("/support", serve_support_page)
     app_web.router.add_get("/privacy-policy", serve_privacy_policy)
     app_web.router.add_get("/moderation/login", serve_moderation_login)
     app_web.router.add_post("/api/platform/moderation/login", handle_moderation_login)

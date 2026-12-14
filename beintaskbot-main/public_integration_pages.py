@@ -17,7 +17,7 @@ def localized_page(request: web.Request, kind: str) -> web.FileResponse | None:
         ("privacy", "en"): "privacy-policy-en.html",
         ("privacy", "ru"): "privacy-policy.html",
     }
-    filename = filenames.get((kind, language))
+    filename = "support.html" if kind == "support" else filenames.get((kind, language))
     if filename is None:
         return None
     path = Path(__file__).resolve().parent / "docs" / filename
