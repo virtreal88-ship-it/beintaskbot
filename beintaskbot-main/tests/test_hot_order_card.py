@@ -85,7 +85,8 @@ def test_edit_legacy_order_checks_version_and_rights(deal_workspace, db, monkeyp
     assert denied.value.status==403
 
 
-def test_kommo_inherits_only_verified_current_mappings(deal_workspace, db):
+def test_kommo_inherits_only_verified_current_mappings(deal_workspace, db, monkeypatch):
+    monkeypatch.setattr(card,'_connect',lambda:db)
     owner, customer, _ = records(db)
     deal = {'source':'kommo','id':'1234'}
     raw = {'_embedded':{'contacts':[{'id':11},{'id':12,'is_main':True}],'companies':[{'id':13}]}}
@@ -106,6 +107,19 @@ def test_kommo_inherits_only_verified_current_mappings(deal_workspace, db):
     db.commit()
     saved = orders.create_order(owner,command(deal=deal,customer={}))
     assert saved['client_name']=='CRM client'
+    db.execute("""INSERT INTO saas_crm_messages(id,tenant_id,kommo_lead_id,external_id,channel,direction,body)
+        VALUES(gen_random_uuid(),%s,1234,'exact','Kommo','incoming','Direct history'),
+              (gen_random_uuid(),%s,1234,'connect','Connect:synthetic','incoming','Wrong source'),
+              (gen_random_uuid(),%s,1234,'other','Kommo','incoming','Other tenant')""", (A,A,B))
+    db.commit()
+    query={'order_id':saved['id'],'deal_id':deal['id']}
+    assert [m['external_id'] for m in card.kommo_history(PROFILE,query)['messages']]==['exact']
+    with pytest.raises(orders.TenantHotOrderError) as mismatch:
+        card.kommo_history(PROFILE,{**query,'deal_id':'1235'})
+    assert mismatch.value.status==404
+    with pytest.raises(orders.TenantHotOrderError) as foreign:
+        card.kommo_history({'tenant_id':B,'telegram_id':22},query)
+    assert foreign.value.status in (403,404)
     with db.cursor() as cur:
         cur.execute('SELECT contact_id::text,company_id::text FROM saas_hot_orders WHERE id=%s',(saved['id'],))
         assert cur.fetchone()==customer
@@ -159,7 +173,10 @@ def test_responsible_choice_persists_and_rejects_foreign_member(deal_workspace, 
     owner, _, _ = records(db)
     order = orders.create_order(owner,command(responsible_id='11'))
     assert order['responsible_id']=='11'
-    assert card.detail(PROFILE,order['id'])['order']['responsible_id']=='11'
+    assignee=card.detail(PROFILE,order['id'])['order']
+    assert assignee['responsible_id']=='11'
+    assert assignee['responsible_name']
+    assert orders.list_orders(owner,order_id=order['id'])['orders'][0]['responsible_name']==assignee['responsible_name']
     assert any(person['id']=='11' for person in card.assignees(PROFILE,order['id']))
     data={'order_id':order['id'],'request_id':str(uuid4()),'expected_updated_at':order['updated_at'],
           'description':'Assignment update','address':'','price':'','responsible_id':'22'}

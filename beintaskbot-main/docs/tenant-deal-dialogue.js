@@ -1,6 +1,6 @@
 /* The deal owns selection and visibility. The operator pane owns the conversation. */
 (() => {
-  function mount({panel,chat,modal,source,id,member,api,current,legacyChat,openLegacyChat,selectDialog,crmContact,loadRelated}){
+  function mount({panel,chat,modal,source,id,member,api,current,legacyChat,openLegacyChat,selectDialog,crmContact,loadRelated,readDirectHistory}){
     const c=({
       ru:{title:'Диалоги',loading:'Загружаем диалог…',empty:'К сделке не привязан доступный диалог.',error:'Не удалось загрузить диалог.',retry:'Повторить',choose:'Выберите диалог',back:'К выбору диалога',direct:'Напрямую',contact:'По контакту',company:'По компании',relationshipError:'Часть связей CRM временно недоступна.',responsible:'Ответственный'},
       az:{title:'Dialoqlar',loading:'Dialoq yüklənir…',empty:'Sövdələşməyə əlçatan dialoq bağlanmayıb.',error:'Dialoqu yükləmək mümkün olmadı.',retry:'Təkrar et',choose:'Dialoq seçin',back:'Dialoq seçiminə qayıt',direct:'Birbaşa',contact:'Əlaqəyə görə',company:'Şirkətə görə',relationshipError:'CRM əlaqələrinin bir qismi müvəqqəti əlçatan deyil.',responsible:'Məsul şəxs'},
@@ -164,9 +164,10 @@
       linkedHeader.replaceChildren(avatar,content);
       linkedHeader.hidden=false;
     }
-    let verifiedArchive=null;
+    let verifiedDirect=null;
+    const verifyDirect=!!legacy&&(legacy.savedKommo||!!readDirectHistory);
     const mergeLegacy=items=>{
-      const direct=legacy?.savedKommo?verifiedArchive:legacy;
+      const direct=verifyDirect?verifiedDirect:legacy;
       return direct&&!items.some(route=>route.provider==='kommo'&&String(route.lead_id)===String(id))?[direct,...items]:items;
     };
     function updateSelection(route){
@@ -463,9 +464,11 @@
       const query=new URLSearchParams({lead_id:String(id),limit:'40',retained_archive:'1',
         expected_tenant_id:member.tenant_id,expected_user_id:member.telegram_id});
       if(cursor){query.set('cursor',cursor);query.set('archive_key',key);}
-      const result=await api('/api/platform/crm/chat/history?'+query,{signal});
+      const result=readDirectHistory?await readDirectHistory(signal,cursor,key):
+        await api('/api/platform/crm/chat/history?'+query,{signal});
       if(result?.source!=='cache'||!Array.isArray(result.messages))throw Error(c.error);
-      if(result.messages.length&&(!/^[a-f0-9]{64}$/.test(result.archive_key||'')||
+      if(result.messages.length&&(!readDirectHistory||result.archive_key||result.archive_channel)&&
+          (!/^[a-f0-9]{64}$/.test(result.archive_key||'')||
           typeof result.archive_channel!=='string'||!result.archive_channel.trim()||
           /^connect(?::|$)/i.test(result.archive_channel.trim())))throw Error(c.error);
       return result;
@@ -489,7 +492,7 @@
           if(result.archive_key!==route.archiveKey||result.archive_channel!==route.archiveChannel){message(c.empty);return;}
           const fresh=document.createDocumentFragment();
           for(const m of result.messages){
-            if(m?.channel!==route.archiveChannel||!['incoming','outgoing'].includes(m.direction)||
+            if((route.archiveChannel&&m?.channel!==route.archiveChannel)||!['incoming','outgoing'].includes(m?.direction)||
                !m.external_id||seen.has(String(m.external_id)))continue;
             seen.add(String(m.external_id));
             const row=document.createElement('article'),signature=document.createElement('span'),
@@ -550,7 +553,7 @@
       if(!visible())return;
       stopConversation();
       updateSelection(route);
-      if(route.savedKommo){await showSavedKommo(route);return;}
+      if(route.savedKommo||route.cachedKommo){await showSavedKommo(route);return;}
       if(route.legacy){
         showHeader(route);tools.replaceChildren();
         body.append(chat);
@@ -602,13 +605,13 @@
     async function resolve(preferredLink=null){
       if(!visible()||request)return;
       const mayList=!!member&&window.tenantOperator?.hasRight?.('dialogs');
-      if(!mayList&&(!legacy?.savedKommo||!member)){
-        if(legacy&&!legacy.savedKommo){routes=[legacy];renderChoices();void show(legacy);}else message(c.empty);
+      if(!mayList&&(!verifyDirect||!member)){
+        if(legacy&&!verifyDirect){routes=[legacy];renderChoices();void show(legacy);}else message(c.empty);
         return;
       }
       const controller=new AbortController();
       request=controller;
-      verifiedArchive=null;
+      verifiedDirect=null;
       relationshipError=false;
       if(source==='kommo')offlineReadOnly=true;
       routes=null;
@@ -624,7 +627,7 @@
       try{
         const [linked,archive]=await Promise.allSettled([
           mayList?(loadRelated?loadRelated(controller.signal).then(result=>({result})):api('/api/platform/ai/dialogs/for-deal?'+query,{signal:controller.signal})):Promise.resolve(null),
-          legacy?.savedKommo?readSavedKommo(controller.signal):Promise.resolve(null)
+          verifyDirect?readSavedKommo(controller.signal):Promise.resolve(null)
         ]);
         if(!visible()||controller.signal.aborted)return;
         const related=linked.status==='fulfilled'?linked.value?.result:null;
@@ -633,12 +636,12 @@
         // Never fall back past a stale or invalid authenticated context.
         const authLost=linked.status==='rejected'&&[401,409].includes(linked.reason?.status);
         if(!authLost&&hint?.messages?.length){
-          verifiedArchive={...legacy,archiveChannel:hint.archive_channel,archiveKey:hint.archive_key,firstPage:hint};
+          verifiedDirect={...legacy,cachedKommo:!!readDirectHistory,archiveChannel:hint.archive_channel,archiveKey:hint.archive_key,firstPage:hint};
         }
         const phone=related?.compose_phone;
         composePhone=typeof phone==='string'&&/^\+[1-9]\d{5,14}$/.test(phone)?phone:'';
         offlineReadOnly=legacy?.savedKommo===true||related?.offline_read_only===true;
-        routes=offlineReadOnly&&!verifiedArchive?(related?.dialogs||[]):mergeLegacy(related?.dialogs||[]);
+        routes=offlineReadOnly&&!verifiedDirect?(related?.dialogs||[]):mergeLegacy(related?.dialogs||[]);
         renderChoices();
         relationshipError=!!Object.keys(related?.source_errors||{}).length;
         canFindWhatsApp=!loadRelated&&related?.can_find_whatsapp===true;
@@ -647,7 +650,7 @@
         const selected=(typeof preferredLink==='string'&&routes.find(route=>route.deal_link_id===preferredLink))||
           routes.find(item=>item.provider==='kommo'&&String(item.lead_id)===String(id))||routes[0];
         if(selected){
-          if(verifiedArchive&&selected!==verifiedArchive)delete verifiedArchive.firstPage;
+          if(verifiedDirect&&selected!==verifiedDirect)delete verifiedDirect.firstPage;
           void show(selected);
         }else if(relationshipError||[linked,archive].some(result=>result.status==='rejected'&&
                  ![401,403,404,409].includes(result.reason?.status)))message(c.error,resolve);

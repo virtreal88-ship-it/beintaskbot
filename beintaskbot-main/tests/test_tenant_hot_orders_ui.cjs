@@ -10,7 +10,7 @@ const input=name=>form().elements.namedItem(name), save=()=>document.querySelect
 const submit=()=>form().onsubmit({preventDefault(){}});
 const requests=[],posts=[];
 function me(tenant='company-a',enabled=true) {return {success:true,member:{tenant_id:tenant,telegram_id:20,role:'owner',active:true,permissions:['hot_orders']},capabilities:{modules:{hot_orders:enabled},hot_orders:{can_create:enabled,can_claim:false,services:[{id:'repair',name:'Təmir'}]}}};}
-const row=(tenant,client='Client')=>({id:'aaaaaaaa-aaaa-4aaa-aaaa-aaaaaaaaaaaa',tenant_id:tenant,client_name:client,description:'<script>unsafe</script>',service_id:'repair',service_name:'Təmir',status:'open',created_at:'2026-10-08T12:00:00Z',actions:{claim:false,cancel:true,release:false,delete:true}});
+const row=(tenant,client='Client')=>({id:'aaaaaaaa-aaaa-4aaa-aaaa-aaaaaaaaaaaa',tenant_id:tenant,client_name:client,responsible_id:'20',responsible_name:'Assigned employee',description:'<script>unsafe</script>',service_id:'repair',service_name:'Təmir',status:'open',created_at:'2026-10-08T12:00:00Z',actions:{claim:false,cancel:true,release:false,delete:true}});
 const reply=(body,status=200)=>({ok:status===200,status,json:async()=>body});
 let current=me(),postFails=true,deferred=null,uuid=0,removed=false,confirmed=true;
 async function fetch(url,options={}) {
@@ -34,6 +34,7 @@ const flush=()=>new Promise(resolve=>setImmediate(resolve));
   nav.click();await flush();
   assert.equal($('hotOrderList').querySelector('.hot-order-title').textContent,'<Client>');
   assert.ok(!$('hotOrderList').textContent.includes('unsafe'));
+  assert.equal($('hotOrderList').querySelector('.hot-actions:last-child .hot-assignee').textContent,'Ответственный · Assigned employee');
   assert.ok(!$('hotOrderList').innerHTML.includes('data-hot-action="claim"'));
   assert.equal($('hotOrderNext').disabled,false);await $('hotOrderNext').onclick();
   assert.equal(new URL(requests.at(-1),window.location.href).searchParams.get('offset'),'50');

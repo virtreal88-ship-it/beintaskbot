@@ -3304,9 +3304,9 @@ html[data-app-theme=dark] .task-priority-badge[data-task-priority=high]{color:#f
 #taskFlowCard #taskFlowCardPriority[data-priority=urgent]{color:var(--danger)}
 #taskFlowCard #taskFlowCardPriority[data-priority=low]{color:var(--brand-deep)}
 html[data-app-theme=dark] #taskFlowCard #taskFlowCardPriority[data-priority=high]{color:#ffc772}
-#taskFlowCard #taskFlowCardPriority select{width:auto;max-width:100%;height:auto;min-height:24px;padding:0 2px;margin:0;border:0;background:transparent;color:inherit;box-shadow:none;font:inherit}
-#taskFlowCard #taskFlowCardPriority select:enabled{cursor:pointer}
-#taskFlowCard #taskFlowCardPriority select:focus-visible{outline:2px solid var(--brand);outline-offset:2px}
+:is(#taskFlowCard #taskFlowCardPriority,#hotOrderCard .order-status) select{width:auto;max-width:100%;height:auto;min-height:24px;padding:0 2px;margin:0;border:0;background:transparent;color:inherit;box-shadow:none;font:inherit}
+:is(#taskFlowCard #taskFlowCardPriority,#hotOrderCard .order-status) select:enabled{cursor:pointer}
+:is(#taskFlowCard #taskFlowCardPriority,#hotOrderCard .order-status) select:focus-visible{outline:2px solid var(--brand);outline-offset:2px}
 :is(#taskFlowCard .crm-header-actions,#hotOrderCard .crm-header-actions) [data-crm-header-save]{background:var(--brand-deep);border-color:var(--brand-deep);color:var(--card)}
 :is(#taskFlowCard .crm-header-actions,#hotOrderCard .crm-header-actions) [data-crm-header-close]{background:var(--card);border-color:var(--brand);color:var(--brand-deep)}
 :is(#dealModal,#nativeDealModal,#nativeEntityCard[data-type=deal]) .modal-head>.crm-header-actions{gap:16px;margin-block:4px;margin-inline-end:8px}

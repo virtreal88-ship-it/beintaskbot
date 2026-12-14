@@ -78,7 +78,7 @@ def _read_page(cur, session, tenant, policy, lead, position, size, *,
             if not deal:
                 raise TenantLinearError('Сделка недоступна.',404)
             require_kommo_lead_read(cur,tenant,policy,lead,deal)
-            source_guard = "channel NOT LIKE 'connect:%%'"
+            source_guard = "lower(btrim(channel)) NOT LIKE 'connect:%%' AND lower(btrim(channel))<>'connect'"
         else:
             # This legacy direct-reader fallback is intentionally not available
             # to task links: a purged deal is not a current task association.
