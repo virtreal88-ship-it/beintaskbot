@@ -51,7 +51,7 @@ class RewardPolicyTests(unittest.TestCase):
         fixture.profile['workflow']['policies']['hot_orders']['services'][0]['reward_amount'] = '25.50'
         fixture.cur.fetchone.return_value = {**fixture.order, 'reward_minor':2550}
         result = fixture.service.create_order(fixture.profile, {**fixture.data,'reward_minor':90000,'reward_amount':'900'})
-        self.assertEqual(fixture.cur.execute.call_args_list[0].args[1][-2:], (2550,20))
+        self.assertEqual(fixture.cur.execute.call_args_list[0].args[1][10:12], (2550,20))
         self.assertEqual(result['reward_amount'], '25.50')
 
     def test_creation_retry_after_tariff_change_keeps_original_order(self):

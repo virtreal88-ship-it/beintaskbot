@@ -4,9 +4,18 @@
   let profile,capabilities={},scope='',generation=0,busy=false,loading=false,rows=[],total=0,payload=null,selected=null;
   const nav=document.querySelector('[data-view="approvals"]');
   const modal=document.createElement('div');modal.id='hotCompletionModal';modal.className='modal';
-  modal.innerHTML='<form class="modal-card" id="hotCompletionForm"><div class="modal-head"><h2 id="hotCompletionTitle"></h2><button type="button" class="close" id="hotCompletionClose">×</button></div><p id="hotCompletionResult" style="white-space:pre-wrap;overflow-wrap:anywhere"></p><label id="hotCompletionLabel">Nəticə<textarea id="hotCompletionText" maxlength="8000"></textarea></label><div class="notice" role="status" id="hotCompletionNotice"></div><div class="hot-footer"><button type="submit" class="primary" id="hotCompletionSubmit">Təsdiq et</button><button type="button" class="outline" id="hotCompletionCancel">Bağla</button></div></form>';
+  modal.innerHTML='<form class="modal-card" id="hotCompletionForm"><div class="modal-head"><h2 id="hotCompletionTitle"></h2><button type="button" class="close" id="hotCompletionClose">×</button></div><p id="hotCompletionResult" style="white-space:pre-wrap;overflow-wrap:anywhere"></p><label id="hotCompletionLabel"><span id="hotCompletionPrompt">Nəticə</span><textarea id="hotCompletionText" maxlength="8000"></textarea></label><div class="notice" role="status" id="hotCompletionNotice"></div><div class="hot-footer"><button type="submit" class="primary" id="hotCompletionSubmit">Təsdiq et</button><button type="button" class="outline" id="hotCompletionCancel">Bağla</button></div></form>';
   document.body.append(modal);
-  const style=document.createElement('style');style.textContent='#hotCompletionModal{z-index:50}#hotCompletionModal .modal-card{max-height:calc(100dvh - 24px);overflow:auto;padding-bottom:max(24px,env(safe-area-inset-bottom))}#hotCompletionModal textarea{display:block;width:100%;min-height:100px;resize:none;font:inherit;padding:12px;border:1px solid var(--line);border-radius:10px}#hotCompletionModal .hot-footer{position:sticky;bottom:-24px;background:white;padding:16px 0;display:flex;gap:10px}#hotCompletionModal .spinner{display:inline-block}#hotApprovalList{margin-top:16px}';document.head.append(style);
+  const style=document.createElement('style');style.textContent='#hotCompletionModal{z-index:270}#hotCompletionModal .modal-card{max-height:calc(100dvh - 24px);overflow:auto;padding-bottom:max(24px,env(safe-area-inset-bottom))}#hotCompletionModal textarea{display:block;width:100%;min-height:100px;resize:none;font:inherit;padding:12px;border:1px solid var(--line);border-radius:10px}#hotCompletionModal .hot-footer{position:sticky;bottom:-24px;background:var(--card);padding:16px 0;display:flex;gap:10px}#hotCompletionModal .spinner{display:inline-block}#hotApprovalList{margin-top:16px}';document.head.append(style);
+  const completionLabels={
+    ru:{complete:'Выполнено',approve:'Подтвердить завершение',reject:'Вернуть на доработку',
+      result:'Итог работы',reason:'Причина',confirm:'Подтвердить',close:'Закрыть',required:'Укажите итог работы или причину.',reward:'Начисление исполнителю'},
+    az:{complete:'Sifarişi tamamla',approve:'Tamamlanmanı təsdiq et',reject:'Düzəlişə qaytar',
+      result:'Nəticə',reason:'Səbəb',confirm:'Təsdiq et',close:'Bağla',required:'Nəticə və ya səbəb yazın.',reward:'İcraçının balansına yazılacaq'},
+    en:{complete:'Complete order',approve:'Approve completion',reject:'Return for revision',
+      result:'Work summary',reason:'Reason',confirm:'Confirm',close:'Close',required:'Enter a work summary or reason.',reward:'Executor credit'}
+  };
+  const labels=()=>completionLabels[window.tenantI18n?.language]||completionLabels.az;
   const key=()=>`crm-hot-completion:${profile.tenant_id}:${profile.telegram_id}`;
   const notice=(id,text)=>{$(id).textContent=text||'';$(id).classList.toggle('show',!!text);};
   const canReview=()=>capabilities.modules?.hot_orders&&['owner','admin'].includes(profile?.role);
@@ -30,15 +39,18 @@
     if(busy||!row?.actions?.[action])return;selected={row,action};payload=null;
     try{payload=JSON.parse(sessionStorage.getItem(key())||'null');}catch{}
     if(payload&&(payload.order_id!==row.id||payload.action!==action)){notice('hotApprovalNotice','Əvvəlki əməliyyatı tamamlayın.');return;}
-    $('hotCompletionTitle').textContent={complete:'Sifarişi tamamla',approve:'Tamamlanmanı təsdiq et',reject:'Düzəlişə qaytar'}[action];
-    $('hotCompletionResult').textContent=(row.result_text||'')+(action==='approve' ? '\nİcraçının balansına yazılacaq: '+(row.reward_amount!==undefined ? row.reward_amount+' AZN' : 'sifarişin əvvəlcədən sabitlənmiş xidmət haqqı') : '');$('hotCompletionLabel').hidden=action==='approve';
+    const c=labels();
+    $('hotCompletionTitle').textContent=c[action];
+    $('hotCompletionPrompt').textContent=action==='reject'?c.reason:c.result;
+    $('hotCompletionSubmit').textContent=c.confirm;$('hotCompletionCancel').textContent=c.close;
+    $('hotCompletionResult').textContent=(row.result_text||'')+(action==='approve' ? '\n'+c.reward+': '+(row.reward_amount!==undefined ? row.reward_amount+' AZN' : 'sifarişin əvvəlcədən sabitlənmiş xidmət haqqı') : '');$('hotCompletionLabel').hidden=action==='approve';
     const field=$('hotCompletionText');field.value=payload?.result_text||payload?.reason||'';field.required=action!=='approve';field.disabled=!!payload;
     notice('hotCompletionNotice',payload?'Əvvəlki sorğunu yenidən yoxlayın.':'');modal.classList.add('show');resize();
   }
   function close(){if(!busy)modal.classList.remove('show');}
   $('hotCompletionForm').onsubmit=async event=>{
     event.preventDefault();if(busy||!selected||!profile)return;
-    if(!payload){const text=$('hotCompletionText').value.trim();if(selected.action!=='approve'&&!text){notice('hotCompletionNotice','Nəticə və ya səbəb yazın.');return;}
+    if(!payload){const text=$('hotCompletionText').value.trim();if(selected.action!=='approve'&&!text){notice('hotCompletionNotice',labels().required);return;}
       payload={action:selected.action,order_id:selected.row.id,request_id:crypto.randomUUID(),expected_updated_at:selected.row.updated_at,
         expected_tenant_id:profile.tenant_id,expected_user_id:profile.telegram_id,[selected.action==='complete'?'result_text':'reason']:text};}
     const savedKey=key(),version=generation,command=payload;
@@ -47,7 +59,7 @@
     try{await api('/api/platform/hot-orders',command);sessionStorage.removeItem(savedKey);if(version!==generation)return;
       payload=null;busy=false;close();document.dispatchEvent(new CustomEvent('tenant-hot-order-changed'));await load();
     }catch(error){if(version!==generation)return;notice('hotCompletionNotice',error.message);if(error.status&&error.status<500){sessionStorage.removeItem(savedKey);payload=null;$('hotCompletionText').disabled=false;}}
-    finally{if(version===generation){busy=false;$('hotCompletionSubmit').disabled=false;$('hotCompletionSubmit').textContent=payload?'Eyni sorğunu yoxla':'Təsdiq et';}}
+    finally{if(version===generation){busy=false;$('hotCompletionSubmit').disabled=false;$('hotCompletionSubmit').textContent=payload?'Eyni sorğunu yoxla':labels().confirm;}}
   };
   function tab(hot){$('systemApprovalsHost').hidden=hot;$('hotApprovalsHost').hidden=!hot;if(hot)load();}
   $('systemApprovalTab').onclick=()=>tab(false);$('hotApprovalTab').onclick=()=>tab(true);

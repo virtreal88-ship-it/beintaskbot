@@ -82,6 +82,10 @@ class HotOrderPolicy:
         return (self.owns_tenant(order) and order.get('status') == 'open' and
                 (self.policy.privileged or str(order.get('created_by')) == str(self.policy.profile.get('telegram_id'))))
 
+    def can_cancel(self, order: dict) -> bool:
+        # Once accepted, only the executor can end their active assignment.
+        return self.can_edit(order) or self.can_complete(order)
+
     def can_view(self, order: dict) -> bool:
         if order.get('archived_at') is not None or not self.owns_tenant(order):
             return False

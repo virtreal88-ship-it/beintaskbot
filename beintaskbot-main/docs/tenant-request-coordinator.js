@@ -53,7 +53,7 @@
   }
   let dialogRevalidation=null,lastFocusCheck=null;
   const visibleDialogs=()=>document.getElementById?.('view-dialogs')?.classList.contains('active');
-  const visibleCrmList=()=>['deals','tasks','customers','companies','support'].some(view=>document.getElementById?.('view-'+view)?.classList.contains('active'));
+  const visibleCrmList=()=>['deals','tasks','customers','companies','support','hot_orders'].some(view=>document.getElementById?.('view-'+view)?.classList.contains('active'));
   const canKeepView=()=>!authPending&&(visibleCrmList()||visibleDialogs()&&!window.tenantOperator?.resolvingCaseLink)&&window.tenantProfileSnapshot?.member?.active===true;
   function verifyOnReturn(){
     if(revalidation)return revalidation;

@@ -29,7 +29,7 @@ def handler(context: HotOrderApiContext) -> Callable:
                     {"success": False, "error": "İcazə yoxdur."}, status=403, headers=headers)
             if request.method == "GET":
                 query = request.rel_url.query
-                if query.get("relation") or "order_id" in query:
+                if query.get("relation") or any(key in query for key in ("order_id","expected_tenant_id","expected_user_id")):
                     if (query.get("expected_tenant_id") != str(profile["tenant_id"])
                             or query.get("expected_user_id") != str(profile["telegram_id"])):
                         raise context.hot_order_error("Kabinet dəyişib. Səhifəni yeniləyin.",409)

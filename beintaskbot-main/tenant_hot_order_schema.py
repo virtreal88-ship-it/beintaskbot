@@ -65,6 +65,8 @@ def ensure_hot_order_schema(conn) -> None:
                 ADD COLUMN IF NOT EXISTS price_minor BIGINT CHECK (price_minor BETWEEN 0 AND 99999999999999),
                 ADD COLUMN IF NOT EXISTS contact_id UUID,
                 ADD COLUMN IF NOT EXISTS company_id UUID,
+                ADD COLUMN IF NOT EXISTS due_date DATE,
+                ADD COLUMN IF NOT EXISTS operator_company_ref JSONB,
                 ADD COLUMN IF NOT EXISTS edit_request_id UUID,
                 ADD COLUMN IF NOT EXISTS edit_fingerprint TEXT""")
         conn.commit()

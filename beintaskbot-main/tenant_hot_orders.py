@@ -35,11 +35,13 @@ def authorize(profile: dict) -> HotOrderPolicy:
 def public_row(row: dict, policy: HotOrderPolicy | None = None) -> dict:
     result = {key: (value.isoformat() if hasattr(value, 'isoformat') else str(value) if isinstance(value, uuid.UUID) else value)
             for key, value in row.items() if key not in {'fingerprint','request_id','archived_at',
-                'price_minor','contact_id','company_id','edit_request_id','edit_fingerprint'}}
+                'price_minor','contact_id','company_id','operator_company_ref','edit_request_id','edit_fingerprint'}}
+    if row.get('due_date') is not None:
+        result['due_date'] = str(result['due_date'])[:10]
     if row.get('price_minor') is not None:
         result['price'] = format(Decimal(row['price_minor'])/100, '.2f')
     if policy:
-        result['actions'] = {'claim':policy.can_claim(row), 'cancel':policy.can_edit(row),
+        result['actions'] = {'claim':policy.can_claim(row), 'cancel':policy.can_cancel(row),
             'complete':policy.can_complete(row),'approve':policy.can_review(row),'reject':policy.can_review(row),
             'delete':policy.can_delete(row),
             'release':bool(policy.owns_tenant(row) and row.get('status') == 'claimed' and
@@ -81,6 +83,9 @@ def create_order(profile: dict, data: dict) -> dict:
         payload['price_minor'] = price_minor(data.get('price'))
         if linked_customer:
             payload['customer'] = customer_ref(data['customer'])
+    if 'due_date' in data:
+        from tenant_hot_order_card import due_date
+        payload['due_date'] = due_date(data['due_date'])
     if payload['priority'] not in ('normal', 'urgent'):
         raise TenantHotOrderError('Prioritet düzgün deyil.')
     if payload['service_id'] not in {row['id'] for row in policy.services()}:
@@ -114,14 +119,14 @@ def create_order(profile: dict, data: dict) -> dict:
                     order_price=price_minor(deal_budget(deal_row))
             cur.execute('''INSERT INTO saas_hot_orders
                 (tenant_id,id,request_id,fingerprint,status,service_id,client_name,description,phone,address,priority,
-                 reward_minor,created_by,price_minor,contact_id,company_id)
-                VALUES (%s::uuid,%s::uuid,%s::uuid,%s,'open',%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)
+                 reward_minor,created_by,price_minor,contact_id,company_id,due_date)
+                VALUES (%s::uuid,%s::uuid,%s::uuid,%s,'open',%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)
                 ON CONFLICT (tenant_id,created_by,request_id) DO NOTHING RETURNING *''',
                 (tenant, order_id, request_id, fingerprint, payload['service_id'],
                  customer.get('label') or payload['client_name'] or f'Sifariş #{order_id[:8]}',
                  payload['description'], payload['phone'], payload['address'], payload['priority'],
                  service_reward(policy.settings, payload['service_id']), user,order_price,
-                 customer.get('contact_id'),customer.get('company_id')))
+                 customer.get('contact_id'),customer.get('company_id'),payload.get('due_date')))
             row = cur.fetchone()
             if row:
                 if deal:
@@ -223,7 +228,7 @@ def change_order(profile: dict, *, order_id: str, action: str) -> dict:
                 permitted = row['status'] == 'claimed' and row['claimed_by'] == user
                 target, claimant = 'open', None
             else:
-                permitted = policy.can_edit(row)
+                permitted = policy.can_cancel(row)
                 target, claimant = 'cancelled', None
             if not permitted:
                 raise TenantHotOrderError('Sifariş dəyişib və ya əməliyyat üçün icazəniz yoxdur.', 409)

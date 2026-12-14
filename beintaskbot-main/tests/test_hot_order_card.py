@@ -16,8 +16,8 @@ def records(db):
     contact, company, outsider = [str(uuid4()) for _ in range(3)]
     db.execute("""INSERT INTO saas_crm_native_companies(id,tenant_id,name)
         VALUES(%s,%s,'Operator company'),(%s,%s,'Other company')""",(company,A,outsider,B))
-    db.execute("""INSERT INTO saas_crm_native_contacts(id,tenant_id,display_name,company_id)
-        VALUES(%s,%s,'CRM client',%s)""",(contact,A,company))
+    db.execute("""INSERT INTO saas_crm_native_contacts(id,tenant_id,display_name,company_id,phone)
+        VALUES(%s,%s,'CRM client',%s,'+994501234567')""",(contact,A,company))
     db.commit()
     with db.cursor() as cur:
         owner=read_access_profile(cur,A,11)
@@ -40,12 +40,14 @@ def test_card_uses_real_references_and_separate_price(deal_workspace, db, monkey
     db.execute("UPDATE saas_crm_native_deals SET budget='300' WHERE tenant_id=%s AND id=%s",(A,deal['id']))
     db.commit()
     assert card.detail(PROFILE,inherited['id'])['order']['price']=='259.10'
-    order=orders.create_order(owner,command(deal=deal,customer=customer,price='42.80',client_name='Wrong name'))
+    order=orders.create_order(owner,command(deal=deal,customer=customer,price='42.80',client_name='Wrong name',phone='+12223334444',due_date='2026-12-31'))
     detail=card.detail(PROFILE,order['id'])
     assert detail['contact']=={'id':customer['contact_id'],'label':'CRM client'}
     assert detail['company']['id']==customer['company_id'] and detail['deal']['id']==deal['id']
     assert detail['order']['client_name']=='CRM client'
     assert detail['order']['price']=='42.80' and detail['order']['reward_amount']=='0.00'
+    assert detail['order']['phone']=='+994501234567'
+    assert detail['order']['due_date']=='2026-12-31'
     assert 'contact_id' not in detail['order'] and 'company_id' not in detail['order']
     db.execute("""INSERT INTO saas_crm_native_contact_conversations(tenant_id,provider,channel_id,conversation_id,contact_id)
         VALUES(%s,'connect',%s,'client',%s)""",(A,CA,customer['contact_id']))
@@ -64,9 +66,10 @@ def test_edit_legacy_order_checks_version_and_rights(deal_workspace, db, monkeyp
     assert 'price' not in card.detail(PROFILE,legacy['id'])['order']
     payload={'order_id':legacy['id'],'request_id':str(uuid4()),'expected_updated_at':legacy['updated_at'],
              'description':'Edited','address':'','phone':'','priority':'urgent','price':'123.45',
-             'customer':customer,'deal':deal_workspace[0]}
+             'customer':customer,'deal':deal_workspace[0],'due_date':'2026-12-31'}
     first=card.update(PROFILE,payload)
     assert first==card.update(PROFILE,payload)
+    assert first['due_date']=='2026-12-31'
     assert first['price']=='123.45' and first['reward_amount']==legacy['reward_amount']
     assert card.detail(PROFILE,legacy['id'])['deal']['id']==deal_workspace[0]['id']
     with pytest.raises(orders.TenantHotOrderError) as conflict:
@@ -115,3 +118,38 @@ def test_kommo_inherits_only_verified_current_mappings(deal_workspace, db):
         with db.cursor() as cur:
             cur.execute('SELECT contact_id,company_id FROM saas_hot_orders WHERE id=%s',(order['id'],))
             assert cur.fetchone()=={'contact_id':None,'company_id':None}
+
+def test_order_links_operator_account_without_creating_crm_company(deal_workspace, db, monkeypatch):
+    import tenant_task_operator_company as company
+
+    owner, _, _ = records(db)
+    order = orders.create_order(owner,command())
+    route = ('order',order['id'])
+    monkeypatch.setenv('BEINSYSTEMS_OPERATOR_TENANT_ID',A)
+    monkeypatch.setenv('BEINSYSTEMS_DIALOG_OPERATOR_CHOOSER_ENABLED','true')
+    monkeypatch.setattr(company.operator,'_connect',lambda:db)
+    monkeypatch.setattr(company,'current_operator_company',lambda cur,tenant,profile,value:value)
+    credentials = {'generation':'test','connection_instance_id':str(uuid4())}
+
+    def live(profile,target,term,*,authorize,**options):
+        with db.cursor() as cur:
+            authorize(cur,profile,target)
+        return A,11,'active',credentials,[term]
+
+    def fence(cur,profile,target,*args,authorize):
+        authorize(cur,profile,target)
+
+    monkeypatch.setattr(company.chooser,'_read_live',live)
+    monkeypatch.setattr(company.chooser,'_fenced_local',fence)
+    monkeypatch.setattr(company.chooser,'_assert_fresh',lambda *args:None)
+    assert company.binding(PROFILE,route)['company_id'] is None
+    assert company.select(PROFILE,route,term='account-1')['accounts']==[{'account':'account-1'}]
+    saved = company.select(PROFILE,route,term='account-1',choice=True)['binding']
+    assert company.binding(PROFILE,route)==saved
+    assert saved['operator_account']=='account-1'
+    with db.cursor() as cur:
+        cur.execute("SELECT count(*) AS total FROM saas_crm_native_companies WHERE tenant_id=%s",(A,))
+        assert cur.fetchone()['total']==1
+    with pytest.raises(company.operator.OperatorError):
+        company.select(PROFILE,route,term='other',choice=True,expected=None)
+    assert company.unlink(PROFILE,route,saved['company_id'])['binding']['company_id'] is None
