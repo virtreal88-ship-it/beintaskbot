@@ -166,8 +166,10 @@ def list_orders(profile: dict, *, limit: int = 50, offset: int = 0, approvals_on
             cur.execute('SELECT count(*) AS total FROM saas_hot_orders WHERE ' + where, values)
             total = int(cur.fetchone()['total'])
             cur.execute('SELECT o.*, EXISTS(SELECT 1 FROM saas_hot_order_deal_links l '
-                        'WHERE l.tenant_id=o.tenant_id AND l.order_id=o.id) AS has_deal '
-                        'FROM saas_hot_orders o WHERE ' + where +
+                        'WHERE l.tenant_id=o.tenant_id AND l.order_id=o.id) AS has_deal, '
+                        '(SELECT m.display_name FROM saas_tenant_members m '
+                        'WHERE m.tenant_id=o.tenant_id AND m.telegram_id=COALESCE(o.responsible_id,o.claimed_by)) '
+                        'AS responsible_name FROM saas_hot_orders o WHERE ' + where +
                         ' ORDER BY created_at DESC,id DESC LIMIT %s OFFSET %s', [*values,limit,offset])
             rows = cur.fetchall()
     return {'orders':[public_row(row, policy) for row in rows], 'total':total, 'limit':limit, 'offset':offset}

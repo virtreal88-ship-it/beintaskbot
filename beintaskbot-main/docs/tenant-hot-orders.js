@@ -51,6 +51,7 @@
     #view-hot_orders .hot-order-title:focus-visible{outline:2px solid var(--brand);outline-offset:4px}
     #view-hot_orders .hot-details{display:flex;flex-wrap:wrap;gap:8px 16px}
     #view-hot_orders .hot-actions{margin-top:8px}
+    #view-hot_orders .hot-assignee{margin-inline-start:auto;text-align:end;color:var(--muted);font-size:13px;overflow-wrap:anywhere}
   `;
   style.textContent+=`
     .deal-order-tools{position:relative;display:flex;align-items:center;justify-content:flex-end;flex-wrap:wrap;gap:5px}
@@ -100,9 +101,13 @@
     })[language];
   }
   function render() {
+    const responsibleText=({
+      ru:['Ответственный','Не назначен'],az:['Məsul şəxs','Təyin edilməyib'],en:['Responsible','Unassigned']
+    })[window.tenantI18n?.language]||['Məsul şəxs','Təyin edilməyib'];
+    const responsible=row=>row.responsible_name||row.responsible_id||row.claimed_by||responsibleText[1];
     const action=(row,type,label)=>row.actions?.[type] ? `<button class="outline " data-hot-action="${type}" data-hot-id="${esc(row.id)}" ${busy ? 'disabled' : ''}>${label}</button>` : '';
     const reward=row=>window.tenantHotOrderCard?'':`<span class="badge">Xidmət haqqı: ${esc(row.reward_amount || '0.00')} AZN${row.reward_entry_id ? ' · Balansa yazılıb' : ''}</span>`;
-    $('hotOrderList').innerHTML=rows.map(row=>`<article class="hot-card"><header><h2>${esc(row.client_name)}</h2><span class="badge">${esc(labels[row.status] || row.status)}</span></header><div class="hot-actions"><span class="badge">${esc(row.service_name || row.service_id)}</span>${reward(row)}${deadline(row)?`<span class="badge" data-order-deadline>${esc(deadline(row))}</span>`:''}</div>${row.result_text?`<p class="hot-text"><strong>Nəticə:</strong> ${esc(row.result_text)}</p>`:''}${row.review_reason?`<p class="hot-text"><strong>Düzəliş səbəbi:</strong> ${esc(row.review_reason)}</p>`:''}<div class="hot-details">${row.address ? `<span>Ünvan: ${esc(row.address)}</span>` : ''}<span>Yaradılıb: ${esc(date(row.created_at))}</span>${row.claimed_by ? `<span>İcraçı: ${String(row.claimed_by)===String(profile.telegram_id) ? 'Mən' : 'Əməkdaş #'+esc(row.claimed_by)}</span>` : ''}</div><div class="hot-actions">${action(row,'claim','Qəbul et')}${action(row,'release','Geri qaytar')}${action(row,'complete','Tamamla')}${action(row,'approve','Təsdiq et')}${action(row,'reject','Düzəlişə qaytar')}</div></article>`).join('') || '<div class="panel empty">Sifariş yoxdur.</div>';
+    $('hotOrderList').innerHTML=rows.map(row=>`<article class="hot-card"><header><h2>${esc(row.client_name)}</h2><span class="badge">${esc(labels[row.status] || row.status)}</span></header><div class="hot-actions"><span class="badge">${esc(row.service_name || row.service_id)}</span>${reward(row)}${deadline(row)?`<span class="badge" data-order-deadline>${esc(deadline(row))}</span>`:''}</div>${row.result_text?`<p class="hot-text"><strong>Nəticə:</strong> ${esc(row.result_text)}</p>`:''}${row.review_reason?`<p class="hot-text"><strong>Düzəliş səbəbi:</strong> ${esc(row.review_reason)}</p>`:''}<div class="hot-details">${row.address ? `<span>Ünvan: ${esc(row.address)}</span>` : ''}<span>Yaradılıb: ${esc(date(row.created_at))}</span></div><div class="hot-actions">${action(row,'claim','Qəbul et')}${action(row,'release','Geri qaytar')}${action(row,'complete','Tamamla')}${action(row,'approve','Təsdiq et')}${action(row,'reject','Düzəlişə qaytar')}<span class="hot-assignee">${esc(responsibleText[0])} · ${esc(responsible(row))}</span></div></article>`).join('') || '<div class="panel empty">Sifariş yoxdur.</div>';
     rows.forEach((row,index)=>{
       const card=$('hotOrderList').children?.[index];
       const orderUI=window.tenantHotOrderCard;

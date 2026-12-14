@@ -220,6 +220,51 @@ def detail(profile, order_id):
                     'has_deal':relation is not None}
 
 
+def kommo_history(profile, query):
+    """Read the exact attached Kommo transcript under current order and deal access."""
+    from tenant_chat_history_schema import ensure_schema
+    from tenant_chat_history_store import _read_page, _session_policy, decode
+    from tenant_crm_relation_identity import kommo_connected, lock_read_binding
+    from tenant_kommo_board_provenance import revisions
+    from tenant_linear_policy import TenantLinearError
+
+    ident = identity(query.get('order_id'))
+    expected = reference({'source': 'kommo', 'id': query.get('deal_id')})
+    cursor, key = query.get('cursor', ''), query.get('archive_key', '')
+    if key and (not cursor or not re.fullmatch('[a-f0-9]{64}', key)):
+        raise ValueError('Invalid retained cursor')
+    tenant, actor = str(profile['tenant_id']), int(profile['telegram_id'])
+    lead = int(expected['id'])
+    position = decode(cursor, profile, lead)
+    with _connect() as conn:
+        ensure_hot_order_schema(conn)
+        ensure_schema(conn)
+        with conn.cursor() as cur:
+            fresh, order_policy = current(cur, profile)
+            _visible(cur, order_policy, ident)
+            if _linked(cur, tenant, ident) != expected:
+                raise TenantHotOrderError('Sövdələşmə tapılmadı.', 404)
+            try:
+                policy = _session_policy(cur, tenant, actor)
+                binding = lock_read_binding(cur, tenant)
+                deal, _ = require_deal(cur, fresh, expected)
+                if bool(binding) != kommo_connected(cur, tenant):
+                    raise TenantHotOrderError('Bağlantı dəyişib.', 409)
+                retained = binding is None
+                if binding and not revisions(cur, tenant, 'leads', (lead,), binding=binding,
+                                             expected_raw={str(lead): deal['raw']}):
+                    raise TenantHotOrderError('Sövdələşmə tapılmadı.', 404)
+                if cursor and bool(key) != retained:
+                    raise TenantHotOrderError('Bağlantı dəyişib.', 409)
+                result = _read_page(cur, profile, tenant, policy, lead, position, 40,
+                                    exact_kommo=True, retained_archive=retained, archive_key=key)
+                if lock_read_binding(cur, tenant) != binding:
+                    raise TenantHotOrderError('Bağlantı dəyişib.', 409)
+            except TenantLinearError as exc:
+                raise TenantHotOrderError(str(exc), exc.status) from exc
+    return result
+
+
 def customer_dialogs(profile, order_id):
     """Resolve the current order customer with the same rules as a native deal."""
     ident = identity(order_id)

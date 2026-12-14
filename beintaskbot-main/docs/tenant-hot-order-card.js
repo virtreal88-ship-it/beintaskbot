@@ -2,21 +2,21 @@
 (() => {
   const copy=()=>({
     ru:{order:'Заказ',create:'Новый заказ',retry:'Проверить сохранение',main:'Данные заказа',contact:'Клиент',company:'Компания',deal:'Сделка',dialog:'Диалог',complete:'Выполнено',
-      price:'Цена заказа',reward:'Вознаграждение исполнителя',description:'Описание',responsible:'Ответственный',unassigned:'Не назначен',chooseService:'Выбрать услугу',products:'Товары',due:'Дата исполнения',claim:'Взять в работу',cancelOrder:'Отменить заказ',deleteOrder:'Удалить',deleteConfirm:'Удалить заказ из списка? История и начисления сохранятся.',openDeal:'Открыть сделку',commands:'Действия заказа',productsPending:'Товары пока недоступны.',
+      price:'Цена заказа',reward:'Вознаграждение',description:'Описание',responsible:'Ответственный',unassigned:'Не назначен',chooseService:'Выбрать услугу',products:'Товары',due:'Дата исполнения',claim:'Взять в работу',claimUnavailable:'Для принятия заказа нужны право на услугу и доступ к назначению.',cancelOrder:'Отменить заказ',deleteOrder:'Удалить',deleteConfirm:'Удалить заказ из списка? История и начисления сохранятся.',openDeal:'Открыть сделку',commands:'Действия заказа',productsPending:'Товары пока недоступны.',
       normal:'Обычный',urgent:'Срочный',phone:'Телефон',address:'Адрес',service:'Услуга',status:'Статус',
       open:'Открыт',claimed:'В работе',submitted:'На согласовании',completed:'Завершён',cancelled:'Отменён',
       search:'Найти',attach:'Прикрепить',remove:'Убрать',none:'Нет связанной записи',noDialogs:'Нет доступных диалогов',
       choose:'Выберите запись',required:'Прикрепите клиента или компанию из CRM.',
       save:'Сохранить',cancel:'Отмена',close:'Закрыть',loading:'Загрузка…',error:'Не удалось получить данные.'},
     az:{order:'Sifariş',create:'Yeni sifariş',retry:'Eyni sorğunu yoxla',main:'Sifariş məlumatları',contact:'Müştəri',company:'Şirkət',deal:'Sövdələşmə',dialog:'Dialoq',complete:'Tamamlandı',
-      price:'Sifarişin qiyməti',reward:'İcraçının mükafatı',description:'Təsvir',responsible:'Məsul şəxs',unassigned:'Təyin edilməyib',chooseService:'Xidmət seçin',products:'Məhsullar',due:'İcra tarixi',claim:'İşə götür',cancelOrder:'Sifarişi ləğv et',deleteOrder:'Sil',deleteConfirm:'Sifariş siyahıdan silinsin? Tarixçə və hesablanmış məbləğlər saxlanacaq.',openDeal:'Sövdələşməni aç',commands:'Sifariş əməliyyatları',productsPending:'Məhsullar hələ əlçatan deyil.',
+      price:'Sifarişin qiyməti',reward:'Mükafat',description:'Təsvir',responsible:'Məsul şəxs',unassigned:'Təyin edilməyib',chooseService:'Xidmət seçin',products:'Məhsullar',due:'İcra tarixi',claim:'İşə götür',claimUnavailable:'Sifarişi qəbul etmək üçün xidmət və təyinat üzrə icazəniz olmalıdır.',cancelOrder:'Sifarişi ləğv et',deleteOrder:'Sil',deleteConfirm:'Sifariş siyahıdan silinsin? Tarixçə və hesablanmış məbləğlər saxlanacaq.',openDeal:'Sövdələşməni aç',commands:'Sifariş əməliyyatları',productsPending:'Məhsullar hələ əlçatan deyil.',
       normal:'Normal',urgent:'Təcili',phone:'Telefon',address:'Ünvan',service:'Xidmət',status:'Status',
       open:'Açıq',claimed:'İcradadır',submitted:'Təsdiq gözləyir',completed:'Tamamlanıb',cancelled:'Ləğv edilib',
       search:'Axtar',attach:'Bağla',remove:'Ayır',none:'Bağlı qeyd yoxdur',noDialogs:'Əlçatan dialoq yoxdur',
       choose:'Qeyd seçin',required:'CRM-dən müştəri və ya şirkət seçin.',
       save:'Saxla',cancel:'Ləğv et',close:'Bağla',loading:'Yüklənir…',error:'Məlumat alınmadı.'},
     en:{order:'Order',create:'New order',retry:'Check previous save',main:'Order details',contact:'Customer',company:'Company',deal:'Deal',dialog:'Conversation',complete:'Complete',
-      price:'Order price',reward:'Executor reward',description:'Description',responsible:'Responsible',unassigned:'Unassigned',chooseService:'Select a service',products:'Products',due:'Due date',claim:'Take in progress',cancelOrder:'Cancel order',deleteOrder:'Delete',deleteConfirm:'Delete the order from the list? History and recorded credits will be kept.',openDeal:'Open deal',commands:'Order actions',productsPending:'Products are not available yet.',
+      price:'Order price',reward:'Reward',description:'Description',responsible:'Responsible',unassigned:'Unassigned',chooseService:'Select a service',products:'Products',due:'Due date',claim:'Take in progress',claimUnavailable:'Taking this order requires permission for the service and assignment.',cancelOrder:'Cancel order',deleteOrder:'Delete',deleteConfirm:'Delete the order from the list? History and recorded credits will be kept.',openDeal:'Open deal',commands:'Order actions',productsPending:'Products are not available yet.',
       normal:'Normal',urgent:'Urgent',phone:'Phone',address:'Address',service:'Service',status:'Status',
       open:'Open',claimed:'In progress',submitted:'Pending approval',completed:'Completed',cancelled:'Cancelled',
       search:'Find',attach:'Link',remove:'Remove',none:'No linked record',noDialogs:'No accessible conversations',
@@ -155,8 +155,13 @@
     #hotOrderCard .order-command-menu>div{position:absolute;z-index:4;inset-inline-end:0;min-width:max-content;
       display:grid;gap:4px;padding:8px;border:1px solid var(--line);border-radius:8px;background:var(--card)}
     #hotOrderCard [data-order-dialog-pane]:not([hidden]){display:flex;flex:1;flex-direction:column;overflow:hidden}
-    #hotOrderCard .order-core{margin-top:10px}
-    #hotOrderCard .order-core input{box-sizing:border-box;width:100%;height:40px}
+    #hotOrderCard .task-card-heading h2{margin:0}
+    #hotOrderCard .order-tabbar{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;flex:none;
+      margin-bottom:16px;border-bottom:1px solid var(--line)}
+    #hotOrderCard #hotOrderTabs:not([hidden]){flex:1 1 auto;min-width:0;margin:0;border-bottom:0}
+    #hotOrderCard .order-reward{margin-inline-start:auto;padding-inline:6px;font-size:.875rem;text-align:end;white-space:nowrap}
+    #hotOrderCard .task-detail-field input{box-sizing:border-box;width:100%;min-width:0;height:40px}
+    #hotOrderCard .task-detail-completion-native>[data-order-claim]::before{content:none}
     #hotOrderCard .task-detail-field,#hotOrderCard .task-detail-description{display:block;margin:0}
     #hotOrderCard .task-detail-description{margin-top:12px}
     #hotOrderCard .task-detail-field b,#hotOrderCard .task-detail-description b{margin-bottom:5px}
@@ -209,13 +214,17 @@
     const summary=node('summary','⋯');summary.setAttribute('aria-label',c.commands);
     menu.append(summary,menuItems);menu.hidden=true;
     statusSelect.setAttribute('aria-label',c.status);statusSelect.disabled=true;
-    heading.append(node('h2',title),statusSelect);actions.append(save,menu,dismiss);head.append(heading,actions);
+    const stateBadge=node('span',undefined,'task-priority-badge order-status');
+    stateBadge.append(statusSelect);
+    heading.append(node('h2',title),stateBadge);actions.append(save,menu,dismiss);head.append(heading,actions);
     const tabs=node('div',undefined,'task-detail-tabs'), main=node('div',undefined,'order-panel'),
       panel=node('div',undefined,'order-panel'),products=node('div',c.productsPending,'order-panel'), status=node('p',c.loading,'notice show');
     panel.dataset.orderDialogPane='';panel.classList.add('deal-linked-dialog');products.hidden=true;products.setAttribute('role','tabpanel');
     tabs.id='hotOrderTabs';tabs.setAttribute('role','tablist');main.setAttribute('role','tabpanel');
     panel.setAttribute('role','tabpanel');panel.hidden=true;status.setAttribute('role','status');
-    shell.append(head,tabs,status,main,panel,products);modal.append(shell);document.body.append(modal);
+    const tabbar=node('div',undefined,'order-tabbar'),reward=node('span',undefined,'order-reward');
+    tabbar.append(tabs,reward);
+    shell.append(head,tabbar,status,main,panel,products);modal.append(shell);document.body.append(modal);
     modal.addEventListener('keydown',event=>{if(event.key==='Escape'&&!event.target.closest('dialog[open]')){event.preventDefault();close();}});
     let detail, relations, page='main', pending=creation?.pending, dialogue, isDirty=()=>false, readVersion=0;
     lifetime.signal.addEventListener('abort',()=>dialogue?.dispose(),{once:true});
@@ -230,6 +239,8 @@
       if(id&&(detail.contact||detail.company))reads.push(request(contextURL(endpoint,fields,
         {relation:'customer_dialogs',order_id:id}),null,query).then(payload=>({dialogs:payload.dialogs})));
       const results=await Promise.allSettled(reads);
+      const sessionError=results.find(result=>result.status==='rejected'&&[401,409].includes(result.reason?.status));
+      if(sessionError)throw sessionError.reason;
       if(results.length&&results.every(result=>result.status==='rejected'))throw results[0].reason;
       const routes=new Map();
       for(const result of results)if(result.status==='fulfilled')for(const row of result.value.dialogs||[]){
@@ -237,7 +248,7 @@
         const key=JSON.stringify([row.provider,String(row.channel_id??''),String(row.conversation_id??''),String(row.lead_id??0)]);
         if(!routes.has(key))routes.set(key,row);
       }
-      return {dialogs:[...routes.values()],source_errors:Object.assign({},...results.map(result=>result.status==='fulfilled'?result.value.source_errors:{order:true}))};
+      return {dialogs:[...routes.values()],offline_read_only:results.some(result=>result.value?.offline_read_only===true),source_errors:Object.assign({},...results.map(result=>result.status==='fulfilled'?result.value.source_errors:{order:true}))};
     }
     function renderTabs(){
       main.hidden=page!=='main';panel.hidden=page!=='dialog';products.hidden=page!=='products';
@@ -260,38 +271,44 @@
       const active={main,dialog:panel,products}[page];
       active.setAttribute('aria-labelledby','hot-order-tab-'+page);
       if(!dialogue&&page==='dialog'){
+        const kommo=detail.deal?.source==='kommo';
+        const legacyChat=kommo?{channel_name:'Kommo',relation:'direct',customer_name:detail.contact?.label||detail.order.client_name}:null;
+        const readDirectHistory=kommo?(signal,cursor,archiveKey)=>request(contextURL(endpoint,fields,{
+          relation:'kommo_history',order_id:id,deal_id:detail.deal.id,...(cursor?{cursor,archive_key:archiveKey||''}:{})
+        }),null,{signal}):null;
         dialogue=window.tenantDealDialogue?.mount({panel,chat:node('div'),modal,source:detail.deal?.source,
-          id:detail.deal?.id,member:options.member,current:alive,api:(url,opts)=>request(url,null,opts),loadRelated:loadDialogs});
+          id:detail.deal?.id,member:options.member,current:alive,api:(url,opts)=>request(url,null,opts),loadRelated:loadDialogs,
+          legacyChat,readDirectHistory});
         if(!dialogue)panel.replaceChildren(node('p',c.noDialogs));
       }else panel.dispatchEvent(new CustomEvent('deal-pane-changed',{detail:{selected:page}}));
     }
-    async function doAction(action,order){
-      if(!alive()||saving||isDirty()||!order.actions?.[action])return;
+    async function doAction(action,order,syncActions){
+      if(!alive()||saving||!order.actions?.[action])return;
       if(action!=='claim'&&!confirm(action==='delete'?c.deleteConfirm:c.cancelOrder+'?'))return;
-      saving=true;menu.open=false;
+      saving=true;menu.open=false;syncActions();
       try{
         const result=await request(endpoint,{...fields,action,order_id:id});
         if(!alive())return;
-        if(action==='delete'&&(!result.order?.deleted||result.order.id!==id))throw Error(c.error);
+        const applied=action==='delete'?result.order?.deleted:result.order?.status===(action==='claim'?'claimed':'cancelled');
+        if(!applied||result.order.id!==id)throw Error(c.error);
         options.changed();
         saving=false;
         if(action==='delete')close();
         else await load();
       }catch(error){if(alive())status.textContent=error.message;}
-      finally{if(alive())saving=false;}
+      finally{if(alive()){saving=false;syncActions();}}
     }
     function renderEditor(order){
-      const editable=detail.editable,form=node('form'),core=node('div',undefined,'task-detail-fields order-core');
+      const editable=detail.editable,form=node('form');
       form.id='hotOrderEdit';
       const state=order.status||'open';
       statusSelect.replaceChildren(new Option(c[state]||state,''));
-      for(const [action,label] of [['claim',c.claim],['cancel',c.cancelOrder]])if(!creation&&order.actions?.[action])
-        statusSelect.append(new Option(label,action));
-      statusSelect.onchange=()=>{
-        const action=statusSelect.value;statusSelect.value='';
-        if(action)void doAction(action,order);
-      };
-      save.hidden=!editable;save.disabled=true;
+      if(!creation&&order.actions?.cancel)statusSelect.append(new Option(c.cancelled,'cancel'));
+      statusSelect.onchange=()=>syncActions();
+      reward.hidden=creation&&order.reward_amount==null;
+      const rewardAmount=new Intl.NumberFormat(window.tenantI18n?.language||'az',{maximumFractionDigits:2});
+      reward.textContent=c.reward+' '+rewardAmount.format(Number(order.reward_amount||0))+' ₼';
+      save.disabled=true;
       relations=createFields({fields,current:alive,initial:{...detail,price:order.price??detail.deal?.budget},
         locked:!editable||!!pending,dealLocked:detail.has_deal,onRelated:related,onChange:()=>syncActions()});
       if(!creation&&!detail.contact&&order.client_name&&order.client_name!==`Sifariş #${id.slice(0,8)}`)
@@ -304,9 +321,8 @@
         if(key==='due_date')input.type='date';
         input.name=key;input.value=order[key]||'';input.readOnly=!editable;input.required=multiline;input.maxLength=maxLength;
         input.disabled=!!pending;
-        label.append(node('b',c[key]),input);values[key]=input;return label;
+        label.append(node('b',key==='due_date'?c.due:c[key]),input);values[key]=input;return label;
       };
-      const readOnly=(label,value)=>field(label,node('div',value||'—'));
       let service;
       let noService=false;
       if(creation){
@@ -327,11 +343,9 @@
       products.replaceChildren(node('p',c.productsPending));
       if(service)products.prepend(service);
       if(creation?.services.length>1)form.append(button(c.chooseService,()=>{page='products';renderTabs();service.querySelector('select').focus();}));
-      core.append(relations.priceLabel,inputField('due_date',10),field(c.phone,phone),inputField('address',500),
-        readOnly(c.reward,amount(order.reward_amount)));
       const companyHost=node('div',undefined,'order-relation');
-      const dealField=relations.root.lastElementChild;
-      relations.root.insertBefore(field(c.company,creation?node('span',detail.company?.label||c.none):companyHost),dealField);
+      const [,contactField,dealField]=relations.root.children;
+      const companyField=field(c.company,creation?node('span',detail.company?.label||c.none):companyHost);
       const assignee=node('select');
       const currentAssignee=String(order.responsible_id||'');
       const canAssign=editable&&state==='open'&&!pending;
@@ -348,13 +362,14 @@
           assignee.disabled=false;
         }).catch(error=>{if(alive()&&form.isConnected)status.textContent=error.message;});
       }
-      relations.root.append(field(c.responsible,assignee));
+      relations.root.replaceChildren(contactField,companyField,field(c.phone,phone),field(c.responsible,assignee),
+        dealField,inputField('address',500),relations.priceLabel,inputField('due_date',10));
       menuItems.replaceChildren();
       if(detail.deal)menuItems.append(button(c.openDeal,()=>related('deal',detail.deal)));
       for(const [action,label] of [['delete',c.deleteOrder]])if(order.actions?.[action])
-        menuItems.append(button(label,()=>void doAction(action,order)));
+        menuItems.append(button(label,()=>{if(!isDirty())void doAction(action,order,syncActions);}));
       menu.hidden=!menuItems.childElementCount;
-      form.append(relations.root,core,inputField('description',8000,true));
+      form.append(relations.root,inputField('description',8000,true));
       if(noService){
         const help=node('p',creation.serviceHelp.hint,'sub');
         if(creation.serviceHelp.settings){
@@ -369,13 +384,21 @@
         form.append(help);
       }
       if(order.result_text)form.append(node('p',order.result_text,'hot-text'));
-      let completion;
-      if(order.actions?.complete||order.status==='completed'){
+      let completion,claim;
+      if(!creation&&['open','claimed','completed'].includes(state)){
         const group=node('div',undefined,'task-detail-completion task-detail-completion-native');
-        completion=button(c.complete,()=>document.dispatchEvent(new CustomEvent('tenant-hot-order-command',{
-          detail:{action:'complete',row:order}
-        })));
-        group.append(completion);form.append(group);
+        if(state==='open'){
+          claim=button(c.claim,()=>{if(!isDirty())void doAction('claim',order,syncActions);});
+          claim.dataset.orderClaim='';
+          if(!order.actions?.claim)claim.title=c.claimUnavailable;
+          group.append(claim);
+        }else{
+          completion=button(c.complete,()=>document.dispatchEvent(new CustomEvent('tenant-hot-order-command',{
+            detail:{action:'complete',row:order}
+          })));
+          group.append(completion);
+        }
+        form.append(group);
       }
       operatorCompany?.destroy();operatorCompany=null;
       main.replaceChildren(form);
@@ -384,21 +407,29 @@
       const readValues=()=>Object.fromEntries(Object.entries(values).map(([key,input])=>[key,input.value]));
       const snapshot=()=>JSON.stringify([relations.read(),readValues()]);
       const initial=snapshot();
-      isDirty=()=>snapshot()!==initial||!!pending;
+      isDirty=()=>snapshot()!==initial||!!pending||!!statusSelect.value;
       function syncActions(){
+        if(!form.isConnected)return;
         const dirty=snapshot()!==initial;
+        const cancelling=statusSelect.value==='cancel';
         const customer=relations.selected('contact');
         phone.value=customer?.phone??(customer&&customer.id===detail.contact?.id?order.phone||'':'');
-        statusSelect.disabled=dirty||saving||statusSelect.options.length<2;
-        for(const item of menuItems.querySelectorAll('button'))item.disabled=dirty||saving;
-        save.disabled=!editable||saving||noService||creation&&!values.service_id.value||(!creation&&!dirty&&!pending);
+        statusSelect.disabled=(!cancelling&&dirty)||!!pending||saving||statusSelect.options.length<2;
+        for(const item of menuItems.querySelectorAll('button'))item.disabled=isDirty()||saving;
+        save.hidden=!editable&&!cancelling;
+        save.formNoValidate=cancelling;
+        save.disabled=saving||(cancelling?dirty||!!pending:
+          !editable||noService||creation&&!values.service_id.value||(!creation&&!dirty&&!pending));
         save.textContent=pending&&creation?c.retry:c.save;
         dismiss.disabled=saving;
-        if(completion)completion.disabled=!order.actions?.complete||dirty||saving;
+        if(claim)claim.disabled=!order.actions?.claim||isDirty()||saving;
+        if(completion)completion.disabled=!order.actions?.complete||isDirty()||saving;
       }
       form.oninput=syncActions;form.onchange=syncActions;syncActions();
       form.onsubmit=async event=>{
-        event.preventDefault();if(!alive()||!editable||save.disabled)return;
+        event.preventDefault();if(!alive()||save.disabled)return;
+        if(statusSelect.value==='cancel'){await doAction('cancel',order,syncActions);return;}
+        if(!editable)return;
         if(!pending){
           const refs=relations.read();
           if(!creation&&refs.customerChanged&&!Object.keys(refs.customer).length){status.textContent=c.required;return;}

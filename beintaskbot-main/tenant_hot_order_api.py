@@ -45,6 +45,10 @@ def handler(context: HotOrderApiContext) -> Callable:
                         from tenant_hot_order_card import detail
                         result = await asyncio.to_thread(detail, profile, query.get("order_id"))
                         return web.json_response({"success": True, **result}, headers=headers)
+                    if query["relation"] == "kommo_history":
+                        from tenant_hot_order_card import kommo_history
+                        result = await asyncio.to_thread(kommo_history, profile, query)
+                        return web.json_response({"success": True, **result}, headers=headers)
                     if query["relation"] == "customer_dialogs":
                         from tenant_hot_order_card import customer_dialogs
                         rows = await asyncio.to_thread(customer_dialogs, profile, query.get("order_id"))

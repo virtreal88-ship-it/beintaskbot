@@ -17,7 +17,23 @@ from tenant_task_customer import migrate as migrate_customer
 
 
 def test_verified_contact_routes_archive_and_revocation(sale, monkeypatch):
+    import tenant_finance_schema
+    import tenant_hot_order_card as order_card
+    import tenant_hot_order_schema as order_schema
+    import tenant_hot_orders as orders
+    from tenant_scoped_access_store import read_access_profile
+    from test_order_deal_links import command
+
     db,_=sale
+    monkeypatch.setattr(order_card,'_connect',lambda:db)
+    monkeypatch.setattr(orders,'_connect',lambda:db)
+    monkeypatch.setattr(order_schema,'_ready',False)
+    monkeypatch.setattr(tenant_finance_schema,'_ready',False)
+    order_schema.ensure_hot_order_schema(db)
+    db.execute("UPDATE saas_tenants SET modules=modules||'{\"hot_orders\":true}'::jsonb WHERE id=%s",(A,))
+    db.execute("""INSERT INTO saas_tenant_workflow_policies(tenant_id,policy_key,value,updated_by)
+        VALUES(%s,'hot_orders','{"services":[{"id":"repair","name":"Repair","active":true}]}',11)""",(A,))
+    db.commit()
     monkeypatch.setenv('KOMMO_LOCAL_ACTION_TENANTS',A)
     monkeypatch.setenv('TENANT_SCOPED_ACCESS_ENABLED','true')
     monkeypatch.setattr(api,'_connect',lambda:db)
@@ -81,6 +97,16 @@ def test_verified_contact_routes_archive_and_revocation(sale, monkeypatch):
     assert [r['lead_id'] for r in listed['dialogs']]==[21002,21001]
     assert all(r['relation']=='contact' and r['offline_read_only'] for r in listed['dialogs'])
     assert [r['body'] for r in cache.page(actor,LEAD,retained_archive=True)['messages']]==['Kommo archive']
+    with db.cursor() as cur:
+        owner=read_access_profile(cur,A,11)
+    order=orders.create_order(owner,command(deal={'source':'kommo','id':str(LEAD)}))
+    order_query={'order_id':order['id'],'deal_id':str(LEAD)}
+    cached=order_card.kommo_history(owner,order_query)
+    assert [r['body'] for r in cached['messages']]==['Kommo archive']
+    assert cached['archive_channel']=='old Kommo channel' and cached['archive_key']
+    with pytest.raises(orders.TenantHotOrderError) as denied:
+        order_card.kommo_history(actor,order_query)
+    assert denied.value.status in (403,404)
     for deny in (72,73):
         assert not deals.linked_dialogs({'tenant_id':A,'telegram_id':deny},'kommo',LEAD)['dialogs']
     phone=listed['dialogs'][1]
