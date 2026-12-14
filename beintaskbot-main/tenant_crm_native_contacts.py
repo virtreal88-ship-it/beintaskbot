@@ -73,8 +73,8 @@ def get_contact(tenant_id: str, contact_id: str, *, actor_id=None, section=None)
             row=public_row(cur.fetchone())
             if not row:
                 return None
-            policy = TenantPolicy(profile)
             if section == 'dialogs':
+                policy = TenantPolicy(profile)
                 from tenant_task_client_dialogs import routes
                 from tenant_dialog_crm_relations import related_dialogs_for_deal, _saved_dialog_contact
 
@@ -113,6 +113,7 @@ def get_contact(tenant_id: str, contact_id: str, *, actor_id=None, section=None)
                             for item in page['dialogs'])
                 return {'data': result}
             if section == 'deals':
+                policy = TenantPolicy(profile)
                 predicate, args = scoped_sql(profile, 'deals', 'view', 'd')
                 cur.execute(f'''SELECT d.id::text, d.title FROM saas_crm_native_deals d
                   WHERE d.tenant_id=%s::uuid AND d.contact_id=%s::uuid
@@ -129,11 +130,13 @@ def get_contact(tenant_id: str, contact_id: str, *, actor_id=None, section=None)
                         AND archived_at IS NULL ORDER BY created_at DESC, id DESC""", (tenant_id,row['id']))
                     orders = cur.fetchall()
                 return {'data': deals, 'tasks': tasks, 'orders': orders}
-            row.setdefault('actions', {}).update({
-                'assign': policy.allows_action('customers', 'assign'),
-                'update_deals': policy.allows_action('deals', 'update'),
-                'scoped_relations': scoped_access_enabled(),
-            })
+            if profile is not None:
+                policy = TenantPolicy(profile)
+                row.setdefault('actions', {}).update({
+                    'assign': policy.allows_action('customers', 'assign'),
+                    'update_deals': policy.allows_action('deals', 'update'),
+                    'scoped_relations': scoped_access_enabled(),
+                })
             if section == 'main':
                 row['companies'] = _contact_companies(cur, tenant_id, row['id'], row.get('company_id'))
             if section is None:

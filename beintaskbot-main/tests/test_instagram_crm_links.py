@@ -146,3 +146,18 @@ def test_instagram_evidence_needs_provider_owner_and_peer(ig):
     for changed in ({'thread':'wrong'},{'peer':'100'},{'peer':'unverified'},{'account_id':None},{'provider':'tiktok'}):
         with pytest.raises(TenantLinearError):routes.attest(route,{**base,**changed})
     assert phones.normalize('050 123 45 67')=='+994501234567'
+
+
+def test_contact_backlink_requires_an_explicit_instagram_link(ig):
+    db, proof = ig
+    linked, _ = create(ig, 'contact', {'name': 'Same display name'})
+    other = str(uuid.uuid4())
+    db.execute("""INSERT INTO saas_crm_native_contacts(id,tenant_id,display_name)
+        VALUES(%s,%s,'Same display name')""", (other,A))
+    db.commit()
+
+    found = backlinks.candidates(PROFILE, 'contact', linked['id'], proof)
+    assert [(row['account_id'],row['thread_id'],row['source_revision']) for row in found] == [
+        (proof['channel_id'],proof['conversation_id'],proof['source_revision'])
+    ]
+    assert backlinks.candidates(PROFILE, 'contact', other, proof) == []
