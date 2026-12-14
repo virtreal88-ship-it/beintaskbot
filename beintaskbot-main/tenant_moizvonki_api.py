@@ -15,7 +15,7 @@ from tenant_moizvonki_calls import CallEventError, ingest
 from tenant_moizvonki_crm import pilot, playback_authority
 from tenant_moizvonki_media import MediaUnavailable, RecordingCache, provider_action
 from tenant_moizvonki_provider import (ProviderAccessError, receive_finish, verify_callback, finish_event,
-    recording_lookup_plan, verified_rest_finish)
+    recording_lookup_plan, verified_rest_finish, _read_json)
 from tenant_linear_policy import TenantLinearError
 from tenant_read_session import require_read_session
 
@@ -69,7 +69,18 @@ def routes(member,logger):
                     if len(body)>32768:
                         return web.Response(status=413)
             if direct_mode:
-                event=finish_event(bytes(body),expected_account_id=cfg.account,expected_digest=cfg.digest,
+                # Direct deliveries are always authenticated with the per-endpoint
+                # proof and independently matched to the account-scoped REST API.
+                # The provider does not document a read endpoint for the numeric
+                # ID. If omitted, its callback ID is syntactic validation only.
+                account=cfg.account
+                if not account:
+                    envelope=_read_json(bytes(body))
+                    meta=envelope.get('webhook')
+                    if not isinstance(meta,dict):
+                        return web.Response(status=422)
+                    account=meta.get('account_id')
+                event=finish_event(bytes(body),expected_account_id=account,expected_digest=cfg.digest,
                                    presented_token=credential,azerbaijan=cfg.az)
                 if not event:
                     return web.json_response({'success':True})
@@ -84,12 +95,14 @@ def routes(member,logger):
                 recent.append(now)
                 async with verification_slots:
                     response=await provider_action(cfg,recording_lookup_plan(event.external_id))
-                confirmed=verified_rest_finish(event,response,account_id=cfg.account,token=credential,
+                confirmed=verified_rest_finish(event,response,account_id=account,token=credential,
                                                digest=cfg.digest,azerbaijan=cfg.az)
                 if not confirmed or pilot()!=cfg:
                     return web.Response(status=409)
                 await asyncio.to_thread(ingest_confirmed,cfg,confirmed)
             else:
+                if not cfg.account:
+                    return web.Response(status=404)
                 await asyncio.to_thread(ingest_webhook,cfg,credential,bytes(body))
             return web.json_response({'success':True})
         except ProviderAccessError:

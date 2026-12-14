@@ -1,5 +1,6 @@
 """Fail-closed deployment-managed connector, scoped to one pilot workspace."""
 from dataclasses import dataclass
+from functools import lru_cache
 import json
 import os
 import re
@@ -22,6 +23,28 @@ class Pilot:
     az: bool
 
 
+def operator_secret():
+    ciphertext=os.environ.get('BEINONE_MOIZVONKI_SECRET','')
+    if not ciphertext:
+        return {}
+    return _open_operator_secret(ciphertext)
+
+
+@lru_cache(maxsize=1)
+def _open_operator_secret(ciphertext):
+    # Fail closed for an installed but malformed sealed envelope. Never log
+    # this object, its encoding, or the secret used to decrypt it.
+    from tenant_platform_core import _fernet
+    try:
+        reply=json.loads(_fernet().decrypt(ciphertext.encode()))
+        if (set(reply)=={'username','api_key','proof'}
+                and all(isinstance(v,str) and 0<len(v)<=254 for v in reply.values())):
+            return reply
+    except Exception:
+        pass
+    return None
+
+
 def pilot():
     try:
         raw = json.loads(os.environ.get('BEINONE_MOIZVONKI_PILOT', 'null'))
@@ -34,9 +57,14 @@ def pilot():
         if (not host or not re.fullmatch(r'[a-z0-9-]+\.moizvonki\.ru', host)
                 or api != 'https://' + host + '/api/v1'):
             return None
-        if (not isinstance(raw['account'], str) or not re.fullmatch(r'[1-9][0-9]{0,18}', raw['account'])
+        account=raw.get('account','')
+        secret=operator_secret()
+        if secret is None:
+            return None
+        username=secret.get('username') or os.environ.get('BEINONE_MOIZVONKI_API_USER','').strip() or raw.get('username')
+        if (not isinstance(account, str) or (account and not re.fullmatch(r'[1-9][0-9]{0,18}',account))
                 or not isinstance(raw['digest'], str) or not re.fullmatch(r'[0-9a-f]{64}', raw['digest'])
-                or not isinstance(raw['username'], str) or not 0 < len(raw['username']) <= 254
+                or not isinstance(username, str) or not 0 < len(username) <= 254
                 or type(raw.get('az', False)) is not bool
                 or not isinstance(raw.get('recording_hosts', []), list)
                 or len(raw.get('recording_hosts', [])) > 12):
@@ -44,7 +72,7 @@ def pilot():
         hosts = tuple(raw.get('recording_hosts', []))
         if any(not isinstance(h, str) or not re.fullmatch(r'[a-z0-9-]+(?:\.[a-z0-9-]+)+', h) for h in hosts):
             return None
-        return Pilot(tenant, connection, raw['account'], raw['digest'], api, raw['username'], hosts, raw.get('az', False))
+        return Pilot(tenant, connection, account, raw['digest'], api, username, hosts, raw.get('az', False))
     except (ValueError, TypeError, KeyError, AttributeError):
         return None
 

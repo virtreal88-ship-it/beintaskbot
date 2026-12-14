@@ -53,7 +53,11 @@ async def _read(response, limit):
 
 
 async def provider_action(cfg, payload):
-    key = os.environ.get('BEINONE_MOIZVONKI_API_KEY')
+    from tenant_moizvonki_crm import operator_secret
+    secret=operator_secret()
+    if secret is None:
+        raise MediaUnavailable()
+    key=secret.get('api_key') or os.environ.get('BEINONE_MOIZVONKI_API_KEY')
     if not key:
         raise MediaUnavailable()
     connector = aiohttp.TCPConnector(resolver=PublicResolver(), use_dns_cache=False)
@@ -64,6 +68,8 @@ async def provider_action(cfg, payload):
             if response.status != 200:
                 raise MediaUnavailable()
             result=json.loads(await _read(response,128*1024))
+            if result==[] and payload.get('action') in {'webhook.list','webhook.subscribe'}:
+                return {}
             if not isinstance(result,dict) or result.get('error') or result.get('success') is False:
                 raise MediaUnavailable()
             return result
