@@ -226,7 +226,8 @@ function mountCallHistory(token){
 }
 function renderNativeTabs(token){
  const body=$('nativeEntityBody');
- body.innerHTML='<div class="crm-relation-tabs">'+['general','companies','deals','dialogs'].map(key=>
+ const badge=token.row.kind==='native_contact' ? window.tenantCompanyPriorityBadge?.(token.row.new_companies) : '';
+ body.innerHTML=(badge||'')+'<div class="crm-relation-tabs">'+['general','companies','deals','dialogs'].map(key=>
   '<button type="button" data-contact-tab="'+key+'" '+(key==='general'?'class="active"':'disabled')+'>'+t(key)+'</button>').join('')+'</div>'+
   ['general','companies','deals','dialogs'].map(key=>'<section data-contact-panel="'+key+'" '+(key==='general'?'':'hidden')+'></section>').join('');
  const head=ensureCard().querySelector('.modal-head');

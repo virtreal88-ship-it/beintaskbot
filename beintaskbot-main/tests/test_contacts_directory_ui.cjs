@@ -23,6 +23,19 @@ const selectOperator=async (b, name)=>{
 };
 const submit=b=>b.d.getElementById('nativeContactForm').dispatchEvent(new b.w.Event('submit',{bubbles:true,cancelable:true}));
 (async()=>{
+ {
+  const client={...native(contactA,'Synthetic new customer'),new_companies:[{id:company,name:'Synthetic new company',expires_on:'2099-01-01'}]};
+  const b=await mount({nativeRows:[client]});
+  try{
+   b.w.tenantCompanyPriorityBadge=items=>items?.length?'<span data-new-company-badge>New</span>':'';
+   b.d.querySelector('[data-contact-open]').click();
+   await until(()=>modal(b)?.querySelector('[data-new-company-badge]'));
+   assert.equal(modal(b).querySelector('[data-new-company-badge]').textContent,'New');
+   modal(b).querySelector('[data-contact-tab=dialogs]').click();
+   await settle();
+   assert.equal(modal(b).querySelectorAll('[data-new-company-badge]').length,1);
+  }finally{b.close()}
+ }
  for(const mayCreate of [true,false]){
   const b=await mount({view:'tasks'});
   try{
