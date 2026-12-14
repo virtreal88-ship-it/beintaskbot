@@ -512,7 +512,7 @@ assert(origin && mode && actor && nativeId, 'Required isolated HTTP fixture is m
         const exactCard=page.locator('#nativeEntityCard.show[data-id="'+newId+'"]');
         await exactCard.locator('#nativeContactName:enabled').waitFor();
         await exactCard.locator('[data-contact-actions] summary').click();
-        const action=exactCard.locator('[data-contact-menu] > button:visible');
+        const action=exactCard.locator('[data-contact-archive]:visible');
         await action.waitFor();
         const [archived]=await Promise.all([
           page.waitForResponse(response=>response.request().method()==='POST' && new URL(response.url()).pathname==='/api/platform/crm/native/contacts/'+newId),

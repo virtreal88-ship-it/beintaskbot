@@ -190,6 +190,7 @@ function renderNativeTabs(token){
  actions.querySelector('[data-contact-close]').onclick=()=>closeCard();
  body.querySelectorAll('[data-contact-tab]').forEach(button=>button.onclick=()=>{
   if(!cardCurrent(token)||button.disabled)return;
+  body.querySelector('[data-contact-sync-panel]')?.remove();
   token.tab=button.dataset.contactTab;
   body.querySelectorAll('[data-contact-tab]').forEach(node=>node.classList.toggle('active',node===button));
   body.querySelectorAll('[data-contact-panel]').forEach(panel=>panel.hidden=panel.dataset.contactPanel!==token.tab);
@@ -202,11 +203,32 @@ function renderNativeTabs(token){
 function enableRelatedTabs(token){
  const body=$('nativeEntityBody');
  body.querySelectorAll('[data-contact-tab]').forEach(button=>button.disabled=false);
- const menu=ensureCard().querySelector('[data-contact-menu]');
- if(token.row.actions?.archive===true&&!menu.querySelector('button')){
-  const archive=document.createElement('button');archive.type='button';archive.textContent=t('archive');
-  archive.onclick=()=>void archiveCurrent();menu.append(archive);
+ renderContactMenu(token);
+}
+function renderContactMenu(token){
+ const body=$('nativeEntityBody'),menu=ensureCard().querySelector('[data-contact-menu]');
+ menu.replaceChildren();
+ if(token.row.actions?.archive===true){
+  const archive=document.createElement('button');archive.type='button';archive.dataset.contactArchive='';
+  archive.textContent=t('archive');archive.onclick=()=>void archiveCurrent();menu.append(archive);
  }
+ if(!token.historyContext||!uuid(token.row.id)||token.row.actions?.view===false)return;
+ const history=document.createElement('button');history.type='button';history.dataset.contactSyncHistory='';
+ history.textContent=({ru:'История синхронизации',az:'Sinxronizasiya tarixçəsi',en:'Synchronization history'})[window.tenantI18n?.language]||'Sinxronizasiya tarixçəsi';
+ history.onclick=()=>{
+  if(!cardCurrent(token))return;
+  body.querySelector('[data-contact-sync-panel]')?.remove();
+  const panel=document.createElement('section');panel.dataset.contactSyncPanel='';
+  const close=document.createElement('button');close.type='button';close.className='outline';close.textContent=t('close');
+  close.onclick=()=>{panel.remove();menu.closest('details').querySelector('summary').focus();};
+  panel.append(close);body.append(panel);
+  window.tenantCrmSyncHistory.mount({type:'contact',id:token.row.id,parent:panel,
+   context:token.historyContext,current:()=>cardCurrent(token),readable:true});
+  if(!panel.querySelector('[data-sync-history]')){panel.remove();return;}
+  menu.closest('details').open=false;
+  close.focus({preventScroll:true});panel.scrollIntoView?.({block:'nearest'});
+ };
+ menu.append(history);
 }
 async function openNative(id,{push=true,isCurrent,editOnOpen=false,returnToOrigin=editOnOpen,onEdited}={}){
  if(!uuid(id)||!active())return false;
@@ -538,6 +560,9 @@ async function proveAccess(rejected){
     oldCard.row=token.cardResult;oldCard.scope=scope();oldCard.revision=++cardRevision;
     $('nativeEntityCard').dataset.contactsDirectoryOwner=String(oldCard.revision);
     oldCard.dialogue?.dispose();oldCard.dialogue=null;oldCard.loaded?.clear();
+    oldCard.historyContext=window.tenantCrmSyncHistory?.capture();
+    $('nativeEntityBody').querySelector('[data-contact-sync-panel]')?.remove();
+    renderContactMenu(oldCard);
     $('nativeEntityBody').querySelectorAll('[data-contact-panel]:not([data-contact-panel=general])').forEach(panel=>panel.replaceChildren());
     oldCard.tab='general';
     $('nativeEntityBody').querySelectorAll('[data-contact-panel]').forEach(panel=>panel.hidden=panel.dataset.contactPanel!=='general');
