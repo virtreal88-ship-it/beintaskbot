@@ -21,6 +21,9 @@ on:
       - 'beintaskbot-main/tests/test_crm_native_contacts.py'
       - 'beintaskbot-main/tests/test_crm_native_deal_api.py'
       - 'beintaskbot-main/tests/test_crm_native_companies.py'
+      - 'beintaskbot-main/tenant_new_company_priority.py'
+      - 'beintaskbot-main/tenant_kommo_company_priority.py'
+      - 'beintaskbot-main/tests/test_new_company_priority.py'
       - 'beintaskbot-main/tests/test_tenant_web_routes.py'
       - 'beintaskbot-main/tests/test_tenant_crm_sync_ui.cjs'
       - 'beintaskbot-main/tests/test_tenant_crm_native_modal_ui.cjs'
@@ -83,6 +86,7 @@ jobs:
           tests/test_crm_native_contacts.py
           tests/test_crm_native_deal_api.py
           tests/test_crm_native_companies.py
+          tests/test_new_company_priority.py
           tests/test_tenant_web_routes.py
       - name: Current directory lifecycle and retained CRM navigation
         run: |

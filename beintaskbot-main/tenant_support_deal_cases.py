@@ -159,7 +159,7 @@ def listing(profile,ref,*,offline=False):
 
 
 def detail(cur,profile,tenant,ticket_id,policy):
-    from tenant_support_inbox_store import _SELECT,_ticket_public,eligible_members
+    from tenant_support_inbox_store import _SELECT,_case_new_companies,_ticket_public,eligible_members
     cur.execute(_SELECT+' WHERE t.tenant_id=%s::uuid AND t.id=%s::uuid AND t.deleted_at IS NULL',(tenant,ticket_id))
     row=cur.fetchone()
     if not row:raise TenantLinearError('Обращение не найдено.',404)
@@ -179,9 +179,9 @@ def detail(cur,profile,tenant,ticket_id,policy):
     else:
         if all(origin.get(key)==current.get(key) for key in BOUND_KEYS):
             ticket['related_deal']={key:current[key] for key in ('source','id')}
-            if current['source'] == 'native':
-                from tenant_crm_native_deals import new_company_badges_for_deals
-                badges = new_company_badges_for_deals(cur, policy.profile, [current['id']])
-                if current['id'] in badges:
-                    ticket['new_companies'] = badges[current['id']]
+            from tenant_new_company_priority import settings
+            if settings(policy.profile)['enabled']:
+                badges = _case_new_companies(cur, tenant, policy, [row])
+                if str(ticket_id) in badges:
+                    ticket['new_companies'] = badges[str(ticket_id)]
     return {'ticket':ticket,'messages':[],'next_before':None,'members':eligible_members(cur,tenant) if can_update else []}

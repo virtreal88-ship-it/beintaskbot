@@ -2900,6 +2900,8 @@ body[data-app-ui=kwid] .app-avatar-button{position:relative;border-radius:50%}
       const d=await api('/api/platform/crm/deal?feed=1&lead_id='+encodeURIComponent(id),{signal:controller.signal});
       if(!current())return;
       const x=d.deal;if(!fromTask)rememberDealCard('kommo',id);$('modalTitle').textContent=x.name||leadTitle;
+      const priority=window.tenantCompanyPriorityBadge?.(x.new_companies);
+      if(priority){$('modalTitle').insertAdjacentHTML('afterend',priority);$('modalTitle').nextElementSibling.dataset.dealHeaderExtra='';}
       const host=$('modalContent');
       host.innerHTML=`<div class="chat-placeholder"><div id="chatRows"></div>${dealChatMarkup({ai:true})}</div>`;
       const placementScope=nativeDealMoveScope();

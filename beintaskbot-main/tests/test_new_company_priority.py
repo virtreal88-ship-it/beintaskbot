@@ -36,7 +36,9 @@ def test_priority_configuration_and_explicit_operator_dates():
         with pytest.raises(ValueError):
             validate_settings(value)
     assert operator_start_date({'last_contact': '2026-12-14'}) is None
-    assert operator_start_date({'start_date': 'invalid', 'registered_at': '2026-12-14T20:15:00Z'}) == date(2026, 12, 14)
+    assert operator_start_date({'registermoment': '2025-02-10 09:40:56'}) == date(2025, 2, 10)
+    assert operator_start_date({'registermoment': '2026-02-29 09:40:56'}) is None
+    assert operator_start_date({'registration_date': '2026-12-14'}) is None
 
 
 def test_date_manually_corrected_cannot_be_overwritten_or_repopulated(company_db):
@@ -172,3 +174,65 @@ def test_dialog_and_case_use_live_company_memberships(company_db, monkeypatch):
     ticket, = listing(profile)['tickets']
     assert not ticket.get('new_companies')
     assert not get_contact(A, customer['id'], actor_id=11)['new_companies']
+
+
+def test_cached_kommo_company_needs_exact_identity_and_source_proof(company_db):
+    from tenant_crm_repository import CRMRepository
+    from tenant_kommo_board_provenance import digest
+    from tenant_kommo_company_priority import deal_badges, task_badges
+    from tenant_scoped_access_store import read_access_profile
+
+    db = company_db
+    _configure(db, A, ['deals', 'tasks'])
+    company = create_company(A, 'Same company name', work_started_on=_today(db).isoformat())
+    generation = 'kommo:2026-04-28T00:00:00+00:00'
+    account = 'verified.kommo.com'
+
+    def cached(ident, raw, *, observed_in=account, proof=True):
+        db.execute("""INSERT INTO saas_crm_deals(tenant_id,kommo_lead_id,name,raw)
+          VALUES(%s,%s,'Same company name',%s::jsonb)""", (A, ident, json.dumps(raw)))
+        if proof:
+            db.execute("""INSERT INTO saas_crm_board_provenance
+              (tenant_id,resource,external_id,account_id,connection_generation,raw_digest,source_revision)
+              VALUES(%s,'leads',%s,%s,%s,%s,'test')""", (A, ident, observed_in, generation, digest(raw)))
+
+    db.execute("""INSERT INTO saas_crm_relation_identities
+      (tenant_id,provider,account_id,connection_generation,entity_type,internal_id,external_id,provenance,evidence_id)
+      VALUES(%s,'kommo',%s,%s,'company',%s,'901','imported','test')""",
+      (A, account, generation, company['id']))
+    cached(1, {'id': 1, '_embedded': {'companies': [{'id': 901}]}})
+    cached(2, {'id': 2, 'company_id': 902, 'company_name': company['name']})
+    cached(3, {'id': 3, 'company_id': 901}, observed_in='another.kommo.com')
+    cached(4, {'id': 4, 'company_id': 901}, proof=False)
+    cached(5, {'id': 5, 'company_id': 901, '_embedded': {'companies': [{'id': 902}]}})
+    cached(6, {'id': 6, 'company_id': 901})
+    db.execute("""UPDATE saas_crm_deals SET raw=raw||'{"changed":true}'::jsonb
+      WHERE tenant_id=%s AND kommo_lead_id=6""", (A,))
+    for task_id, lead_id, observed_in in ((11, 1, account), (12, 1, 'another.kommo.com'), (13, 2, account)):
+        raw = {'id': task_id, 'entity_id': lead_id}
+        db.execute("""INSERT INTO saas_crm_tasks(tenant_id,kommo_task_id,kommo_lead_id,raw)
+          VALUES(%s,%s,%s,%s::jsonb)""", (A, task_id, lead_id, json.dumps(raw)))
+        db.execute("""INSERT INTO saas_crm_board_provenance
+          (tenant_id,resource,external_id,account_id,connection_generation,raw_digest,source_revision)
+          VALUES(%s,'tasks',%s,%s,%s,%s,'test')""", (A, task_id, observed_in, generation, digest(raw)))
+    db.commit()
+
+    with db.cursor() as cur:
+        profile = read_access_profile(cur, A, 11)
+        badge, = deal_badges(cur, profile)['1']
+        assert badge['name'] == company['name']
+        assert set(deal_badges(cur, profile)) == {'1'}
+        assert set(task_badges(cur, profile, None)) == {'11'}
+        assert deal_badges(cur, profile, lead_ids=[1], expected_origins={'1': ('another.kommo.com', generation)}) == {}
+        assert deal_badges(cur, read_access_profile(cur, B, 22)) == {}
+    repo = CRMRepository(lambda: db, lambda _conn: None, payload=dict)
+    first, total = repo.list_deals(tenant_id=A, limit=1, priority_actor_id=11)
+    assert total == 6
+    assert first[0]['kommo_lead_id'] == 1
+    assert first[0]['new_companies'] == [badge]
+
+    db.execute("""INSERT INTO saas_tenant_integrations(tenant_id,provider,status,account_domain,connected_at)
+      VALUES(%s,'kommo','connected','another.kommo.com','2026-04-28T00:00:00Z')""", (A,))
+    db.commit()
+    with db.cursor() as cur:
+        assert deal_badges(cur, profile) == {}

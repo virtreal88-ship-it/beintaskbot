@@ -214,6 +214,8 @@ def _rows(cur, profile, source, *, task_id=None, request_id=None, limit=None, se
         raise ValueError('retained deal feed requires an exact verified deal and bounded historical binding')
     binding=None
     additional_read_ids=set()
+    from tenant_new_company_priority import priority_order, settings as company_priority_settings
+    kommo_badges = {}
     if source == 'native':
         where, args = _native_where(profile)
         if task_id:
@@ -224,7 +226,7 @@ def _rows(cur, profile, source, *, task_id=None, request_id=None, limit=None, se
         if request_id:
             where += ' AND t.idempotency_key=%s AND t.created_by=%s'
             args.extend(['manual:'+request_id, profile['telegram_id']])
-        from tenant_new_company_priority import badge_join, contact_company_sql, priority_order, record_company_sql
+        from tenant_new_company_priority import badge_join, contact_company_sql, record_company_sql
         contact_access, contact_priority_args = related_scope_sql(profile, 'customers', 'c')
         linked, linked_args = contact_company_sql(cur, profile, 'c')
         company_ref = record_company_sql(profile, 't', f'''EXISTS (
@@ -368,6 +370,12 @@ def _rows(cur, profile, source, *, task_id=None, request_id=None, limit=None, se
             """
         else:
             order = 'completed,due_at ASC NULLS LAST,synced_at DESC,kommo_task_id'
+        if company_priority_settings(profile)['enabled']:
+            from tenant_kommo_company_priority import task_badges
+            kommo_badges = task_badges(cur, profile, binding, task_id=_positive(task_id) if task_id else None)
+            if kommo_badges and not recent and not deal_filter and not native_deal_filter and priority_order(profile, 'tasks'):
+                order = '(kommo_task_id=ANY(%s::bigint[])) DESC,' + order
+                args.append(list(map(int, kommo_badges)))
     sql += ' ORDER BY ' + order
     if limit is not None:
         sql += ' LIMIT %s'
@@ -446,6 +454,10 @@ def _rows(cur, profile, source, *, task_id=None, request_id=None, limit=None, se
             else:
                 row.update(channel_id=None,conversation_id='')
             for key in ('origin','operator_company_ref','company_id'):row.pop(key,None)
+        if source == 'kommo' and (ident := str(row['kommo_task_id'])) in kommo_badges:
+            row['new_companies'] = kommo_badges[ident]
+            if priority_order(profile, 'tasks'):
+                row['new_company_queue_priority'] = True
         row['source'] = source
         result.append(public(row))
     _task_customers(cur, profile, source, result)

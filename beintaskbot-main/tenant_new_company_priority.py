@@ -19,19 +19,15 @@ def parse_date(value):
 
 
 def operator_start_date(data):
-    """Accept explicit startup or registration dates only, from a verified account row."""
-    for field in ('start_date', 'registration_date', 'registered_at'):
-        value = data.get(field)
-        if not isinstance(value, str):
-            continue
-        try:
-            if _ISO_DATE.fullmatch(value):
-                return parse_date(value)
-            if len(value) >= 19 and value[10] in 'T ':
-                return datetime.fromisoformat(value.replace('Z', '+00:00')).date()
-        except ValueError:
-            continue
-    return None
+    """Seed from Operator's verified account registration timestamp."""
+    value = data.get('registermoment')
+    if not isinstance(value, str) or not re.fullmatch(
+            r'[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}:[0-9]{2}', value):
+        return None
+    try:
+        return datetime.fromisoformat(value).date()
+    except ValueError:
+        return None
 
 
 def validate_settings(value):

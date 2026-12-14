@@ -171,6 +171,7 @@ def _directory_snapshot(profile, *, source=None, search='', limit=50, offset=0, 
                 FROM ranked WHERE position=1
               )'''
             args = list(scoped_args)
+            from tenant_new_company_priority import priority_order, settings as company_priority_settings
             if legacy_deal_id:
                 # Exact old deal references remain old deal objects, including
                 # explicit Connect snapshots, without acquiring contact IDs.
@@ -183,12 +184,18 @@ def _directory_snapshot(profile, *, source=None, search='', limit=50, offset=0, 
                 args.append(str(legacy_deal_id))
             elif selected == 'kommo':
                 base = 'SELECT * FROM external_directory'
+                if company_priority_settings(policy.profile)['enabled']:
+                    import json
+                    from tenant_kommo_company_priority import deal_badges
+                    badges = deal_badges(cur, policy.profile)
+                    base = "SELECT d.*,COALESCE(%s::jsonb->d.lead_id,'[]'::jsonb) AS new_companies FROM external_directory d"
+                    args.append(json.dumps(badges))
                 if row_key:
                     base += ' WHERE key=%s'; args.append(str(row_key))
             else:
                 native_where, native_args = scoped_sql(policy.profile, 'customers', 'view', 'c')
                 columns, column_args = action_columns(policy.profile, 'customers', 'c')
-                from tenant_new_company_priority import badge_join, contact_company_sql, priority_order
+                from tenant_new_company_priority import badge_join, contact_company_sql
                 companies, company_args = contact_company_sql(cur, policy.profile, 'c')
                 badge, badge_args = badge_join(policy.profile, 'c.tenant_id', companies, company_args)
                 base = f'''SELECT 'native:'||c.id::text AS key,'native_contact'::text AS kind,
@@ -204,7 +211,7 @@ def _directory_snapshot(profile, *, source=None, search='', limit=50, offset=0, 
                 from tenant_crm_queries import search_predicate
                 search_sql, terms=search_predicate(needle,search_columns,('phone',))
                 args.extend(terms)
-            order = priority_order(policy.profile, 'customers') if selected == 'native' else ''
+            order = priority_order(policy.profile, 'customers') if not legacy_deal_id else ''
             page_limit, page_offset = (1, 0) if lookup else (limit, offset)
             args.extend([page_limit, page_offset, tenant])
             cur.execute(f'''WITH {ctes},directory AS MATERIALIZED ({base}),

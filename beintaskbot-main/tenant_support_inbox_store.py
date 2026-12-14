@@ -482,8 +482,24 @@ def _case_new_companies(cur, tenant, policy, tickets):
                                   authorized_cases=case_read)
     from tenant_crm_native_deals import new_company_badges_for_deals
     by_deal = new_company_badges_for_deals(cur, policy.profile, set(deal_ids.values()))
-    return {**{ident: by_route[route] for ident, route in dialog_routes.items() if route in by_route},
-            **{ident: by_deal[deal] for ident, deal in deal_ids.items() if deal in by_deal}}
+    result = {**{ident: by_route[route] for ident, route in dialog_routes.items() if route in by_route},
+              **{ident: by_deal[deal] for ident, deal in deal_ids.items() if deal in by_deal}}
+    origins = {}
+    cases = {}
+    for ticket in tickets:
+        origin = ticket.get('deal_origin') or {}
+        if origin.get('source') != 'kommo' or not str(origin.get('id', '')).isdigit():
+            continue
+        lead = str(origin['id'])
+        scope = (origin.get('account_id'), origin.get('connection_generation'))
+        origins.setdefault(lead, set()).add(scope)
+        cases[str(ticket['id'])] = lead
+    expected = {lead: next(iter(values)) for lead, values in origins.items() if len(values) == 1}
+    if expected:
+        from tenant_kommo_company_priority import deal_badges
+        kommo = deal_badges(cur, policy.profile, lead_ids=expected, expected_origins=expected)
+        result.update({ident: kommo[lead] for ident, lead in cases.items() if lead in kommo})
+    return result
 
 
 def listing(profile, status='unresolved', assignee='', offset=0, search='', channel_id=''):
@@ -531,7 +547,7 @@ def listing(profile, status='unresolved', assignee='', offset=0, search='', chan
                     LEFT JOIN saas_external_dialog_routes origin ON origin.tenant_id=t.tenant_id AND origin.id=t.external_route_id
                     LEFT JOIN saas_support_sla_policies sla ON sla.tenant_id=t.tenant_id
                     ''' + filters + " AND t.external_route_id IS NULL"
-                    " AND (t.deal_origin IS NULL OR t.deal_origin->>'source'='native')", args)
+                    " AND (t.deal_origin IS NULL OR t.deal_origin->>'source' IN ('native','kommo'))", args)
                 new_companies = _case_new_companies(cur, tenant, policy, cur.fetchall())
                 ids = list(new_companies)
                 if ids:
