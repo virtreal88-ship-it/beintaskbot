@@ -345,7 +345,7 @@ def test_primary_contact_selection_and_explicit_nonkommo_provider_override_preve
 
 
 @pytest.mark.parametrize('invalid', [
-    {'source': 'all'}, {'source': 'external'}, {'limit': '-1'}, {'offset': '-1'},
+    {'source': 'ALL'}, {'source': 'external'}, {'limit': '-1'}, {'offset': '-1'},
     {'limit': 'not-a-number'}, {'row_key': 'kommo:100:501', 'legacy_deal_id': '101'},
     {'source': ''}, {'row_key': ''}, {'legacy_deal_id': ''},
 ])

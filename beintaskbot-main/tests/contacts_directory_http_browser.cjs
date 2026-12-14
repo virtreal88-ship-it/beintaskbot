@@ -473,12 +473,15 @@ assert(origin && mode && actor && nativeId, 'Required isolated HTTP fixture is m
         await page.locator('#nativeEntityCard').waitFor({state:'hidden'});
         await settled();
         assert.equal(writes.length,1,'Exact UUID readback confirms the existing create');
+        await search('Browser isolated created');
         await open('native:'+newId);
-        await page.locator('#nativeContactName[value], #nativeEntityTitle').filter({hasText:'Browser isolated created'}).first().waitFor();
-        await page.locator('[data-contact-tab=deals]').click();
+        await page.locator('#nativeEntityTitle').filter({hasText:'Browser isolated created'}).first().waitFor();
         const dealReads=allRequests.filter(r=>new URL(r.url()).pathname==='/api/platform/crm/native/deals').length;
+        await page.locator('[data-contact-tab=deals]').click();
         const find=page.locator('[data-contact-deal-search]');
         await find.waitFor();
+        assert.equal(allRequests.filter(r=>new URL(r.url()).pathname==='/api/platform/crm/native/deals').length,dealReads);
+        await find.locator('input').fill('Synthetic contact relation');
         assert.equal(allRequests.filter(r=>new URL(r.url()).pathname==='/api/platform/crm/native/deals').length,dealReads);
         await find.locator('button').click();
         await page.locator('[data-contact-deal-select]').selectOption(relationId);
