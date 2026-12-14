@@ -53,10 +53,15 @@
   const playing=preview=>['AUDIO','VIDEO'].includes(preview.media?.tagName)&&preview.media.paused===false&&!preview.media.ended;
   const evictionCandidate=()=>[...previews].find(([,preview])=>!playing(preview)&&!photoVisible(preview.host))||[...previews].find(([,preview])=>!playing(preview));
   const previewRoom=()=>previews.size<3||!!evictionCandidate();
+  function linkedMediaHistory(host){
+    return host.closest?.('.deal-linked-transcript')||
+      (host.dataset.linkedTaskId?host.closest?.('.task-chat-transcript'):null);
+  }
   function photoVisible(host){
-    const scope=(host.closest?.('#chatRows,[data-support-dialog-history]')||host.closest?.('.deal-linked-transcript'));
+    const linked=linkedMediaHistory(host);
+    const scope=host.closest?.('#chatRows,[data-support-dialog-history]')||linked;
     if(document.hidden||!freshProfile||!member||!host.isConnected||!scope||host.closest('[data-cache-provisional="true"]')||
-      !host.closest('#view-dialogs.active,.deal-linked-dialog:not([hidden]),#supportDetail:not([hidden]),.task-linked-dialog-content:not([hidden])'))return false;
+      !host.closest('#view-dialogs.active,.deal-linked-dialog:not([hidden]),#supportDetail:not([hidden]),.task-linked-dialog-content:not([hidden])')&&!(linked&&host.closest('.task-dialog-layout:not([hidden])')))return false;
     if(document.getElementById('operatorCopilotBackdrop')?.hidden===false)return false;
     const rect=host.getBoundingClientRect(),chat=scope.getBoundingClientRect();
     return rect.width>0&&rect.height>0&&rect.bottom>Math.max(0,chat.top)&&rect.top<Math.min(innerHeight,chat.bottom)&&rect.right>0&&rect.left<innerWidth;
@@ -88,7 +93,7 @@
       const acquire=async()=>{
         if(!same()||cooldownLeft(host)>0){photoProbed.delete(host);return;}
         if(!await restoreAudioCooldown(host)||!same())return;
-        if(await load(false,false,null,true)!=='cache_miss'||!same()||host.closest('.deal-linked-transcript')||photoAttempts.get(source)===revision)return;
+        if(await load(false,false,null,true)!=='cache_miss'||!same()||linkedMediaHistory(host)||photoAttempts.get(source)===revision)return;
         photoAttempts.set(source,revision);while(photoAttempts.size>200)photoAttempts.delete(photoAttempts.keys().next().value);
         const outcome=await load(false,false,null,false,true);
         if(outcome==='left_view'&&photoAttempts.get(source)===revision)photoAttempts.delete(source);
@@ -123,7 +128,7 @@
     },delay+1));
   }
   function queuePhotoCache(host,load){
-    if(!member||!automaticKinds.has(host.dataset.mediaKind)||host.dataset.connectMedia!=='true'||!(host.closest?.('#chatRows,[data-support-dialog-history]')||host.closest?.('.deal-linked-transcript'))||!/^[a-f0-9]{64}$/.test(host.dataset.mediaVersion||''))return;
+    if(!member||!automaticKinds.has(host.dataset.mediaKind)||host.dataset.connectMedia!=='true'||!(host.closest?.('#chatRows,[data-support-dialog-history]')||linkedMediaHistory(host))||!/^[a-f0-9]{64}$/.test(host.dataset.mediaVersion||''))return;
     host._photoCacheLoad=load;
     if(photoQueued.has(host)){enqueuePhoto(host);pumpPhotoCache();return;}photoQueued.add(host);
     if(window.IntersectionObserver){if(!photoObserver)photoObserver=new IntersectionObserver(entries=>{for(const entry of entries){if(entry.isIntersecting)enqueuePhoto(entry.target);else photoProbed.delete(entry.target);}stopHiddenPhotos();},{threshold:.01});photoObserver.observe(host);}
@@ -142,8 +147,10 @@
     :host?.dataset.connectMedia!=='true'||[...active].filter(controller=>controller.connectMedia&&!controller.video).length<2);
   const busyText=()=>text('mediaBusy','Other attachments are loading. Try again when they finish.');
   function paintVideoRetry(host,button){
-    if(host?.dataset.mediaKind!=='video'||!host.closest('#chatRows,[data-support-dialog-history]')||!button)return;
-    const passive=!!host.closest('[data-owner-overview-read-only]');
+    if(host?.dataset.mediaKind!=='video'||!button)return;
+    const linked=linkedMediaHistory(host);
+    if(!linked&&!host.closest('#chatRows,[data-support-dialog-history]'))return;
+    const passive=!!linked||!!host.closest('[data-owner-overview-read-only]');
     const loaded=!!host.querySelector('[data-media-preview]');
     const busy=button.getAttribute('aria-busy')==='true';
     const state=host.dataset.mediaPreviewState;
