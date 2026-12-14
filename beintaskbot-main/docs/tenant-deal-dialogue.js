@@ -183,6 +183,28 @@
       back.hidden=!route||!routeButtons.size;
       for(const [key,choice] of routeButtons)choice.setAttribute('aria-pressed',String(key===selected));
     }
+    let nextRelatedPage=null, relatedPageRequest=null;
+    async function moreRelated(button){
+      if(!visible()||!nextRelatedPage||relatedPageRequest)return;
+      const controller=new AbortController();
+      relatedPageRequest=controller;button.disabled=true;
+      try{
+        const data=await loadRelated(controller.signal,nextRelatedPage);
+        if(!visible()||controller.signal.aborted)return;
+        const known=new Set((routes||[]).map(routeKey));
+        for(const route of data.dialogs||[]){
+          const key=routeKey(route);
+          if(!known.has(key)){known.add(key);routes.push(route);}
+        }
+        nextRelatedPage=data.next_page||null;
+        renderChoices();
+      }catch{
+        if(visible()&&!controller.signal.aborted)button.textContent=c.retry;
+      }finally{
+        if(relatedPageRequest===controller)relatedPageRequest=null;
+        button.disabled=false;
+      }
+    }
     function renderChoices(){
       routeButtons.clear();
       choices.replaceChildren();
@@ -205,6 +227,12 @@
       }
       panel.dataset.hasDialogues=String(!sidebar.hidden);
       updateSelection(selection);
+      if(routes?.length&&nextRelatedPage&&loadRelated){
+        const title=({ru:'Загрузить ещё диалоги',az:'Daha çox dialoq yüklə',en:'Load more conversations'})[window.tenantI18n?.language]||'Load more conversations';
+        const more=button(title,()=>void moreRelated(more));
+        more.dataset.relatedNextPage='';
+        choices.append(more);
+      }
     }
     function relationshipNotice(){
       if(!relationshipError)return null;
@@ -651,6 +679,7 @@
         const phone=related?.compose_phone;
         composePhone=typeof phone==='string'&&/^\+[1-9]\d{5,14}$/.test(phone)?phone:'';
         offlineReadOnly=legacy?.savedKommo===true||related?.offline_read_only===true;
+        nextRelatedPage=related?.next_page||null;
         routes=offlineReadOnly&&!verifiedDirect?(related?.dialogs||[]):mergeLegacy(related?.dialogs||[]);
         renderChoices();
         relationshipError=!!Object.keys(related?.source_errors||{}).length;
@@ -673,6 +702,8 @@
       }
     }
     function hide(){
+      relatedPageRequest?.abort();
+      relatedPageRequest=null;
       active=false;
       if(sourceRequest){
         sourceRequest.abort();sourceRequest=null;routes=null;updateSelection(null);renderChoices();

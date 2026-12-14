@@ -36,8 +36,8 @@ const w=dom.window,d=w.document,wait=()=>new Promise(resolve=>setTimeout(resolve
  // The current contact controller is demanded by its canonical route and uses
  // the server action projection. Navigate through the real router, then retain
  // the original create-button/modal checks; do not manually open any modal.
- for(const [button,modal,view] of [['nativeContactCreate','nativeContactModal','customers'],['nativeDealCreate','nativeDealModal','deals'],['nativeTaskCreate','nativeTaskModal','tasks']]){
-  w.tenantAppNavigate(view,true);await wait();d.getElementById(button).click();await wait();assert(d.getElementById(modal).classList.contains('show'),`${button} opens the modal`);d.querySelector(`[data-crm-close="${modal}"]`).click();
+ for(const [button,modal,view] of [['nativeContactCreate','nativeEntityCard','customers'],['nativeDealCreate','nativeDealModal','deals'],['nativeTaskCreate','nativeTaskModal','tasks']]){
+  w.tenantAppNavigate(view,true);await wait();d.getElementById(button).click();await wait();assert(d.getElementById(modal).classList.contains('show'),`${button} opens the modal`);d.querySelector(modal==='nativeEntityCard'?'[data-contact-close]':`[data-crm-close="${modal}"]`).click();
  }
  w.tenantAppNavigate('customers',true);await wait();d.getElementById('nativeContactCreate').click();await wait();
  d.getElementById('nativeContactName').value='New contact';d.getElementById('nativeContactPhone').value='+994501234567';d.getElementById('nativeContactForm').requestSubmit();await wait();await wait();

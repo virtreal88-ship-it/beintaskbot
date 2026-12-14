@@ -211,6 +211,8 @@ function enableRelatedTabs(token){
 async function openNative(id,{push=true,isCurrent,editOnOpen=false,returnToOrigin=editOnOpen,onEdited}={}){
  if(!uuid(id)||!active())return false;
  if(push)routeRevision++;
+ for(const id of ['nativeContactName','nativeContactPhone','nativeContactEmail'])$(id).disabled=true;
+ $('nativeContactForm').querySelector('[type=submit]').disabled=true;
  id=String(id).toLowerCase();
  const token=cardShell({key:'native:'+id,id,kind:'native_contact',source:'native'},push,null,isCurrent);
  if(!token)return false;
@@ -226,7 +228,7 @@ async function openNative(id,{push=true,isCurrent,editOnOpen=false,returnToOrigi
   enableRelatedTabs(token);
   return openForm('edit',id,{isCurrent,returnToOrigin,onSaved:onEdited,embedded:panel,verifiedRow:token.row,allowReadOnly:true});
  }catch(error){
-  if(cardCurrent(token))$('nativeEntityBody').innerHTML='<p role="alert">'+esc(t('cardError'))+'</p>';
+  if(cardCurrent(token))$('nativeEntityBody').innerHTML='<p id="contactsCardStatus" role="alert">'+esc(t('cardError'))+'</p>';
   return false;
  }
 }
@@ -242,9 +244,11 @@ async function loadTab(token,key){
     window.tenantAppNavigate?.('dialogs',true);
     void window.tenantOperator?.openDialog(route);
    },
-   loadRelated:async signal=>{
-    const data=await api('/api/platform/crm/native/contacts/'+token.row.id+'?section=dialogs',{signal},token.scope);
-    return {dialogs:data.data};
+   loadRelated:async (signal,before)=>{
+    const query=new URLSearchParams({section:'dialogs'});
+    if(before)query.set('tiktok_before',JSON.stringify(before));
+    const data=await api('/api/platform/crm/native/contacts/'+token.row.id+'?'+query,{signal},token.scope);
+    return {dialogs:data.data,next_page:data.next_tiktok_before};
    }
   });
   return;
@@ -274,20 +278,38 @@ async function loadTab(token,key){
   if(key==='deals')window.tenantTaskFlow?.renderRelated?.(panel,result.tasks,{kind:'contact',id:token.row.id});
   if(!panel.childNodes.length)panel.textContent=key==='deals'?t('noDeals'):'—';
   if(key==='deals'&&contactRelationAllowed(token.row.actions,'deal')){
-   const options=await api('/api/platform/crm/native/deals',{},token.scope);
-   if(!cardCurrent(token)||!panel.isConnected)return;
-   const select=document.createElement('select');select.dataset.contactDealSelect='';
-   select.setAttribute('aria-label',t('deals'));
-   select.append(new Option(t('deals'),''));
-   for(const deal of options.deals||[]){
-    if(!deal.contact_id)select.append(new Option(deal.title,deal.id));
-   }
-   const link=document.createElement('button');link.type='button';link.className='outline';
-   link.dataset.contactLinkDeal='';link.textContent=t('assign');
-   link.onclick=()=>{if(select.value)void dealRelation(token,select.value,token.row.id);};
-   panel.append(select,link);
+   const search=document.createElement('form');
+   search.dataset.contactDealSearch='';
+   search.innerHTML='<input type="search" maxlength="120" aria-label="'+esc(t('deals'))+'">'+
+    '<button type="submit" class="outline">'+esc(t('search'))+'</button>';
+   const fields=document.createElement('div'),notice=document.createElement('p');
+   notice.setAttribute('role','status');
+   panel.append(search,notice,fields);
+   const input=search.querySelector('input'),submit=search.querySelector('button');
+   search.onsubmit=async event=>{
+    event.preventDefault();
+    if(!cardCurrent(token)||!panel.isConnected||submit.disabled)return;
+    submit.disabled=true;fields.replaceChildren();notice.textContent=t('loading');
+    try{
+     const query=new URLSearchParams({search:input.value.trim(),limit:'30'});
+     const options=await api('/api/platform/crm/native/deals?'+query,{},token.scope);
+     if(!cardCurrent(token)||!panel.isConnected)return;
+     const select=document.createElement('select');select.dataset.contactDealSelect='';
+     select.setAttribute('aria-label',t('deals'));
+     select.append(new Option(t('deals'),''));
+     for(const item of options.deals||[]){
+      if(!item.contact_id)select.append(new Option(item.title,item.id));
+     }
+     notice.textContent=select.options.length>1?'':t('noMatches');
+     const link=document.createElement('button');link.type='button';link.className='outline';
+     link.dataset.contactLinkDeal='';link.textContent=t('assign');
+     link.onclick=()=>{if(select.value)void dealRelation(token,select.value,token.row.id);};
+     fields.append(select,link);
+    }catch(error){if(cardCurrent(token)&&panel.isConnected)notice.textContent=t('relatedError');}
+    finally{submit.disabled=false;}
+   };
   }
- }catch(error){if(cardCurrent(token)&&panel.isConnected){token.loaded.delete(key);panel.textContent=t(error.status===403?'relatedDenied':'relatedError');}}
+ }catch(error){if(cardCurrent(token)&&panel.isConnected){token.loaded.delete(key);panel.innerHTML='<p data-contact-related-status role="status">'+esc(t(error.status===403?'relatedDenied':'relatedError'))+'</p>';}}
 }
 function contactRelationAllowed(actions,kind,unlink=false){return actions.scoped_relations===true?actions.update===true:kind==='deal'?actions.update_deals===true:actions[unlink?'archive':'assign']===true}
 function companyCommand(actions,contact,company,unlink){return actions.scoped_relations===true?{path:'/api/platform/crm/native/contacts/'+contact,body:{action:unlink?'unlink_company':'link_company',company_id:company}}:{path:'/api/platform/crm/native/companies/'+company,body:{action:unlink?'unlink_contact':'link_contact',entity_id:contact}}}
@@ -319,13 +341,13 @@ function configureContactEditorDeletion(state){
  };
 }
 async function openForm(mode,id,initial=null){if(!active()||!checkBinding()||mode==='edit'&&!uuid(id))return false;
-if(!initial?.embedded&&!initial?.dealOrigin&&mode==='edit'&&!initial)return openNative(id,{push:false});
+if(!initial?.embedded&&!initial?.dealOrigin&&mode==='edit'&&!initial)return openNative(id);
 if(!initial?.embedded&&!initial?.dealOrigin&&mode==='create'&&!initial){
  const token=cardShell({kind:'native_contact'},false,null,null);
  if(!token)return false;
- initial={embedded:renderNativeTabs(token)};
+ initial={embedded:renderNativeTabs(token),newCard:true};
 }
-const s=scope(),state={revision:++formRevision,scope:s,mode,id:mode==='edit'?String(id).toLowerCase():crypto.randomUUID(),phase:'unsaved',unknown:false,originCurrent:initial?.isCurrent,returnToOrigin:initial?.returnToOrigin===true,requireEmptyPhone:mode==='edit'&&Object.hasOwn(initial||{},'phone'),onSaved:initial?.onSaved,onClose:initial?.onClose,opener:document.activeElement,companyLoaded:false,previousCompany:'',command:null,embedded:!!initial?.embedded,dealOrigin:initial?.dealOrigin===true,previousCard:!initial?.dealOrigin&&ownedCard()?card:null};if(state.embedded)moveContactEditor(initial.embedded);else if(state.previousCard)$('nativeEntityCard').classList.remove('show');formState=state;configureContactEditorDeletion(null);if(initial?.dealOrigin===true)$('nativeContactModal').setAttribute('data-deal-link-editor','');$('nativeContactModal').toggleAttribute('data-contact-return-to-origin',state.returnToOrigin);resetForm();for(const field of ['nativeContactName','nativeContactPhone','nativeContactEmail','nativeContactCompany'])$(field).disabled=true;$('nativeContactId').value=state.id;if(!state.embedded){const modal=$('nativeContactModal');modal.style.removeProperty('display');modal.removeAttribute('inert');modal.classList.add('show')}translate();$('nativeContactForm').querySelector('[type=submit]').disabled=true;try{const rights=initial?.verifiedRow?.actions||await nativeRights(s);if(!formCurrent(state))return false;state.actions=rights;if(rights[mode==='edit'?'update':'create']!==true&&!(mode==='edit'&&initial?.allowReadOnly))throw Object.assign(Error('forbidden'),{status:403});if(mode==='edit'){const result=initial?.verifiedRow?{data:initial.verifiedRow}:await api('/api/platform/crm/native/contacts/'+state.id,{},s);if(!formCurrent(state))return false;const row=result.data;if(!row||String(row.id).toLowerCase()!==state.id)throw Error('Contact target changed');$('nativeContactName').value=row.display_name;$('nativeContactPhone').value=row.phone||'';$('nativeContactEmail').value=row.email||'';state.previousCompany=String(row.company_id||'');state.actions={...rights,...(row.actions||{})};if(state.actions.update!==true){
+const s=scope(),state={revision:++formRevision,scope:s,mode,id:mode==='edit'?String(id).toLowerCase():crypto.randomUUID(),phase:'unsaved',unknown:false,originCurrent:initial?.isCurrent,returnToOrigin:initial?.returnToOrigin===true,requireEmptyPhone:mode==='edit'&&Object.hasOwn(initial||{},'phone'),onSaved:initial?.onSaved,onClose:initial?.onClose,opener:document.activeElement,companyLoaded:false,previousCompany:'',command:null,embedded:!!initial?.embedded,newCard:!!initial?.newCard,dealOrigin:initial?.dealOrigin===true,previousCard:!initial?.dealOrigin&&ownedCard()?card:null};if(state.embedded)moveContactEditor(initial.embedded);else if(state.previousCard)$('nativeEntityCard').classList.remove('show');formState=state;configureContactEditorDeletion(null);if(initial?.dealOrigin===true)$('nativeContactModal').setAttribute('data-deal-link-editor','');$('nativeContactModal').toggleAttribute('data-contact-return-to-origin',state.returnToOrigin);resetForm();for(const field of ['nativeContactName','nativeContactPhone','nativeContactEmail','nativeContactCompany'])$(field).disabled=true;$('nativeContactId').value=state.id;if(!state.embedded){const modal=$('nativeContactModal');modal.style.removeProperty('display');modal.removeAttribute('inert');modal.classList.add('show')}translate();$('nativeContactForm').querySelector('[type=submit]').disabled=true;try{const rights=initial?.verifiedRow?.actions||await nativeRights(s);if(!formCurrent(state))return false;state.actions=rights;if(rights[mode==='edit'?'update':'create']!==true&&!(mode==='edit'&&initial?.allowReadOnly))throw Object.assign(Error('forbidden'),{status:403});if(mode==='edit'){const result=initial?.verifiedRow?{data:initial.verifiedRow}:await api('/api/platform/crm/native/contacts/'+state.id,{},s);if(!formCurrent(state))return false;const row=result.data;if(!row||String(row.id).toLowerCase()!==state.id)throw Error('Contact target changed');$('nativeContactName').value=row.display_name;$('nativeContactPhone').value=row.phone||'';$('nativeContactEmail').value=row.email||'';state.previousCompany=String(row.company_id||'');state.actions={...rights,...(row.actions||{})};if(state.actions.update!==true){
  if(!initial?.allowReadOnly)throw Object.assign(Error('forbidden'),{status:403});
  setupCompanyPicker(state,row);
  $('nativeContactCompany').replaceChildren(new Option(row.company_name||t('noCompany'),state.previousCompany));
@@ -467,7 +489,8 @@ async function route(force=false){
  if(formState)$('nativeContactModal').style.display='';
  const revision=++routeRevision,requested=routeState(),s=scope();source=requested.source;query=requested.query;offset=requested.offset;
  const loaded=await refresh(undefined,force);if(!loaded||!current(s)||!visible()||revision!==routeRevision)return;
- if(formState&&!formState.embedded&&formCurrent(formState))return;
+ if(formState&&formCurrent(formState)&&(!formState.embedded||formState.mode==='create'))return;
+ if(formState?.embedded&&formState.newCard&&formCurrent(formState))return;
  const target=requested.native?'native:'+String(requested.native).toLowerCase():requested.entry||(requested.legacy?'legacy-deal:'+requested.legacy:'');
  if(ownedCard()&&$('nativeEntityCard').classList.contains('show')&&(requested.native&&card.row.key===target||requested.entry&&card.row.key===requested.entry||requested.legacy&&card.row.lead_id===requested.legacy))return;
  if(requested.native){if(uuid(requested.native))await openNative(requested.native,{push:false});else{readState='error';readError=t('cardError');render()}}
@@ -495,10 +518,10 @@ async function proveAccess(rejected){
   const verifiedKey=fingerprint(data),metadata=await proofRead('/api/platform/crm/native/contacts?listing=1&source=native&limit=1',data);
   if(accessProof!==token||epoch!==token.epoch)return false;if(fingerprint(profile)!==verifiedKey)throw Error('Contact proof context changed');
   if(metadata.actions?.view!==true)throw Object.assign(Error('Contact view denied'),{status:403});
-  if(token.form?.mode==='edit')await proofRead('/api/platform/crm/native/contacts/'+token.form.id,data);
+  const freshForm=token.form?.mode==='edit'?await proofRead('/api/platform/crm/native/contacts/'+token.form.id,data):null;
   if(accessProof!==token||epoch!==token.epoch)return false;if(fingerprint(profile)!==verifiedKey)throw Error('Contact proof context changed');
   const oldCard=token.card;
-  if(token.form?.embedded){resetEmbeddedEditor();token.form=null;}
+
   if(oldCard&&ownedCard()&&card===oldCard){
    try{const result=oldCard.row.kind==='native_contact'?await proofRead('/api/platform/crm/native/contacts/'+oldCard.row.id,data):await proofRead('/api/platform/crm/native/contacts?'+new URLSearchParams({listing:'1',source:'kommo',...(oldCard.legacyDealId?{legacy_deal_id:oldCard.legacyDealId}:{row_key:oldCard.row.key})}),data);
     if(accessProof!==token||epoch!==token.epoch)return false;if(fingerprint(profile)!==verifiedKey)throw Error('Contact proof context changed');
@@ -508,12 +531,22 @@ async function proveAccess(rejected){
   if(accessProof!==token||epoch!==token.epoch)return false;if(fingerprint(profile)!==verifiedKey)throw Error('Contact proof context changed');
   epoch++;listRevision++;routeRevision++;flight=null;page=null;loadedKey='';readState='error';readError=t('error');
   if(oldCard&&card===oldCard&&ownedCard()){
-   if(token.cardResult){const next={...oldCard,row:token.cardResult,scope:scope(),revision:++cardRevision};card=next;$('nativeEntityCard').dataset.contactsDirectoryOwner=String(next.revision);$('nativeEntityBody').innerHTML=primaryCard(next.row)+'<p role="status">'+esc(t('limited'))+'</p>';$('nativeEntityCard').querySelector('[data-native-card-edit]').hidden=true;$('nativeEntityCard').querySelector('[data-native-card-archive]').hidden=next.row.actions?.archive!==true;}
-   else{$('nativeEntityCard').classList.remove('show');$('nativeEntityBody').replaceChildren();delete $('nativeEntityCard').dataset.contactsDirectoryOwner;card=null;cardRevision++}
+   if(token.cardResult&&token.form?.embedded){
+    oldCard.row=token.cardResult;oldCard.scope=scope();oldCard.revision=++cardRevision;
+    $('nativeEntityCard').dataset.contactsDirectoryOwner=String(oldCard.revision);
+    oldCard.dialogue?.dispose();oldCard.dialogue=null;oldCard.loaded?.clear();
+    $('nativeEntityBody').querySelectorAll('[data-contact-panel]:not([data-contact-panel=general])').forEach(panel=>panel.replaceChildren());
+    oldCard.tab='general';
+    $('nativeEntityBody').querySelectorAll('[data-contact-panel]').forEach(panel=>panel.hidden=panel.dataset.contactPanel!=='general');
+    $('nativeEntityBody').querySelectorAll('[data-contact-tab]').forEach(button=>button.classList.toggle('active',button.dataset.contactTab==='general'));
+    $('nativeEntityBody').querySelectorAll('[data-contact-tab]:not([data-contact-tab=general])').forEach(button=>button.disabled=true);
+   }
+   else if(token.cardResult){const next={...oldCard,row:token.cardResult,scope:scope(),revision:++cardRevision};card=next;$('nativeEntityCard').dataset.contactsDirectoryOwner=String(next.revision);$('nativeEntityBody').innerHTML=primaryCard(next.row)+'<p role="status">'+esc(t('limited'))+'</p>';$('nativeEntityCard').querySelector('[data-native-card-edit]').hidden=true;$('nativeEntityCard').querySelector('[data-native-card-archive]').hidden=next.row.actions?.archive!==true;}
+   else{$('nativeEntityCard').classList.remove('show');$('nativeEntityBody').replaceChildren();delete $('nativeEntityCard').dataset.contactsDirectoryOwner;card=null;cardRevision++;resetEmbeddedEditor()}
   }
   if(token.form&&formState===token.form){
-   const old=token.form,next={...old,scope:scope(),revision:++formRevision,actions:metadata.actions,previousCard:old.previousCard===oldCard?card:old.previousCard};formState=next;
-   const blocked=old===token.rejected||metadata.actions[old.mode==='edit'?'update':'create']!==true;
+   const old=token.form,next={...old,scope:scope(),revision:++formRevision,actions:{...metadata.actions,...freshForm?.data?.actions},previousCard:old.previousCard===oldCard?card:old.previousCard};formState=next;
+   const blocked=old===token.rejected||next.actions[old.mode==='edit'?'update':'create']!==true;
    if(blocked){next.blocked=true;for(const item of token.controls){if(item.node.matches('input:not([type=hidden])')){item.node.disabled=false;item.node.readOnly=true}else item.node.disabled=true}$('nativeContactModal').querySelectorAll('[data-crm-close]').forEach(button=>button.disabled=false);$('nativeContactModalError').textContent=t('limited');$('nativeContactModalError').classList.add('show')}
    else{for(const item of token.controls){item.node.disabled=item.disabled;if(item.readOnly!==undefined)item.node.readOnly=item.readOnly}if(next.unknown)checkButton(next)}
   }

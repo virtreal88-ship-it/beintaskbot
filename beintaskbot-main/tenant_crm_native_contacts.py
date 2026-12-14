@@ -57,7 +57,7 @@ def create_contact(tenant_id: str, name: str, phone: str = '', email: str = '', 
     return public_row(row)
 
 
-def get_contact(tenant_id: str, contact_id: str, *, actor_id=None, section=None):
+def get_contact(tenant_id: str, contact_id: str, *, actor_id=None, section=None, tiktok_before=None):
     with _connect() as conn:
         _ensure_schema(conn)
         with conn.cursor() as cur:
@@ -78,42 +78,48 @@ def get_contact(tenant_id: str, contact_id: str, *, actor_id=None, section=None)
                 from tenant_task_client_dialogs import routes
                 from tenant_dialog_crm_relations import related_dialogs_for_deal, _saved_dialog_contact
 
-                connect = routes(cur, tenant_id, policy, row['id'], ['contact', row['id']])
-                related = related_dialogs_for_deal(cur, tenant_id, policy, 'native', {'contact_id': row['id']})
-                by_route = {(item['provider'], item['channel_id'], item['conversation_id']): item for item in connect}
-                for item in related:
-                    if item['provider'] != 'kommo':
-                        continue
-                    linked = _saved_dialog_contact(cur, tenant_id, item)
-                    if linked and not linked.get('conflict') and str(linked.get('contact_id')) == str(row['id']):
-                        by_route.setdefault((item['provider'], item['channel_id'],
-                                             item['conversation_id'] or item['lead_id']), item)
-                result = list(by_route.values())
+                result = []
+                if tiktok_before is None:
+                    connect = routes(cur, tenant_id, policy, row['id'], ['contact', row['id']], limit=None)
+                    related = related_dialogs_for_deal(cur, tenant_id, policy, 'native', {'contact_id': row['id']})
+                    by_route = {(item['provider'], item['channel_id'], item['conversation_id']): item for item in connect}
+                    for item in related:
+                        if item['provider'] != 'kommo':
+                            continue
+                        linked = _saved_dialog_contact(cur, tenant_id, item)
+                        if linked and not linked.get('conflict') and str(linked.get('contact_id')) == str(row['id']):
+                            by_route.setdefault((item['provider'], item['channel_id'],
+                                                 item['conversation_id'] or item['lead_id']), item)
+                    result = list(by_route.values())
                 from os import environ
                 from tenant_zernio_webhook import configured_receiver
                 owner = profile.get('role') == 'owner'
                 flag = 'ZERNIO_TIKTOK_FRESH_READ_ENABLED' if owner else 'ZERNIO_TIKTOK_STAFF_READ_ENABLED'
                 receiver = configured_receiver(environ) if environ.get(flag) == '1' else None
+                next_tiktok_before = None
                 if receiver and str(tenant_id) == receiver.tenant_id:
                     from tenant_linear_policy import TenantLinearError
                     from tenant_zernio_dialog_read import list_dialogs, staff_list_dialogs
                     try:
                         if owner:
                             page = list_dialogs(cur,profile,receiver.source_id,receiver.account_id,
-                                receiver.incarnation,fresh_scope=receiver,contact_id=row['id'],limit=100)
+                                receiver.incarnation,fresh_scope=receiver,contact_id=row['id'],limit=100,before=tiktok_before)
                         else:
-                            page = staff_list_dialogs(cur,profile,receiver,contact_id=row['id'],limit=100)
+                            page = staff_list_dialogs(cur,profile,receiver,contact_id=row['id'],limit=100,before=tiktok_before)
                     except TenantLinearError as exc:
                         if exc.status not in (403,404,409):
                             raise
                     else:
+                        next_tiktok_before = page.get('next_before')
                         result.extend({'provider':'tiktok','zernio':True,'lead_id':0,'channel_id':receiver.source_id,
                             'conversation_id':item['thread'],'source_revision':item['journal_source_revision'],
                             'channel_name':'TikTok','customer_name':row['display_name'],'relation':'contact'}
                             for item in page['dialogs'])
-                return {'data': result}
+                return {'data': result, 'next_tiktok_before': next_tiktok_before}
             if section == 'deals':
                 policy = TenantPolicy(profile)
+                if not any(policy.allows_action(module, 'view') for module in ('deals', 'tasks', 'hot_orders')):
+                    raise CRMAccessError('related_records_forbidden', 403)
                 predicate, args = scoped_sql(profile, 'deals', 'view', 'd')
                 cur.execute(f'''SELECT d.id::text, d.title FROM saas_crm_native_deals d
                   WHERE d.tenant_id=%s::uuid AND d.contact_id=%s::uuid

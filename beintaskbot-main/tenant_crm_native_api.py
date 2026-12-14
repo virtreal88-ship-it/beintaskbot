@@ -1,5 +1,6 @@
 """Authenticated HTTP boundary for tenant-native CRM contacts."""
 import asyncio
+import json
 from datetime import date, datetime
 from uuid import UUID
 from aiohttp import web
@@ -73,9 +74,17 @@ def handler(member_from_request, origin, logger):
                     section = request.query.get('section')
                     if section not in (None, 'main', 'dialogs', 'deals'):
                         raise ValueError('invalid contact section')
-                    result = await record_read_io.run(get_contact, tenant_id, contact_id,
-                        actor_id=actor, **({'section': section} if section else {}))
-                    if result is not None and section == 'dialogs':
+                    options = {'section': section} if section else {}
+                    cursor = request.query.get('tiktok_before')
+                    if cursor is not None:
+                        if section != 'dialogs' or len(cursor) > 1024:
+                            raise ValueError('invalid TikTok cursor')
+                        before = json.loads(cursor)
+                        if not isinstance(before, dict) or set(before) != {'revision','at','id'}:
+                            raise ValueError('invalid TikTok cursor')
+                        options['tiktok_before'] = before
+                    result = await record_read_io.run(get_contact, tenant_id, contact_id, actor_id=actor, **options)
+                    if result is not None and section == 'dialogs' and cursor is None:
                         from tenant_instagram_document_origins import origins
                         from tenant_instagram_source import allowed
                         if allowed(profile):

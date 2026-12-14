@@ -31,9 +31,9 @@ const submit=(b,id)=>b.d.getElementById(id).dispatchEvent(new b.w.Event('submit'
    for(const [state,extra,expected]of [['pending',{},/queued.*not confirmed/],['needs_verification',{},/not sent.*needs verification/],['conflict',{},/conflict.*Review/],['pending',{review_required:true,superseded_unsent_event_ids:['hidden-event']},/previous value.*not sent/]]){
     b.f.syncReceipt=receipt(state,extra);b.d.querySelector('[data-contact-edit]').click();await until(()=>!b.d.getElementById('nativeContactName').disabled);
     formInput(b,'nativeContactName','Saved contact '+(++count));submit(b,'nativeContactForm');
-    await until(()=>b.d.getElementById('nativeContactForm').dataset.dirty==='false');
-    assert(b.d.getElementById('nativeContactModal').classList.contains('show'),'saving does not close the editor');
-    b.d.querySelector('#nativeContactModal [data-crm-close]').click();await settle();
+    await until(()=>b.d.getElementById('nativeEntityTitle').textContent==='Saved contact '+count);
+    assert(b.d.getElementById('nativeEntityCard').classList.contains('show'),'saving does not close the editor');
+    b.d.querySelector('#nativeEntityCard [data-contact-close]').click();await until(()=>!new URL(b.w.location.href).searchParams.has('contact_id'));await settle();
     const node=b.d.getElementById('contactsSyncReceipt');assert(node.classList.contains('show'));assert.match(node.textContent,/Saved in BeinOne/);assert.match(node.textContent,expected);
     assert.equal(writes(b).length,count,'receipt display must not issue a retry or recovery write');assert(!node.textContent.includes('hidden-event'));
    }
@@ -82,11 +82,16 @@ const submit=(b,id)=>b.d.getElementById(id).dispatchEvent(new b.w.Event('submit'
   const b=await mount({scopedRelations:false,syncReceipt:receipt('needs_verification')});
   try{
    await until(()=>b.d.querySelector('[data-contact-edit]'));b.d.querySelector('[data-contact-edit]').click();await until(()=>!b.d.getElementById('nativeContactName').disabled);
-   formInput(b,'nativeContactName','Saved before relation failure');b.d.getElementById('nativeContactCompany').value=company;
-   b.f.writeFailure={status:403,code:'forbidden',target:'/companies/'};submit(b,'nativeContactForm');
-   await until(()=>b.d.getElementById('nativeContactModalError').textContent.includes('company link was not'));
+   formInput(b,'nativeContactName','Saved before relation failure');submit(b,'nativeContactForm');
+   await until(()=>b.d.getElementById('nativeEntityTitle').textContent==='Saved before relation failure');
+   b.f.writeFailure={status:403,code:'forbidden',target:'/contacts/'};
+   const search=b.d.querySelector('#contactCompanyPicker input');
+   search.value='Fixture company';search.dispatchEvent(new b.w.Event('input',{bubbles:true}));
+   await until(()=>[...b.d.querySelectorAll('#contactCompanyPicker button')].some(button=>button.textContent==='Fixture company'));
+   [...b.d.querySelectorAll('#contactCompanyPicker button')].find(button=>button.textContent==='Fixture company').click();
+   await until(()=>b.d.querySelector('#contactCompanyPicker [role=status]').textContent==='forbidden');
    assert.match(b.d.getElementById('nativeContactSyncReceipt').textContent,/Saved in BeinOne.*not sent.*needs verification/);
-   assert.match(b.d.getElementById('contactsSyncReceipt').textContent,/not sent/);assert.equal(writes(b).length,2);
+   assert.match(b.d.getElementById('contactsSyncReceipt').textContent,/not sent/);assert.equal(writes(b).filter(call=>call.path.includes('/crm/native/contacts')).length,2);
    assert.equal(b.d.getElementById('nativeContactSyncReceipt').querySelectorAll('button,a').length,0);
   }finally{b.close()}
  }

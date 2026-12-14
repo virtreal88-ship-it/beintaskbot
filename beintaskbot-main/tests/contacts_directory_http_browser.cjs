@@ -21,7 +21,7 @@ assert(origin && mode && actor && nativeId, 'Required isolated HTTP fixture is m
   const page = await context.newPage();
   page.setDefaultTimeout(10000);
   page.setDefaultNavigationTimeout(20000);
-  const errors=[], writes=[], requests=[], bundles=[], meRequests=[], refreshIntents=[], legacyTaskRefreshes=[];
+  const allRequests=[],errors=[], writes=[], requests=[], bundles=[], meRequests=[], refreshIntents=[], legacyTaskRefreshes=[];
   // External transports are blocked; all local cookie/me/contact/related APIs
   // execute the production handlers. No route interception manufactures ACLs.
   await context.route(url => ['http:','https:'].includes(url.protocol) && url.origin !== origin, route => route.abort());
@@ -31,6 +31,7 @@ assert(origin && mode && actor && nativeId, 'Required isolated HTTP fixture is m
     console.error('APP PAGE ERROR: '+stack.replaceAll(origin,'<isolated-app>'));
   });
   page.on('request', request => {
+    allRequests.push(request);
     const url = new URL(request.url());
     if(url.pathname.startsWith('/api/platform/crm/native/contacts')) requests.push(request);
     if(url.pathname==='/api/platform/me') meRequests.push(request);
@@ -85,7 +86,7 @@ assert(origin && mode && actor && nativeId, 'Required isolated HTTP fixture is m
   };
   const nativeCard = async () => {
     await page.locator('#nativeEntityCard.show [data-contact-tab=general]').waitFor();
-    assert((await page.locator('#nativeEntityBody').innerText()).includes('Native Alpha'));
+    assert((await page.locator('#nativeContactName').inputValue()).includes('Native Alpha'));
     await cardBounds();
   };
   const closeCard = async () => {
@@ -176,7 +177,7 @@ assert(origin && mode && actor && nativeId, 'Required isolated HTTP fixture is m
       await page.waitForFunction(mode=>JSON.stringify([...(window.tenantProfileSnapshot?.member?.permissions||[])].sort())===
         JSON.stringify(mode==='native403_view'?[]:['customers','customers:view']),mode);
       await page.waitForFunction(({mode})=> {
-        const modal=document.getElementById('nativeContactModal');
+        const modal=document.getElementById('nativeEntityCard');
         return mode==='native403_view' ? !modal.classList.contains('show') : modal.classList.contains('show') && !modal.inert && !modal.hidden;
       },{mode});
       assert(meRequests.length>oldMe,'Actual server denial must trigger fresh current-cookie /me proof');
@@ -422,7 +423,7 @@ assert(origin && mode && actor && nativeId, 'Required isolated HTTP fixture is m
         if(actor===85) {
           await page.locator('[data-contact-tab=deals]').click();
           await page.locator('[data-contact-panel=deals] [data-contact-related-status]').filter({hasText:'Current permissions'}).waitFor();
-          assert((await page.locator('#nativeEntityBody').innerText()).includes('Native Alpha'));
+          assert((await page.locator('#nativeContactName').inputValue()).includes('Native Alpha'));
           assert.equal(await page.locator('#nativeEntityCard [data-native-card-edit]').isVisible(),false);
         }
         await closeCard();
@@ -473,8 +474,13 @@ assert(origin && mode && actor && nativeId, 'Required isolated HTTP fixture is m
         await settled();
         assert.equal(writes.length,1,'Exact UUID readback confirms the existing create');
         await open('native:'+newId);
-        await page.locator('#nativeEntityBody').filter({hasText:'Browser isolated created'}).waitFor();
+        await page.locator('#nativeContactName[value], #nativeEntityTitle').filter({hasText:'Browser isolated created'}).first().waitFor();
         await page.locator('[data-contact-tab=deals]').click();
+        const dealReads=allRequests.filter(r=>new URL(r.url()).pathname==='/api/platform/crm/native/deals').length;
+        const find=page.locator('[data-contact-deal-search]');
+        await find.waitFor();
+        assert.equal(allRequests.filter(r=>new URL(r.url()).pathname==='/api/platform/crm/native/deals').length,dealReads);
+        await find.locator('button').click();
         await page.locator('[data-contact-deal-select]').selectOption(relationId);
         let relationReceipt=page.waitForResponse(response=>response.request().method()==='POST'&&new URL(response.url()).pathname==='/api/platform/crm/native/deals/'+relationId);
         await page.locator('[data-contact-link-deal]').click();
@@ -485,7 +491,7 @@ assert(origin && mode && actor && nativeId, 'Required isolated HTTP fixture is m
         await page.locator('[data-contact-unlink-deal="'+relationId+'"]').click();
         assert.equal((await relationReceipt).status(),200);
         await page.locator('[data-contact-tab=deals].active').waitFor();
-        await page.locator('[data-contact-deal-select]').waitFor();
+        await page.locator('[data-contact-deal-search]').waitFor();
         assert.equal(await page.locator('[data-contact-unlink-deal]').count(),0);
         await closeCard();
         await page.locator('[data-contact-edit="'+newId+'"]').click();
@@ -498,7 +504,7 @@ assert(origin && mode && actor && nativeId, 'Required isolated HTTP fixture is m
         await page.locator('#nativeEntityCard').waitFor({state:'hidden'});
         await settled();
         await open('native:'+newId);
-        await page.locator('#nativeEntityBody').filter({hasText:'Browser isolated edited'}).waitFor();
+        await page.locator('#nativeEntityTitle').filter({hasText:'Browser isolated edited'}).waitFor();
         const exactCard=page.locator('#nativeEntityCard.show[data-id="'+newId+'"]');
         await exactCard.locator('#nativeContactName:enabled').waitFor();
         await exactCard.locator('[data-contact-actions] summary').click();
