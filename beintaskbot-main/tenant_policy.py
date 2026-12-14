@@ -472,5 +472,8 @@ def validate_workflow_patch(pipelines: object, stages: object, policies: object)
         if any(not isinstance(v, bool) for v in ((policies or {}).get(key) or {}).values()):
             raise ValueError('Qayda üçün aktiv/deaktiv seçin.')
     validate_hot_order_settings((policies or {}).get('hot_orders') or {}, (policies or {}).get('members') or {})
+    from tenant_new_company_priority import KEY as priority_key, validate_settings as validate_priority
+    if priority_key in (policies or {}):
+        validate_priority(policies[priority_key])
     from tenant_finance_policy import validate_finance_settings
     validate_finance_settings((policies or {}).get('finance',{}))

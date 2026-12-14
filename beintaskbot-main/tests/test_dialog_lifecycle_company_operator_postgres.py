@@ -127,7 +127,7 @@ def test_inline_replace_and_unlink_require_current_exact_binding(ready):
 
 
 @pytest.mark.parametrize('active',[False,True])
-def test_uniset_exact_result_is_verified_again_and_linked_without_touching_crm(ready,monkeypatch,active):
+def test_uniset_exact_result_respects_catalogue_conflicts(ready,monkeypatch,active):
     db,calls,instance=ready
     if active:
         _activate_synthetic(db,instance)
@@ -143,6 +143,14 @@ def test_uniset_exact_result_is_verified_again_and_linked_without_touching_crm(r
         return {'status':'success','data':[{'account':'uniset-other'},{'account':'uniset'}]}
     monkeypatch.setattr(provider,'_request_operator',ranked)
     assert service.chooser(OWNER,**ROUTE,term='unis')['accounts'][1]=={'account':'uniset'}
+    if active:
+        with pytest.raises(provider.OperatorError,match='Нужна ручная проверка') as conflict:
+            choose('uniset',expected_company_id=None,selection_search='unis')
+        assert conflict.value.status==409
+        assert count(db,'saas_operator_dialog_accounts')==0
+        assert count(db,'saas_beinsystems_operator_company_imports')==0
+        assert not bindings(db)
+        return
     selected=choose('uniset',expected_company_id=None,selection_search='unis')
     assert selected['operator_account']=='uniset'
     assert binding.binding(OWNER,**ROUTE)==selected

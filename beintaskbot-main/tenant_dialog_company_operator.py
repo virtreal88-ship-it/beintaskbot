@@ -88,6 +88,13 @@ def _read_live(profile, route, term, *, choice, selection_search=None, authorize
     accounts=_enumerate(response,_LIMIT)
     if choice and term not in accounts:
         raise operator.OperatorError('Operator не подтвердил точное совпадение выбранного аккаунта.',409)
+    if choice:
+        from tenant_new_company_priority import operator_start_date
+        exact = [item for item in response['data'] if item['account'] == term]
+        if len(exact) != 1:
+            raise operator.OperatorError('Operator вернул неоднозначный аккаунт. Нужна ручная проверка.',409)
+        if source == 'active':
+            credentials = {**credentials, 'company_start_date': operator_start_date(exact[0])}
     return tenant,actor,source,credentials,accounts
 
 
@@ -116,23 +123,15 @@ def _assert_fresh(cur,tenant,actor,source,credentials):
             raise operator.OperatorError('Доступ к аккаунтам Operator истёк. Подтвердите его заново.',409)
 
 
-def _ensure_catalogue_company(cur, tenant, actor, account, credentials):
-    """Materialize one verified account without returning CRM-only company data.
-
-    The caller already holds the same tenant namespace lock as the importer.
-    A name collision or archived mapping is not evidence to bind, duplicate,
-    or restore a CRM record. The independent Operator dialogue link can stand.
-    """
+def _ensure_catalogue_company(cur, tenant, actor, account, credentials, *, confirm_link):
+    """Resolve the verified account under the shared company-identity lock."""
     mappings, reserved = imports._first_batch_prior_identity(cur, tenant, [account])
-    confirmed = imports._catalogue_links(cur, tenant, [account], credentials)
-    existing = set(reserved.get(account, ()))
-    known = set(confirmed.get(account, ()))
-    if account in mappings:
-        known.add(mappings[account])
-    if existing - known or len(known) > 1:
+    confirmed = set(imports._catalogue_links(cur, tenant, [account], credentials).get(account, ()))
+    known = confirmed | ({mappings[account]} if account in mappings else set())
+    if set(reserved.get(account, ())) - known or len(known) > 1:
         return 'manual_review'
-    if known:
-        company_id = next(iter(known))
+    company_id = next(iter(known), None)
+    if company_id:
         cur.execute("""SELECT id FROM saas_crm_native_companies
           WHERE tenant_id=%s::uuid AND id=%s::uuid AND archived_at IS NULL FOR UPDATE""",
           (tenant, company_id))
@@ -142,30 +141,46 @@ def _ensure_catalogue_company(cur, tenant, actor, account, credentials):
             require_unreserved_account_pair(cur, tenant, account, company_id)
         except CRMAccessError:
             return 'manual_review'
-        if account in mappings:
-            return 'reuse'
-        return 'bind' if imports._put_mapping(cur, tenant, account, company_id, actor, credentials) else 'manual_review'
+        result = 'reuse' if account in mappings else 'bind'
+    else:
+        cur.execute("""SELECT id FROM saas_crm_native_companies
+          WHERE tenant_id=%s::uuid AND lower(name)=lower(%s) LIMIT 1""", (tenant, account))
+        if cur.fetchone():
+            return 'manual_review'
+        company_id = str(uuid.uuid4())
+        result = 'create'
 
-    cur.execute("""SELECT id FROM saas_crm_native_companies
-      WHERE tenant_id=%s::uuid AND lower(name)=lower(%s) LIMIT 1""", (tenant, account))
-    if cur.fetchone():
-        return 'manual_review'
-    company_id = str(uuid.uuid4())
-    # Keep the independent dialogue link intact if the identity guard refuses
-    # to record the new mapping; never leave an unlinked company behind.
     cur.execute("SAVEPOINT operator_dialogue_company")
     try:
-        imports._require_import_name(cur, tenant, account, company_id)
-        cur.execute("""INSERT INTO saas_crm_native_companies
-          (id,tenant_id,name,phone,email,description,responsible_id,access_responsible_id)
-          VALUES(%s::uuid,%s::uuid,%s,'','','',NULL,%s)""",
-          (company_id, tenant, account, actor))
-        if not imports._put_mapping(cur, tenant, account, company_id, actor, credentials):
-            cur.execute("ROLLBACK TO SAVEPOINT operator_dialogue_company")
-            cur.execute("RELEASE SAVEPOINT operator_dialogue_company")
-            return 'manual_review'
+        if result == 'create':
+            imports._require_import_name(cur, tenant, account, company_id)
+            cur.execute("""INSERT INTO saas_crm_native_companies
+              (id,tenant_id,name,phone,email,description,responsible_id,access_responsible_id)
+              VALUES(%s::uuid,%s::uuid,%s,'','','',NULL,%s)""",
+              (company_id, tenant, account, actor))
+        # A current provider proof refreshes an exact existing import pair as
+        # well. Account-only setup retains its existing import/route behavior.
+        if (confirm_link or result != 'reuse') and not imports._put_mapping(
+                cur, tenant, account, company_id, actor, credentials):
+            raise operator.OperatorError('Конфликт связи с Operator.',409)
+        if confirm_link and company_id not in confirmed:
+            cur.execute("""INSERT INTO saas_beinsystems_operator_links
+              (id,tenant_id,connection_instance_id,connection_generation,local_entity_type,local_entity_id,
+               external_entity_type,external_id,verification_basis,evidence_summary,verified_by)
+              VALUES(%s::uuid,%s::uuid,%s::uuid,%s,'company',%s::uuid,'account',%s,
+                     'operator_dialogue_exact_account','Exact account verified in the active Operator account list',%s)
+              ON CONFLICT DO NOTHING RETURNING id""",
+              (str(uuid.uuid4()),tenant,credentials['connection_instance_id'],credentials['generation'],
+               company_id,account,actor))
+            if not cur.fetchone():
+                raise operator.OperatorError('Конфликт связи с Operator.',409)
+            if result == 'reuse':
+                result = 'bind'
+        if confirm_link:
+            from tenant_new_company_priority import initialize_operator_date
+            initialize_operator_date(cur, tenant, company_id, credentials.get('company_start_date'))
         cur.execute("RELEASE SAVEPOINT operator_dialogue_company")
-        return 'create'
+        return result
     except operator.OperatorError as error:
         if error.status != 409:
             raise
@@ -230,7 +245,9 @@ def chooser(profile, *, provider, lead_id, channel_id, conversation_id, term, ch
                 saved=accounts.save(cur,tenant,actor,route,current,term,
                                     credentials['generation'],credentials['connection_instance_id'])
                 changed = not current or current['id']!=saved['id']
-            materialized=_ensure_catalogue_company(cur,tenant,actor,term,credentials)
+            materialized=_ensure_catalogue_company(cur,tenant,actor,term,credentials,confirm_link=source=='active')
+            if source=='active' and materialized=='manual_review':
+                raise operator.OperatorError('Привязка компании не сохранена. Нужна ручная проверка связи Operator.',409)
             if changed or materialized in {'create','bind'}:
                 account_hash=hashlib.sha256(term.encode('utf-8')).hexdigest()
                 cur.execute("""INSERT INTO saas_tenant_audit_events

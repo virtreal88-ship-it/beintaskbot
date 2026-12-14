@@ -214,6 +214,8 @@ def _rows(cur, profile, source, *, task_id=None, request_id=None, limit=None, se
         raise ValueError('retained deal feed requires an exact verified deal and bounded historical binding')
     binding=None
     additional_read_ids=set()
+    from tenant_new_company_priority import priority_order, settings as company_priority_settings
+    kommo_badges = {}
     if source == 'native':
         where, args = _native_where(profile)
         if task_id:
@@ -224,6 +226,16 @@ def _rows(cur, profile, source, *, task_id=None, request_id=None, limit=None, se
         if request_id:
             where += ' AND t.idempotency_key=%s AND t.created_by=%s'
             args.extend(['manual:'+request_id, profile['telegram_id']])
+        from tenant_new_company_priority import badge_join, contact_company_sql, record_company_sql
+        contact_access, contact_priority_args = related_scope_sql(profile, 'customers', 'c')
+        linked, linked_args = contact_company_sql(cur, profile, 'c')
+        company_ref = record_company_sql(profile, 't', f'''EXISTS (
+          SELECT 1 FROM saas_crm_native_contacts c
+          WHERE c.tenant_id=t.tenant_id AND c.id=t.contact_id AND c.archived_at IS NULL
+            AND ({contact_access}) AND ({linked})
+        )''')
+        priority_join, priority_args = badge_join(
+            profile, 't.tenant_id', company_ref, [*contact_priority_args, *linked_args])
         company_join = ''
         company_params = []
         filter_clauses, filter_params = [], []
@@ -251,16 +263,16 @@ def _rows(cur, profile, source, *, task_id=None, request_id=None, limit=None, se
             # Keep exact-row authorization in WHERE; a non-matching filter
             # must not turn an otherwise authorized detail into a 404.
             filter_column = f'COALESCE({predicate},FALSE) AS matches_filters,'
-            args = [*filter_params, *company_params, *args]
+            args = [*filter_params, *company_params, *priority_args, *args]
         else:
             where += f' AND ({predicate})' if filter_clauses else ''
-            args = [*company_params, *args, *filter_params]
+            args = [*company_params, *priority_args, *args, *filter_params]
         sales=('t.sales_handoff,t.sales_outcome,d.id IS NOT NULL AND d.archived_at IS NULL AS linked_deal_active'
             if task_id else 'NULL AS sales_handoff')
         sql = '''SELECT t.id,t.deal_id,d.title AS deal_title,t.contact_id,
           t.channel_id,t.conversation_id,t.text,t.due_at,t.responsible_id,m.display_name AS responsible_name,author.display_name AS created_by_name,
           t.status,t.completed_at,t.created_by,t.created_at,t.updated_at,d.pipeline_id,d.stage_id,
-          t.priority,t.origin,t.creation_reason,t.resolution,t.company_id,t.operator_company_ref,
+          priority.companies AS new_companies,t.priority,t.origin,t.creation_reason,t.resolution,t.company_id,t.operator_company_ref,
           '''+sales+''', '''+filter_column+'''
           t.tenant_id,t.access_responsible_id,owner.department_id AS access_responsible_department_id
           FROM saas_crm_native_tasks t
@@ -268,9 +280,11 @@ def _rows(cur, profile, source, *, task_id=None, request_id=None, limit=None, se
           LEFT JOIN saas_tenant_members m ON m.tenant_id=t.tenant_id AND m.telegram_id=t.responsible_id
           LEFT JOIN saas_tenant_members owner ON owner.tenant_id=t.tenant_id AND owner.telegram_id=t.access_responsible_id
           LEFT JOIN saas_tenant_members author ON author.tenant_id=t.tenant_id AND author.telegram_id=t.created_by
-          '''+company_join+' WHERE '+where
+          '''+company_join+priority_join+' WHERE '+where
         order = ('t.created_at DESC,t.id DESC' if recent else
                  "(t.status='open') DESC,t.due_at ASC NULLS LAST,t.created_at DESC,t.id")
+        if not task_id and not recent and not deal_filter:
+            order = priority_order(profile, 'tasks', 'priority.companies') + order
     else:
         from tenant_crm_relation_identity import current_binding
         from tenant_kommo_local_state import enabled, join
@@ -356,6 +370,12 @@ def _rows(cur, profile, source, *, task_id=None, request_id=None, limit=None, se
             """
         else:
             order = 'completed,due_at ASC NULLS LAST,synced_at DESC,kommo_task_id'
+        if company_priority_settings(profile)['enabled']:
+            from tenant_kommo_company_priority import task_badges
+            kommo_badges = task_badges(cur, profile, binding, task_id=_positive(task_id) if task_id else None)
+            if kommo_badges and not recent and not deal_filter and not native_deal_filter and priority_order(profile, 'tasks'):
+                order = '(kommo_task_id=ANY(%s::bigint[])) DESC,' + order
+                args.append(list(map(int, kommo_badges)))
     sql += ' ORDER BY ' + order
     if limit is not None:
         sql += ' LIMIT %s'
@@ -423,6 +443,8 @@ def _rows(cur, profile, source, *, task_id=None, request_id=None, limit=None, se
         if source == 'native':
             row['capabilities'] = task_capabilities(TenantPolicy(profile), row, profile['telegram_id'])
         if source=='native':
+            if row.get('new_companies') and priority_order(profile, 'tasks'):
+                row['new_company_queue_priority'] = True
             if task_id:
                 from tenant_native_task_context import visible_context, redact_context
                 visible_context(cur,profile,row)
@@ -432,6 +454,10 @@ def _rows(cur, profile, source, *, task_id=None, request_id=None, limit=None, se
             else:
                 row.update(channel_id=None,conversation_id='')
             for key in ('origin','operator_company_ref','company_id'):row.pop(key,None)
+        if source == 'kommo' and (ident := str(row['kommo_task_id'])) in kommo_badges:
+            row['new_companies'] = kommo_badges[ident]
+            if priority_order(profile, 'tasks'):
+                row['new_company_queue_priority'] = True
         row['source'] = source
         result.append(public(row))
     _task_customers(cur, profile, source, result)

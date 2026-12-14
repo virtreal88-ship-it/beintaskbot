@@ -90,6 +90,7 @@ def handlers(context: DealApiContext) -> dict[str, Callable]:
             except Exception:
                 context.logger.exception("Tenant CRM deal sync failed: tenant=%s", profile["tenant_id"])
                 sync_error = "Kommo məlumatları yenilənmədi. Son saxlanmış siyahı göstərilir."
+        from tenant_new_company_priority import settings as company_priority_settings
         values = request.rel_url.query
         try:
             pipeline_ids = [int(value) for value in values.getall("pipeline_id", [])]
@@ -104,6 +105,7 @@ def handlers(context: DealApiContext) -> dict[str, Callable]:
             creator_id=context.policy(profile).kommo_user_id(),
             **({'native_placement_pipeline':internal_pipeline} if internal_pipeline is not None else {}),
             **({'search_actor_id': profile.get('telegram_id')} if str(values.get('search') or '').strip() else {}),
+            **({'priority_actor_id': profile['telegram_id']} if company_priority_settings(profile)['enabled'] else {}),
         )
         if context.linked_contacts and rows:
             rows=await record_read_io.run(context.linked_contacts,profile,rows)
@@ -133,6 +135,8 @@ def handlers(context: DealApiContext) -> dict[str, Callable]:
             lead_id = 0
         if not 0 < lead_id < 2**63:
             return web.json_response({"success": False, "error": "Sövdələşmə seçilməyib."}, status=400)
+        from tenant_new_company_priority import settings as company_priority_settings
+        priority_enabled = company_priority_settings(profile)['enabled']
         if request.query.get('board_row') == '1':
             values = request.rel_url.query
             if not {'expected_tenant_id', 'expected_user_id'} <= values.keys():
@@ -146,7 +150,8 @@ def handlers(context: DealApiContext) -> dict[str, Callable]:
             rows, _ = await record_read_io.run(context.list_deals, tenant_id=profile['tenant_id'], search=search,
                 scope=policy.kommo_pipeline_scope(), creator_id=policy.kommo_user_id(),
                 limit=1, lead_id=lead_id, native_placement_pipeline=pipeline,
-                search_actor_id=profile.get('telegram_id') if search.strip() else None)
+                search_actor_id=profile.get('telegram_id') if search.strip() else None,
+                **({'priority_actor_id': profile['telegram_id']} if priority_enabled else {}))
             if context.linked_contacts and rows:
                 rows = await record_read_io.run(context.linked_contacts, profile, rows)
             if context.last_notes and rows:
@@ -174,6 +179,9 @@ def handlers(context: DealApiContext) -> dict[str, Callable]:
             from tenant_kommo_local_deal import deal_projection
             row = await record_read_io.run(deal_projection, profile, row,
                 **({'include_events':True} if request.query.get('feed')=='1' else {}))
+        if priority_enabled:
+            from tenant_crm_store import read_kommo_deal_company_badges
+            row['new_companies'] = await record_read_io.run(read_kommo_deal_company_badges, profile, lead_id)
         from tenant_kommo_native_placement import for_profile
         return web.json_response({"success": True, "deal": for_profile(profile,row)}, headers={'Cache-Control': 'no-store'})
 

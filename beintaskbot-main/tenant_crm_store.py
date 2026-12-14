@@ -28,13 +28,24 @@ def update_chat_preview(*, tenant_id, lead_id, body, happened_at, channel):
 def list_crm_deals(*, tenant_id: str, search: str = "", pipeline_ids: list[int] | None = None,
                    status_ids: list[int] | None = None, limit: int = 100, offset: int = 0,
                    scope: list[dict] | None = None, creator_id: int | None = None,
-                   native_placement_pipeline: str | None = None, search_actor_id=None, lead_id=None) -> tuple[list[dict], int]:
+                   native_placement_pipeline: str | None = None, search_actor_id=None, lead_id=None, priority_actor_id=None) -> tuple[list[dict], int]:
     """List only the selected tenant's cached deals, with DB-side filtering."""
     from tenant_crm_repository import CRMRepository
     return CRMRepository(_connect, _ensure_schema, payload=_public_crm_row).list_deals(
         tenant_id=tenant_id, search=search, pipeline_ids=pipeline_ids,
         status_ids=status_ids, limit=limit, offset=offset, scope=scope, creator_id=creator_id,
-        native_placement_pipeline=native_placement_pipeline, search_actor_id=search_actor_id, lead_id=lead_id)
+        native_placement_pipeline=native_placement_pipeline, search_actor_id=search_actor_id, lead_id=lead_id,
+        priority_actor_id=priority_actor_id)
+
+
+def read_kommo_deal_company_badges(profile, lead_id):
+    from tenant_kommo_company_priority import deal_badges
+    from tenant_scoped_access_store import read_access_profile
+
+    tenant = profile['tenant_id']
+    with _connect() as conn, conn.cursor() as cur:
+        fresh = read_access_profile(cur, tenant, profile['telegram_id'])
+        return deal_badges(cur, fresh, lead_ids=[lead_id]).get(str(lead_id), [])
 
 
 def get_crm_deal(*, tenant_id: str, kommo_lead_id: int) -> dict | None:

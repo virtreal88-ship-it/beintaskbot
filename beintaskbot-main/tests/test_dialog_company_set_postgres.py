@@ -140,7 +140,10 @@ def fixture(database, monkeypatch):
         if endpoint_name == 'me':
             return {'status': 'success', 'data': {'identifier': 'synthetic-owner', 'role': 'owner'}}
         if endpoint_name == 'accounts':
-            return {'status': 'success', 'data': [{'account': data['search']}]}
+            row = {'account': data['search']}
+            if row['account'] == 'New catalogue account':
+                row['registermoment'] = '2025-02-10 09:40:56'
+            return {'status': 'success', 'data': [row]}
         assert endpoint_name == 'account_info'
         account = data['account']
         return {'status': 'success', 'data': {'account': account, 'partner_name': account + ' partner',
@@ -979,3 +982,32 @@ def test_dialog_case_progress_is_exact_and_read_only(fixture, monkeypatch):
         progress(ticket,'new')
     with pytest.raises(TenantLinearError):
         progress(ticket,user=VIEWER)
+
+
+def test_active_operator_pick_commits_canonical_link_and_rolls_back_conflict(fixture):
+    f = fixture
+    account = 'New catalogue account'
+    for name in ('first', 'second'):
+        result = chooser.chooser(actor(f), **f['routes'][name], term=account,
+                                 choice=True, company_set=True)
+        assert account in ids(result['company_set'])
+    with f['connect']() as conn, conn.cursor() as cur:
+        cur.execute("""SELECT c.id,c.work_started_on::text AS started
+          FROM saas_crm_native_companies c JOIN saas_beinsystems_operator_links l
+            ON c.tenant_id=l.tenant_id AND c.id=l.local_entity_id
+          WHERE l.tenant_id=%s AND l.connection_instance_id=%s AND l.connection_generation=%s
+            AND l.external_id=%s AND l.revoked_at IS NULL""", (f['tenant'],f['instance'],GENERATION,account))
+        company, = cur.fetchall()
+        assert company['started'] == '2025-02-10'
+        cur.execute("SELECT count(*) AS n FROM saas_crm_native_companies WHERE tenant_id=%s AND name=%s",
+                    (f['tenant'],account))
+        assert cur.fetchone()['n'] == 1
+        cur.execute("""INSERT INTO saas_crm_native_companies(id,tenant_id,name) VALUES(%s,%s,'Existing name')""",
+                    (new_id(), f['tenant']))
+    for route in ('first', 'second'):
+        assert account in ids(companies(f, route))
+    before = companies(f, 'first')
+    with pytest.raises(operator.OperatorError, match='Нужна ручная проверка') as conflict:
+        chooser.chooser(actor(f), **f['routes']['first'], term='Existing name', choice=True, company_set=True)
+    assert conflict.value.status == 409
+    assert companies(f, 'first') == before
