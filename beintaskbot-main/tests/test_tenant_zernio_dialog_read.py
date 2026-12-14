@@ -91,3 +91,45 @@ def test_staff_default_closed_and_exact_acl_for_detail(shadow):
         page=reader.history(cur,STAFF,CA,ACCOUNT,epoch,"one",authorize_thread=lambda c,p,s,a,t,r:
             c is cur and p==STAFF and (s,a,t)==(CA,ACCOUNT,"one") and len(r)==64)
         assert len(page["messages"])==3
+
+
+def test_contact_filter_requires_the_exact_current_incarnation(shadow):
+    from hashlib import sha256
+    db,epoch=shadow
+    contact=str(uuid4())
+    db.execute("INSERT INTO saas_crm_native_contacts(id,tenant_id,display_name) VALUES(%s,%s,'Linked client')",(contact,A))
+    for incarnation, thread in [(epoch, 'one'), (str(uuid4()), 'two')]:
+        key=f"zernio:{incarnation}:{sha256(thread.encode()).hexdigest()}"
+        db.execute("""INSERT INTO saas_crm_native_contact_conversations
+            (tenant_id,provider,channel_id,conversation_id,contact_id)
+            VALUES(%s,'tiktok',%s,%s,%s)""", (A,CA,key,contact))
+    db.commit()
+    with db.cursor() as cur:
+        found=reader.list_dialogs(cur,OWNER,CA,ACCOUNT,epoch,contact_id=contact)
+        assert [r['thread'] for r in found['dialogs']]==['one']
+        assert not reader.list_dialogs(cur,OWNER,CA,ACCOUNT,epoch,contact_id=str(uuid4()))['dialogs']
+
+
+def test_contact_can_continue_past_one_hundred_tiktok_dialogues(shadow):
+    from hashlib import sha256
+    db, epoch = shadow
+    contact = str(uuid4())
+    db.execute("INSERT INTO saas_crm_native_contacts(id,tenant_id,display_name) VALUES(%s,%s,'Linked client')",(contact,A))
+    for seq in range(10, 112):
+        thread = f'linked-{seq}'
+        value = event(seq=seq, external=f'ext-more-{seq}', native=f'msg-more-{seq}', thread=thread)
+        value["message"]["sentAt"] = "2026-12-05T12:10:00+00:00"
+        with db.cursor() as cur:
+            deliver(cur,epoch,value)
+        key=f"zernio:{epoch}:{sha256(thread.encode()).hexdigest()}"
+        db.execute("""INSERT INTO saas_crm_native_contact_conversations
+            (tenant_id,provider,channel_id,conversation_id,contact_id) VALUES(%s,'tiktok',%s,%s,%s)""", (A,CA,key,contact))
+    with db.cursor() as cur:
+        for _ in range(8):
+            consume(cur,epoch)
+        first = reader.list_dialogs(cur,OWNER,CA,ACCOUNT,epoch,contact_id=contact,limit=100)
+        assert len(first['dialogs']) == 100
+        assert first['next_before']
+        last = reader.list_dialogs(cur,OWNER,CA,ACCOUNT,epoch,contact_id=contact,limit=100,before=first['next_before'])
+        assert len(last['dialogs']) == 2 and not last['next_before']
+        assert {r['thread'] for r in first['dialogs']+last['dialogs']} == {f'linked-{seq}' for seq in range(10,112)}

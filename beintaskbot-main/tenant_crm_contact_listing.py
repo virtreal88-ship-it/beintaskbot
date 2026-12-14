@@ -1,6 +1,7 @@
 """Read-only, source-qualified contact directory over existing CRM records."""
 from __future__ import annotations
 
+import json
 import re
 from uuid import UUID
 from psycopg.errors import SerializationFailure
@@ -50,7 +51,7 @@ def _positive_json(expression):
 
 
 def _parameters(source, search, limit, offset, row_key, legacy_deal_id):
-    if source not in (None, '', 'native', 'kommo'):
+    if source not in (None, '', 'native', 'kommo', 'all'):
         raise ContactsDirectoryError('contacts_invalid_query')
     if type(limit) is bool or type(offset) is bool:
         raise ContactsDirectoryError('contacts_invalid_query')
@@ -66,7 +67,7 @@ def _parameters(source, search, limit, offset, row_key, legacy_deal_id):
         raise ContactsDirectoryError('contacts_invalid_query')
     if legacy_deal_id and not re.fullmatch(r'[1-9][0-9]{0,18}', str(legacy_deal_id)):
         raise ContactsDirectoryError('contacts_invalid_query')
-    if (row_key or legacy_deal_id) and source == 'native':
+    if (row_key or legacy_deal_id) and source not in (None, '', 'kommo'):
         raise ContactsDirectoryError('contacts_invalid_query')
     needle = str(search or '').strip()[:160]
     return source or None, needle, limit, offset
@@ -103,7 +104,9 @@ def _directory_snapshot(profile, *, source=None, search='', limit=50, offset=0, 
             scope = policy.pipeline_scope()
             external_allowed = bool(policy.can_read_legacy_crm('customers') and scope)
             selected = source or ('kommo' if lookup else 'native' if native_allowed else 'kommo')
-            if not (native_allowed if selected == 'native' else external_allowed):
+            allowed = {'native': native_allowed, 'kommo': external_allowed,
+                       'all': native_allowed or external_allowed}
+            if not allowed[selected]:
                 raise ContactsDirectoryError('contacts_forbidden', 403)
             where, scoped_args = deal_filters(tenant_id=tenant, scope=scope if external_allowed else [])
             lead_account = _positive_json("s.raw->'account_id'")
@@ -171,55 +174,65 @@ def _directory_snapshot(profile, *, source=None, search='', limit=50, offset=0, 
                 FROM ranked WHERE position=1
               )'''
             args = list(scoped_args)
-            from tenant_new_company_priority import priority_order, settings as company_priority_settings
+            from tenant_new_company_priority import badge_join, contact_company_sql, priority_order, settings
+            include_native = native_allowed and selected in ('native', 'all')
+            include_external = external_allowed and selected in ('kommo', 'all')
+            sources_sql = []
             if legacy_deal_id:
                 # Exact old deal references remain old deal objects, including
                 # explicit Connect snapshots, without acquiring contact IDs.
-                base = '''SELECT 'legacy-deal:'||kommo_lead_id::text AS key,
+                sources_sql.append('''SELECT 'legacy-deal:'||kommo_lead_id::text AS key,
                   'legacy_deal_context'::text AS kind,'legacy'::text AS source,
                   contact_name AS display_name,phone,kommo_lead_id::text AS lead_id,name AS lead_name,
                   stage_name,source_updated_at,synced_at,TRUE AS historical,
                   COALESCE(source_updated_at,synced_at) AS sort_at FROM scoped
-                  WHERE kommo_lead_id::text=%s'''
+                  WHERE kommo_lead_id::text=%s''')
                 args.append(str(legacy_deal_id))
-            elif selected == 'kommo':
-                base = 'SELECT * FROM external_directory'
-                if company_priority_settings(policy.profile)['enabled']:
-                    import json
-                    from tenant_kommo_company_priority import deal_badges
-                    badges = deal_badges(cur, policy.profile)
-                    base = "SELECT d.*,COALESCE(%s::jsonb->d.lead_id,'[]'::jsonb) AS new_companies FROM external_directory d"
-                    args.append(json.dumps(badges))
-                if row_key:
-                    base += ' WHERE key=%s'; args.append(str(row_key))
             else:
-                native_where, native_args = scoped_sql(policy.profile, 'customers', 'view', 'c')
-                columns, column_args = action_columns(policy.profile, 'customers', 'c')
-                from tenant_new_company_priority import badge_join, contact_company_sql
-                companies, company_args = contact_company_sql(cur, policy.profile, 'c')
-                badge, badge_args = badge_join(policy.profile, 'c.tenant_id', companies, company_args)
-                base = f'''SELECT 'native:'||c.id::text AS key,'native_contact'::text AS kind,
-                  'native'::text AS source,c.id,c.display_name,c.phone,c.email,c.company_id,
-                  co.name AS company_name,c.created_at,c.updated_at,c.updated_at AS sort_at, priority.companies AS new_companies {columns}
-                  FROM saas_crm_native_contacts c LEFT JOIN saas_crm_native_companies co
-                    ON co.tenant_id=c.tenant_id AND co.id=c.company_id
-                  {badge} WHERE c.tenant_id=%s::uuid AND c.archived_at IS NULL AND ({native_where})'''
-                args.extend([*column_args, *badge_args, tenant, *native_args])
-            search_columns = ['display_name', 'phone'] + (['email'] if selected == 'native' else ['lead_name', 'stage_name'])
+                if include_native:
+                    native_where, native_args = scoped_sql(policy.profile, 'customers', 'view', 'c')
+                    columns, column_args = action_columns(policy.profile, 'customers', 'c')
+                    companies, company_args = contact_company_sql(cur, policy.profile, 'c')
+                    badge, badge_args = badge_join(policy.profile, 'c.tenant_id', companies, company_args)
+                    sources_sql.append(f'''SELECT 'native:'||c.id::text AS key,'native_contact'::text AS kind,
+                      'native'::text AS source,c.id,c.display_name,c.phone,c.email,c.company_id,
+                      co.name AS company_name,c.created_at,c.updated_at,c.updated_at AS sort_at,
+                      priority.companies AS new_companies {columns}
+                      FROM saas_crm_native_contacts c LEFT JOIN saas_crm_native_companies co
+                        ON co.tenant_id=c.tenant_id AND co.id=c.company_id
+                      {badge} WHERE c.tenant_id=%s::uuid AND c.archived_at IS NULL AND ({native_where})''')
+                    args.extend([*column_args, *badge_args, tenant, *native_args])
+                if include_external:
+                    external = 'SELECT d.* FROM external_directory d'
+                    if settings(policy.profile)['enabled']:
+                        from tenant_kommo_company_priority import deal_badges
+                        external = "SELECT d.*,COALESCE(%s::jsonb->d.lead_id,'[]'::jsonb) AS new_companies FROM external_directory d"
+                        args.append(json.dumps(deal_badges(cur, policy.profile)))
+                    if row_key:
+                        external += ' WHERE d.key=%s'
+                        args.append(str(row_key))
+                    sources_sql.append(external)
+            directory = ' UNION ALL '.join(
+                f'SELECT to_jsonb(r) AS record, r.key, r.sort_at FROM ({query}) r'
+                for query in sources_sql)
+            search_columns = [f"(record->>'{field}')" for field in
+                              ('display_name', 'phone', 'email', 'lead_name', 'stage_name')]
             search_sql='TRUE'
             if not lookup and needle:
                 from tenant_crm_queries import search_predicate
-                search_sql, terms=search_predicate(needle,search_columns,('phone',))
+                search_sql, terms=search_predicate(needle, search_columns, ("(record->>'phone')",))
                 args.extend(terms)
-            order = priority_order(policy.profile, 'customers') if not legacy_deal_id else ''
+            priority = "COALESCE(record->'new_companies', '[]'::jsonb)"
+            order = priority_order(policy.profile, 'customers', priority) if not legacy_deal_id else ''
+            ordering = f'{order} sort_at DESC NULLS LAST,key'
             page_limit, page_offset = (1, 0) if lookup else (limit, offset)
             args.extend([page_limit, page_offset, tenant])
-            cur.execute(f'''WITH {ctes},directory AS MATERIALIZED ({base}),
+            cur.execute(f'''WITH {ctes},directory AS MATERIALIZED ({directory}),
               matched AS MATERIALIZED (SELECT * FROM directory WHERE {search_sql}),
-              page AS (SELECT * FROM matched ORDER BY {order} sort_at DESC NULLS LAST,key LIMIT %s OFFSET %s)
+              page AS (SELECT * FROM matched ORDER BY {ordering} LIMIT %s OFFSET %s)
               SELECT (SELECT count(*) FROM directory) AS source_total,
                 (SELECT count(*) FROM matched) AS total,
-                COALESCE((SELECT jsonb_agg(to_jsonb(p)-'sort_at' ORDER BY {order} sort_at DESC NULLS LAST,key)
+                COALESCE((SELECT jsonb_agg(p.record-'sort_at' ORDER BY {ordering})
                   FROM page p),'[]'::jsonb) AS data,
                 EXISTS(SELECT 1 FROM primary_rows WHERE is_kommo) AS has_external_cache,
                 EXISTS(SELECT 1 FROM saas_tenant_integrations WHERE tenant_id=%s::uuid
@@ -256,4 +269,4 @@ def _directory_snapshot(profile, *, source=None, search='', limit=50, offset=0, 
                 'limit': page_limit, 'offset': page_offset,
                 'next_offset': page_offset + page_limit if page_offset + page_limit < total else None,
                 'source': selected, 'sources': sources, 'state': state,
-                'actions': actions if selected == 'native' else readonly}
+                'actions': actions if native_allowed and selected in ('native', 'all') else readonly}

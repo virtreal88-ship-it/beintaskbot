@@ -79,6 +79,27 @@ def test_current_native_and_retained_customer_scopes_routes(sale, monkeypatch):
         return {'channel_id':route['channel_id'],'conversation_id':route['conversation_id'],
                 'lead_id':str(route['lead_id']),'task_client_history_key':route['task_client_history_key']}
     expected={10001,10002}
+    import tenant_crm_native_contacts as contacts
+    monkeypatch.setattr(contacts,'_connect',lambda:db)
+    db.execute("""INSERT INTO saas_dialog_workflows
+        (tenant_id,channel_id,conversation_id,id,state,operator_id,revision,closed_at)
+        VALUES(%s::uuid,%s::uuid,'15550000123@s.whatsapp.net',%s::uuid,'closed',71,2,now())""",
+        (A,CA,str(uuid4())))
+    db.commit()
+    for lead in range(10100, 10131):
+        conversation=f'denied-{lead}'
+        db.execute("""INSERT INTO saas_connect_conversations
+          (tenant_id,connect_channel_id,conversation_id,lead_id,contact_name,conversation_kind,last_message_at)
+          VALUES(%s,%s,%s,%s,'Synthetic','contact',now()+interval '1 minute')""", (A,hidden,conversation,lead))
+        db.execute("""INSERT INTO saas_crm_native_contact_conversations
+          (tenant_id,provider,channel_id,conversation_id,contact_id) VALUES(%s,'connect',%s,%s,%s)""",
+          (A,hidden,conversation,CONTACT))
+        db.execute("""INSERT INTO saas_crm_messages
+          (id,tenant_id,kommo_lead_id,external_id,channel,direction,body)
+          VALUES(%s,%s,%s,%s,%s,'incoming','Hidden')""", (str(uuid4()),A,lead,conversation,'connect:'+hidden))
+    db.commit()
+    card_routes=contacts.get_contact(A,CONTACT,actor_id=71,section='dialogs')['data']
+    assert sorted(r['lead_id'] for r in card_routes)==sorted(expected)
     native_routes=api._native_task_customer_dialogs(actor,native)['dialogs']
     old_routes=api._kommo_task_dialogs(actor,requested,include_client=True)['dialogs']
     assert {r['lead_id'] for r in native_routes}==expected

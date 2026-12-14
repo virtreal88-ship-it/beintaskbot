@@ -1,6 +1,6 @@
 /* The deal owns selection and visibility. The operator pane owns the conversation. */
 (() => {
-  function mount({panel,chat,modal,source,id,member,api,current,legacyChat,openLegacyChat,selectDialog,crmContact,loadRelated,readDirectHistory}){
+  function mount({panel,chat,modal,source,id,member,api,current,legacyChat,openLegacyChat,selectDialog,crmContact,loadRelated,readDirectHistory,openExternal}){
     const c=({
       ru:{title:'Диалоги',loading:'Загружаем диалог…',empty:'К сделке не привязан доступный диалог.',error:'Не удалось загрузить диалог.',retry:'Повторить',choose:'Выберите диалог',back:'К выбору диалога',direct:'Напрямую',contact:'По контакту',company:'По компании',relationshipError:'Часть связей CRM временно недоступна.',responsible:'Ответственный'},
       az:{title:'Dialoqlar',loading:'Dialoq yüklənir…',empty:'Sövdələşməyə əlçatan dialoq bağlanmayıb.',error:'Dialoqu yükləmək mümkün olmadı.',retry:'Təkrar et',choose:'Dialoq seçin',back:'Dialoq seçiminə qayıt',direct:'Birbaşa',contact:'Əlaqəyə görə',company:'Şirkətə görə',relationshipError:'CRM əlaqələrinin bir qismi müvəqqəti əlçatan deyil.',responsible:'Məsul şəxs'},
@@ -191,6 +191,28 @@
       back.hidden=!route||!routeButtons.size;
       for(const [key,choice] of routeButtons)choice.setAttribute('aria-pressed',String(key===selected));
     }
+    let nextRelatedPage=null, relatedPageRequest=null;
+    async function moreRelated(button){
+      if(!visible()||!nextRelatedPage||relatedPageRequest)return;
+      const controller=new AbortController();
+      relatedPageRequest=controller;button.disabled=true;
+      try{
+        const data=await loadRelated(controller.signal,nextRelatedPage);
+        if(!visible()||controller.signal.aborted)return;
+        const known=new Set((routes||[]).map(routeKey));
+        for(const route of data.dialogs||[]){
+          const key=routeKey(route);
+          if(!known.has(key)){known.add(key);routes.push(route);}
+        }
+        nextRelatedPage=data.next_page||null;
+        renderChoices();
+      }catch{
+        if(visible()&&!controller.signal.aborted)button.textContent=c.retry;
+      }finally{
+        if(relatedPageRequest===controller)relatedPageRequest=null;
+        button.disabled=false;
+      }
+    }
     function renderChoices(){
       routeButtons.clear();
       choices.replaceChildren();
@@ -213,6 +235,12 @@
       }
       panel.dataset.hasDialogues=String(!sidebar.hidden);
       updateSelection(selection);
+      if(routes?.length&&nextRelatedPage&&loadRelated){
+        const title=({ru:'Загрузить ещё диалоги',az:'Daha çox dialoq yüklə',en:'Load more conversations'})[window.tenantI18n?.language]||'Load more conversations';
+        const more=button(title,()=>void moreRelated(more));
+        more.dataset.relatedNextPage='';
+        choices.append(more);
+      }
     }
     function relationshipNotice(){
       if(!relationshipError)return null;
@@ -559,6 +587,16 @@
     }
     async function show(route,full=false,draft=""){
       if(!visible())return;
+      if(openExternal&&['instagram','tiktok'].includes(route.provider)){
+        stopConversation(false);
+        showHeader(route);
+        updateSelection(route);
+        message('');
+        const open=button(c.title,()=>openExternal(route));
+        body.append(open);
+        return;
+      }
+      if(!visible())return;
       stopConversation();
       updateSelection(route);
       if(route.savedKommo||route.cachedKommo){await showSavedKommo(route);return;}
@@ -649,6 +687,7 @@
         const phone=related?.compose_phone;
         composePhone=typeof phone==='string'&&/^\+[1-9]\d{5,14}$/.test(phone)?phone:'';
         offlineReadOnly=legacy?.savedKommo===true||related?.offline_read_only===true;
+        nextRelatedPage=related?.next_page||null;
         routes=offlineReadOnly&&!verifiedDirect?(related?.dialogs||[]):mergeLegacy(related?.dialogs||[]);
         renderChoices();
         relationshipError=!!Object.keys(related?.source_errors||{}).length;
@@ -671,6 +710,8 @@
       }
     }
     function hide(){
+      relatedPageRequest?.abort();
+      relatedPageRequest=null;
       active=false;
       if(sourceRequest){
         sourceRequest.abort();sourceRequest=null;routes=null;updateSelection(null);renderChoices();
