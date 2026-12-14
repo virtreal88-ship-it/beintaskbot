@@ -10,9 +10,10 @@ def accrue_reward(cur, profile: dict, order: dict) -> str | None:
     if order.get('status') != 'completed' or amount == 0:
         return None
     tenant = str(profile['tenant_id'])
-    if str(order.get('tenant_id')) != tenant or not order.get('claimed_by') or not 0 < amount <= 99999999999:
+    recipient = order.get('responsible_id') or order.get('claimed_by')
+    if str(order.get('tenant_id')) != tenant or not recipient or not 0 < amount <= 99999999999:
         raise ValueError('Reward identity/amount mismatch')
-    member, actor, order_id = int(order['claimed_by']), int(profile['telegram_id']), str(order['id'])
+    member, actor, order_id = int(recipient), int(profile['telegram_id']), str(order['id'])
     # Shared with manual finance commands, so one employee account serializes all writes.
     cur.execute('SELECT active FROM saas_tenant_members WHERE tenant_id=%s::uuid AND telegram_id=%s FOR UPDATE', (tenant,member))
     if not cur.fetchone():

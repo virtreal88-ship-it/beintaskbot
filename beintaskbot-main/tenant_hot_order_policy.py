@@ -76,7 +76,8 @@ class HotOrderPolicy:
 
     def can_claim(self, order: dict) -> bool:
         return (self.owns_tenant(order) and self.allowed('claim') and order.get('status') == 'open'
-                and self.matches_service(str(order.get('service_id') or '')))
+                and self.matches_service(str(order.get('service_id') or ''))
+                and (not order.get('responsible_id') or str(order['responsible_id'])==str(self.policy.profile.get('telegram_id'))))
 
     def can_edit(self, order: dict) -> bool:
         return (self.owns_tenant(order) and order.get('status') == 'open' and
@@ -91,7 +92,7 @@ class HotOrderPolicy:
             return False
         user = str(self.policy.profile.get('telegram_id'))
         return (self.policy.privileged or str(order.get('claimed_by')) == user or
-                str(order.get('created_by')) == user or self.can_claim(order))
+                str(order.get('created_by')) == user or str(order.get('responsible_id')) == user or self.can_claim(order))
 
     def capabilities(self) -> dict:
         return {'settings_only': False, 'api_available': True, 'can_create': self.allowed('create'), 'can_claim': self.allowed('claim'),

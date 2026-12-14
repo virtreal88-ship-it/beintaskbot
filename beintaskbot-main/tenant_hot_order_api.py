@@ -34,6 +34,10 @@ def handler(context: HotOrderApiContext) -> Callable:
                             or query.get("expected_user_id") != str(profile["telegram_id"])):
                         raise context.hot_order_error("Kabinet dəyişib. Səhifəni yeniləyin.",409)
                 if query.get("relation"):
+                    if query["relation"] == "assignees":
+                        from tenant_hot_order_card import assignees
+                        rows = await asyncio.to_thread(assignees,profile,query.get("order_id"))
+                        return web.json_response({"success":True,"assignees":rows},headers=headers)
                     if query["relation"] == "detail":
                         from tenant_hot_order_card import detail
                         result = await asyncio.to_thread(detail, profile, query.get("order_id"))

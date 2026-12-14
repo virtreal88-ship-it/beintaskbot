@@ -74,7 +74,7 @@ class QueueTests(unittest.TestCase):
         calls=self.cur.execute.call_args_list
         for call in calls:
             self.assertIn('tenant_id=%s::uuid',call.args[0]);self.assertIn('service_id=ANY(%s)',call.args[0])
-            self.assertEqual(call.args[1][:4],['company-a',20,20,['repair']])
+            self.assertEqual(call.args[1][:5],['company-a',20,20,20,['repair']])
         self.assertEqual(calls[-1].args[1][-2:],[100,0])
 
     def test_claim_locks_and_updates_tenant_and_prior_status(self):
@@ -84,6 +84,7 @@ class QueueTests(unittest.TestCase):
         self.assertEqual(result['claimed_by'],20)
         read,write,audit=self.cur.execute.call_args_list
         self.assertIn('FOR UPDATE',read.args[0]);self.assertEqual(read.args[1],('company-a',self.order['id']))
+        self.assertIn('COALESCE(responsible_id,%s)',write.args[0]);
         self.assertIn('AND status=%s',write.args[0]);self.assertEqual(write.args[1][-3:],('company-a',self.order['id'],'open'))
         self.assertIn('saas_tenant_audit_events',audit.args[0]);self.conn.commit.assert_called_once()
 
@@ -117,6 +118,12 @@ class QueueTests(unittest.TestCase):
         result = self.service.change_order(fixtures.person(),order_id=self.order['id'],action='cancel')
         self.assertEqual(result['status'],'cancelled')
         self.assertEqual(self.cur.execute.call_args_list[1].args[1][:3],('cancelled',None,'cancelled'))
+
+    def test_assigned_order_cannot_be_claimed_by_another_worker(self):
+        self.cur.fetchone.return_value={**self.order,'created_by':20,'responsible_id':21}
+        with self.assertRaises(ValueError):
+            self.service.change_order(fixtures.person(),order_id=self.order['id'],action='claim')
+        self.conn.commit.assert_not_called()
 
     def test_accepting_worker_can_release(self):
         self.cur.fetchone.side_effect=[{**self.order,'status':'claimed','claimed_by':20},self.order]

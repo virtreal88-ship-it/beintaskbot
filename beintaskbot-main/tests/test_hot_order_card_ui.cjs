@@ -8,7 +8,7 @@ const apiPath='/api/platform/hot-orders';
 const deal={source:'native',id:'deal-id',label:'Deal',budget:'56.70'};
 const customer={id:'contact-id',label:'Client',phone:'+994501234567'};
 const company={id:'company-id',label:'Company'};
-const original={id:'order-id',updated_at:'v1',price:'20.00',reward_amount:'2.00',description:'Before',priority:'normal',actions:{complete:true}};
+const original={id:'order-id',updated_at:'v1',price:'20.00',reward_amount:'2.00',description:'Before',priority:'normal',status:'open',actions:{complete:true,claim:true}};
 let order={...original};
 const submitted=[], navigation=[];
 window.tenantDealDialogue={mount({loadRelated}){void loadRelated().then(result=>navigation.push(...result.dialogs.map(row=>row.conversation_id)));return {dispose(){}};}};
@@ -20,12 +20,14 @@ window.fetch=async(url,opts={})=>{
   let payload={};
   if(path.pathname===apiPath && opts.body){
     const command=JSON.parse(opts.body);submitted.push(command);
-    order={...order,...command,updated_at:'v2'};
+    order={...order,...command,updated_at:'v2',...(command.action==='claim'?{status:'claimed',actions:{complete:true,cancel:true}}:{})};
+  } else if(path.searchParams.get('relation')==='assignees'){
+    payload={assignees:[{id:'17',label:'Executor'}]};
   } else if(path.pathname===apiPath) {
     payload={order,deal,contact:customer,company,editable:true,has_deal:true};
   } else if(path.pathname.endsWith('/for-deal')){
     assert.equal(path.searchParams.get('deal_id'),deal.id);
-    payload={result:{dialogs:[{provider:'connect',channel_id:'channel',conversation_id:'chat',customer_name:'Chat'}]}};
+    payload={result:{dialogs:[{provider:'connect',channel_id:'channel',conversation_id:'chat',customer_name:'Chat'},{provider:'kommo',lead_id:'3',channel_id:'',conversation_id:''}]}};
   }
   return {ok:true,json:async()=>({success:true,...payload})};
 };
@@ -46,7 +48,10 @@ const flush=()=>new Promise(resolve=>setImmediate(resolve));
   assert.match(cardStyles,/@media\(max-width:639px\)[\s\S]*#hotOrderCard #hotOrderTabs:not\(\[hidden\]\)\{display:grid;grid-template-columns:repeat\(3,minmax\(0,1fr\)\)/);
   await card.open(order.id,{fields:{expected_tenant_id:'company',expected_user_id:'staff'},current:()=>true,changed:()=>{}});
   assert.deepEqual([...document.querySelectorAll('[role=tab]')].map(b=>b.textContent),['Данные заказа','Диалог','Товары']);
-  assert.equal(document.querySelector('[aria-label=Приоритет]').value,'normal');
+  assert.equal(document.querySelector('[aria-label=Приоритет]'),null);
+  const state=()=>document.querySelector('.task-card-heading select');
+  assert.deepEqual([...state().options].map(o=>o.textContent),['Открыт','Взять в работу']);
+  await flush();
   const price=document.querySelector('[name=order_price]');
   assert.equal(price.value,'20.00');
   assert.match(document.getElementById('hotOrderCard').textContent,/Вознаграждение исполнителя2.00 AZN/);
@@ -58,18 +63,23 @@ const flush=()=>new Promise(resolve=>setImmediate(resolve));
   assert.equal(phone.value,customer.phone);assert.equal(phone.readOnly,true);
   assert.equal(document.querySelector('[name=service_id]'),null);
   document.querySelector('[name=due_date]').value='2026-12-31';
+  document.querySelector('[name=responsible_id]').value='17';
   document.dispatchEvent(new window.Event('tenant-crm-reauthorized'));await flush();
   assert.equal(document.querySelector('[name=due_date]').value,'2026-12-31');
   assert.equal(document.querySelector('[name=order_price]').value,'35,90');
   document.querySelector('#hotOrderCard form').dispatchEvent(new window.Event('submit',{cancelable:true}));
   await flush();
   assert.equal(submitted[0].price,'35.90');assert.equal(submitted[0].due_date,'2026-12-31');
-  assert.equal('phone' in submitted[0],false);
+  assert.equal('phone' in submitted[0],false);assert.equal('priority' in submitted[0],false);
+  assert.equal(submitted[0].responsible_id,'17');
+  state().value='claim';state().dispatchEvent(new window.Event('change'));await flush();
+  assert.equal(submitted[1].action,'claim');
+  assert.deepEqual([...state().options].map(o=>o.textContent),['В работе','Отменить заказ']);
   assert.equal(submitted[0].expected_updated_at,original.updated_at);
   assert.ok(!('customer' in submitted[0]));
   let completed;
   document.addEventListener('tenant-hot-order-command',event=>{completed=event.detail;});
   click('Выполнено');assert.equal(completed.action,'complete');assert.equal(completed.row.id,order.id);
   click('Диалог');await flush();
-  assert.deepEqual(navigation,['chat']);
+  assert.deepEqual(navigation,['chat','']);
 })().finally(()=>dom.window.close()).catch(error=>{console.error(error);process.exitCode=1;});
