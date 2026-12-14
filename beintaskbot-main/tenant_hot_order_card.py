@@ -209,6 +209,13 @@ def detail(profile, order_id):
                     refs[kind]=inherited[kind]
             phone = refs.get('contact', {}).pop('phone','') or ''
             order = {**public_row(row,policy),'phone':phone}
+            from tenant_new_company_priority import settings as new_company_priority_settings
+            if new_company_priority_settings(fresh)['enabled']:
+                from tenant_hot_orders import order_company_badge
+                badge, badge_args = order_company_badge(cur, fresh, contact_id=row.get('contact_id'))
+                cur.execute(f'''SELECT priority.companies FROM saas_hot_orders o {badge}
+                  WHERE o.tenant_id=%s::uuid AND o.id=%s::uuid''', (*badge_args, fresh['tenant_id'], ident))
+                order['new_companies'] = cur.fetchone()['companies']
             responsible = row.get('responsible_id') or row.get('claimed_by')
             if responsible:
                 cur.execute('SELECT display_name FROM saas_tenant_members WHERE tenant_id=%s::uuid AND telegram_id=%s',

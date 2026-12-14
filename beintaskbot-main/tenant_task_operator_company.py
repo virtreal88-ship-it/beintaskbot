@@ -172,6 +172,8 @@ def select(profile, route, *, term, choice=False, search=None, expected=None):
             _save(cur,tenant,actor,route,row,value)
         else:
             value = current
+        from tenant_new_company_priority import seed_bound_operator_date
+        seed_bound_operator_date(cur, tenant, term, credentials)
         conn.commit()
         return {'binding':_projection(tenant,route[1],value,True)}
 

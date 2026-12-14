@@ -622,15 +622,18 @@ def disconnect(profile):
     return _public(row)
 
 
-def _credentials(tenant, *, allow_configured=False):
+def _credentials(tenant, *, allow_configured=False, ensure_schema=True):
     if not is_operator_workspace(tenant):
         raise OperatorError("Operator недоступен для этого рабочего пространства.")
     base_url = api_base_url()
     if not base_url:
         raise OperatorError("Адрес Operator API не задан в серверной конфигурации.")
     with _connect() as conn:
-        _ensure_schema(conn)
+        if ensure_schema:
+            _ensure_schema(conn)
         with conn.cursor() as cur:
+            if not ensure_schema:
+                cur.execute("SET TRANSACTION READ ONLY")
             row = _operator_row(cur, tenant)
     allowed_status = {"connected", "configured"} if allow_configured else {"connected"}
     if not row or row.get("status") not in allowed_status or not row.get("secrets"):

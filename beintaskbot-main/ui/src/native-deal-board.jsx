@@ -1,4 +1,5 @@
 import {cardDragFootprint,kanbanDropColumn} from "./kanban-drop.js";
+import { CompanyPriorityBadge } from "./company-priority-badge";
 import React, {useEffect, useRef, useState} from 'react';
 import {useDealCardActivation} from './deal-card-activation.js';
 import {stageStyle} from './deal-stage-style.js';
@@ -47,7 +48,7 @@ export function NativeDealBoard({rows=[], settings={}}) {
     return {row,stage:col.dataset.nativeStage};
   };
   const card=row=><article key={row.id} data-native-deal-card={row.id} {...cardActivation(row.id)} aria-label={row.title} aria-busy={pending===String(row.id)} draggable={canMove(row)} onDragStart={e=>{if(!canMove(row)){e.preventDefault();return;}drag.current=row;footprint.current=cardDragFootprint(e,e.currentTarget);e.dataTransfer.effectAllowed='move';e.dataTransfer.setData('text/plain',String(row.id));}} onDragEnd={clearDrag} style={{cursor:settings.onOpen?'pointer':undefined,background:'var(--card,#fff)',border:'1px solid var(--line,#ddd)',borderRadius:12,padding:12,marginTop:8}}>
-    <strong>{row.title}</strong><p>{row.contact_name||''}</p>
+    <strong>{row.title}</strong><CompanyPriorityBadge companies={row.new_companies}/><p>{row.contact_name||''}</p>
     <div style={{display:'flex',gap:8,flexWrap:'wrap'}}><button className="outline" onClick={()=>(settings.onDetail||settings.onOpen)?.(row.id)}>{c.open}</button>{canMove(row)&&<button className="outline" onClick={()=>settings.onEdit?.(row.id)}>{c.edit}</button>}</div>
     {mode==='table'&&!(settings.canUpdate===true&&row.actions?.update===true)&&<div><DealStageBadge name={String(stageFor(row)?.stage_name || row.stage_id)} appearance={appearance(stageFor(row) || row)}/></div>}
     {settings.canUpdate===true&&row.actions?.update===true&&<label style={{display:'block',marginTop:8}}>{c.move}<DealStageSelect appearance={appearance(stageFor(row) || row)} aria-label={`${c.move}: ${row.title}`} disabled={!canMove(row)} value={row.stage_id} onChange={e=>move(row,e.target.value)} >{targets(row).map(w=><option key={w.stage_id} value={w.stage_id}>{w.stage_name}</option>)}</DealStageSelect></label>}

@@ -3313,7 +3313,7 @@
     const avatar=`<span class="operator-row-avatar operator-header-avatar" aria-hidden="true">${group?'◉':esc(name.slice(0,1).toLocaleUpperCase())}${showAvatar?avatarMarkup(route):''}</span>`;
     const label=esc(clientCardText('title'));
     const avatarControl=interactive?`<button type="button" id="operatorClientCardOpen" title="${label}" aria-label="${label}" aria-controls="operatorClientCard" aria-expanded="false">${avatar}</button>`:avatar;
-    const title=interactive?`<button type="button" id="operatorDialogTitleText" class="operator-dialog-title-text" aria-controls="operatorClientCard" aria-expanded="false" data-user-content>${esc(name)}</button>`:`<span class="operator-dialog-title-text" data-user-content>${esc(name)}</span>`;
+    const title=interactive?`<button type="button" id="operatorDialogTitleText" class="operator-dialog-title-text" aria-controls="operatorClientCard" aria-expanded="false" data-user-content>${esc(name)}</button>`:`<span class="operator-dialog-title-text" data-user-content>${esc(name)}</span>`+(window.tenantCompanyPriorityBadge?.(route.new_companies)||'');
     return `<div class="operator-dialog-head-row"><div class="operator-dialog-head-main">
       ${avatarControl}<div class="operator-dialog-head-identity">
         <div ${interactive?'id="operatorDialogTitleSlot"':''} class="operator-dialog-title operator-dialog-title-slot" role="heading" aria-level="2">${title}</div>
@@ -3476,6 +3476,7 @@
       return `<button type="button" role="option" class="operator-row" data-list-message-at="${esc(row.last_message_at||'')}" aria-selected="${selected?'true':'false'}" data-open-operator="${index}">
         ${dialogRowContent({name,source:row.provider,identityText,timeText,avatar,lifecycle,unread,companyName,preview,pendingMissedCall,needsEmployee,
           sourceLabel:row.provider==='operator_widget'?row.channel_name:'',extraStatus})}
+        ${window.tenantCompanyPriorityBadge?.(row.new_companies)||''}
       </button>`;
     });
     if(rowPaintObserver){invalidateRowPaints(rowPaintObserver.takeRecords());rowPaintObserver.disconnect();}

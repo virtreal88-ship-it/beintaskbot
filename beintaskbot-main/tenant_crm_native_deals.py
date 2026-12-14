@@ -267,12 +267,13 @@ def read_deal(cur, tenant_id, deal_id, *, actor_id=None):
     columns, action_params = action_columns(profile, 'deals', 'd')
     # The allowed deal contains its related client information, even
     # when the separate contact/company directory is closed.
+    badge, badge_args = _company_priority_join(cur, profile)
     cur.execute(f"""SELECT d.id,d.title,d.pipeline_id,d.stage_id,d.contact_id,c.display_name AS contact_name,
         d.dialog_phone,c.phone AS contact_phone,c.email AS contact_email,
         d.client_name_override,d.client_phone_override,
         d.company_id,co.name AS company_name,co.phone AS company_phone,co.email AS company_email,
         d.responsible_id,m.display_name AS responsible_name,creator.actor_telegram_id AS created_by,author.display_name AS created_by_name,
-        d.channel_id,d.conversation_id,d.description,d.budget,d.created_at,d.updated_at {columns}
+        d.channel_id,d.conversation_id,d.description,d.budget,d.created_at,d.updated_at, priority.companies AS new_companies {columns}
         FROM saas_crm_native_deals d LEFT JOIN saas_crm_native_contacts c
           ON c.tenant_id=d.tenant_id AND c.id=d.contact_id
         LEFT JOIN saas_crm_native_companies co ON co.tenant_id=d.tenant_id AND co.id=d.company_id
@@ -284,9 +285,50 @@ def read_deal(cur, tenant_id, deal_id, *, actor_id=None):
           ORDER BY a.created_at,a.id LIMIT 1
         ) creator ON TRUE
         LEFT JOIN saas_tenant_members author ON author.tenant_id=d.tenant_id AND author.telegram_id=creator.actor_telegram_id
-        WHERE d.tenant_id=%s::uuid AND d.id=%s::uuid AND d.archived_at IS NULL AND ({where})""",
-        [*action_params, tenant_id, ident, *params])
+        {badge} WHERE d.tenant_id=%s::uuid AND d.id=%s::uuid AND d.archived_at IS NULL AND ({where})""",
+        [*action_params, *badge_args, tenant_id, ident, *params])
     return public_deal(cur.fetchone(), profile)
+
+
+def _company_priority_join(cur, profile):
+    from tenant_new_company_priority import badge_join, contact_company_sql, operator_link_sql
+
+    from tenant_policy import TenantPolicy
+
+    contacts, args = contact_company_sql(cur, profile, 'c')
+    contact_scope, scope_args = related_scope_sql(profile, 'customers', 'c')
+
+    external = 'FALSE'
+    if profile and TenantPolicy(profile).allows_action('operator_data', 'view'):
+        external = operator_link_sql('d.tenant_id', 'ob.account', 'ob.instance_id::text', 'ob.generation')
+    company = f"""CASE
+      WHEN d.company_id IS NOT NULL THEN np.id=d.company_id
+      WHEN EXISTS (
+        SELECT 1 FROM saas_operator_deal_accounts ob
+        WHERE ob.tenant_id=d.tenant_id AND ob.source='native' AND ob.deal_scope=''
+          AND ob.deal_id=d.id::text AND ob.account IS NOT NULL
+      ) THEN EXISTS (
+        SELECT 1 FROM saas_operator_deal_accounts ob
+        WHERE ob.tenant_id=d.tenant_id AND ob.source='native' AND ob.deal_scope=''
+          AND ob.deal_id=d.id::text AND ob.account IS NOT NULL AND ({external})
+      ) ELSE c.archived_at IS NULL AND ({contact_scope}) AND ({contacts}) END"""
+    return badge_join(profile, 'd.tenant_id', company, [*scope_args, *args])
+
+
+def new_company_badges_for_deals(cur, profile, ids):
+    from tenant_new_company_priority import settings
+
+    if not ids or not settings(profile)['enabled']:
+        return {}
+    scope, scope_args = scoped_sql(profile, 'deals', 'view', 'd')
+    badge, badge_args = _company_priority_join(cur, profile)
+    cur.execute(f'''SELECT d.id::text,priority.companies FROM saas_crm_native_deals d
+      LEFT JOIN saas_crm_native_contacts c ON c.tenant_id=d.tenant_id AND c.id=d.contact_id
+      {badge}
+      WHERE d.tenant_id=%s::uuid AND d.id=ANY(%s::uuid[]) AND d.archived_at IS NULL
+        AND ({scope}) AND priority.companies <> '[]'::jsonb''',
+      (*badge_args, profile['tenant_id'], list(ids), *scope_args))
+    return {row['id']: row['companies'] for row in cur.fetchall()}
 
 
 def list_deals(tenant_id, search='', limit=50, *, actor_id=None, offset=0, pipeline_id=None, deal_id=None):
@@ -305,18 +347,21 @@ def list_deals(tenant_id, search='', limit=50, *, actor_id=None, offset=0, pipel
             contact_scope, contact_params = related_scope_sql(profile, 'customers', 'c')
             company_scope, company_params = related_scope_sql(profile, 'companies', 'co')
             columns, action_params = action_columns(profile, 'deals', 'd')
+            from tenant_new_company_priority import priority_order
+            badge, badge_args = _company_priority_join(cur, profile)
+            order = priority_order(profile, 'deals', 'priority.companies')
             cur.execute(f"""SELECT d.id,d.title,d.pipeline_id,d.stage_id,d.contact_id,c.display_name AS contact_name,c.phone AS contact_phone,
                 d.client_name_override,d.client_phone_override,
-                d.company_id,co.name AS company_name,d.responsible_id,d.channel_id,d.conversation_id,d.updated_at {columns}
+                d.company_id,co.name AS company_name,d.responsible_id,d.channel_id,d.conversation_id,d.updated_at, priority.companies AS new_companies {columns}
                 FROM saas_crm_native_deals d
                 LEFT JOIN saas_crm_native_contacts c ON c.tenant_id=d.tenant_id AND c.id=d.contact_id AND c.archived_at IS NULL AND ({contact_scope})
                 LEFT JOIN saas_crm_native_companies co ON co.tenant_id=d.tenant_id AND co.id=d.company_id AND co.archived_at IS NULL AND ({company_scope})
                 LEFT JOIN saas_tenant_pipeline_stages stage ON stage.tenant_id=d.tenant_id
                   AND stage.pipeline_id=d.pipeline_id AND stage.stage_id=d.stage_id
-                WHERE d.tenant_id=%s::uuid AND d.archived_at IS NULL AND ({where})
+                {badge} WHERE d.tenant_id=%s::uuid AND d.archived_at IS NULL AND ({where})
                 AND {predicate} AND {pipeline_filter} AND {deal_filter}
-                ORDER BY d.updated_at DESC,d.id LIMIT %s OFFSET %s""",
-                [*action_params, *contact_params, *company_params, tenant_id, *params, *terms, *pipeline_params, *deal_params, max(1, min(int(limit), 100)), offset])
+                ORDER BY {order} d.updated_at DESC,d.id LIMIT %s OFFSET %s""",
+                [*action_params, *contact_params, *company_params, *badge_args, tenant_id, *params, *terms, *pipeline_params, *deal_params, max(1, min(int(limit), 100)), offset])
             rows=[public_deal(row,profile) for row in cur.fetchall()]
             if not profile:
                 return rows

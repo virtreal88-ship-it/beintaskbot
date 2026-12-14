@@ -307,6 +307,24 @@ def attach_list_company_names(cur, tenant, cards, *, policy, show_archive_labels
             card['dialog_company_name'] = linked.pop()[1]
 
 
+def attach_new_company_badges(cur, tenant, cards, *, policy):
+    from tenant_dialog_company_set import new_company_badges
+
+    owner = policy.profile.get('role') == 'owner'
+    def visible_routes(card):
+        return {key for row in card.get('group_sources', [card])
+                if (owner or not any(row.get(flag) for flag in
+                   ('search_overview_read_only', 'owner_overview_read_only', 'archive_read_only')))
+                if (key := list_route_key(row)) is not None}
+
+    by_card = [visible_routes(card) for card in cards]
+    by_route = new_company_badges(cur, tenant, set().union(*by_card), policy=policy)
+    for card, routes in zip(cards, by_card):
+        badges = {badge['id']: badge for route in routes for badge in by_route.get(route, [])}
+        if badges:
+            card['new_companies'] = sorted(badges.values(), key=lambda badge: (badge['name'].casefold(), badge['id']))
+
+
 _NO_WRITE = object()
 _UNCHECKED = object()
 

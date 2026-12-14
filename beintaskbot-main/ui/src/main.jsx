@@ -4,6 +4,7 @@ import {useDealCardActivation} from './deal-card-activation.js';
 import { moveKommoDeal, verifyKommoDealMove, hasPendingKommoDealMove, canIdentifyKommoDeal } from "./kommo-deal-move.js";
 window.tenantKommoStageMove = { move: moveKommoDeal, canIdentify: canIdentifyKommoDeal };
 import { NativeDealBoard, dealProfileScope } from "./native-deal-board.jsx";
+import { CompanyPriorityBadge } from "./company-priority-badge";
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import {useDealBulkSelection} from "./deal-bulk-selection.jsx";
 import { createRoot } from "react-dom/client";
@@ -534,6 +535,7 @@ function TasksTable({ rows = [], settings = {}, hideCompletion = false }) {
               {clientName&&<Text as="span" display="block" m="0" lineHeight="1.4" data-card-client-name="" fontSize="sm" fontWeight="600" color="app.ink" overflowWrap="anywhere">{clientName}</Text>}
               {clientPhone&&clientPhone!==clientName&&<Text as="span" display="block" m="0" mt="1px" lineHeight="1.4" data-card-client-phone="" fontSize="xs" color="app.muted" fontVariantNumeric="tabular-nums" overflowWrap="anywhere">{clientPhone}</Text>}
             </Box>}
+            <CompanyPriorityBadge companies={task.new_companies}/>
             {task.company_name && <Text data-task-company-name="" className="task-feed-company" fontSize="sm" color="app.ink">{task.company_name}</Text>}
             {task.responsible_name && <Text fontSize="sm" color="app.muted">{task.responsible_name}</Text>}
             {!hideCompletion&&deadline}
@@ -775,6 +777,7 @@ function DealTable({ rows = [], customer = false, onOpen, catalog = [], feed = f
                   <Text fontWeight="600" color="app.ink">
                     {customer ? deal.contact_name || deal.name : deal.name}
                   </Text>
+                  <CompanyPriorityBadge companies={deal._nativeDeal?.new_companies || deal.new_companies}/>
                   <Text fontSize="xs" color="app.muted">
                     {(customer ? deal.phone : [deal.contact_name,deal.phone].filter(Boolean).join(" · ")) || "Məlumat yoxdur"}{feed&&<span> · {dealSourceName(deal)}</span>}
                   </Text>
@@ -964,6 +967,7 @@ function DealKanban({ rows = [], catalog = [], hidden = [], onOpen, moveTargets 
               >
                 <Card.Body p="4">
                   <Text fontWeight="600">{deal.contact_name || dealCardPreview({...deal,last_message: ''}) || (document.documentElement.lang === 'ru' ? 'Сделка' : document.documentElement.lang === 'en' ? 'Deal' : 'Sövdələşmə')}</Text>
+                  <CompanyPriorityBadge companies={deal._nativeDeal?.new_companies || deal.new_companies}/>
                   {retained(deal)&&pending===dealCardKey(deal)&&<Spinner size="xs" data-retained-deal-move-spinner="" aria-hidden="true"/>}
                   {editable(deal)&&<Box><DealStageSelect compact appearance={appearance} aria-label={document.documentElement.lang==='ru'?'Изменить этап':document.documentElement.lang==='en'?'Change stage':'Mərhələni dəyiş'} disabled={!!pending||!identifiable(deal)} title={!identifiable(deal)?(document.documentElement.lang==='ru'?'Сначала синхронизируйте и обновите сделки':document.documentElement.lang==='en'?'Sync and refresh deals first':'Əvvəlcə sövdələşmələri sinxronlaşdırıb yeniləyin'):undefined} value={deal.status_id} onChange={event=>move(deal,event.target.value)} >{catalog.filter(p=>String(p.pipeline_id)===String(deal.pipeline_id)).flatMap(p=>(p.stages||[]).filter(t=>String(t.stage_id)===String(deal.status_id)||targets(deal).some(a=>String(a.stage_id)===String(t.stage_id))).map(t=><option key={t.stage_id} value={t.stage_id}>{t.name}</option>))}</DealStageSelect>{!identifiable(deal)&&<Text fontSize="xs" color="app.muted">{document.documentElement.lang==='ru'?'Сначала синхронизируйте и обновите сделки':document.documentElement.lang==='en'?'Sync and refresh deals first':'Əvvəlcə sövdələşmələri sinxronlaşdırıb yeniləyin'}</Text>}</Box>}
                   <Text fontSize="sm" color="app.muted">

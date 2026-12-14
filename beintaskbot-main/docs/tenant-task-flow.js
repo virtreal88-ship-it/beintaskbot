@@ -219,7 +219,9 @@
     const ready=source=>allowed()&&['ready','stale'].includes(rows[source].phase);
     const visibleRows=sources.filter(ready).flatMap(filtered);
     const timestamp=row=>Date.parse(row.created_at||'')||0;
-    visibleRows.sort((a,b)=>timestamp(b)-timestamp(a)||a.source.localeCompare(b.source)||String(b.id).localeCompare(String(a.id),undefined,{numeric:true}));
+    const companyPriority=row=>row.new_company_queue_priority===true
+      && !!window.tenantCompanyPriorityModel?.(row.new_companies)?.current.length;
+    visibleRows.sort((a,b)=>Number(companyPriority(b))-Number(companyPriority(a))||timestamp(b)-timestamp(a)||a.source.localeCompare(b.source)||String(b.id).localeCompare(String(a.id),undefined,{numeric:true}));
     const loaded=sources.filter(ready).reduce((n,source)=>n+rows[source].rows.length,0);
     const more=sources.some(source=>ready(source)&&rows[source].page?.has_more);
     const broken=phase.some(value=>['error','stale'].includes(value));
@@ -238,7 +240,7 @@
       canComplete:row=>sourceActions(row.source).complete===true};
     if(window.tenantChakraCRM?.renderTasks)window.tenantChakraCRM.renderTasks(visibleRows,settings);
     else {
-      host.innerHTML=visibleRows.length?visibleRows.map(row=>`<div class="task-flow-row" data-task-open-surface="${esc(row.id)}" data-task-feed-source="${esc(row.source)}"><div><button type="button" class="task-flow-open" data-task-flow-open="${esc(row.id)}" data-task-feed-source="${esc(row.source)}">${esc(taskFeedTitle(row).label)}</button>${taskContactMarkup(row)}${taskFeedTitle(row).description?'<p data-task-description>'+esc(taskFeedTitle(row).description)+'</p>':''}${row.company_name?'<p class="task-feed-company" data-task-company-name>'+esc(row.company_name)+'</p>':''}${taskFeedDeadline(row)}</div>${taskPriorityMarkup(row)}<span class="badge">${esc(c[row.status])}</span></div>`).join(''):`<div class="empty">${esc(empty)}</div>`;
+      host.innerHTML=visibleRows.length?visibleRows.map(row=>`<div class="task-flow-row" data-task-open-surface="${esc(row.id)}" data-task-feed-source="${esc(row.source)}"><div><button type="button" class="task-flow-open" data-task-flow-open="${esc(row.id)}" data-task-feed-source="${esc(row.source)}">${esc(taskFeedTitle(row).label)}</button>${taskContactMarkup(row)}${taskFeedTitle(row).description?'<p data-task-description>'+esc(taskFeedTitle(row).description)+'</p>':''}${row.company_name?'<p class="task-feed-company" data-task-company-name>'+esc(row.company_name)+'</p>':''}${taskFeedDeadline(row)}</div>${taskPriorityMarkup(row)}${window.tenantCompanyPriorityBadge?.(row.new_companies)||''}<span class="badge">${esc(c[row.status])}</span></div>`).join(''):`<div class="empty">${esc(empty)}</div>`;
       bindFallbackTaskCards(host,'all');
       host.querySelectorAll('[data-task-flow-open]').forEach(button=>button.onclick=()=>open(button.dataset.taskFeedSource,button.dataset.taskFlowOpen));
     }
@@ -253,7 +255,7 @@
     const rendered=['ready','stale'].includes(phase)?selected:[];
     const settings={target,source,labels:c,completionId,empty,priorityLabel:taskPriorityLabel,canMove:row=>taskCanMove(source,row),moveNeedsSync:row=>source==='kommo'&&sourceActions(source).reschedule===true&&!row.source_revision&&!retainedMoveAllowed(row),pendingMove:row=>!!pendingMove(source,row.id),onCheckMove:id=>checkMove(source,id),onMove:(id,due)=>moveDue(source,id,due),complete:sourceActions(source).complete===true,completionId,onOpen:id=>open(source,id),onEdit:id=>edit(id),onState:(id,action)=>changeState(id,action)};
     if(window.tenantChakraCRM?.renderTasks)window.tenantChakraCRM.renderTasks(rendered,settings);
-    else $(target).innerHTML=rendered.length?rendered.map(row=>`<div class="task-flow-row" data-task-open-surface="${esc(row.id)}"><div><button class="task-flow-open" data-task-flow-open="${esc(row.id)}">${esc(taskFeedTitle(row).label)}</button>${taskContactMarkup(row)}${taskFeedTitle(row).description?'<p data-task-description>'+esc(taskFeedTitle(row).description)+'</p>':''}${row.company_name?'<p class="task-feed-company" data-task-company-name>'+esc(row.company_name)+'</p>':''}<p class="sub">${esc(row.deal_title||'')} ${esc(row.responsible_name||'')}</p>${taskFeedDeadline(row)}</div><div>${taskPriorityMarkup(row)}<span class="badge">${esc(c[row.status])}</span>${source==='kommo'&&row.status==='open'&&sourceActions(source).complete===true?(completionId(row.id)!==null?`<button class="outline" data-task-complete="${esc(row.id)}">${esc(c.complete)}</button>`:`<p class="sub">${esc(c.unsafeComplete)}</p>`):''}</div></div>`).join(''):`<div class="empty">${esc(empty)}</div>`;
+    else $(target).innerHTML=rendered.length?rendered.map(row=>`<div class="task-flow-row" data-task-open-surface="${esc(row.id)}"><div><button class="task-flow-open" data-task-flow-open="${esc(row.id)}">${esc(taskFeedTitle(row).label)}</button>${taskContactMarkup(row)}${taskFeedTitle(row).description?'<p data-task-description>'+esc(taskFeedTitle(row).description)+'</p>':''}${row.company_name?'<p class="task-feed-company" data-task-company-name>'+esc(row.company_name)+'</p>':''}<p class="sub">${esc(row.deal_title||'')} ${esc(row.responsible_name||'')}</p>${taskFeedDeadline(row)}</div><div>${taskPriorityMarkup(row)}${window.tenantCompanyPriorityBadge?.(row.new_companies)||''}<span class="badge">${esc(c[row.status])}</span>${source==='kommo'&&row.status==='open'&&sourceActions(source).complete===true?(completionId(row.id)!==null?`<button class="outline" data-task-complete="${esc(row.id)}">${esc(c.complete)}</button>`:`<p class="sub">${esc(c.unsafeComplete)}</p>`):''}</div></div>`).join(''):`<div class="empty">${esc(empty)}</div>`;
     if(!window.tenantChakraCRM?.renderTasks)bindFallbackTaskCards($(target),source);
     $(target).querySelectorAll('[data-task-flow-open]').forEach(button=>button.onclick=()=>open(source,button.dataset.taskFlowOpen));
     const counter=$(source==='native'?'nativeTaskCount':'kommoTaskCount');
@@ -1481,7 +1483,7 @@
     search.onkeydown=event=>{if(event.key==='Escape'&&!list.hidden){event.preventDefault();event.stopPropagation();closeSearch();}};
     field.onfocusout=event=>{if(!field.contains(event.relatedTarget))closeSearch();};
   }
-  function renderCard(){if(!card?.task)return;const c=text(),f=formLabels(),row=card.task,source=card.source,actions=card.actions||{},body=$('taskFlowCardBody');$('taskFlowCardTitle').textContent=({ru:'Задача',en:'Task',az:'Tapşırıq'}[window.tenantI18n?.language]||'Tapşırıq');$('taskFlowCard').querySelector('[data-task-card-close]').setAttribute('aria-label',c.close);
+  function renderCard(){if(!card?.task)return;const c=text(),f=formLabels(),row=card.task,source=card.source,actions=card.actions||{},body=$('taskFlowCardBody');$('taskFlowCardTitle').textContent=({ru:'Задача',en:'Task',az:'Tapşırıq'}[window.tenantI18n?.language]||'Tapşırıq');$('taskFlowCardTitle').insertAdjacentHTML('beforeend',window.tenantCompanyPriorityBadge?.(row.new_companies)||'');$('taskFlowCard').querySelector('[data-task-card-close]').setAttribute('aria-label',c.close);
     // Refresh only the exact, still-open feed row, from the verified task, never its draft.
     if(dealOrigin?.button?.isConnected&&dealOrigin.current()){
       dealOrigin.button.dispatchEvent(new CustomEvent('tenant-confirmed-deal-task',{detail:{...row,source}}));
