@@ -289,7 +289,9 @@
         }),null,{signal}):null;
         dialogue=window.tenantDealDialogue?.mount({panel,chat:node('div'),modal,source:detail.deal?.source,
           id:detail.deal?.id,member:options.member,current:alive,api:(url,opts)=>request(url,null,opts),loadRelated:loadDialogs,
-          legacyChat,readDirectHistory});
+          legacyChat,readDirectHistory,crmContact:()=>detail.contact&&{
+            name:detail.contact.label,phone:detail.order.phone
+          }});
         if(!dialogue)panel.replaceChildren(node('p',c.noDialogs));
       }else panel.dispatchEvent(new CustomEvent('deal-pane-changed',{detail:{selected:page}}));
     }

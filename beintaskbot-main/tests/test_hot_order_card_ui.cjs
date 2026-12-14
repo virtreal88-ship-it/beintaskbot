@@ -9,7 +9,7 @@ const deal={source:'native',id:'deal-id',label:'Deal',budget:'56.70'};
 const customer={id:'contact-id',label:'Client',phone:'+994501234567'};
 const company={id:'company-id',label:'Company'};
 const original={id:'order-id',updated_at:'v1',price:'20.00',reward_amount:'2.00',description:'Before',priority:'normal',status:'open',actions:{complete:true,claim:true}};
-let order={...original}, kommo=false, historyDenied=false, duplicateKommo=false;
+let order={...original}, kommo=false, historyDenied=false, duplicateKommo=false, matchContactPhone=false;
 const member={tenant_id:'company',telegram_id:'staff'};
 const options={fields:{expected_tenant_id:'company',expected_user_id:'staff'},member,current:()=>true,changed:()=>{}};
 const submitted=[], navigation=[];
@@ -38,12 +38,12 @@ window.fetch=async(url,opts={})=>{
   } else if(path.searchParams.get('relation')==='assignees'){
     payload={assignees:[{id:'17',label:'Executor'}]};
   } else if(path.pathname===apiPath) {
-    payload={order,deal:kommo?{source:'kommo',id:'1234',label:'Kommo deal'}:deal,
+    payload={order:matchContactPhone?{...order,phone:'+12025550123'}:order,deal:kommo?{source:'kommo',id:'1234',label:'Kommo deal'}:deal,
       contact:customer,company,editable:order.status==='open',has_deal:true};
   } else if(path.pathname.endsWith('/for-deal')){
     assert.equal(path.searchParams.get('deal_id'),kommo?'1234':deal.id);
     const chat={provider:'connect',lead_id:42,channel_id:'channel',conversation_id:kommo?'12025550123@s.whatsapp.net':'chat',
-      channel_name:'Support channel',customer_name:'WhatsApp client'};
+      channel_name:'Support channel',customer_name:kommo?'12025550123':'WhatsApp client'};
     payload={result:{offline_read_only:kommo,dialogs:[chat,...(!kommo||duplicateKommo?
       [{provider:'kommo',lead_id:kommo?'1234':'3',channel_id:'',conversation_id:''}]:[])]}};
   }
@@ -128,9 +128,14 @@ const flush=()=>new Promise(resolve=>setImmediate(resolve));
   assert.equal(cards().length,2,'One exact Kommo chat and one WhatsApp route');
   assert.match(document.querySelector('[data-order-dialog-pane]').textContent,/Saved Kommo history/);
   assert.equal(document.querySelector('[data-order-dialog-pane] textarea'),null);
-  cards().find(item=>item.textContent.includes('WhatsApp')).click();await flush();
+  cards().find(item=>item.textContent.includes('Support channel')).click();await flush();
   assert.equal(opened.conversation_id,'12025550123@s.whatsapp.net');
-  assert.match(cards().find(item=>item.textContent.includes('WhatsApp')).textContent,/Support channel.*\+12025550123/);
+  assert.equal(cards().find(item=>item.textContent.includes('Support channel')).querySelector('strong').textContent,'+12025550123');
+  matchContactPhone=true;
+  await reopen();
+  const contactRoute=cards().find(item=>item.textContent.includes('Support channel'));
+  assert.equal(contactRoute.querySelector('strong').textContent,customer.label);
+  assert.match(contactRoute.textContent,/Support channel.*\+12025550123/);
 
   historyDenied=true;
   await reopen();
