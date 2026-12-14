@@ -5,7 +5,7 @@
     en: {
       '.support-link':['Support'], '.language-menu summary':['English ▾'],
       '.login[data-copy="login"]':['Sign in'],
-      '.eyebrow':['One workspace for your business'], 'h1':['Customer conversations, sales and support in one CRM.'], '.lead':['Bring messages from WhatsApp, TikTok and supported website chats into one inbox. Assign a colleague, link a deal or open a support case from the conversation.'],
+      '.eyebrow':['One workspace for your business'], 'h1':['From the first call to a sale. Support stays connected.'], '.lead':['Manage the customer journey from calls and chats through orders and sales. Keep technical support and cases in the same system, with AI agents helping your team use customer context and choose next steps.'],
       '.hero-actions .primary':['Start for free →'], '.dash-top span:first-child':['BeinOne · Today at a glance'], '.metric:nth-child(1) small':['New requests'], '.metric:nth-child(2) small':['Active tasks'],
       '.deal-card:nth-child(1) small':['Deal'], '.deal-card:nth-child(1) b':['Customer follow-up'], '.deal-card:nth-child(1) .tag':['In progress'], '.deal-card:nth-child(2) small':['Task'], '.deal-card:nth-child(2) b':['Today’s top priority'], '.deal-card:nth-child(2) .tag':['Today'],
       '#imkanlar .section-title span':['One platform'], '#imkanlar h2':['Every stage of your workflow, in view'], '#imkanlar .section-title p':['Your team’s essential tools work together, so information stays in one system.'],
@@ -18,7 +18,7 @@
     ru: {
       '.support-link':['Поддержка'], '.language-menu summary':['Русский ▾'],
       '.login[data-copy="login"]':['Войти'],
-      '.eyebrow':['Единая рабочая система для бизнеса'], 'h1':['Диалоги с клиентами, продажи и поддержка в одной CRM.'], '.lead':['Собирайте сообщения из WhatsApp, TikTok и подключённых чатов сайта в одной очереди. Назначайте сотрудника, связывайте сделку или создавайте обращение прямо из диалога.'],
+      '.eyebrow':['Единая рабочая система для бизнеса'], 'h1':['От первого звонка до продажи. Поддержка — в той же системе.'], '.lead':['Ведите путь клиента от звонков и чатов до заказа и продажи. Управляйте технической поддержкой и обращениями в той же системе; ИИ-агенты помогают команде учитывать контекст клиента и выбирать следующие шаги.'],
       '.hero-actions .primary':['Начать бесплатно →'], '.dash-top span:first-child':['BeinOne · Обзор на сегодня'], '.metric:nth-child(1) small':['Новые обращения'], '.metric:nth-child(2) small':['Активные задачи'],
       '.deal-card:nth-child(1) small':['Сделка'], '.deal-card:nth-child(1) b':['Связаться с клиентом'], '.deal-card:nth-child(1) .tag':['В работе'], '.deal-card:nth-child(2) small':['Задача'], '.deal-card:nth-child(2) b':['Главный приоритет дня'], '.deal-card:nth-child(2) .tag':['Сегодня'],
       '#imkanlar .section-title span':['Одна платформа'], '#imkanlar h2':['Все этапы рабочего процесса под контролем'], '#imkanlar .section-title p':['Основные инструменты команды работают вместе, а данные остаются в одной системе.'],
@@ -57,7 +57,7 @@
     const summary = document.querySelector('.language-menu summary');
     summary.querySelector('.language-current').textContent = labels[language];
     summary.setAttribute('aria-label', ({en:'Choose language',az:'Dil seçin',ru:'Выбрать язык'})[language] + ': ' + labels[language]);
-    document.querySelector('meta[name="description"]').content = ({en:'BeinOne brings customer management, tasks, sales, and team workflows together.',az:'BeinOne — satış, müştəri, tapşırıq və komandanı idarə etmək üçün BeinSystems platforması.',ru:'BeinOne объединяет управление клиентами, продажами, задачами и командой.'})[language];
+    document.querySelector('meta[name="description"]').content = ({en:'From the first customer call or chat through orders, sales and support, BeinOne keeps the whole customer journey in one system with AI agents helping the team.',az:'BeinOne ilk zəng və ya çatdan sifariş və satışa, daha sonra texniki dəstək və müraciətlərə qədər bütün müştəri yolunu vahid sistemdə birləşdirir; AI agentləri komandaya kömək edir.',ru:'BeinOne объединяет путь клиента от первого звонка или чата до заказа, продажи и последующей поддержки; ИИ-агенты помогают команде работать с контекстом.'})[language];
     if (save) {
       localStorage.setItem('crm.site.language', language);
       document.cookie = `site_language=${language}; Max-Age=31536000; Path=/; SameSite=Lax; Secure`;
