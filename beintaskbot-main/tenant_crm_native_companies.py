@@ -63,11 +63,15 @@ def create_company(tenant_id,name,phone='',email='',description='',responsible_i
                     return public_row(existing)
             if guarded:
                 require_unreserved_name(cur,tenant_id,values[0],ident)
-            cur.execute("""INSERT INTO saas_crm_native_companies(id,tenant_id,name,phone,email,description,responsible_id,access_responsible_id,work_started_on,work_started_on_set)
-                VALUES(%s::uuid,%s::uuid,%s,%s,%s,%s,%s,%s,%s,%s) ON CONFLICT(id) DO NOTHING
-                RETURNING id,name,phone,email,description,responsible_id,work_started_on""",
-                (ident,tenant_id,*values,actor_id,start,start is not None))
+            cur.execute("""INSERT INTO saas_crm_native_companies(id,tenant_id,name,phone,email,description,responsible_id,access_responsible_id)
+                VALUES(%s::uuid,%s::uuid,%s,%s,%s,%s,%s,%s) ON CONFLICT(id) DO NOTHING
+                RETURNING id,name,phone,email,description,responsible_id""",
+                (ident,tenant_id,*values,actor_id))
             row=cur.fetchone()
+            if row and start is not None:
+                cur.execute("""UPDATE saas_crm_native_companies SET work_started_on=%s, work_started_on_set=TRUE
+                    WHERE tenant_id=%s::uuid AND id=%s::uuid""", (start,tenant_id,ident))
+                row['work_started_on'] = start
             if not row:
                 cur.execute("SELECT id,name,phone,email,description,responsible_id FROM saas_crm_native_companies WHERE tenant_id=%s::uuid AND id=%s::uuid AND archived_at IS NULL",(tenant_id,ident)); row=cur.fetchone()
                 if profile is not None:
