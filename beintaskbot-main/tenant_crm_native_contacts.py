@@ -131,6 +131,7 @@ def get_contact(tenant_id: str, contact_id: str, *, actor_id=None, section=None)
                 return {'data': deals, 'tasks': tasks, 'orders': orders}
             row.setdefault('actions', {}).update({
                 'assign': policy.allows_action('customers', 'assign'),
+                'update_deals': policy.allows_action('deals', 'update'),
                 'scoped_relations': scoped_access_enabled(),
             })
             if section == 'main':
