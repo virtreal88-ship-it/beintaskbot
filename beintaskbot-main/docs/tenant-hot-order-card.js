@@ -226,7 +226,7 @@
     const stateBadge=node('span',undefined,'order-status');
     stateBadge.classList.add('task-priority-badge');
     stateBadge.append(statusSelect);
-    heading.append(node('h2',title),stateBadge);actions.append(save,menu,dismiss);head.append(heading,actions);
+    heading.append(node('h2',title),stateBadge);actions.append(menu,save,dismiss);head.append(heading,actions);
     const tabs=node('div',undefined,'task-detail-tabs'), main=node('div',undefined,'order-panel'),
       panel=node('div',undefined,'order-panel'),products=node('div',c.productsPending,'order-panel'), status=node('p',c.loading,'notice show');
     main.tabIndex=0;
