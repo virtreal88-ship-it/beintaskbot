@@ -96,18 +96,25 @@ def actionable_contact(cur, cfg, actor, route):
 
 
 def employee_routes():
-    """Explicit provider-user to (BeinOne employee, Connect channel) mapping."""
+    """Explicit provider-user to approved CRM members and one Connect channel."""
     try:
         entries=json.loads(os.environ.get('BEINONE_MOIZVONKI_EMPLOYEE_ROUTES','{}'))
         if not isinstance(entries,dict) or len(entries)>200:
             return {}
         routes={}
         for ref, target in entries.items():
-            if (not re.fullmatch(r'user:[1-9][0-9]{0,18}',ref) or not isinstance(target,dict)
-                    or set(target)!={'employee','channel'} or type(target['employee']) is not int
-                    or not 0<target['employee']<2**63):
+            if (not re.fullmatch(r'user:[1-9][0-9]{0,18}',ref) or not isinstance(target,dict)):
                 return {}
-            routes[ref]=(target['employee'],str(UUID(target['channel'])))
+            if set(target)=={'employee','channel'}:
+                staff=[target['employee']]
+            elif set(target)=={'employees','channel'} and isinstance(target['employees'],list):
+                staff=target['employees']
+            else:
+                return {}
+            if (not 1<=len(staff)<=16 or any(type(actor) is not int or not 0<actor<2**63 for actor in staff)
+                    or len(set(staff))!=len(staff)):
+                return {}
+            routes[ref]=(frozenset(staff),str(UUID(target['channel'])))
         return routes
     except (TypeError, ValueError, AttributeError):
         return {}
@@ -115,19 +122,21 @@ def employee_routes():
 
 def _route_refs(cur,cfg,actor,channel=None,*,owner=False):
     routes=employee_routes()
-    eligible={ref:pair for ref,pair in routes.items()
-              if (owner or pair[0]==actor) and (channel is None or pair[1]==str(channel))}
+    eligible={ref:{(employee,source) for employee in staff if owner or employee==actor}
+              for ref,(staff,source) in routes.items() if channel is None or source==str(channel)}
+    eligible={ref:pairs for ref,pairs in eligible.items() if pairs}
     if not eligible:
         return []
+    pairs=set().union(*eligible.values())
     cur.execute("""SELECT ds.employee_id,ds.source_id::text AS channel
         FROM saas_dialog_source_members ds
         JOIN saas_tenant_members m ON (m.tenant_id,m.telegram_id)=(ds.tenant_id,ds.employee_id)
         JOIN saas_connect_channels ch ON (ch.tenant_id,ch.connect_channel_id)=(ds.tenant_id,ds.source_id)
         WHERE ds.tenant_id=%s::uuid AND ds.provider='connect' AND m.active AND ch.active
         AND ds.employee_id=ANY(%s::bigint[]) AND ds.source_id=ANY(%s::uuid[])""",
-        (cfg.tenant,sorted({pair[0] for pair in eligible.values()}),sorted({pair[1] for pair in eligible.values()})))
+        (cfg.tenant,sorted({pair[0] for pair in pairs}),sorted({pair[1] for pair in pairs})))
     active={(row['employee_id'],row['channel']) for row in cur.fetchall()}
-    return [ref for ref,pair in eligible.items() if pair in active]
+    return [ref for ref,pairs in eligible.items() if pairs & active]
 
 
 def _customer(cur,cfg,actor,contact_id):
