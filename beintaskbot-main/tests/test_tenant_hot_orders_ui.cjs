@@ -21,7 +21,7 @@ async function fetch(url,options={}) {
     success:true,order:row(current.member.tenant_id),editable:true,has_deal:false
   });
   if(deferred) {const wait=deferred;deferred=null;return wait;}
-  return reply({success:true,orders:removed?[]:[row(current.member.tenant_id,'<Client>')],total:removed?0:75});
+  return reply({success:true,orders:removed?[]:[row(current.member.tenant_id,'<Client>')],total:removed?0:75,open_count:removed?0:61});
 }
 window.tenantI18n={language:'ru'};window.fetch=fetch;window.confirm=()=>confirmed;
 for(const script of ['tenant-hot-order-card.js','tenant-hot-orders.js']){
@@ -34,6 +34,7 @@ const flush=()=>new Promise(resolve=>setImmediate(resolve));
   nav.click();await flush();
   assert.equal($('hotOrderList').querySelector('.hot-order-title').textContent,'<Client>');
   assert.ok(!$('hotOrderList').textContent.includes('unsafe'));
+  assert.equal(nav.querySelector('.hot-order-nav-count').textContent,'61');
   assert.equal($('hotOrderList').querySelector('.hot-actions:last-child .hot-assignee').textContent,'Ответственный · Assigned employee');
   assert.ok(!$('hotOrderList').innerHTML.includes('data-hot-action="claim"'));
   assert.equal($('hotOrderNext').disabled,false);await $('hotOrderNext').onclick();
@@ -62,6 +63,7 @@ const flush=()=>new Promise(resolve=>setImmediate(resolve));
   confirmed=false;removal.click();await flush();assert.equal(posts.length,2);
   confirmed=true;removal.click();removal.click();await flush();
   assert.equal(posts.length,3);assert.equal(posts.at(-1).action,'delete');assert.equal(posts.at(-1).expected_tenant_id,'company-b');
+  assert.equal(nav.querySelector('.hot-order-nav-count').hidden,true);
   assert.equal($('hotOrderCount').textContent,'0 sifariş');assert.ok(!$('hotOrderList').innerHTML.includes('data-hot-action="delete"'));
   apply(me('company-b',false));
   assert.equal($('hotOrderCreate').hidden,true);assert.equal($('hotOrderList').innerHTML,'');

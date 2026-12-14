@@ -146,7 +146,16 @@
     #hotOrderCard .crm-modal-card{overflow:hidden}
     #hotOrderCard .modal-head{align-items:center;flex:none}
     #hotOrderCard .task-card-heading{display:flex;align-items:center;gap:9px;min-width:0;flex-wrap:wrap}
-    #hotOrderCard .order-panel{min-height:0;overflow:auto}
+    #hotOrderCard .order-panel{min-height:0;overflow-x:hidden;overflow-y:auto;scrollbar-width:thin}
+    #hotOrderCard .order-status select{appearance:none}
+    #hotOrderCard .order-status select:disabled{opacity:1}
+    #hotOrderCard .order-status{background:none;border:1px solid var(--line)}
+    #hotOrderCard .order-status:has(select:enabled)::after{content:'⌄';margin-inline-start:4px;pointer-events:none}
+    html[data-app-theme=dark] #hotOrderCard :is(.deal-linked-dialog-sidebar,.deal-linked-dialog-main,.deal-linked-dialog-body,.deal-archive-transcript,.operator-chat-history){
+      background-color:var(--card);color:var(--ink)
+    }
+    html[data-app-theme=dark] #hotOrderCard .deal-linked-dialog-sidebar{background-image:none}
+    #hotOrderCard .order-panel:not([data-order-dialog-pane]){scrollbar-width:none}
     #hotOrderCard .order-panel[hidden],#hotOrderCard .notice:empty{display:none}
     #hotOrderCard form{margin:0}
     #hotOrderCard .task-detail-fields{grid-template-columns:repeat(2,minmax(0,1fr));gap:9px 14px}
@@ -167,7 +176,7 @@
     #hotOrderCard .task-detail-field b,#hotOrderCard .task-detail-description b{margin-bottom:5px}
     #hotOrderCard .task-detail-field :is(div,input,select){min-height:40px;padding:9px 10px}
     #hotOrderCard .task-detail-field input:disabled{background:var(--paper);opacity:1}
-    #hotOrderCard .task-detail-description textarea{display:block;min-height:62px;height:clamp(62px,15dvh,144px);resize:none}
+    #hotOrderCard .task-detail-description textarea{display:block;min-height:62px;height:auto;resize:vertical;field-sizing:content;max-height:none}
     #hotOrderCard .order-relation{display:flex;align-items:center;justify-content:space-between;gap:5px;flex-wrap:wrap}
     #hotOrderCard .order-relation:has(select){display:grid}
     #hotOrderCard .order-link{margin:0;padding:0;min-height:20px;border:0;background:none;box-shadow:none;
@@ -178,7 +187,7 @@
       #hotOrderCard .task-detail-fields{grid-template-columns:repeat(2,minmax(0,1fr));gap:7px}
       #hotOrderCard .order-relation>button:not(.order-link){width:100%;min-height:42px;white-space:normal;overflow-wrap:normal;word-break:normal}
       #hotOrderCard .task-detail-field :is(div,input,select){padding:6px;min-height:34px}
-      #hotOrderCard .task-detail-description textarea{height:clamp(60px,10dvh,92px)}
+      #hotOrderCard .task-detail-description textarea{min-height:60px}
       #hotOrderCard .task-detail-field b,#hotOrderCard .task-detail-description b{font-size:12px}
     }
     @media(max-width:639px){
@@ -214,11 +223,13 @@
     const summary=node('summary','⋯');summary.setAttribute('aria-label',c.commands);
     menu.append(summary,menuItems);menu.hidden=true;
     statusSelect.setAttribute('aria-label',c.status);statusSelect.disabled=true;
-    const stateBadge=node('span',undefined,'task-priority-badge order-status');
+    const stateBadge=node('span',undefined,'order-status');
+    stateBadge.classList.add('task-priority-badge');
     stateBadge.append(statusSelect);
     heading.append(node('h2',title),stateBadge);actions.append(save,menu,dismiss);head.append(heading,actions);
     const tabs=node('div',undefined,'task-detail-tabs'), main=node('div',undefined,'order-panel'),
       panel=node('div',undefined,'order-panel'),products=node('div',c.productsPending,'order-panel'), status=node('p',c.loading,'notice show');
+    main.tabIndex=0;
     panel.dataset.orderDialogPane='';panel.classList.add('deal-linked-dialog');products.hidden=true;products.setAttribute('role','tabpanel');
     tabs.id='hotOrderTabs';tabs.setAttribute('role','tablist');main.setAttribute('role','tabpanel');
     panel.setAttribute('role','tabpanel');panel.hidden=true;status.setAttribute('role','status');

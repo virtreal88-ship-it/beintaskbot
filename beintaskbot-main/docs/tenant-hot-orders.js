@@ -3,7 +3,7 @@
   const $=id=>document.getElementById(id), view=$('view-hot_orders');
   const nav=document.querySelector('[data-view="hot_orders"]');
   const esc=value=>String(value ?? '').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-  let profile, capabilities={}, scope='', epoch=0, offset=0, total=0, loading=false, busy=false, rows=[], lastRead=0;
+  let profile, capabilities={}, scope='', epoch=0, offset=0, total=0, openCount=0, loading=false, busy=false, rows=[], lastRead=0;
   const PAGE=50, labels={open:'Açıq',claimed:'Qəbul edilib',cancelled:'Ləğv edilib',submitted:'Təsdiq gözləyir',completed:'Tamamlanıb'};
   let linkOpened=false;
   let focusedOrder='', navigationPending=false;
@@ -51,6 +51,15 @@
     #view-hot_orders .hot-order-title:focus-visible{outline:2px solid var(--brand);outline-offset:4px}
     #view-hot_orders .hot-details{display:flex;flex-wrap:wrap;gap:8px 16px}
     #view-hot_orders .hot-actions{margin-top:8px}
+    .hot-order-nav-count[hidden]{display:none!important}
+    .hot-order-nav-count{margin-inline-start:auto}
+    html[data-app-theme=dark] #view-hot_orders .badge{color-scheme:dark}
+    #view-hot_orders .badge{--order-tone:var(--brand-deep);color:var(--order-tone);background:color-mix(in srgb,var(--order-tone) 14%,var(--card))}
+    #view-hot_orders [data-order-status="claimed"]{--order-tone:light-dark(#005da0,#87cbff)}
+    #view-hot_orders [data-order-status="submitted"],#view-hot_orders [data-order-deadline]{--order-tone:light-dark(#805300,#f6c66c)}
+    #view-hot_orders [data-order-status="completed"]{--order-tone:light-dark(#176134,#89dea4)}
+    #view-hot_orders [data-order-status="cancelled"]{--order-tone:var(--danger)}
+    #view-hot_orders .hot-service{--order-tone:light-dark(#6846a2,#c9aaff)}
     #view-hot_orders .hot-assignee{margin-inline-start:auto;text-align:end;color:var(--muted);font-size:13px;overflow-wrap:anywhere}
   `;
   style.textContent+=`
@@ -75,7 +84,12 @@
       .deal-order-tools>.deal-order-create::after{content:attr(data-compact-label);font-size:14px}
     }
   `;
+  const navCount=document.createElement('b');
+  navCount.className='badge hot-order-nav-count';navCount.hidden=true;
+  nav.append(navCount);
   function pages() {
+    navCount.textContent=String(openCount);
+    navCount.hidden=!capabilities.modules?.hot_orders||!openCount;
     $('hotOrderPrev').disabled=loading || busy || offset===0;
     $('hotOrderNext').disabled=loading || busy || offset+PAGE>=total;
     $('hotOrderPage').textContent=total ? `${offset+1}–${Math.min(offset+rows.length,total)} / ${total}` : '0';
@@ -107,7 +121,7 @@
     const responsible=row=>row.responsible_name||row.responsible_id||row.claimed_by||responsibleText[1];
     const action=(row,type,label)=>row.actions?.[type] ? `<button class="outline " data-hot-action="${type}" data-hot-id="${esc(row.id)}" ${busy ? 'disabled' : ''}>${label}</button>` : '';
     const reward=row=>window.tenantHotOrderCard?'':`<span class="badge">Xidmət haqqı: ${esc(row.reward_amount || '0.00')} AZN${row.reward_entry_id ? ' · Balansa yazılıb' : ''}</span>`;
-    $('hotOrderList').innerHTML=rows.map(row=>`<article class="hot-card"><header><h2>${esc(row.client_name)}</h2><span class="badge">${esc(labels[row.status] || row.status)}</span></header><div class="hot-actions"><span class="badge">${esc(row.service_name || row.service_id)}</span>${reward(row)}${deadline(row)?`<span class="badge" data-order-deadline>${esc(deadline(row))}</span>`:''}</div>${row.result_text?`<p class="hot-text"><strong>Nəticə:</strong> ${esc(row.result_text)}</p>`:''}${row.review_reason?`<p class="hot-text"><strong>Düzəliş səbəbi:</strong> ${esc(row.review_reason)}</p>`:''}<div class="hot-details">${row.address ? `<span>Ünvan: ${esc(row.address)}</span>` : ''}<span>Yaradılıb: ${esc(date(row.created_at))}</span></div><div class="hot-actions">${action(row,'claim','Qəbul et')}${action(row,'release','Geri qaytar')}${action(row,'complete','Tamamla')}${action(row,'approve','Təsdiq et')}${action(row,'reject','Düzəlişə qaytar')}<span class="hot-assignee">${esc(responsibleText[0])} · ${esc(responsible(row))}</span></div></article>`).join('') || '<div class="panel empty">Sifariş yoxdur.</div>';
+    $('hotOrderList').innerHTML=rows.map(row=>`<article class="hot-card"><header><h2>${esc(row.client_name)}</h2><span class="badge" data-order-status="${esc(row.status)}">${esc(labels[row.status] || row.status)}</span></header><div class="hot-actions"><span class="badge hot-service">${esc(row.service_name || row.service_id)}</span>${reward(row)}${deadline(row)?`<span class="badge" data-order-deadline>${esc(deadline(row))}</span>`:''}</div>${row.result_text?`<p class="hot-text"><strong>Nəticə:</strong> ${esc(row.result_text)}</p>`:''}${row.review_reason?`<p class="hot-text"><strong>Düzəliş səbəbi:</strong> ${esc(row.review_reason)}</p>`:''}<div class="hot-details">${row.address ? `<span>Ünvan: ${esc(row.address)}</span>` : ''}<span>Yaradılıb: ${esc(date(row.created_at))}</span></div><div class="hot-actions">${action(row,'claim','Qəbul et')}${action(row,'release','Geri qaytar')}${action(row,'complete','Tamamla')}${action(row,'approve','Təsdiq et')}${action(row,'reject','Düzəlişə qaytar')}<span class="hot-assignee">${esc(responsibleText[0])} · ${esc(responsible(row))}</span></div></article>`).join('') || '<div class="panel empty">Sifariş yoxdur.</div>';
     rows.forEach((row,index)=>{
       const card=$('hotOrderList').children?.[index];
       const orderUI=window.tenantHotOrderCard;
@@ -133,6 +147,7 @@
       if(version!==epoch) return;
       if(selected!==focusedOrder) return;
       const changed=JSON.stringify(rows)!==JSON.stringify(result.orders||[])||total!==(result.total||0)||offset!==target;
+      openCount=result.open_count||0;
       rows=result.orders || [];total=result.total || 0;offset=target;lastRead=Date.now();
       if(offset>0 && rows.length===0) {loading=false;await load(Math.max(0,Math.floor(Math.max(0,total-1)/PAGE)*PAGE));return;}
       if(!background||changed){
@@ -142,7 +157,7 @@
         if(background)for(const [element,top] of ancestors)element.scrollTop=top;
       }
     } catch(error) {if(version===epoch){
-      if([401,403,409].includes(error.status)){rows=[];total=offset=lastRead=0;render();}
+      if([401,403,409].includes(error.status)){rows=[];openCount=total=offset=lastRead=0;render();}
       notice('hotOrderNotice',error.message);
     }}
     finally {if(version===epoch) {loading=false;$('hotOrderRefresh').disabled=false;$('hotOrderRefresh').classList.remove('loading');pages();if(navigationPending){navigationPending=false;void load(0);}}}
@@ -160,7 +175,7 @@
     return window.tenantHotOrderCard.open(id,{
       fields:contextFields(),member:profile,capabilities,current:()=>version===epoch, changed:()=>{
         lastRead=0;
-        if(view.classList.contains('active'))void load(offset);
+        if(capabilities.modules?.hot_orders)void load(offset,{background:!view.classList.contains('active')});
       }
     });
   }
@@ -218,14 +233,14 @@
   function apply(data) {
     const nextScope=JSON.stringify([data.member.tenant_id,data.member.telegram_id,data.member.role,data.member.active,data.member.permissions,data.capabilities?.modules?.hot_orders,data.capabilities?.hot_orders]);
     if(nextScope!==scope) {
-      scope=nextScope;epoch++;rows=[];offset=total=lastRead=0;loading=busy=false;focusedOrder='';navigationPending=false;
+      scope=nextScope;epoch++;rows=[];openCount=offset=total=lastRead=0;loading=busy=false;focusedOrder='';navigationPending=false;
       $('hotOrderList').innerHTML='';$('hotOrderRefresh').disabled=false;$('hotOrderRefresh').classList.remove('loading');notice('hotOrderNotice','');
     }
     profile=data.member;capabilities=data.capabilities || {};
     $('hotOrderCreate').hidden=!capabilities.modules?.hot_orders || !capabilities.hot_orders?.can_create;
     $('hotOrderCreate').style.display=$('hotOrderCreate').hidden ? 'none' : '';pages();
     if(!linkOpened && capabilities.modules?.hot_orders && new URLSearchParams(window.location?.search || '').get('view')==='hot_orders') {linkOpened=true;nav.click();}
-    if(view.classList.contains('active')&&!lastRead)revisit();
+    if(!lastRead&&capabilities.modules?.hot_orders)void load(0,{background:!view.classList.contains('active')});
   }
   $('hotOrderCreate').onclick=()=>open();
   // Backdrop clicks never discard a draft. Close only through explicit buttons.
@@ -235,7 +250,7 @@
   document.addEventListener('tenant-view',event=>{if(event.detail?.view==='hot_orders')revisit();});
   for(const event of ['tenant-auth-pending','tenant-auth-invalid'])document.addEventListener(event,()=>apply({member:{},capabilities:{}}));
   document.addEventListener('tenant-profile',event=>apply(event.detail));
-  document.addEventListener('tenant-crm-reauthorized',()=>{if(view.classList.contains('active'))void load(offset,{background:true});});
+  document.addEventListener('tenant-crm-reauthorized',()=>{if(capabilities.modules?.hot_orders)void load(offset,{background:true});});
   document.addEventListener('tenant-hot-order-changed',()=>{lastRead=0;if(view.classList.contains('active'))void load(offset);});
   document.addEventListener('tenant-language',()=>{if(rows.length)render();});
   function dealButton(label,run) {
