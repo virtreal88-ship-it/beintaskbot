@@ -175,7 +175,8 @@ async function openEntry(row,{push=true,legacyDealId=null,isCurrent}={}){if(!row
 async function nativeRights(s){const data=await api('/api/platform/crm/native/contacts?listing=1&source=native&limit=1',{},s);return data.actions||{}}
 function renderNativeTabs(token){
  const body=$('nativeEntityBody');
- body.innerHTML='<div class="crm-relation-tabs">'+['general','companies','deals','dialogs'].map(key=>
+ const badge=token.row.kind==='native_contact' ? window.tenantCompanyPriorityBadge?.(token.row.new_companies) : '';
+ body.innerHTML=(badge||'')+'<div class="crm-relation-tabs">'+['general','companies','deals','dialogs'].map(key=>
   '<button type="button" data-contact-tab="'+key+'" '+(key==='general'?'class="active"':'disabled')+'>'+t(key)+'</button>').join('')+'</div>'+
   ['general','companies','deals','dialogs'].map(key=>'<section data-contact-panel="'+key+'" '+(key==='general'?'':'hidden')+'></section>').join('');
  const head=ensureCard().querySelector('.modal-head');
