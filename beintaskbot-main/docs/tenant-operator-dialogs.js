@@ -2220,6 +2220,7 @@
       #operatorWorkspace[data-inbox-mode=comments] .operator-list-pane>:not(.operator-filters):not(#operatorInboxModes):not(#operatorCommentPublications),
       #operatorWorkspace[data-inbox-mode=comments] #operatorConversationPane>:not(#operatorPublicationConversation){display:none!important}
       #operatorCommentPublications{overflow:auto;min-height:0;min-width:0;width:100%;box-sizing:border-box;flex:1}
+      #operatorRows .operator-row > .new-company-badge{grid-column:1/-1;justify-self:stretch;display:block;width:100%;min-width:0;max-width:100%;margin-inline:0;box-sizing:border-box;white-space:normal;overflow-wrap:anywhere;text-align:start}
       #operatorCommentPublications button.operator-row{display:block;width:100%;box-sizing:border-box;text-align:start;margin:0;white-space:normal;overflow-wrap:anywhere}
       #operatorCommentPublications button[data-comment-platform][hidden]{display:none}
       #operatorCommentPublications .operator-publication-name{display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden;font-size:14px;font-weight:600}

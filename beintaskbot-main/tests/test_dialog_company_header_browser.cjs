@@ -6,7 +6,7 @@ const html=fs.readFileSync(path.join(docs,'tenant-app.html'),'utf8').replace(/<s
 const alpha='<b>Company A & Partners</b> '+ 'very long stored name '.repeat(10);
 const beta='@demo';
 async function assertArchivedHeader(browser){
- const page=await browser.newPage();
+ const page=await browser.newPage({viewport:{width:360,height:800},hasTouch:true});
  try{
   await page.route('**/*',route=>route.request().isNavigationRequest()?route.fulfill({contentType:'text/html',body:html}):route.abort());
   await page.goto('https://example.test/app?view=dialogs');
@@ -18,7 +18,8 @@ async function assertArchivedHeader(browser){
     const archive={provider:'connect',channel_id:'a',conversation_id:'qafarov',lead_id:41,
       customer_name:'Synthetic Qafarov',archive_read_only:true,lifecycle_enabled:true,
       can_send:false,lifecycle:{state:'closed',revision:3}};
-    window.listCard={...archive,dialog_company_name:'Stale list label'};
+    window.listCard={...archive,dialog_company_name:'Stale list label',new_companies:[{name:'Synthetic Bakery'}]};
+    window.tenantCompanyPriorityBadge=companies=>companies?.length?'<span class="badge new-company-badge" data-new-company-badge>Новая компания · Synthetic Bakery</span>':'';
     window.archiveLabel='<b>Baytash & Partners</b>';
     window.companyCalls=[];
     window.holdHistory=true;
@@ -39,6 +40,10 @@ async function assertArchivedHeader(browser){
   for(const file of ['tenant-operator-i18n.js','tenant-dialog-company.js','tenant-operator-dialogs.js'])
     await page.addScriptTag({path:path.join(docs,file)});
   await page.evaluate(()=>{window.tenantI18n.setLanguage('en');return window.tenantOperator.refresh();});
+  const companyBadge=page.locator('#operatorRows .operator-row > [data-new-company-badge]').first();
+  await companyBadge.waitFor();
+  const dimensions=await companyBadge.evaluate(node=>({badge:node.getBoundingClientRect().width,row:node.parentElement.getBoundingClientRect().width}));
+  assert(dimensions.badge>=dimensions.row*.88,'company badge spans the mobile row, not the avatar column: '+JSON.stringify(dimensions));
   await page.locator('.operator-row').first().click();
   const name=page.locator('#operatorDialogCompanyName');
   await page.waitForFunction(()=>Boolean(window.releaseHistory));
