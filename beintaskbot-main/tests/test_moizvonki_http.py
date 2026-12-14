@@ -37,7 +37,7 @@ class HttpTests(AioHTTPTestCase):
         return RecordingCache(fetch=self.fetch)
 
     async def test_webhook_rejects_unauthenticated_before_store_and_limits_body(self):
-        url='/api/integrations/moizvonki/webhook'
+        url='/api/platform/integrations/moizvonki/webhook'
         with mock.patch('tenant_moizvonki_api.ingest_webhook',self.ingest):
             r=await self.client.post(url,json={})
             self.assertEqual(r.status,403)
@@ -75,11 +75,11 @@ class HttpTests(AioHTTPTestCase):
 
     async def test_unconfigured_webhook_is_inactive(self):
         with mock.patch.dict(os.environ,{'BEINONE_MOIZVONKI_PILOT':''}):
-            r=await self.client.post('/api/integrations/moizvonki/webhook',json={})
+            r=await self.client.post('/api/platform/integrations/moizvonki/webhook',json={})
             self.assertEqual(r.status,404)
 
     async def test_direct_requires_authoritative_fields_and_never_uses_hook_audio(self):
-        endpoint='/api/integrations/moizvonki/direct-finish'
+        endpoint='/api/platform/integrations/moizvonki/direct-finish'
         t=int(time.time())
         row={'event_type':4,'db_call_id':222,'direction':1,'client_number':'+994501234567',
              'start_time':t-12,'end_time':t,'duration':12,'answered':1}

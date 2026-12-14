@@ -149,7 +149,7 @@ def routes(member,logger):
             return web.Response(status=503,headers=unavailable)
 
     return [
-        ('POST','/api/integrations/moizvonki/webhook',webhook),
-        ('POST','/api/integrations/moizvonki/direct-finish',direct),
+        ('POST','/api/platform/integrations/moizvonki/webhook',webhook),
+        ('POST','/api/platform/integrations/moizvonki/direct-finish',direct),
         ('GET','/api/platform/moizvonki/calls/{call_id:[0-9a-fA-F-]{36}}/audio',audio),
     ]
