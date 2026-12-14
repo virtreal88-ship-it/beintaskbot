@@ -43,7 +43,7 @@ async function assertArchivedHeader(browser){
   const companyBadge=page.locator('#operatorRows .operator-row > [data-new-company-badge]').first();
   await companyBadge.waitFor();
   const dimensions=await companyBadge.evaluate(node=>({badge:node.getBoundingClientRect().width,row:node.parentElement.getBoundingClientRect().width}));
-  assert(dimensions.badge>=dimensions.row*.88,'company badge spans the mobile row, not the avatar column');
+  assert(dimensions.badge>=dimensions.row*.88,'company badge spans the mobile row, not the avatar column: '+JSON.stringify(dimensions));
   await page.locator('.operator-row').first().click();
   const name=page.locator('#operatorDialogCompanyName');
   await page.waitForFunction(()=>Boolean(window.releaseHistory));

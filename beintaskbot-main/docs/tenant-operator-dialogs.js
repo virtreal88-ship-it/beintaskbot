@@ -1,5630 +1,2154 @@
-/* Operator conversations: a view over existing data. State/send mutations use existing APIs. */
-(()=>{
-  const $=id=>document?.getElementById(id),i18n=window.tenantI18n,t=key=>i18n.t(key);
-  const searchValue=input=>window.tenantSearchInputs?.read(input)??input?.value??'';
-  const setSearchLoading=(active,label='searching')=>{const status=$('operatorSearchLoading');if(status){status.hidden=!active;if(status.lastElementChild)status.lastElementChild.textContent=t(label);}$('operatorSearch')?.setAttribute('aria-busy',String(active));};
-  const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-  const helperStyle=document.createElement('style');helperStyle.textContent=`
-    #operatorDealProposal{display:flex;align-items:center;gap:6px;flex-wrap:wrap;padding:4px 8px}
-    #operatorDealProposal select{flex:1 1 180px;width:auto;min-width:0}
-    #operatorDealProposal button{max-width:100%;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-    #operatorDealProposal span:empty{display:none}
-    #operatorCopilot{box-sizing:border-box;display:flex;flex-direction:column;min-width:0;padding:0;overflow:hidden;background:var(--card,#fff);color:var(--ink,#18332c)}#operatorCopilot[hidden]{display:none!important}
-    #dialogHelperControls{flex:none;position:relative;padding:12px;border-bottom:1px solid var(--line,#d9e3de);background:var(--card,#fff)}#dialogHelperControls .operator-copilot-header{display:flex;align-items:center;justify-content:space-between;gap:8px;flex:none;position:static;margin:0 0 8px;padding:0;border:0;min-height:44px}#operatorCopilot .operator-copilot-header>div{display:grid;gap:3px;min-width:0}#operatorCopilot .operator-copilot-header strong{font-size:18px}#operatorCopilot .operator-copilot-header small{font-size:12px;color:var(--muted,#64776f);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-    #operatorCopilot button,#operatorCopilot select,#operatorCopilot summary{box-sizing:border-box;min-height:44px;font:inherit}#operatorCopilot button{border:1px solid var(--line,#ccdcd3);border-radius:9px;padding:10px 12px;background:var(--card,#fff);color:var(--ink,#18332c);cursor:pointer;white-space:normal;overflow-wrap:normal;line-height:1.25}#operatorCopilot button.primary,#operatorCopilot button[aria-pressed=true]{background:var(--brand-deep,#14523c);border-color:var(--brand-deep,#14523c);color:#fff}#operatorCopilot button:disabled{opacity:.55;cursor:default}#operatorCopilot button:focus-visible,#operatorCopilot select:focus-visible,#operatorCopilot textarea:focus-visible,#operatorCopilot summary:focus-visible{outline:2px solid var(--brand,#22a575);outline-offset:2px}#operatorCopilotClose{width:44px;min-width:44px;padding:0!important;font-size:26px!important}
-    #dialogHelperContent{box-sizing:border-box;flex:1;min-height:0;min-width:0;overflow-y:auto;overscroll-behavior:contain;padding:12px;scroll-padding:12px;display:flex;flex-direction:column;gap:12px}#dialogHelperContent[hidden]{display:none!important}#operatorCopilot .operator-copilot-actions{display:flex;flex-wrap:wrap;gap:8px;margin:0;flex:none}#operatorCopilot .operator-copilot-modes button{flex:1 1 90px;padding:8px}#operatorCopilot .operator-copilot-prompt-label{display:block;font-weight:600;font-size:14px;line-height:1.4}#operatorCopilotPrompt{box-sizing:border-box;display:block;flex:none;width:100%;min-width:0;min-height:96px;max-height:30dvh;margin:0;padding:12px;border:1px solid var(--line,#ccdcd3);border-radius:10px;font-size:16px;line-height:1.4;background:var(--paper,#f8faf9);color:inherit;resize:vertical}#operatorCopilotAsk,#operatorCopilotClear{flex:1 1 150px;min-width:0}#operatorCopilotStatus:empty{display:none}#operatorCopilotStatus{margin:0;overflow-wrap:anywhere}#operatorCopilot .operator-copilot-result{flex:none;max-height:none;margin:0;padding:12px;border:1px solid var(--line,#d9e3de);border-radius:10px;white-space:pre-wrap;overflow-wrap:anywhere}#operatorCopilotTemplates{flex:none;border-top:1px solid var(--line,#d9e3de);padding-top:8px}#operatorCopilotTemplates summary{cursor:pointer;padding:10px 0;font-weight:600}#operatorCopilotTemplates input,#operatorCopilotTemplates textarea{box-sizing:border-box;width:100%;max-width:100%;font-size:16px}#operatorCopilotTemplates label{display:grid;gap:6px;margin:10px 0}#dialogConsultationStart{margin:12px}
-    @media(max-width:900px){#operatorCopilot{position:fixed;z-index:1201;left:8px;right:8px;top:calc(var(--operator-visual-top,0px) + 8px);bottom:auto;width:auto;height:calc(var(--operator-visual-height,100dvh) - 16px);max-height:calc(var(--operator-visual-height,100dvh) - 16px);margin:0;border:1px solid var(--line,#d9e3de);border-radius:16px;box-shadow:0 16px 48px #0004}#operatorDialogBody[data-copilot-open=true] #operatorCopilotBackdrop{position:fixed;inset:0;z-index:1200;background:#071d1688}#dialogHelperContent{padding-bottom:max(12px,env(safe-area-inset-bottom))}}
-  `;document.head.append(helperStyle);
-  const toolbarStyle=document.createElement('style');toolbarStyle.textContent=`
-    @media(max-width:900px){#operatorDialogs .operator-filters{grid-template-columns:minmax(0,1fr) 44px;align-items:start}#operatorDialogs .operator-search{grid-column:1;grid-row:1;min-width:0}#operatorSearch{box-sizing:border-box;height:44px;min-height:44px;margin:0}#operatorFiltersToggle{box-sizing:border-box;grid-column:2;grid-row:1;align-self:start;display:grid;place-items:center;width:44px;min-width:44px;height:44px;min-height:44px;margin:0;padding:0}}
-  `;document.head.append(toolbarStyle);
-  const filterStyle=document.createElement('style');filterStyle.textContent=`
-    #operatorDialogs .operator-filters{grid-template-columns:minmax(0,1fr) 44px;align-items:start}#operatorDialogs .operator-search{position:relative;display:block;grid-column:1;grid-row:1;min-width:0}#operatorDialogs .operator-search>#operatorSearch{box-sizing:border-box;width:100%;padding-inline-end:42px}#operatorDialogs .operator-search>#operatorSearchClear{position:absolute;z-index:2;top:50%;right:4px;transform:translateY(-50%);display:grid;place-items:center;box-sizing:border-box;width:34px;min-width:34px;height:34px;min-height:34px;margin:0;padding:0;border:0;border-radius:50%;background:transparent;color:var(--muted);font-size:22px;line-height:1}#operatorDialogs .operator-search>#operatorSearchClear[hidden]{display:none!important}#operatorDialogs #operatorFiltersToggle{display:grid;place-items:center;grid-column:2;grid-row:1;width:44px;height:44px;min-width:44px;min-height:44px;padding:0;margin:0}
-    #operatorDialogs #operatorAdvanced{position:fixed;z-index:80;display:none;grid-template-columns:minmax(0,1fr);gap:12px;width:min(320px,calc(100vw - 16px));max-width:calc(100vw - 16px);max-height:calc(100dvh - 16px);overflow:auto;overscroll-behavior:contain;box-sizing:border-box;padding:14px;border:1px solid var(--line);border-radius:10px;background:var(--card);color:var(--ink);box-shadow:0 8px 24px #0002}#operatorDialogs #operatorAdvanced[data-open=true]{display:grid}#operatorAdvanced label{display:grid;gap:5px;min-width:0}#operatorAdvanced label[hidden]{display:none}#operatorAdvanced select{width:100%;min-width:0;min-height:44px;margin:0}#operatorFilterSaveStatus{margin:0;font-size:12px;color:var(--muted)}#operatorFilterSaveStatus:empty{display:none}
- #operatorSourcePicker{display:grid;gap:5px;min-width:0}
- #operatorSourceTrigger{box-sizing:border-box;display:flex;align-items:center;justify-content:space-between;gap:8px;width:100%;min-width:0;min-height:44px;padding:0 12px;margin:0;border:1px solid var(--line);border-radius:8px;background:var(--card);color:var(--ink);font:inherit;text-align:start}
- #operatorSourceTrigger>span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
- #operatorSourceTrigger svg{flex:none;color:var(--muted)}
- #operatorSourceTrigger[aria-expanded=true] svg{transform:rotate(180deg)}
- #operatorSourceTrigger:focus-visible{outline:2px solid var(--brand);outline-offset:2px}
- #operatorAdvanced #operatorSourceFilter{min-width:0;margin:0;padding:4px;border:1px solid var(--line);border-radius:8px;background:var(--card)}
- #operatorAdvanced #operatorSourceFilter label{display:flex;align-items:center;gap:8px;min-height:44px;padding:0 8px;border-radius:5px;cursor:pointer}
- #operatorAdvanced #operatorSourceFilter label:focus-within,#operatorAdvanced #operatorSourceFilter label:hover{background:var(--paper)}
- #operatorSourceScopeHint{color:var(--muted)}
- #operatorAdvanced #operatorSourceFilter label[hidden]{display:none}
- #operatorAdvanced #operatorSourceFilter input[type=checkbox]{width:16px;height:16px;min-height:0;margin:0;accent-color:var(--brand)}
- #operatorRows:has(:is([data-zernio-trial-rows],[data-instagram-dialog-rows]) button.operator-row) [data-empty-dialog-list]{display:none}#operatorFiltersToggle[data-active=true]{color:var(--brand);border-color:var(--brand)}
-  `;document.head.append(filterStyle);
-  const searchLoadingStyle=document.createElement('style');searchLoadingStyle.textContent='.operator-row-heading{display:flex;align-items:center;min-width:0}.operator-row-source-icon{display:none;flex:none}#operatorRows[data-multiple-sources] .operator-row-source-icon{display:inline-block;width:14px;height:14px;margin-inline-end:5px;color:var(--muted)}#operatorSearchLoading{display:flex;align-items:center;gap:7px;min-height:18px;margin:2px 2px 6px;color:var(--muted);font-size:11px}#operatorSearchLoading[hidden]{display:none!important}#operatorRows[data-native-list-concealed]>:not([data-zernio-trial-rows]):not([data-instagram-dialog-rows]){visibility:hidden;pointer-events:none}.operator-search-spinner{display:inline-block;width:14px;height:14px;box-sizing:border-box;border:2px solid color-mix(in srgb,var(--brand) 25%,var(--line));border-top-color:var(--brand);border-radius:50%;animation:operator-search-spin .7s linear infinite}@keyframes operator-search-spin{to{transform:rotate(360deg)}}@media(prefers-reduced-motion:reduce){.operator-search-spinner{animation:none}}';document.head.append(searchLoadingStyle);
-  let filterPopoverCleanup=()=>{},filterPreferencesLoaded=false,filterPreferencesFlight=null,filterSaveQueue=Promise.resolve();
-  let embeddedConversation=null;
-  const ownerWorkFilter=()=>!embeddedConversation&&member?.role==='owner'?$('operatorColleague')?.value||'':'';
-  const colleagueId=()=>embeddedConversation||member?.role==='owner'?'':$('operatorColleague')?.value||'';
-  const colleagueText=key=>({ru:{label:'–û–ø–µ—Ä–∞—Ç–æ—Ä',self:'–ú–æ–∏ –¥–∏–∞–ª–æ–≥–∏',read:'–¢–æ–ª—å–∫–æ –ø—Ä–æ—Å–º–æ—Ç—Ä'},az:{label:'Operator',self:'Dialoqlarƒ±m',read:'Yalnƒ±z baxƒ±≈ü'},en:{label:'Operator',self:'My chats',read:'Read only'}}[i18n.language]||{})[key]||'';
-  const ownerWorkLabel=()=>({ru:'–í—Å–µ –æ–ø–µ—Ä–∞—Ç–æ—Ä—ã',az:'B√ºt√ºn operatorlar',en:'All operators'}[i18n.language]||'All operators');
-  const ownerWorkName=()=>String(member?.display_name||'Administrator').trim()||'Administrator';
-  let colleagueChoicesFlight=null;
-  function changeColleague(){
-      const viewing=!!colleagueId();
-      for(const id of ['operatorAgent','operatorState'])$(id).disabled=viewing;
-      closeDialog(false,true);selectedDialog=null;selectedDialogOwner='';viewReturnDialog=null;viewReturnDialogOwner='';
-      forgetDialogList();rows=[];nextOffset=null;lastListAt=0;listFlight=null;listRevision++;updateFilterIndicator();renderRows();void refresh();
-  }
-  function loadColleagueOptions(){
-    const template=$('operatorColleagueTemplate');
-    if(!template)return;
-    if(member?.role==='owner'){
-      if(!$('operatorColleague')){
-        template.after(template.content.cloneNode(true));
-        const select=$('operatorColleague');
-        $('operatorColleagueLabel').firstElementChild.textContent=colleagueText('label');
-        select.add(new Option(ownerWorkLabel(),''));
-        select.add(new Option(ownerWorkName(),'own-work'));
-        select.onchange=changeColleague;
-        window.dispatchEvent(new Event('resize'));
-      }
-    }
-    const owner=member?.role==='owner';
-    if((!owner&&member?.role!=='operator')||colleagueChoicesFlight)return;
-    const version=epoch,params=new URLSearchParams({colleague_options:'1',expected_tenant_id:member.tenant_id,expected_user_id:member.telegram_id});
-    const flight=api('dialogs?'+params).then(result=>{
-      if(version!==epoch)return;
-      const available=result.enabled===true&&!!result.operators?.length;
-      let select=$('operatorColleague');
-      if(!select&&!available)return;
-      if(!select){
-        $('operatorColleagueTemplate').after($('operatorColleagueTemplate').content.cloneNode(true));
-        select=$('operatorColleague');select.onchange=changeColleague;
-        $('operatorColleagueLabel').firstElementChild.textContent=colleagueText('label');
-      }
-      const chosen=select.value;
-      select.replaceChildren(new Option(owner?ownerWorkLabel():colleagueText('self'),''));
-      if(owner)select.add(new Option(ownerWorkName(),'own-work'));
-      if(available)for(const item of result.operators)select.add(new Option(item.name,item.id));
-      select.value=[...select.options].some(option=>option.value===chosen)?chosen:'';
-      if(chosen!==select.value)select.onchange();
-      if(!owner&&!available)$('operatorColleagueLabel').remove();
-      if($('operatorAdvanced').dataset.open==='true')window.dispatchEvent(new Event('resize'));
-    }).catch(()=>{}).finally(()=>{if(colleagueChoicesFlight===flight)colleagueChoicesFlight=null;});
-    colleagueChoicesFlight=flight;
-  }
-  const filterIds=['operatorChannel','operatorAgent','operatorState','operatorLifecycle'],filterKeys=['channel','agent','state','lifecycle'];
-  const filterCopy=key=>({scope:{ru:'–î–∏–∞–ª–æ–≥–∏',az:'Dialoqlar',en:'Conversations'},loadFailed:{ru:'–ù–µ —É–¥–∞–ª–æ—Å—å –∑–∞–≥—Ä—É–∑–∏—Ç—å —Å–æ—Ö—Ä–∞–Ω—ë–Ω–Ω—ã–µ —Ñ–∏–ª—å—Ç—Ä—ã.',az:'Saxlanmƒ±≈ü filtrl…ôr y√ºkl…ônm…ôdi.',en:'Saved filters could not be loaded.'},saving:{ru:'–°–æ—Ö—Ä–∞–Ω—è–µ–º‚Ä¶',az:'Saxlanƒ±lƒ±r‚Ä¶',en:'Saving‚Ä¶'},saved:{ru:'–°–æ—Ö—Ä–∞–Ω–µ–Ω–æ',az:'Saxlanƒ±ldƒ±',en:'Saved'},saveFailed:{ru:'–ù–µ —É–¥–∞–ª–æ—Å—å —Å–æ—Ö—Ä–∞–Ω–∏—Ç—å —Ñ–∏–ª—å—Ç—Ä—ã. –í—ã–±–æ—Ä –¥–µ–π—Å—Ç–≤—É–µ—Ç —Ç–æ–ª—å–∫–æ —Å–µ–π—á–∞—Å.',az:'Filtrl…ôr saxlanmadƒ±. Se√ßim yalnƒ±z indi t…ôtbiq olunur.',en:'Filters could not be saved. This selection applies only now.'}}[key]?.[i18n.language]||'');
-  const dialogueSources=['connect','tiktok','instagram','operator_widget','kommo'];
-  let selectedSources=[],listedDialogueSources=new Set();
-  const isDialogueChannel=value=>/^connect:[^:*]+$/.test(value);
-  const providerOf=value=>String(value).split(':')[0];
-  const sourceAllows=source=>!selectedSources.length||selectedSources.includes(source);
-  const sourceFilterQuery=()=>selectedSources.length?{sources:selectedSources.join(',')}:{};
-  const filterSnapshot=()=>({...Object.fromEntries(filterIds.map((id,i)=>[filterKeys[i],$(id)?.value||(i===3?'all':'')])),sources:[...selectedSources]});
-  const sourceFilterCopy=()=>({
-    ru:['–ò—Å—Ç–æ—á–Ω–∏–∫–∏','–í—Å–µ –∏—Å—Ç–æ—á–Ω–∏–∫–∏','–ß–∞—Ç –Ω–∞ —Å–∞–π—Ç–µ','–í—ã–±—Ä–∞–Ω–Ω—ã–π –∫–∞–Ω–∞–ª —Å—É–∂–∞–µ—Ç —Å–ø–∏—Å–æ–∫. –ß—Ç–æ–±—ã —É–≤–∏–¥–µ—Ç—å —ç—Ç–∏ –∏—Å—Ç–æ—á–Ω–∏–∫–∏ –≤–º–µ—Å—Ç–µ, –≤—ã–±–µ—Ä–∏—Ç–µ ¬´–í—Å–µ –∫–∞–Ω–∞–ª—ã¬ª.'],
-    az:['M…ônb…ôl…ôr','B√ºt√ºn m…ônb…ôl…ôr','Sayt √ßatƒ±','Se√ßilmi≈ü kanal siyahƒ±nƒ± m…ôhdudla≈üdƒ±rƒ±r. M…ônb…ôl…ôri birlikd…ô g√∂rm…ôk √º√ß√ºn ¬´B√ºt√ºn kanallar¬ªƒ± se√ßin.'],
-    en:['Sources','All sources','Website chat','The selected channel limits the list. Choose All channels to see these sources together.']
-  }[i18n.language]||['Sources','All sources','Website chat']);
-  function paintSourceFilter(){
-    const group=$('operatorSourceFilter');
-    if(!group)return;
-    const [legend,all,website,scopeHint]=sourceFilterCopy(),names={connect:'WhatsApp',tiktok:'TikTok',instagram:'Instagram',operator_widget:website,kommo:'Kommo'};
-    $('operatorSourceLabel').textContent=legend;
-    $('operatorSourceSelection').textContent=selectedSources.length?selectedSources.map(source=>names[source]).join(', '):all;
-    $('operatorSourceTrigger').disabled=!!filterPreferencesFlight;
-    group.querySelector('[data-source-filter=""]+span').textContent=all;
-    const channel=$('operatorChannel');
-    const known=new Set(listedDialogueSources);
-    if(capabilities.tiktok_zernio_read?.dialogs&&capabilities.tiktok_zernio_read.source_id)known.add('tiktok');
-    if(capabilities.instagram_inbox)known.add('instagram');
-    $('operatorRows')?.toggleAttribute('data-multiple-sources',dialogueSources.filter(source=>known.has(source)).length>1);
-    for(const source of dialogueSources){
-      const control=group.querySelector('[data-source-filter="'+source+'"]');
-      control.nextElementSibling.textContent=names[source];
-      control.checked=selectedSources.includes(source);
-      control.parentElement.hidden=!known.has(source)&&!control.checked;
-    }
-    group.querySelector('[data-source-filter=""]').checked=selectedSources.length===0;
-    const hint=$('operatorSourceScopeHint');
-    hint.hidden=!channel.value||!selectedSources.some(provider=>provider!==channel.value.split(':')[0]);
-    hint.textContent=hint.hidden?'':scopeHint;
-    group.disabled=!!filterPreferencesFlight;
-  }
-  function selectDialogueSource(event){
-    const input=event.target.closest('input[data-source-filter]');
-    if(!input||filterPreferencesFlight)return;
-    const source=input.dataset.sourceFilter;
-    if(source==='')selectedSources=[];
-    else if(dialogueSources.includes(source)){
-      const next=new Set(selectedSources);
-      if(input.checked)next.add(source);else next.delete(source);
-      selectedSources=dialogueSources.filter(item=>next.has(item));
-    }
-    paintSourceFilter();
-    if(!colleagueId())saveFilterPreferences();else updateFilterIndicator();
-    // The current page cannot be reused for the new source predicate.
-    rows=[];nextOffset=null;nativeListCount=0;lastListKey='';
-    paintDialogueListCount();
-    renderRows();
-    void refresh();
-  }
-  function updateFilterIndicator(){const values=filterSnapshot();$('operatorFiltersToggle')?.setAttribute('data-active',String(!!(values.channel||values.agent||values.state||values.sources.length||values.lifecycle!=='all'||colleagueId()||ownerWorkFilter())));}
-  async function loadFilterPreferences(){
-    if(filterPreferencesLoaded)return;if(filterPreferencesFlight)return filterPreferencesFlight;
-    const version=epoch,controller=new AbortController(),timeout=setTimeout(()=>controller.abort(),8000);filterIds.forEach(id=>{if($(id))$(id).disabled=true;});
-    if($('operatorSourceFilter'))$('operatorSourceFilter').disabled=true;
-    if($('operatorSourceTrigger'))$('operatorSourceTrigger').disabled=true;
-    const flight=(async()=>{try{const saved=(await rawApi(endpoint+'dialogs/preferences',{signal:controller.signal})).result;if(version!==epoch)return;
-      const savedChannel=saved?.channel||'',legacySource=!isDialogueChannel(savedChannel)&&savedChannel.includes(':')?providerOf(savedChannel):'';
-      selectedSources=Array.isArray(saved?.sources)?dialogueSources.filter(source=>saved.sources.includes(source)):[];
-      // Old presets used the channel field for source-only choices.
-      if(!selectedSources.length&&dialogueSources.includes(legacySource))selectedSources=[legacySource];
-      filterIds.forEach((id,i)=>{const node=$(id),value=i===0?(isDialogueChannel(savedChannel)?savedChannel:''):saved?.[filterKeys[i]]||(i===3?'all':'');if(!node)return;if(value&&![...node.options].some(option=>option.value===value)&&i<2)node.add(new Option(value,value));node.value=value;});
-      filterPreferencesLoaded=true;rememberOwnerOverviewMode();updateFilterIndicator();renderSourceBar();
-    }catch(error){if(version===epoch){filterPreferencesLoaded=true;if($('operatorFilterSaveStatus'))$('operatorFilterSaveStatus').textContent=filterCopy('loadFailed');}}
-    finally{clearTimeout(timeout);if(version===epoch){filterPreferencesFlight=null;filterIds.forEach(id=>{if($(id))$(id).disabled=false;});renderSourceBar();}}})();filterPreferencesFlight=flight;return flight;
-  }
-  function saveFilterPreferences(){
-    const version=epoch,values=filterSnapshot();updateFilterIndicator();$('operatorFilterSaveStatus').textContent=filterCopy('saving');
-    filterSaveQueue=filterSaveQueue.catch(()=>{}).then(async()=>{if(version!==epoch)return;try{await api('dialogs/preferences','POST',values);if(version===epoch&&JSON.stringify(values)===JSON.stringify(filterSnapshot()))$('operatorFilterSaveStatus').textContent=filterCopy('saved');}catch(error){if(version===epoch)$('operatorFilterSaveStatus').textContent=filterCopy('saveFailed');}});
-  }
-  function bindFilterPopover(){
-    filterPopoverCleanup();const trigger=$('operatorFiltersToggle'),panel=$('operatorAdvanced'),listeners=[];
-    const listen=(node,event,fn,options)=>{node?.addEventListener(event,fn,options);listeners.push(()=>node?.removeEventListener(event,fn,options));};
-    const picker=$('operatorSourcePicker'),sourceTrigger=$('operatorSourceTrigger'),sourceOptions=$('operatorSourceFilter');
-    const setSourcesOpen=(open,restore=false)=>{
-      if(sourceOptions.hidden===!open)return;
-      sourceOptions.hidden=!open;
-      sourceTrigger.setAttribute('aria-expanded',String(open));
-      if(restore)sourceTrigger.focus({preventScroll:true});
-      position();
-    };
-    const close=(restore=false)=>{panel.dataset.open='false';trigger.setAttribute('aria-expanded','false');setSourcesOpen(false);if(restore)trigger.focus({preventScroll:true});};
-    const position=()=>{
-      if(panel.dataset.open!=='true')return;
-      const v=window.visualViewport,left=v?.offsetLeft||0,top=v?.offsetTop||0,w=v?.width||innerWidth,h=v?.height||innerHeight,rect=trigger.getBoundingClientRect();
-      const start=top+8,end=top+h-8,below=Math.max(0,end-Math.max(start,rect.bottom+6)),above=Math.max(0,Math.min(end,rect.top-6)-start);
-      panel.style.width=Math.max(1,Math.min(320,w-16))+'px';
-      const openAbove=below<panel.scrollHeight+2&&above>below;
-      panel.style.maxHeight=Math.max(1,openAbove?above:below)+'px';
-      const box=panel.getBoundingClientRect();
-      panel.style.left=Math.max(left+8,Math.min(rect.right-box.width,left+w-box.width-8))+'px';
-      panel.style.top=(openAbove?Math.min(end,rect.top-6)-box.height:Math.max(start,rect.bottom+6))+'px';
-    };
-    listen(trigger,'click',()=>{if(panel.dataset.open==='true')return close();panel.dataset.open='true';trigger.setAttribute('aria-expanded','true');position();loadColleagueOptions();});
-    listen(trigger,'keydown',event=>{if(event.key==='ArrowDown'){event.preventDefault();panel.dataset.open='true';trigger.setAttribute('aria-expanded','true');position();loadColleagueOptions();($('operatorChannel').disabled?$('operatorAgent'):$('operatorChannel')).focus();}});
-    listen(sourceTrigger,'click',()=>setSourcesOpen(sourceOptions.hidden));
-    listen(sourceTrigger,'keydown',event=>{if(event.key==='ArrowDown'){event.preventDefault();setSourcesOpen(true);sourceOptions.querySelector('input:not(:disabled)')?.focus();}});
-    listen(document,'keydown',event=>{if(panel.dataset.open==='true'&&event.key==='Escape'){event.preventDefault();event.stopImmediatePropagation();if(!sourceOptions.hidden)setSourcesOpen(false,true);else close(true);}},true);
-    const closeOutside=event=>{
-      if(!panel.contains(event.target)&&!trigger.contains(event.target))close();
-      else if(!picker.contains(event.target))setSourcesOpen(false);
-    };
-    listen(document,'pointerdown',closeOutside,true);
-    listen(document,'focusin',closeOutside);
-    for(const event of ['tenant-view','tenant-profile','tenant-auth-invalid','tenant-auth-pending'])listen(document,event,()=>close());
-    listen(document,'tenant-language',()=>{trigger.title=t('filters');trigger.setAttribute('aria-label',t('filters'));$('operatorFilterScopeLabel').textContent=filterCopy('scope');if($('operatorColleague')){$('operatorColleagueLabel').firstElementChild.textContent=colleagueText('label');$('operatorColleague').options[0].textContent=member?.role==='owner'?ownerWorkLabel():colleagueText('self');}paintSourceFilter();position();});
-    for(const event of ['resize','scroll']){listen(window,event,position);listen(window.visualViewport,event,position);}filterPopoverCleanup=()=>listeners.forEach(remove=>remove());
-  }
+Y™Áäx-ÆÈ‹j◊ù¢Îi∫⁄+äßj[hëÈ‹¢ÈÌ€æ9ﬂ^=Áè ◊¨¢h≠µÁK à‹\ò]‹à€€ùô\úÿ][€úŒàHöY]»›ô\à^\›[ô»]Kà›]K‹Ÿ[ô]]][€ú»\ŸH^\›[ô»T\Àà
+ã¬ä
 
-  const sourceBarStyle=document.createElement('style');
-  sourceBarStyle.textContent=`
-    #operatorRows:has(:is([data-zernio-trial-rows],[data-instagram-dialog-rows]) .operator-row){display:flex;flex-direction:column}
-    #operatorRows:has(:is([data-zernio-trial-rows],[data-instagram-dialog-rows]) .operator-row)>.operator-conversation-placeholder{display:none}
-    #operatorRows:has(:is([data-zernio-trial-rows],[data-instagram-dialog-rows]) .operator-row)>.operator-row,:is([data-zernio-trial-rows],[data-instagram-dialog-rows])>.operator-row{flex:none}
-    [data-zernio-trial-rows]{display:contents}
-    .operator-source-bar{position:relative;display:flex;flex:none;align-items:center;gap:6px;min-width:0;margin:0 0 8px}
-    .operator-source-items{display:flex;flex:1;min-width:0;gap:6px;overflow:hidden}
-    .operator-source-items button{min-width:0;padding-inline:6px;font-size:12px}
-    .operator-source-items button[aria-pressed=true]{background:var(--paper);font-weight:600}
-  `;document.head.append(sourceBarStyle);
-  const dialogLoadingStyle=document.createElement('style');dialogLoadingStyle.textContent='.operator-dialog-loading-preview{margin:0 0 10px;padding:10px 12px;border:1px solid var(--line);border-radius:9px;background:var(--paper);animation:operator-dialog-preview-in 140ms ease-out both}.operator-dialog-loading-preview small{color:var(--muted)}.operator-dialog-loading-preview p{margin:4px 0 0;overflow-wrap:anywhere;color:var(--ink)}.operator-dialog-loading .operator-chat-history{animation:operator-dialog-preview-in 140ms ease-out both}.operator-dialog-skeleton-line{position:relative;overflow:hidden}.operator-dialog-skeleton-line::after{content:"";position:absolute;inset:0;background:linear-gradient(100deg,transparent 20%,color-mix(in srgb,var(--ink) 9%,transparent) 48%,transparent 76%);transform:translateX(-100%);animation:operator-dialog-shimmer 1.35s ease-in-out infinite}.operator-dialog-skeleton-line:nth-of-type(2)::after{animation-delay:120ms}.operator-dialog-skeleton-line:nth-of-type(3)::after{animation-delay:240ms}.operator-dialog-refresh-shimmer{height:3px;flex:none;border-radius:3px;background:linear-gradient(90deg,transparent,color-mix(in srgb,var(--ink) 24%,transparent),transparent);background-size:200% 100%;animation:operator-dialog-refresh-sweep 950ms linear infinite}@keyframes operator-dialog-shimmer{to{transform:translateX(100%)}}@keyframes operator-dialog-refresh-sweep{to{background-position:-200% 0}}@keyframes operator-dialog-preview-in{from{opacity:.78;transform:translateY(3px)}to{opacity:1;transform:translateY(0)}}@media(prefers-reduced-motion:reduce){.operator-dialog-loading-preview,.operator-dialog-loading .operator-chat-history,.operator-dialog-skeleton-line::after,.operator-dialog-refresh-shimmer{animation:none!important}}';document.head.append(dialogLoadingStyle);
-  const dialogLoadingLayoutStyle=document.createElement('style');dialogLoadingLayoutStyle.textContent='.operator-dialog-shell.operator-dialog-loading.operator-dialog-loading-with-composer{justify-content:flex-start}.operator-dialog-loading-history{display:flex;flex:1;min-height:0;flex-direction:column;justify-content:flex-end;gap:12px;overflow:hidden}.operator-dialog-loading-history .operator-dialog-skeleton-line{flex:none}.operator-dialog-loading .operator-chat-scrollarea{flex:1;min-height:0}.operator-dialog-loading-composer{display:flex;flex:none;flex-direction:column;align-items:stretch;gap:6px;margin-top:auto;padding:10px 12px;border:1px solid var(--line);border-radius:14px;background:var(--card)}.operator-dialog-loading-compose-row{display:flex;align-items:flex-end;gap:10px;width:100%}.operator-dialog-loading-composer textarea{display:block;flex:1;min-width:0;min-height:54px;max-height:100px;resize:none;box-sizing:border-box;padding:8px 4px;border:0;background:transparent;color:var(--ink);font:inherit;opacity:1}.operator-dialog-loading-composer textarea::placeholder{color:var(--muted);opacity:1}.operator-dialog-loading-composer button{width:40px;height:40px;flex:none;border:0;border-radius:50%;background:var(--brand);color:#fff;font-size:22px;opacity:.55}';document.head.append(dialogLoadingLayoutStyle);
-  const dialogLoadingComposerPriorityStyle=document.createElement('style');dialogLoadingComposerPriorityStyle.textContent='.operator-dialog-shell.operator-dialog-loading.operator-dialog-loading-with-composer .operator-dialog-loading-composer.operator-composer{display:flex;flex:none;flex-direction:column;align-items:stretch;gap:6px;margin:0;padding:10px 12px;border:1px solid var(--line);border-radius:14px;background:var(--card)}.operator-dialog-shell.operator-dialog-loading .operator-dialog-loading-composer.operator-composer textarea{display:block;flex:1;width:100%;min-width:0;min-height:54px;max-height:100px;resize:none;box-sizing:border-box;padding:8px 4px;border:0;background:transparent;color:var(--ink);font:inherit;opacity:1}.operator-dialog-shell.operator-dialog-loading .operator-dialog-loading-compose-row{display:flex;align-items:flex-end;gap:10px;width:100%}';document.head.append(dialogLoadingComposerPriorityStyle);
-  const endpoint=window.TENANT_AI_AGENTS_CONFIG?.endpoint||'/api/platform/ai/';
-  const pullRefreshLabel=()=>({ru:'–û–±–Ω–æ–≤–ª—è–µ–º —Å–ø–∏—Å–æ–∫‚Ä¶',az:'Siyahƒ± yenil…ônir‚Ä¶',en:'Refreshing conversations‚Ä¶'}[i18n.language]||'Refreshing conversations‚Ä¶');
-  const composerStyle=document.createElement('style');composerStyle.textContent='.operator-reply-action{display:inline-flex!important;align-items:center;justify-content:center;flex:none;min-width:36px;min-height:36px;border:0;border-radius:8px;background:var(--card);color:var(--ink);font-size:20px;line-height:1;cursor:pointer}.operator-reply-action:focus-visible{outline:2px solid var(--brand);outline-offset:2px}#operatorTrainingMenuAction{display:none!important}@media(max-width:900px){.operator-reply-action{min-width:44px;min-height:44px}#operatorTraining{display:none!important}#operatorTrainingMenuAction{display:grid!important}}.operator-quote,#operatorReplyQuote{display:flex;align-items:center;gap:8px;padding:6px 9px;border-left:3px solid var(--brand);background:var(--paper);font-size:12px;overflow-wrap:anywhere}.operator-quote{width:100%;text-align:left;cursor:pointer}.operator-quote[hidden],#operatorReplyQuote[hidden]{display:none}.operator-composer:focus-within{border-color:var(--brand)}.operator-composer textarea{min-height:38px!important;background:transparent!important;border:0!important;box-shadow:none!important;padding:5px 7px!important}.operator-native-audio{display:block;width:min(320px,100%);max-width:100%}.operator-media-card[data-native-audio=true]{display:grid;grid-template-columns:minmax(0,1fr);gap:5px}.operator-row-avatar{position:relative;overflow:hidden}.operator-row-avatar-image{position:absolute;inset:0;width:100%;height:100%;border-radius:inherit;object-fit:cover;background:var(--card)}.operator-row-avatar-image:not([src]){display:none}.operator-header-avatar{position:relative;display:grid;place-items:center;flex:none;width:34px;height:34px;margin-right:7px;vertical-align:middle;font-weight:600;line-height:1}';document.head.append(composerStyle);
-  composerStyle.textContent+=`
-    #operatorReplyQuote>span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-    #operatorReplyQuote .operator-cancel-reply{flex:none;display:grid;place-items:center;width:32px;height:32px;min-width:32px;min-height:32px;padding:0;border:0;border-radius:7px;background:transparent;color:var(--ink);font-size:22px;line-height:1;cursor:pointer}
-    #operatorReplyQuote .operator-cancel-reply:is(:hover,:focus-visible){background:var(--card)}
-    @media(max-width:900px){#operatorReplyQuote .operator-cancel-reply{width:44px;height:44px;min-width:44px;min-height:44px}}
-  `;
-  composerStyle.textContent+=`.operator-active-lifecycle-actions{display:inline-flex;gap:4px;align-items:center;flex:none;white-space:nowrap}.operator-active-lifecycle-actions:empty{display:none}.operator-active-lifecycle-actions button[aria-pressed=true]:disabled{opacity:1;color:var(--ink);background:var(--paper)}.operator-composer-actions .operator-icon-action{display:grid;place-items:center;flex:none;width:40px;min-width:40px;height:40px;min-height:40px;padding:8px;border:1px solid var(--line);border-radius:10px;background:var(--card);color:var(--ink);line-height:1}.operator-composer-actions .operator-icon-action svg{width:21px;height:21px;fill:currentColor}.operator-composer-actions .operator-icon-action:hover{border-color:var(--brand);color:var(--brand)}.operator-composer-actions .operator-icon-action:focus-visible{outline:2px solid var(--brand);outline-offset:2px}@media(max-width:900px){.operator-composer-actions .operator-icon-action{width:44px;min-width:44px;height:44px;min-height:44px}}.operator-voice-wave{display:flex;align-items:center;justify-content:center;gap:2px;width:24px;height:24px}.operator-voice-wave i{display:block;width:3px;height:6px;border-radius:3px;background:currentColor;transform:scaleY(.6)}#operatorCopilotVoiceToggle[data-voice-state=listening]{color:#16885f;border-color:#16885f}#operatorCopilotVoiceToggle[data-voice-state=listening] .operator-voice-wave i{animation:operatorVoiceListen .8s ease-in-out infinite alternate}#operatorCopilotVoiceToggle[data-voice-state=responding]{color:#7357d5;border-color:#7357d5}#operatorCopilotVoiceToggle[data-voice-state=responding] .operator-voice-wave i{animation:operatorVoiceSpeak .52s ease-in-out infinite alternate}#operatorCopilotVoiceToggle[data-voice-state=connecting],#operatorCopilotVoiceToggle[data-voice-state=stopping]{color:var(--brand);border-color:var(--brand)}#operatorCopilotVoiceToggle[data-voice-state=connecting] .operator-voice-wave i,#operatorCopilotVoiceToggle[data-voice-state=stopping] .operator-voice-wave i{animation:operatorVoiceListen .45s ease-in-out infinite alternate}#operatorCopilotVoiceToggle[data-voice-state=muted]{opacity:.62}@keyframes operatorVoiceSpeak{from{transform:scaleY(.55)}to{transform:scaleY(2.5)}}@keyframes operatorVoiceListen{from{transform:scaleY(.65)}to{transform:scaleY(1.45)}}#operatorCopilotVoiceToggle .operator-voice-wave i:nth-child(2),#operatorCopilotVoiceToggle .operator-voice-wave i:nth-child(4){animation-delay:.12s}#operatorCopilotVoiceToggle .operator-voice-wave i:nth-child(3){animation-delay:.24s}@media(prefers-reduced-motion:reduce){#operatorCopilotVoiceToggle .operator-voice-wave i{animation:none!important;transform:none!important}}`;
-  composerStyle.textContent+=`.operator-active-lifecycle-actions svg.operator-lifecycle-icon{width:21px;height:21px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}[data-operator-lifecycle=close] .operator-lifecycle-icon{display:none}
-    @media(max-width:900px){.operator-active-lifecycle-actions [data-operator-lifecycle=close]{display:grid;place-items:center;width:44px;min-width:44px;height:44px;min-height:44px;padding:8px}.operator-active-lifecycle-actions [data-operator-lifecycle=close] .operator-lifecycle-icon{display:block}.operator-active-lifecycle-actions .operator-lifecycle-label{display:none}}`;
-  composerStyle.textContent+=`
-    .operator-accept-action:has(>[data-group-return]){padding-block-start:2px}
-    #operatorComposerSource.operator-group-composer-source{padding-block-start:0}
-    .operator-active-lifecycle-actions [data-operator-lifecycle=leave_group]{white-space:normal}
-    @media(max-width:900px){.operator-accept-action>[data-group-return],.operator-active-lifecycle-actions [data-operator-lifecycle=leave_group]{min-height:44px}}
-  `;
-  composerStyle.textContent+=`#operatorMergedReadRoutes[hidden]{display:none}#operatorMergedReadRoutes{flex:none;min-width:0;padding:4px 10px;border-bottom:1px solid var(--line);font-size:12px}#operatorMergedReadRoutes label{display:flex;align-items:center;flex-wrap:wrap;gap:6px;min-width:0}#operatorMergedReadRoutes select{width:auto;max-width:100%;min-height:36px;font:inherit;background:var(--card);color:var(--ink)}#operatorComposerSource[hidden]{display:none}#operatorComposerSource{grid-column:1/-1;min-width:0;padding:2px 7px;font-size:12px}#operatorComposerSource label{display:flex;align-items:center;gap:5px;min-width:0}#operatorComposerSource select{min-width:0;max-width:100%;width:auto;border:0;background:transparent;color:var(--brand);font:inherit;min-height:28px;padding:2px 4px}.operator-group-sources{display:flex;flex-wrap:wrap;gap:4px;font-size:11px}`;
-  composerStyle.textContent+=`.operator-case-draft-review{box-sizing:border-box;flex:none;max-height:35dvh;overflow:auto;padding:12px;background:var(--paper);border:1px solid var(--line);border-radius:10px}.operator-case-draft-review p{white-space:pre-wrap;overflow-wrap:anywhere}.operator-case-draft-review button{min-height:44px}`;
-  composerStyle.textContent+=`.operator-message{position:relative}.operator-reply-action{position:absolute;top:10px;right:auto;left:calc(100% + 4px);transform:none;opacity:1;pointer-events:auto}@media (min-width:901px){.operator-message[data-direction=outgoing] .operator-reply-action{left:-44px}.operator-reply-action{opacity:0;pointer-events:auto;transition:opacity .14s ease}.operator-message:hover .operator-reply-action,.operator-message:focus-within .operator-reply-action,.operator-reply-action:hover,.operator-reply-action:focus-visible{opacity:1;pointer-events:auto}}@media(max-width:900px){.operator-message{touch-action:pan-y}.operator-message:has(.operator-media-card){touch-action:auto}.operator-message-meta{padding-right:0}.operator-message .operator-reply-action{position:absolute;top:auto;right:8px;bottom:6px;left:auto;width:1px;height:1px;min-width:1px;min-height:1px;padding:0;transform:none;opacity:0;clip-path:inset(50%);overflow:hidden;pointer-events:none}.operator-message .operator-reply-action:focus-visible{width:44px;height:44px;min-width:44px;min-height:44px;opacity:1;clip-path:none;pointer-events:auto;outline:2px solid var(--brand);outline-offset:2px}}.operator-message[data-swipe-reply-feedback=true]{border-color:var(--brand);transition:border-color .16s ease}@media(prefers-reduced-motion:reduce){.operator-reply-action,.operator-message[data-swipe-reply-feedback=true]{transition:none}}.operator-reply-context-menu{position:fixed;z-index:10050;display:grid;min-width:160px;max-width:min(240px,calc(100vw - 16px));padding:5px;background:var(--card);color:var(--ink);border:1px solid var(--line);border-radius:10px;box-shadow:0 8px 28px #0004}.operator-reply-context-menu button{display:block;width:100%;min-height:44px;padding:8px 12px;border:0;border-radius:7px;background:transparent;color:inherit;text-align:left;font:inherit;cursor:pointer}.operator-reply-context-menu button:focus-visible{outline:2px solid var(--brand);outline-offset:-2px}.operator-reply-context-menu [role=status]{padding:4px 10px;font-size:12px}.operator-diagnostic-audio{margin-top:14px;padding-top:10px;border-top:1px solid var(--line)}.operator-diagnostic-audio h3{margin:0 0 8px;font-size:15px}.operator-diagnostic-audio [data-audio-diagnostic]{padding:10px 0;border-bottom:1px solid var(--line)}.operator-diagnostic-audio [data-audio-diagnostic]>summary{cursor:pointer;min-height:44px;padding:10px 0}.operator-diagnostic-audio [data-audio-diagnostic]>div{margin:4px 0;overflow-wrap:anywhere}.operator-quote-receipt-diagnostic{margin-top:14px;padding-top:10px;border-top:1px solid var(--line)}.operator-quote-receipt-diagnostic>summary{cursor:pointer;min-height:44px;padding:10px 0}`;
-  composerStyle.textContent+=`.operator-audio-transcription-menu{position:relative;justify-self:start}.operator-audio-transcription-menu>summary{display:grid;place-items:center;width:34px;height:34px;border:1px solid var(--line);border-radius:8px;background:var(--card);color:var(--ink);font-size:20px;line-height:1;cursor:pointer;list-style:none}.operator-audio-transcription-menu>summary::-webkit-details-marker{display:none}.operator-audio-transcription-menu>summary:focus-visible{outline:2px solid var(--brand);outline-offset:2px}.operator-audio-transcription-popover{position:absolute;z-index:12;left:0;top:calc(100% + 4px);display:none;width:min(300px,calc(100vw - 32px));max-height:min(50vh,360px);overflow:auto;padding:8px;background:var(--card);color:var(--ink);border:1px solid var(--line);border-radius:10px;box-shadow:0 8px 24px #0003}.operator-audio-transcription-menu[open] .operator-audio-transcription-popover{display:grid;gap:6px}.operator-audio-transcription-popover [role=status]{font-size:12px;color:var(--muted);overflow-wrap:anywhere}.operator-audio-transcription-popover button{min-height:40px;text-align:left;white-space:normal}.operator-audio-transcription-popover button:disabled{opacity:.6}.operator-audio-transcription-popover .operator-media-menu-actions{display:grid;gap:4px;padding-bottom:6px;border-bottom:1px solid var(--line)}.operator-audio-transcription-popover .operator-media-menu-actions button{width:100%;padding:8px 10px;border:0;border-radius:6px;background:transparent;color:inherit}.operator-audio-transcription-popover .operator-media-menu-actions button:hover,.operator-audio-transcription-popover .operator-media-menu-actions button:focus-visible{background:var(--paper)}.operator-audio-transcription-history{font-size:12px}.operator-audio-transcription-history summary{min-height:36px;padding:7px 0;cursor:pointer;color:var(--brand)}.operator-audio-transcription-history p{white-space:pre-wrap;overflow-wrap:anywhere;margin:5px 0;padding:6px;background:var(--paper);border-radius:6px}.operator-media-card[data-native-audio=true]{grid-template-columns:minmax(0,1fr) auto;align-items:center}.operator-media-card[data-native-audio=true] .operator-native-audio{grid-column:1/-1}.operator-media-card[data-native-audio=true] .operator-media-analysis,.operator-media-card[data-native-audio=true] .operator-media-file-meta{grid-column:1/-1}@media(max-width:900px){.operator-audio-transcription-menu>summary{width:44px;height:44px}.operator-audio-transcription-popover{position:fixed;left:12px;right:12px;top:auto;bottom:calc(12px + env(safe-area-inset-bottom,0px));width:auto;max-height:min(45vh,360px)}}`;
-  composerStyle.textContent+=`.operator-media-menu{position:relative;display:inline-flex;flex:none}.operator-media-menu>summary{display:grid;place-items:center;width:36px;height:36px;min-width:36px;border:1px solid var(--line);border-radius:8px;background:var(--card);color:var(--ink);font-size:20px;line-height:1;cursor:pointer;list-style:none}.operator-media-menu>summary::-webkit-details-marker{display:none}.operator-media-menu>summary:focus-visible{outline:2px solid var(--brand);outline-offset:2px}.operator-media-menu[open]{z-index:20}.operator-media-menu>div{display:none;position:absolute;z-index:21;right:0;top:calc(100% + 4px);min-width:190px;max-width:calc(100vw - 32px);padding:5px;background:var(--card);color:var(--ink);border:1px solid var(--line);border-radius:9px;box-shadow:0 8px 24px #0003}.operator-media-menu[open]>div{display:grid;gap:4px}.operator-media-menu button{display:block;width:100%;min-height:44px;padding:8px 10px;border:0;border-radius:6px;background:transparent;color:inherit;text-align:left;white-space:normal}.operator-media-menu button:hover,.operator-media-menu button:focus-visible{background:var(--paper)}.operator-media-menu button:disabled{opacity:.6}`;
-  const voiceCardStyle=document.createElement('style');voiceCardStyle.textContent=`
-    .operator-message:has([data-native-audio=true]){box-sizing:border-box;width:min(280px,100%);min-width:0}
-    .operator-message .operator-media-card[data-native-audio=true]{box-sizing:border-box;display:grid;width:100%;min-width:0;grid-template-columns:minmax(0,1fr);gap:4px;padding:4px 6px;align-items:center}
-    [data-native-audio=true] .operator-audio-heading{display:flex;flex-wrap:wrap;align-items:center;gap:4px;min-width:0;font-size:12px;line-height:1.35;overflow-wrap:anywhere}[data-native-audio=true] .operator-audio-duration{white-space:nowrap;color:var(--muted);font-weight:400}
-    [data-native-audio=true]>.operator-audio-controls{box-sizing:border-box;width:100%;min-width:0;height:44px}[data-native-audio=true] .operator-native-audio{display:block;box-sizing:border-box;width:100%;height:44px;max-width:100%}[data-native-audio=true]>.operator-audio-controls[aria-disabled=true]{opacity:.55;cursor:default}[data-native-audio=true]>.operator-audio-controls[aria-disabled=true] audio{pointer-events:none}
-    [data-native-audio=true]>button[data-media-open]{display:none!important;box-sizing:border-box;justify-self:start;min-height:44px;max-width:100%;margin:0;padding:8px 12px;border:1px solid var(--line);border-radius:8px;background:var(--card);color:var(--ink);font:inherit;font-size:13px;white-space:normal;overflow-wrap:normal;word-break:normal;cursor:pointer}[data-native-audio=true]>button[data-media-open]:disabled{opacity:.65;cursor:default}[data-native-audio=true]>button[data-media-open]:focus-visible{outline:2px solid var(--brand);outline-offset:2px}
-    [data-native-audio=true]>[data-media-load-status]{min-width:0;min-height:17px;font-size:12px;line-height:1.4;overflow-wrap:anywhere}
-    [data-native-audio=true]>[data-media-load-status]:empty{visibility:hidden}[data-native-audio=true]>.operator-audio-analysis{min-width:0;border-top:1px solid var(--line);padding-top:2px}[data-native-audio=true]>.operator-audio-analysis>summary{display:flex;align-items:center;min-height:36px;cursor:pointer;font-size:12px;color:var(--muted)}[data-native-audio=true] .operator-media-analysis{display:block;white-space:normal;overflow-wrap:anywhere;font-size:12px;line-height:1.4}[data-native-audio=true] [data-media-meta]{max-width:100%;min-width:0;overflow-wrap:anywhere;font-size:11px;color:var(--muted)}[data-native-audio=true] [data-media-meta]:empty{display:none}
-    .operator-photo-analysis{border-top:1px solid var(--line);font-size:12px;color:var(--muted)}.operator-photo-analysis>summary{min-height:44px;display:flex;align-items:center;cursor:pointer}
-    .operator-message .operator-media-card>button[data-photo-preview]{position:relative;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:5px;box-sizing:border-box;width:min(260px,100%);min-width:0;min-height:150px;overflow:hidden;padding:12px;background:var(--paper);color:var(--muted);white-space:normal}.operator-media-card [data-photo-preview] [data-media-thumbnail]{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;filter:blur(7px);opacity:.55;transform:scale(1.1);pointer-events:none}.operator-media-card [data-photo-preview]>span,.operator-media-card [data-photo-preview]>small{position:relative;z-index:1;background:var(--card);padding:3px 5px;border-radius:4px;max-width:100%;overflow-wrap:anywhere}.operator-media-card [data-photo-preview] [data-photo-placeholder]{width:48px;height:48px}.operator-media-card[data-media-kind=image]>[data-media-preview=image]{display:block;max-width:100%;height:auto;max-height:320px;object-fit:contain}
-    .operator-copy-control{display:inline-flex;align-items:center;gap:3px;max-width:100%;vertical-align:middle}.operator-copy-message{display:inline-grid;place-items:center;min-width:32px;min-height:32px;margin:0 0 0 3px;padding:0;border:0;background:transparent;color:var(--muted);cursor:pointer;vertical-align:middle}.operator-copy-message:focus-visible{outline:2px solid var(--brand);outline-offset:1px}.operator-copy-control [data-copy-status]{font-size:11px;color:var(--muted);overflow-wrap:anywhere}.operator-copy-control [data-copy-status]:empty{display:none}@media(max-width:900px){.operator-copy-message{min-width:44px;min-height:44px}}
-    .operator-message .operator-message-meta{display:flex;flex-wrap:wrap;align-items:center;gap:2px 4px;margin-top:2px;min-width:0}.operator-message-origin{display:flex;flex:1 1 130px;flex-wrap:wrap;align-items:center;gap:4px;min-width:0;overflow-wrap:anywhere}.operator-message-sources{flex:1 0 100%;display:grid;min-width:0;gap:2px}.operator-message-source-line{min-width:0;overflow-wrap:anywhere}.operator-message-actions{display:inline-flex;align-items:center;justify-content:flex-end;gap:2px;flex:0 1 auto;max-width:100%;margin-left:auto}.operator-copy-control{min-width:0}.operator-copy-control [data-copy-status]{max-width:150px}.operator-delivery-ticks{display:inline-flex;flex:none;align-items:center;color:#64746f}.operator-delivery-ticks[data-delivery-state=read]{color:#096db3}.operator-delivery-note{font-size:11px;max-width:170px;overflow-wrap:anywhere;color:var(--muted)}.operator-delivery-note[data-delivery-state=failed]{color:var(--danger)}html[data-app-theme=dark] .operator-delivery-ticks{color:#aab8b2}html[data-app-theme=dark] .operator-delivery-ticks[data-delivery-state=read]{color:#73c7ff}.operator-reply-context-menu [role=status]:empty{display:none}@media(max-width:900px){.operator-message:has(.operator-reply-action:focus-visible) .operator-message-actions{margin-right:48px}}
-    .operator-message-day{align-self:center;text-align:center;width:fit-content;max-width:100%;margin:8px auto 4px;padding:4px 12px;border:1px solid var(--line);border-radius:16px;color:var(--muted);font-size:12px}
-    .operator-message-meta time{white-space:nowrap}.operator-message .operator-message-origin{flex:1 1 auto;font-weight:400}
-    .operator-message .operator-message-details>summary{list-style:none;display:grid;place-items:center;min-width:32px;min-height:32px;cursor:pointer;font-size:18px;line-height:1}
-    .operator-message-details>summary::-webkit-details-marker{display:none}.operator-message-details>summary:focus-visible{outline:2px solid var(--brand)}
-    .operator-message-meta:has(.operator-message-details[open])>.operator-message-actions{flex-wrap:wrap}
-    .operator-message-details[open]{order:1;flex:1 0 100%;max-width:100%}
-    .operator-message-details[open]>summary{width:32px;margin-inline-start:auto}
-    .operator-message-detail-panel{display:grid;gap:4px;max-width:100%;padding:8px 10px;border:1px solid var(--line);border-radius:8px;background:var(--card);font-size:12px;overflow-wrap:anywhere;text-align:start}
-    .operator-message .operator-quote{display:grid;gap:2px;min-width:0}
-    .operator-quote-author{color:var(--brand)}.operator-quote-preview{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:100%}
-    @media(max-width:900px){.operator-message .operator-message-details>summary{min-width:44px;min-height:44px}}
-    .operator-reaction-row{display:flex;justify-content:flex-end;align-items:center;flex-wrap:wrap;min-width:0;gap:3px;margin:0}.operator-message-actions>time,.operator-message-details{flex:none}.operator-reaction-row[hidden]{display:none}
-    [data-whatsapp-reaction]:not([hidden]),.operator-peer-reaction{display:inline-flex;align-items:center;gap:4px;padding:2px 7px;border:1px solid var(--line);border-radius:14px;background:var(--card)}
-    .operator-reaction-picker{display:grid;grid-template-columns:repeat(3,1fr);gap:2px;border-top:1px solid var(--line)}
-    .operator-reaction-picker>span{grid-column:1/-1;padding:5px 10px;font-size:12px;color:var(--muted)}
-    .operator-reaction-picker button{text-align:center;font-size:18px}.operator-reaction-picker button[aria-checked=true]{background:var(--line)}
-    [data-media-actions][hidden]{display:none!important}.operator-reply-context-menu{box-sizing:border-box;max-width:min(300px,calc(100vw - 16px));max-height:calc(100dvh - 16px);overflow-y:auto;overscroll-behavior:contain}.operator-reply-context-menu [data-context-file]{min-width:0;border-top:1px solid var(--line);padding-top:4px}.operator-reply-context-menu [data-context-file]>strong{display:block;padding:6px 10px;font-size:12px;overflow-wrap:anywhere}.operator-reply-context-menu [data-audio-transcription-menu]{display:grid;gap:4px}.operator-reply-context-menu [data-audio-transcription-actions]{display:grid;gap:4px}.operator-reply-context-menu p{white-space:pre-wrap;overflow-wrap:anywhere}.operator-reply-context-menu button:disabled{opacity:.6;cursor:default}
-  `;document.head.append(voiceCardStyle);
-  function bindNativeAudioErrors(){document.querySelectorAll('[data-native-audio] audio').forEach(audio=>{if(audio.dataset.errorBound)return;audio.dataset.errorBound='true';audio.addEventListener('error',()=>{if(!audio.isConnected||!audio.getAttribute('src')||!audio.error)return;const status=audio.closest('[data-native-audio]')?.querySelector('[data-media-load-status]');if(status)status.textContent=({ru:'–ê—É–¥–∏–æ –Ω–µ–¥–æ—Å—Ç—É–ø–Ω–æ. –ü–æ–≤—Ç–æ—Ä–∏—Ç–µ –ø–æ–∑–∂–µ.',az:'Audio …ôl√ßatan deyil. Sonra yenid…ôn yoxlayƒ±n.',en:'Audio unavailable. Try again later.'}[i18n.language]||'Audio unavailable. Try again later.');});});}
-  document.addEventListener('tenant-chat-attachments-ready',bindNativeAudioErrors);
-  const operatorListScroller=()=>window.matchMedia?.('(max-width:900px)')?.matches?($('operatorListScroll')||$('operatorRows')):$('operatorRows');
-  let member=null,capabilities={},epoch=0,listRevision=0,openRevision=0,diagnosticRevision=0,groupSettingsRevision=0,rows=[],nextOffset=null,currentDialog=null,selectedDialog=null,selectedDialogOwner='',viewReturnDialog=null,viewReturnDialogOwner='',currentPage=null,diagnosticScroll=null,diagnosticFocus=null,timer,listScrollTop=0,autoRefreshTimer=null,autoRefreshBusy=false,pullRefreshBusy=false,pullStartY=null,hasInitialDialogSnapshot=false,lastDialogSnapshotAt=0,pendingChatCleanup=null,announcedChatRouteKey='';
-  const dialogPageCache=new Map(),dialogPreviewCache=new Map(),DIALOG_PAGE_CACHE_LIMIT=6,DIALOG_PREVIEW_CACHE_LIMIT=24,DIALOG_PREVIEW_MESSAGES_LIMIT=10,DIALOG_PREVIEW_CACHE_TTL=30*60_000,DIALOG_PREVIEW_ENTRY_LIMIT=128*1024,DIALOG_PREVIEW_CACHE_BYTES_LIMIT=2*1024*1024,deliveryStatusFlights=new Map(),deliveryStatusCompleted=new Set(),deliveryStatusAttempts=new Map();
-  let dialogPreviewCacheBytes=0;
-  // Keep mounted metadata separate: history reads can mutate displayedPage.dialog before rendering.
-  let copilotDeferredPage=null,displayedPage=null,displayedLanguage=null,displayedRouteScope=null,displayedRouteState=null,dialogReadSerial=0,dialogRenderSerial=0,historyUpdateSerial=0;
-  const pendingCopilotRequests=new Map();
-  const COPILOT_PENDING_PER_DIALOG=20,COPILOT_PENDING_TOTAL=256;
-  const latestMessageIds=new Map(),AUTO_REFRESH_MS=30000;
-  let listFlight=null,lastListKey='',lastListAt=0,permissionScope='',pendingDialogRoute=null,caseLinkRevision=0,caseLinkPending=false;
-  const readMarkers=new Map(),readInFlight=new Set(),readSyncKey=()=>`tenant.operator.read.${identity(member)}`;
-  let soundEnabled=true,soundUnlocked=false,soundContext=null;
-  const soundPrefKey=()=>`tenant.operator.message-sound.${member?.tenant_id||''}.${member?.telegram_id||''}`;
-  const soundCopy=()=>({ru:{on:'–ó–≤—É–∫ –Ω–æ–≤—ã—Ö —Å–æ–æ–±—â–µ–Ω–∏–π: –≤–∫–ª.',off:'–ó–≤—É–∫ –Ω–æ–≤—ã—Ö —Å–æ–æ–±—â–µ–Ω–∏–π: –≤—ã–∫–ª.',unlock:'–ù–∞–∂–º–∏—Ç–µ, —á—Ç–æ–±—ã —Ä–∞–∑—Ä–µ—à–∏—Ç—å –∑–≤—É–∫'},az:{on:'Yeni mesaj s…ôsi: aktiv',off:'Yeni mesaj s…ôsi: s√∂n√ºl√º',unlock:'S…ôsi aktiv etm…ôk √º√ß√ºn klikl…ôyin'},en:{on:'New message sound: on',off:'New message sound: off',unlock:'Click to enable sound'}}[i18n.language]||{on:'New message sound: on',off:'New message sound: off',unlock:'Click to enable sound'});
-  function loadSoundPreference(){try{soundEnabled=localStorage.getItem(soundPrefKey())!=='off';}catch{soundEnabled=true;}updateSoundButton();}
-  function updateSoundButton(){const button=$('operatorSoundToggle');if(!button)return;const copy=soundCopy();button.textContent=soundEnabled?(soundUnlocked?copy.on:copy.unlock):copy.off;button.setAttribute('aria-pressed',String(soundEnabled));button.title=button.textContent;}
-  const browserNoticeCopy=()=>({ru:{enable:'–ü–æ–¥–∫–ª—é—á–∏—Ç—å –±—Ä–∞—É–∑–µ—Ä–Ω—ã–µ —É–≤–µ–¥–æ–º–ª–µ–Ω–∏—è',enabled:'Push –ø–æ–¥–∫–ª—é—á—ë–Ω –Ω–∞ —ç—Ç–æ–º —É—Å—Ç—Ä–æ–π—Å—Ç–≤–µ',denied:'–£–≤–µ–¥–æ–º–ª–µ–Ω–∏—è –∑–∞–ø—Ä–µ—â–µ–Ω—ã –≤ –Ω–∞—Å—Ç—Ä–æ–π–∫–∞—Ö –±—Ä–∞—É–∑–µ—Ä–∞',unsupported:'–ë—Ä–∞—É–∑–µ—Ä –Ω–µ –ø–æ–¥–¥–µ—Ä–∂–∏–≤–∞–µ—Ç Push',connecting:'–ü–æ–¥–∫–ª—é—á–∞–µ–º Push‚Ä¶',checking:'–ü—Ä–æ–≤–µ—Ä—è–µ–º –ø–æ–¥–∫–ª—é—á–µ–Ω–∏–µ Push‚Ä¶',verify:'–ù–µ —É–¥–∞–ª–æ—Å—å –ø—Ä–æ–≤–µ—Ä–∏—Ç—å Push. –ù–∞–∂–º–∏—Ç–µ, —á—Ç–æ–±—ã –ø—Ä–æ–≤–µ—Ä–∏—Ç—å —Å–Ω–æ–≤–∞.',connected:'–£—Å—Ç—Ä–æ–π—Å—Ç–≤–æ –ø–æ–¥–∫–ª—é—á–µ–Ω–æ. –î–ª—è –≤—Ö–æ–¥—è—â–∏—Ö —Å–æ–æ–±—â–µ–Ω–∏–π —É–≤–µ–¥–æ–º–ª–µ–Ω–∏–µ –¥–æ–ª–∂–Ω–æ –±—ã—Ç—å —Ä–∞–∑—Ä–µ—à–µ–Ω–æ –≤ –Ω–∞—Å—Ç—Ä–æ–π–∫–∞—Ö —Å–æ—Ç—Ä—É–¥–Ω–∏–∫–∞.',profile:'–ù–∞—Å—Ç—Ä–æ–π–∫–∞ Push –Ω–µ–¥–æ—Å—Ç—É–ø–Ω–∞. –û—Ç–∫—Ä–æ–π—Ç–µ –ø—Ä–æ—Ñ–∏–ª—å ‚Üí Push-—É–≤–µ–¥–æ–º–ª–µ–Ω–∏—è.'},az:{enable:'Brauzer bildiri≈ül…ôrini qo≈ü',enabled:'Push bu cihazda qo≈üulub',denied:'Brauzer ayarlarƒ±nda bildiri≈ül…ôr bloklanƒ±b',unsupported:'Brauzer Push d…ôst…ôkl…ômir',connecting:'Push qo≈üulur‚Ä¶',checking:'Push baƒülantƒ±sƒ± yoxlanƒ±lƒ±r‚Ä¶',verify:'Push yoxlanmadƒ±. Yenid…ôn yoxlamaq √º√ß√ºn klikl…ôyin.',connected:'Cihaz qo≈üuldu. Daxil olan mesaj bildiri≈ül…ôri …ôm…ôkda≈ü ayarlarƒ±nda aktiv olmalƒ±dƒ±r.',profile:'Push ayarƒ± …ôl√ßatan deyil. Profil ‚Üí Push bildiri≈ül…ôrini a√ßƒ±n.'},en:{enable:'Connect browser notifications',enabled:'Push connected on this device',denied:'Notifications are blocked in browser settings',unsupported:'This browser does not support Push',connecting:'Connecting Push‚Ä¶',checking:'Checking Push connection‚Ä¶',verify:'Could not verify Push. Click to check again.',connected:'Device connected. Incoming-message notifications must be enabled in employee settings.',profile:'Push setup is unavailable. Open Profile ‚Üí Push notifications.'}}[i18n.language]||{enable:'Connect browser notifications',enabled:'Push connected on this device',denied:'Notifications are blocked in browser settings',unsupported:'This browser does not support Push',connecting:'Connecting Push‚Ä¶',checking:'Checking Push connection‚Ä¶',verify:'Could not verify Push. Click to check again.',connected:'Device connected. Incoming-message notifications must be enabled in employee settings.',profile:'Push setup is unavailable. Open Profile ‚Üí Push notifications.'});
-  let pushDeviceConnected=window.tenantPushConnected===true;
-  const notificationReceipts=new Set();
-  const notificationReceiptKey=()=>`tenant.operator.browser-notice-receipts.${identity(member)}`;
-  function updateBrowserNoticeButton(){const button=$('operatorNotificationToggle'),status=$('operatorNotificationStatus');if(!button)return;if(typeof window.tenantPushConnected==='boolean')pushDeviceConnected=window.tenantPushConnected;const copy=browserNoticeCopy(),supported=!!window.Notification,permission=supported?Notification.permission:'unsupported',state=window.tenantPushConnectionState;button.textContent=state==='loading'?copy.checking:state==='error'?copy.verify:permission==='granted'&&pushDeviceConnected?copy.enabled:permission==='denied'?copy.denied:permission==='unsupported'?copy.unsupported:copy.enable;button.disabled=permission==='denied'||permission==='unsupported'||state==='loading';button.setAttribute('aria-pressed',String(permission==='granted'&&pushDeviceConnected&&state!=='loading'&&state!=='error'));button.title=button.textContent;if(status&&permission==='default')status.textContent='';}
-  window.tenantOperatorUpdateBrowserNotice=updateBrowserNoticeButton;
-  async function requestBrowserNoticePermission(){const button=$('operatorNotificationToggle'),status=$('operatorNotificationStatus'),copy=browserNoticeCopy();if(!window.Notification){if(status)status.textContent=copy.unsupported;updateBrowserNoticeButton();return;}if(Notification.permission==='denied'){if(status)status.textContent=copy.denied;updateBrowserNoticeButton();return;}if(button)button.disabled=true;if(status)status.textContent=copy.connecting;try{if(typeof window.tenantPushEnable!=='function'){if(status)status.textContent=copy.profile;return;}const result=await window.tenantPushEnable();pushDeviceConnected=typeof result==='boolean'?result:result?.connected===true;window.tenantPushConnected=pushDeviceConnected;if(status)status.textContent=pushDeviceConnected?copy.connected:(typeof result==='object'&&result?.message)||copy.profile;}catch{if(status)status.textContent=copy.profile;}finally{updateBrowserNoticeButton();if(button&&Notification.permission!=='denied'&&Notification.permission!=='unsupported')button.disabled=false;}}
-  function notifyIncomingOnce(row,messageId){const activelyViewing=sameDialog(row,currentDialog)&&!document.hidden&&$('view-dialogs')?.classList.contains('active');if(pushDeviceConnected||window.tenantPushConnected===true||!window.Notification||Notification.permission!=='granted'||!messageId||activelyViewing)return;const owner=identity(member),receipt=String(messageId),key=notificationReceiptKey();if(notificationReceipts.has(receipt))return;notificationReceipts.add(receipt);try{const recent=JSON.parse(localStorage.getItem(key)||'[]');if(recent.includes(receipt))return;localStorage.setItem(key,JSON.stringify([...recent.slice(-99),receipt]));}catch{}if(owner!==identity(member)||!hasRight('dialogs')||activelyViewing)return;const body=String(row.last_message_text||row.last_message_preview||'New customer message').replace(/\s+/g,' ').trim().slice(0,180);try{const notification=new Notification(dialogTitle(row),{body:body||'New customer message',tag:'chat-'+String(row.lead_id||''),renotify:false,silent:true,icon:'/icon-192.png'});notification.onclick=()=>{notification.close?.();try{window.focus();}catch{}window.tenantAppNavigate?.('dialogs',false);if(!sameDialog(row,currentDialog))setTimeout(()=>{if(owner===identity(member)&&hasRight('dialogs'))void openDialog(row,true);},0);};}catch{}}
-  async function unlockMessageSound(){if(!soundEnabled)return;try{const Audio=window.AudioContext||window.webkitAudioContext;if(!Audio)return;soundContext=soundContext||new Audio();await soundContext.resume();soundUnlocked=soundContext.state==='running';updateSoundButton();}catch{soundUnlocked=false;updateSoundButton();}}
-  let messageSoundUntil=0;
-  function playMessageSound(){
-    if(!soundEnabled)return;
-    if(!soundUnlocked||!soundContext||soundContext.state!=='running'){
-      const prompt=$('operatorSoundStatus');if(prompt)prompt.textContent=soundCopy().unlock;
-      return;
-    }
-    const now=soundContext.currentTime;
-    if(now<messageSoundUntil)return;
-    messageSoundUntil=now+.32; // A burst of incoming messages plays one clear chime.
-    try{
-      for(const [pitch,delay,duration] of [[950,0,.12],[1270,.105,.19]]){
-        const oscillator=soundContext.createOscillator(),gain=soundContext.createGain(),at=now+delay;
-        oscillator.type='triangle';oscillator.frequency.value=pitch;
-        gain.gain.setValueAtTime(.0001,at);
-        gain.gain.exponentialRampToValueAtTime(.145,at+.016);
-        gain.gain.exponentialRampToValueAtTime(.0001,at+duration);
-        oscillator.connect(gain);gain.connect(soundContext.destination);
-        oscillator.onended=()=>{oscillator.disconnect();gain.disconnect();};
-        oscillator.start(at);oscillator.stop(at+duration+.01);
-      }
-    }catch{}
-  }
-  function soundOnce(row,messageId){
-    const owner=identity(member),receipt=dialogKey(row)+':'+messageId,key='tenant.operator.sound-receipts.'+owner;
-    const play=()=>{if(owner!==identity(member)||!soundEnabled||!soundUnlocked)return;try{const recent=JSON.parse(localStorage.getItem(key)||'[]');if(recent.includes(receipt))return;localStorage.setItem(key,JSON.stringify([...recent.slice(-99),receipt]));}catch{}playMessageSound();};
-    if(navigator.locks?.request)void navigator.locks.request('tenant.operator.sound.'+owner,play).catch(()=>{});else play();
-  }
-  const identity=m=>m?String(m.tenant_id)+':'+String(m.telegram_id):'';
-  const dialogKey=row=>[row?.provider||'connect',row?.channel_id||'',row?.conversation_id||'',row?.lead_id||''].join(':');
-  const sameDialog=(a,b)=>!!a&&!!b&&dialogKey(a)===dialogKey(b);
-  const dialogListKey=row=>row.group_sources?.length?'connect-group:'+row.conversation_id:dialogKey(row);
-  let groupWorkTimer=null,groupWorkRequest=null;
-  const groupWorkVisible=()=>!document.hidden&&inDialogsView();
-  function stopGroupWorkRefresh(){
-    clearTimeout(groupWorkTimer);
-    groupWorkTimer=null;
-    groupWorkRequest?.abort();
-  }
-  function canRefreshGroupWork(route){
-    // A source archive can still offer Join while another operator leads the group.
-    return groupWorkVisible()&&member?.active===true&&route?.group_work_revision&&
-      !route.owner_overview_read_only&&!route.search_overview_read_only&&!route.colleague_read_only&&!route.source_message_id;
-  }
-  function scheduleGroupWorkRefresh(delay=0){
-    if(!canRefreshGroupWork(currentDialog)){stopGroupWorkRefresh();return;}
-    if(groupWorkRequest||groupWorkTimer!==null)return;
-    groupWorkTimer=setTimeout(checkGroupWork,delay);
-  }
-  async function checkGroupWork(){
-    groupWorkTimer=null;
-    const route=currentDialog,view=openRevision,version=epoch;
-    const current=()=>canRefreshGroupWork(currentDialog)&&version===epoch&&view===openRevision&&sameDialog(route,currentDialog);
-    const busy=()=>pendingDialogRoute||lifecycleInFlight.size;
-    if(!current()||busy()){scheduleGroupWorkRefresh(300);return;}
-    const query=historyQuery(route);
-    query.set('group_work_revision','1');
-    query.set('known_group_work_revision',route.group_work_revision);
-    query.set('expected_tenant_id',member.tenant_id);query.set('expected_user_id',member.telegram_id);
-    const controller=new AbortController(),started=performance.now(),timeout=setTimeout(()=>controller.abort(),15000);
-    groupWorkRequest=controller;
-    try{
-      const {result}=await rawApi(endpoint+'dialogs/history?'+query,{method:'GET',signal:controller.signal},{optionalScopedRead:true});
-      if(current()&&!busy()&&typeof result?.revision==='string'&&result.revision!==currentDialog.group_work_revision)
-        await openDialog(currentDialog,true,'',{suppressRead:true,groupWorkRefresh:true});
-    }catch(error){
-      if(current()&&!busy()&&[403,404].includes(error.status))
-        await openDialog(currentDialog,true,'',{suppressRead:true,revalidateAccess:true});
-    }finally{
-      clearTimeout(timeout);
-      groupWorkRequest=null;
-      scheduleGroupWorkRefresh(controller.signal.aborted?0:Math.max(0,1200-(performance.now()-started)));
-    }
-  }
-  function stopAutoRefresh(){clearTimeout(autoRefreshTimer);autoRefreshTimer=null;}
-  function scheduleAutoRefresh(delay=AUTO_REFRESH_MS){
-    stopAutoRefresh();
-    const backgroundNoticePolling=document.hidden&&window.Notification?.permission==='granted'&&!pushDeviceConnected;
-    if((document.hidden&&!backgroundNoticePolling)||!hasRight('dialogs'))return;
-    autoRefreshTimer=setTimeout(async()=>{
-      if(autoRefreshBusy||listFlight){scheduleAutoRefresh();return;}
-      autoRefreshBusy=true;
-      void refreshClientSupportCase();
-      try{
-        // Confirmed histories already renew their own access. Older clients
-        // still need the periodic revalidation of the selected conversation.
-        await refresh(false,false,{messageChangeOnly:!!activeReadWindow||!!separateFor(currentDialog),keepPages:true});
-        if(!document.hidden)window.tenantDialogueCompany?.refreshActiveCompany?.();
-      }finally{autoRefreshBusy=false;scheduleAutoRefresh();}
-    },delay);
-  }
-  let messageRevision='',companyRevision='',messageUpdateTimer=null,messageUpdateRequest=null;
-  const canWatchMessages=()=>navigator.onLine!==false&&!document.hidden&&inDialogsView()&&!embeddedConversation&&
-    member?.active===true&&hasRight('dialogs')&&!colleagueId();
-  function stopMessageUpdates(){
-    clearTimeout(messageUpdateTimer);messageUpdateTimer=null;
-    messageUpdateRequest?.abort();messageUpdateRequest=null;
-  }
-  function scheduleMessageUpdates(delay=1000){
-    if(!canWatchMessages()){stopMessageUpdates();return;}
-    if(!messageRevision||messageUpdateTimer!==null||messageUpdateRequest)return;
-    messageUpdateTimer=setTimeout(checkMessageUpdates,delay);
-  }
-  async function checkMessageUpdates(){
-    messageUpdateTimer=null;
-    if(!canWatchMessages())return;
-    const controller=new AbortController(),version=epoch;
-    const current=()=>messageUpdateRequest===controller&&version===epoch&&canWatchMessages();
-    const deadline=setTimeout(()=>controller.abort(),22000);
-    messageUpdateRequest=controller;
-    const started=performance.now();
-    let retry=1000;
-    try{
-      const query=new URLSearchParams({revision:messageRevision});
-      if(companyRevision)query.set('company_revision',companyRevision);
-      const selected=currentDialog?.provider==='connect'&&currentPage?currentDialog:null;
-      if(selected){
-        query.set('channel_id',selected.channel_id);
-        query.set('conversation_id',selected.conversation_id);
-        query.set('selected_changes','1');
-      }
-      const {result}=await rawApi(endpoint+'dialogs/updates?'+query,{signal:controller.signal},{optionalScopedRead:true});
-      if(!current()||typeof result?.revision!=='string')return;
-      const messagesChanged=result.revision!==messageRevision;
-      const companyChanged=typeof result.company_revision==='string'&&result.company_revision!==companyRevision;
-      if(messagesChanged||companyChanged||performance.now()-started>=1000)retry=0;
-      if(messagesChanged||companyChanged){
-        let liveHistory=null;
-        if(messagesChanged&&(result.selected_changed??result.selected_latest)&&selected&&sameDialog(selected,currentDialog)&&!pendingDialogRoute){
-          const promise=!separateFor(selected)&&(selected.lifecycle_enabled||selected.wecall||historyMergeId(currentPage))
-            ?openDialog(selected,true):appendNewMessages(selected);
-          liveHistory={route:selected,promise};
-        }
-        // A list started before the commit can have a stale snapshot.
-        if(companyChanged){listFlight=null;lastListAt=0;}
-        else await listFlight?.promise;
-        if(!current())return;
-        const companyOnly=companyChanged&&!messagesChanged;
-        const list=refresh(false,false,{messageChangeOnly:true,liveHistory,keepPages:true,listOnly:companyOnly});
-        const panel=companyChanged?window.tenantDialogueCompany?.refreshActiveCompany?.(true)?.then(updated=>{
-          if(companyOnly&&updated&&current()&&listFlight?.promise===list)updateOpenCompanyLabel(updated);
-          return updated;
-        }):null;
-        const [loaded,panelReady]=await Promise.all([list,panel]);
-        if(loaded&&!loaded.groups_pending&&current()){
-          messageRevision=result.revision;
-          if(companyChanged&&panelReady!==false)companyRevision=result.company_revision;
-        }else retry=1000;
-      }
-    }catch{retry=10000;}
-    finally{
-      clearTimeout(deadline);
-      if(messageUpdateRequest===controller){messageUpdateRequest=null;scheduleMessageUpdates(retry);}
-    }
-  }
-  const helperDrafts=new Map();let helperHistoryClosing=false;
-  const contextKey=(kind,route=currentDialog)=>`tenant.operator.${kind}.${member?.tenant_id||''}.${member?.telegram_id||''}.${kind==='route'?'':(route?.provider||'connect')+'.'+(route?.channel_id||'')+'.'+(route?.conversation_id||'')}`;
-  const widgetFullHistory=(route,revision)=>route?.provider==='operator_widget'&&route.widget_history_scope==='full'&&
-    typeof revision==='string'&&/^[a-f0-9]{64}$/.test(revision)&&route.widget_revision===revision;
-  let mobileWorkTimer=0,mobileRestoreFence=null;
-  // A notification link wins over older durable work even after its query
-  // is consumed or its read proof is revoked. Only actually displayed work
-  // can replace that route for an in-document mobile resume.
-  function rememberMobileRestoreRoute(route){
-    if(mobileRestoreFence)mobileRestoreFence={owner:identity(member),key:dialogKey(route)};
-  }
-  function storeMobileDialogWork(){
-    clearTimeout(mobileWorkTimer);mobileWorkTimer=0;
-    const page=displayedPage,route=page?.dialog,chat=$('chatRows'),input=$('chatText'),quote=$('operatorReplyQuote');
-    if(!window.matchMedia?.('(max-width:900px)').matches||!member||!inDialogsView()||
-        embeddedConversation||!hasRight('dialogs'))return;
-    const external=window.tenantInstagramDialogs?.mobileWork?.(member);
-    if(external){
-      rememberMobileRestoreRoute(external.route);
-      void window.tenantDialogOnlineCache?.saveWork(member.tenant_id,member.telegram_id,{
-        view:'dialogs',listScroll:operatorListScroller()?.scrollTop||0,dialog:external
-      });
-      return;
-    }
-    if(!route||route.provider!=='connect'&&!widgetFullHistory(route,route.widget_revision)||!sameDialog(route,currentDialog)||!chat||!input||
-        route.search_overview_read_only||route.owner_overview_read_only||route.archive_read_only||
-        route.colleague_read_only||route.case_attachment)return;
-    const access=separateFor(route);
-    if(access&&!access.allows(page.independent_read_scope))return;
-    rememberMobileRestoreRoute(route);
-    void window.tenantDialogOnlineCache?.saveWork(member.tenant_id,member.telegram_id,{
-      view:'dialogs',listScroll:operatorListScroller()?.scrollTop||0,
-      dialog:{route:{provider:route.provider,channel_id:route.channel_id,conversation_id:route.conversation_id,lead_id:Number(route.lead_id),
-        ...(route.provider==='operator_widget'?{source_revision:route.widget_revision}:{})},
-        draft:route.provider==='connect'||route.can_send===true?input.value:undefined,position:dialogReadingPosition(chat,page),
-        quote:quote&&!quote.hidden&&quote.dataset.replyPending!=='true'?quote.dataset.quoteMessageId:undefined}
-    });
-  }
-  function queueMobileWorkSave(){
-    if(!window.matchMedia?.('(max-width:900px)').matches)return;
-    clearTimeout(mobileWorkTimer);mobileWorkTimer=setTimeout(storeMobileDialogWork,120);
-  }
-  document.addEventListener('tenant-instagram-work-changed',queueMobileWorkSave);
-  window.addEventListener('pagehide',storeMobileDialogWork,{capture:true});
-  document.addEventListener('visibilitychange',()=>{if(document.hidden)storeMobileDialogWork();},{capture:true});
-  function restoreMobileDialogWork(work){
-    const dialog=work?.dialog,route=dialog?.route;
-    if(work?.view!=='dialogs'||!member||!inDialogsView()||!hasRight('dialogs')||currentDialog||pendingDialogRoute||caseLinkPending||notificationDialogRoute())return;
-    if(mobileRestoreFence&&(!route||mobileRestoreFence.owner!==identity(member)||mobileRestoreFence.key!==dialogKey(route)))return;
-    if(Number.isFinite(work.listScroll)){listScrollTop=work.listScroll;const target=operatorListScroller();if(target)target.scrollTop=listScrollTop;}
-    if(route?.provider==='connect')void openDialog(route,true,'',{keepGroupSource:true,suppressRead:true,
-      readingPosition:dialog.position,workState:dialog});
-    else if(route?.provider==='operator_widget'&&/^[a-f0-9]{64}$/.test(route.source_revision||''))
-      void openDialog(route,true,'',{suppressRead:true,revalidateAccess:true,keepGroupSource:true,
-        widgetResume:route.source_revision,readingPosition:dialog.position,workState:dialog});
-    else if(route?.source_revision&&
-      route.provider==='instagram'&&route.channel_id===capabilities.instagram_inbox){
-      const version=epoch,opening=openRevision;
-      const stillCurrent=()=>version===epoch&&opening===openRevision&&inDialogsView()&&hasRight('dialogs')&&
-        !currentDialog&&!pendingDialogRoute&&!caseLinkPending&&$('operatorWorkspace')?.dataset.selected!=='true';
-      if(stillCurrent())void refresh(false,true,{listOnly:true}).then(()=>{
-        if(!stillCurrent())return;
-        void window.tenantInstagramDialogs?.openRoute(route,{workState:dialog,stillCurrent});
-      });
-    }
-  }
-  document.addEventListener('tenant-app-first-view',event=>restoreMobileDialogWork(event.detail?.mobileWork));
-  document.addEventListener('tenant-mobile-page-restored',async()=>{
-    if(!member||!inDialogsView())return;
-    const version=epoch,opening=openRevision;
-    const work=await window.tenantDialogOnlineCache?.readWork(member.tenant_id,member.telegram_id);
-    if(version===epoch&&opening===openRevision)restoreMobileDialogWork(work);
-  });
-  const atBottom=node=>!node||node.scrollHeight-node.scrollTop-node.clientHeight<28;
-  const afterLayout=callback=>typeof window.requestAnimationFrame==='function'?window.requestAnimationFrame(callback):Promise.resolve().then(callback);
-  const canCreateSupport=()=>capabilities.support?.create??hasRight('support');
-  // Page admission includes scoped dialog access; a coarse module grant does not.
-  // Per-dialog capabilities (including can_send) remain authoritative for actions.
-  const hasRight=right=>!!member&&member.active!==false&&(
-    right==='dialogs'&&typeof capabilities.pages?.dialogs==='boolean'
-      ?capabilities.pages.dialogs
-      :(capabilities.modules?.[right]??(member.role==='owner'||(member.permissions||[]).includes(right))));
-  function closeCopilotPanel(fromHistory=false){
-    const panel=$('operatorCopilot');if(!panel)return;
-    panel.querySelector('[data-copilot-voice]')?.endVoice?.();
-    panel.hidden=true;panel.removeAttribute('aria-modal');
-    if($('operatorCopilotBackdrop'))$('operatorCopilotBackdrop').hidden=true;
-    if($('operatorDialogBody'))$('operatorDialogBody').dataset.copilotOpen='false';
-    $('operatorCopilotToggle')?.setAttribute('aria-expanded','false');
-    if(!fromHistory&&!helperHistoryClosing&&history.state?.operatorHelper===contextKey('helper')){helperHistoryClosing=true;history.back();}
-    if($('view-dialogs')?.classList.contains('active'))$('operatorCopilotToggle')?.focus({preventScroll:true});
-  }
-  function syncMobileViewport(){
-    const height=window.visualViewport?.height||window.innerHeight;
-    if(height>0)document.documentElement.style.setProperty('--operator-visual-height',`${Math.round(height)}px`);
-    document.documentElement.style.setProperty('--operator-visual-top',`${Math.round(window.visualViewport?.offsetTop||0)}px`);
-    syncCopilotViewport();
-  }
-  function syncCopilotViewport(){
-    const body=$('operatorDialogBody'),panel=$('operatorCopilot'),backdrop=$('operatorCopilotBackdrop');
-    if(body&&panel&&!panel.hidden){const mobile=!!window.matchMedia?.('(max-width: 900px)').matches;body.dataset.copilotOpen=String(mobile);if(backdrop)backdrop.hidden=!mobile;}
-  }
-  window.visualViewport?.addEventListener('resize',syncMobileViewport,{passive:true});
-  window.visualViewport?.addEventListener('scroll',syncMobileViewport,{passive:true});
-  window.addEventListener('resize',syncMobileViewport,{passive:true});
-  syncMobileViewport();
-  const copilotText=key=>({question:{ru:'–í–æ–ø—Ä–æ—Å',az:'Sual',en:'Question'},title:{ru:'AI-–ø–æ–º–æ—â–Ω–∏–∫',az:'AI k√∂m…ôk√ßi',en:'AI assistant'},voice:{ru:'–ì–æ–ª–æ—Å–æ–≤–æ–π —Ä–∞–∑–≥–æ–≤–æ—Ä —Å AI',az:'AI il…ô s…ôsli s√∂hb…ôt',en:'Voice conversation with AI'},solution:{ru:'–ù–∞–π—Ç–∏ —Ä–µ—à–µ–Ω–∏–µ',az:'H…ôll yolu tap',en:'Find solution'},instruction:{ru:'–°–≤–æ—è –∏–Ω—Å—Ç—Ä—É–∫—Ü–∏—è',az:'AI-y…ô tap≈üƒ±rƒ±q ver',en:'Custom instruction'},prompt:{ru:'–ò–Ω—Å—Ç—Ä—É–∫—Ü–∏—è –¥–ª—è AI (–Ω–µ –æ—Ç–ø—Ä–∞–≤–ª—è–µ—Ç—Å—è –∫–ª–∏–µ–Ω—Ç—É)',az:'AI √º√ß√ºn tap≈üƒ±rƒ±q (m√º≈üt…ôriy…ô g√∂nd…ôrilmir)',en:'Instruction for AI (not sent to customer)'},ask:{ru:'–°–ø—Ä–æ—Å–∏—Ç—å AI',az:'AI-d…ôn soru≈ü',en:'Ask AI'},clear:{ru:'–û—á–∏—Å—Ç–∏—Ç—å –∫–æ–Ω—Ç–µ–∫—Å—Ç',az:'Konteksti t…ômizl…ô',en:'Clear context'},knowledge:{ru:'–ü—Ä–æ–≤–µ—Ä–µ–Ω–Ω—ã–µ –∏—Å—Ç–æ—á–Ω–∏–∫–∏',az:'T…ôsdiql…ônmi≈ü m…ônb…ôl…ôr',en:'Verified sources'},working:{ru:'AI –≥–æ—Ç–æ–≤–∏—Ç –æ—Ç–≤–µ—Ç‚Ä¶',az:'AI cavab hazƒ±rlayƒ±r‚Ä¶',en:'AI is preparing‚Ä¶'},failed:{ru:'–ù–µ —É–¥–∞–ª–æ—Å—å –ø–æ–ª—É—á–∏—Ç—å –æ—Ç–≤–µ—Ç. –ü—Ä–æ–≤–µ—Ä—å—Ç–µ –ª–∏–º–∏—Ç –∏ –Ω–∞—Å—Ç—Ä–æ–π–∫–∏ Chat AI.',az:'Cavab alƒ±nmadƒ±. AI limitini v…ô ayarlarƒ±nƒ± yoxlayƒ±n.',en:'Could not get a response. Check Chat AI settings and limits.'},replace:{ru:'–ó–∞–º–µ–Ω–∏—Ç—å —Ç–µ–∫—É—â–∏–π —Ç–µ–∫—Å—Ç —Å–æ–æ–±—â–µ–Ω–∏—è –æ—Ç–≤–µ—Ç–æ–º AI?',az:'M√∂vcud mesaj m…ôtni AI cavabƒ± il…ô …ôv…ôz edilsin?',en:'Replace the current message with the AI reply?'},mediaConsent:{ru:'–î–ª—è —ç—Ç–æ–≥–æ –æ—Ç–≤–µ—Ç–∞ Copilot –º–æ–∂–µ—Ç –ø–µ—Ä–µ–¥–∞—Ç—å OpenAI –¥–æ 2 –ø–æ—Å–ª–µ–¥–Ω–∏—Ö —Ñ–æ—Ç–æ –∏ –∏–∑–≤–ª–µ—á—å —Ç–µ–∫—Å—Ç –º–∞–∫—Å–∏–º—É–º –∏–∑ 2 –ø–æ—Å–ª–µ–¥–Ω–∏—Ö PDF, TXT –∏–ª–∏ DOCX –∏–∑ —Ç–µ–∫—É—â–µ–≥–æ –¥–∏–∞–ª–æ–≥–∞ (–Ω–µ –±–æ–ª–µ–µ 4 —Ñ–∞–π–ª–æ–≤). –ü—Ä–æ–¥–æ–ª–∂–∏—Ç—å?',az:'Bu cavab √º√ß√ºn Copilot cari dialoqdan son 2-y…ô q…ôd…ôr ≈ü…ôkli OpenAI-a g√∂nd…ôr…ô v…ô son 2 PDF, TXT v…ô ya DOCX faylƒ±ndan m…ôtn √ßƒ±xara bil…ôr (c…ômi …ôn √ßox 4 fayl). Davam edilsin?',en:'For this reply, Copilot may send up to 2 recent photos to OpenAI and extract text from up to 2 recent PDF, TXT, or DOCX files in this conversation (4 files maximum). Continue?'},context:{ru:'–£—á—Ç–µ–Ω–æ',az:'N…ôz…ôr…ô alƒ±ndƒ±',en:'Used'},messages:{ru:'—Å–æ–æ–±—â–µ–Ω–∏–π',az:'mesaj',en:'messages'},voices:{ru:'—Ç—Ä–∞–Ω—Å–∫—Ä–∏–ø—Ü–∏–π –∞—É–¥–∏–æ',az:'audio transkripsiyasƒ±',en:'audio transcripts'},images:{ru:'—Ñ–æ—Ç–æ',az:'≈ü…ôkil',en:'photos'},documents:{ru:'–¥–æ–∫—É–º–µ–Ω—Ç–æ–≤',az:'s…ôn…ôd',en:'documents'},skipped:{ru:'–ù–µ —É–¥–∞–ª–æ—Å—å —É—á–µ—Å—Ç—å',az:'N…ôz…ôr…ô alƒ±nmadƒ±',en:'Could not include'},contextDetails:{ru:'–ü–æ–¥—Ä–æ–±–Ω–æ—Å—Ç–∏',az:'∆ètraflƒ±',en:'Details'},contextReason:{ru:'—Ç–∏–ø ‚Äî –ø—Ä–∏—á–∏–Ω–∞',az:'n√∂v ‚Äî s…ôb…ôb',en:'type ‚Äî reason'},skip_confirmation_required:{ru:'–Ω–µ –≤–∫–ª—é—á–µ–Ω–æ –±–µ–∑ –ø–æ–¥—Ç–≤–µ—Ä–∂–¥–µ–Ω–∏—è',az:'t…ôsdiq olmadan daxil edilm…ôdi',en:'not included without confirmation'},skip_transcription_unavailable:{ru:'–Ω–µ—Ç —Å–æ—Ö—Ä–∞–Ω—ë–Ω–Ω–æ–π —Ç—Ä–∞–Ω—Å–∫—Ä–∏–ø—Ü–∏–∏',az:'saxlanmƒ±≈ü transkripsiya yoxdur',en:'no saved transcription'},skip_video_not_analyzed:{ru:'–≤–∏–¥–µ–æ –Ω–µ –∞–Ω–∞–ª–∏–∑–∏—Ä–æ–≤–∞–ª–æ—Å—å',az:'video t…ôhlil edilm…ôyib',en:'video was not analyzed'},skip_media_unavailable:{ru:'–≤–ª–æ–∂–µ–Ω–∏–µ –Ω–µ–¥–æ—Å—Ç—É–ø–Ω–æ –∏–ª–∏ –Ω–µ–ø–æ–¥–¥–µ—Ä–∂–∏–≤–∞–µ–º–æ–≥–æ —Ñ–æ—Ä–º–∞—Ç–∞',az:'…ôlav…ô …ôl√ßatan deyil v…ô ya format d…ôst…ôkl…ônmir',en:'attachment unavailable or unsupported'},skip_rate_limited:{ru:'Connect –æ–≥—Ä–∞–Ω–∏—á–∏–ª –∑–∞–ø—Ä–æ—Å—ã',az:'Connect sorƒüularƒ± m…ôhdudla≈üdƒ±rdƒ±',en:'Connect rate limit'},skip_model_no_vision:{ru:'–º–æ–¥–µ–ª—å –Ω–µ –ø–æ–¥–¥–µ—Ä–∂–∏–≤–∞–µ—Ç –∏–∑–æ–±—Ä–∞–∂–µ–Ω–∏—è',az:'model ≈ü…ôkill…ôri d…ôst…ôkl…ômir',en:'model does not support images'},skip_context_limit:{ru:'—Å–æ–æ–±—â–µ–Ω–∏–µ –≤–Ω–µ –≤—ã–±—Ä–∞–Ω–Ω–æ–≥–æ –∫–æ–Ω—Ç–µ–∫—Å—Ç–∞',az:'mesaj kontekstd…ôn k…ônardadƒ±r',en:'message outside selected context'},skip_media_count_limit:{ru:'–ø—Ä–µ–≤—ã—à–µ–Ω –ª–∏–º–∏—Ç –∫–æ–ª–∏—á–µ—Å—Ç–≤–∞ —Ñ–∞–π–ª–æ–≤',az:'fayl sayƒ± limiti a≈üƒ±lƒ±b',en:'file count limit reached'},skip_image_count_limit:{ru:'–ø—Ä–µ–≤—ã—à–µ–Ω –ª–∏–º–∏—Ç –∏–∑–æ–±—Ä–∞–∂–µ–Ω–∏–π',az:'≈ü…ôkil limiti a≈üƒ±lƒ±b',en:'image limit reached'},skip_document_count_limit:{ru:'–ø—Ä–µ–≤—ã—à–µ–Ω –ª–∏–º–∏—Ç –¥–æ–∫—É–º–µ–Ω—Ç–æ–≤',az:'s…ôn…ôd limiti a≈üƒ±lƒ±b',en:'document limit reached'},skip_media_byte_limit:{ru:'–ø—Ä–µ–≤—ã—à–µ–Ω –ª–∏–º–∏—Ç —Ä–∞–∑–º–µ—Ä–∞ —Ñ–∞–π–ª–æ–≤',az:'fayl √∂l√ß√ºs√º limiti a≈üƒ±lƒ±b',en:'file size limit reached'},cleared:{ru:'–í–Ω—É—Ç—Ä–µ–Ω–Ω–∏–π –∫–æ–Ω—Ç–µ–∫—Å—Ç –æ—á–∏—â–µ–Ω.',az:'Daxili kontekst t…ômizl…ôndi.',en:'Internal context cleared.'}}[key]?.[i18n.language]||'AI assistant');
-  const mediaAdmissionReasons={"ai_spend_media_price_unknown": {"ru": "–ù–µ –Ω–∞—Å—Ç—Ä–æ–µ–Ω —Ç–∞—Ä–∏—Ñ ASR –¥–ª—è –≤—ã–±—Ä–∞–Ω–Ω–æ–π –º–æ–¥–µ–ª–∏.", "az": "Se√ßilmi≈ü model √º√ß√ºn ASR tarifi qurulmayƒ±b.", "en": "The selected model has no configured ASR tariff."}, "ai_spend_budget_exhausted": {"ru": "–ò—Å—á–µ—Ä–ø–∞–Ω –¥–µ–Ω–µ–∂–Ω—ã–π –ª–∏–º–∏—Ç AI.", "az": "AI pul limiti t√ºk…ônib.", "en": "The AI spending limit is exhausted."}, "ai_call_limit_exhausted": {"ru": "–ò—Å—á–µ—Ä–ø–∞–Ω –¥–Ω–µ–≤–Ω–æ–π –ª–∏–º–∏—Ç –≤—ã–∑–æ–≤–æ–≤ AI.", "az": "G√ºnd…ôlik AI sorƒüu limiti t√ºk…ônib.", "en": "The daily AI call limit is exhausted."}, "media_authority_changed": {"ru": "–°–æ–æ–±—â–µ–Ω–∏–µ, –Ω–∞–∑–Ω–∞—á–µ–Ω–∏–µ –∞–≥–µ–Ω—Ç–∞ –∏–ª–∏ –Ω–∞—Å—Ç—Ä–æ–π–∫–∏ –∏–∑–º–µ–Ω–∏–ª–∏—Å—å.", "az": "Mesaj, agent t…ôyinatƒ± v…ô ya ayarlar d…ôyi≈üib.", "en": "The message, agent assignment or settings changed."}, "source_access_denied": {"ru": "–ù–µ—Ç –¥–æ—Å—Ç—É–ø–∞ –∫ –∏—Å—Ç–æ—á–Ω–∏–∫—É –∞—É–¥–∏–æ.", "az": "S…ôs m…ônb…ôyin…ô giri≈ü yoxdur.", "en": "Access to the audio source was denied."}, "media_admission_failed": {"ru": "–í—ã–∑–æ–≤ ASR –Ω–µ –¥–æ–ø—É—â–µ–Ω. –ü—Ä–æ–≤–µ—Ä—å—Ç–µ –Ω–∞—Å—Ç—Ä–æ–π–∫–∏ AI.", "az": "ASR sorƒüusuna icaz…ô verilm…ôdi. AI ayarlarƒ±nƒ± yoxlayƒ±n.", "en": "ASR admission failed. Check AI settings."}};
-  const mediaAdmissionReason=code=>mediaAdmissionReasons[code]?.[i18n.language]||'';
-  const mediaSkipReason=reason=>mediaAdmissionReason(reason)||copilotText('skip_'+String(reason||'media_unavailable'));
-  const copilotTemplateText=key=>({title:{ru:'–®–∞–±–ª–æ–Ω—ã –≤–æ–ø—Ä–æ—Å–æ–≤',az:'Sual ≈üablonlarƒ±',en:'Question templates'},create:{ru:'–°–æ–∑–¥–∞—Ç—å —à–∞–±–ª–æ–Ω',az:'≈ûablon yarat',en:'Create template'},name:{ru:'–ù–∞–∑–≤–∞–Ω–∏–µ',az:'Ad',en:'Name'},question:{ru:'–¢–µ–∫—Å—Ç –≤–æ–ø—Ä–æ—Å–∞',az:'Sualƒ±n m…ôtni',en:'Question text'},save:{ru:'–°–æ—Ö—Ä–∞–Ω–∏—Ç—å —à–∞–±–ª–æ–Ω',az:'≈ûablonu saxla',en:'Save template'},cancel:{ru:'–û—Ç–º–µ–Ω–∞',az:'L…ôƒüv et',en:'Cancel'},edit:{ru:'–ò–∑–º–µ–Ω–∏—Ç—å',az:'D…ôyi≈ü',en:'Edit'},delete:{ru:'–£–¥–∞–ª–∏—Ç—å',az:'Sil',en:'Delete'},deleteConfirm:{ru:'–£–¥–∞–ª–∏—Ç—å —ç—Ç–æ—Ç —à–∞–±–ª–æ–Ω –≤–æ–ø—Ä–æ—Å–∞?',az:'Bu sual ≈üablonu silinsin?',en:'Delete this question template?'},limit:{ru:'–ú–æ–∂–Ω–æ —Å–æ—Ö—Ä–∞–Ω–∏—Ç—å –Ω–µ –±–æ–ª–µ–µ 20 —à–∞–±–ª–æ–Ω–æ–≤.',az:'∆èn √ßox 20 ≈üablon saxlamaq olar.',en:'You can save up to 20 templates.'},empty:{ru:'–°–æ—Ö—Ä–∞–Ω—ë–Ω–Ω—ã—Ö —à–∞–±–ª–æ–Ω–æ–≤ –ø–æ–∫–∞ –Ω–µ—Ç.',az:'H…ôl…ô saxlanmƒ±≈ü ≈üablon yoxdur.',en:'No saved templates yet.'},saveFailed:{ru:'–ù–µ —É–¥–∞–ª–æ—Å—å —Å–æ—Ö—Ä–∞–Ω–∏—Ç—å —à–∞–±–ª–æ–Ω –≤ —ç—Ç–æ–º –±—Ä–∞—É–∑–µ—Ä–µ.',az:'≈ûablonu bu brauzerd…ô saxlamaq m√ºmk√ºn olmadƒ±.',en:'Could not save the template in this browser.'},insertResult:{ru:'–í—Å—Ç–∞–≤–∏—Ç—å –≤ —Å–æ–æ–±—â–µ–Ω–∏–µ',az:'Mesaja …ôlav…ô et',en:'Use in message'},staleResult:{ru:'–≠—Ç–æ—Ç –æ—Ç–≤–µ—Ç –æ—Ç–Ω–æ—Å–∏—Ç—Å—è –∫ –ø—Ä–µ–∂–Ω–µ–º—É –Ω–∞–∑–Ω–∞—á–µ–Ω–∏—é –¥–∏–∞–ª–æ–≥–∞. –ü–æ–ª—É—á–∏—Ç–µ –Ω–æ–≤—ã–π –æ—Ç–≤–µ—Ç.',az:'Bu cavab dialoqun …ôvv…ôlki t…ôyinatƒ±na aiddir. Yeni cavab alƒ±n.',en:'This answer belongs to an earlier dialogue assignment. Get a new answer.'},inserted:{ru:'–ß–µ—Ä–Ω–æ–≤–∏–∫ —Å–æ–æ–±—â–µ–Ω–∏—è –æ–±–Ω–æ–≤–ª—ë–Ω. –ù–∏—á–µ–≥–æ –Ω–µ –æ—Ç–ø—Ä–∞–≤–ª–µ–Ω–æ.',az:'Mesaj qaralamasƒ± yenil…ôndi. He√ß n…ô g√∂nd…ôrilm…ôdi.',en:'Message draft updated. Nothing was sent.'}}[key]?.[i18n.language]||'Template');
-  const copilotContextSignature=route=>JSON.stringify([dialogKey(route),route?.agent_id||'',route?.agent_mode||'',route?.assignment_revision||'',route?.agent_version||'']);
-  async function copilotRequestIdentity(route,logical,current){
-    const scope=identity(member)+'|'+dialogKey(route),owner=identity(member);
-    const input=JSON.stringify([owner,route.provider||'connect',String(route.lead_id),route.channel_id||'',route.conversation_id||'',logical]);
-    const digest=[...new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(input)))].map(byte=>byte.toString(16).padStart(2,'0')).join('');
-    if(owner!==identity(member)||!current())throw new Error(t('companyChanged'));
-    let bucket=pendingCopilotRequests.get(scope);
-    if(bucket?.has(digest))return {scope,digest,id:bucket.get(digest)};
-    const total=[...pendingCopilotRequests.values()].reduce((n,values)=>n+values.size,0);
-    if((bucket?.size||0)>=COPILOT_PENDING_PER_DIALOG||total>=COPILOT_PENDING_TOTAL)throw new Error(({ru:'–ï—Å—Ç—å –Ω–µ–∑–∞–≤–µ—Ä—à—ë–Ω–Ω—ã–µ –∑–∞–ø—Ä–æ—Å—ã AI. –ü—Ä–æ–≤–µ—Ä—å—Ç–µ –∏—Ö —Å–æ—Å—Ç–æ—è–Ω–∏–µ –ø–µ—Ä–µ–¥ –Ω–æ–≤–æ–π –æ–ø–µ—Ä–∞—Ü–∏–µ–π.',az:'Tamamlanmamƒ±≈ü AI sorƒüularƒ± var. Yeni …ôm…ôliyyatdan …ôvv…ôl statusu yoxlayƒ±n.',en:'There are unresolved AI requests. Check their status before starting another operation.'}[i18n.language]));
-    if(!bucket){bucket=new Map();pendingCopilotRequests.set(scope,bucket);}
-    const id=crypto.randomUUID();bucket.set(digest,id);return {scope,digest,id};
-  }
-  function finishCopilotRequest(handle){
-    if(!handle)return;
-    const bucket=pendingCopilotRequests.get(handle.scope);
-    if(bucket?.get(handle.digest)!==handle.id)return;
-    bucket.delete(handle.digest);if(!bucket.size)pendingCopilotRequests.delete(handle.scope);
-  }
+OOû¬à€€ú›	ZYOôÿ›[Y[ùÀôŸ][[Y[ùûRY
+Y
+KLNè]⁄[ô›Àù[ò[ùLNãZŸ^OOöLNãù
+Ÿ^JN¬à€€ú›ŸX\ò⁄ò[YOZ[ú]Où⁄[ô›Àù[ò[ùŸX\ò⁄[ú]œÀúôXY
+[ú]
+Oœ⁄[ú]Àùò[YOœ……Œ¬à€€ú›Ÿ]ŸX\ò⁄ÿY[ôœJX›]ôKXô[I‹ŸX\ò⁄[ô… OOûÿ€€ú››]\œI
+	€‹\ò]‹îŸX\ò⁄ÿY[ô… N⁄Yä›]\ ^‹›]\ÀöY[èHXX›]ôN⁄Yä›]\Àõ\›[[Y[ù⁄[
+\›]\Àõ\›[[Y[ù⁄[ù^€€ù[ù]
+Xô[
+NﬂI
+	€‹\ò]‹îŸX\ò⁄	 OÀúŸ]]öXù]J	ÿ\öXKXù\ﬁIÀ›ö[ô X›]ôJJNﬂN¬à€€ú›\ÿœ]èOî›ö[ô èœ…… Kúô\XŸJ÷…èàâ◊KŸÀœOä……âŒâ…ò[\…À	œ	Œâ…õ…À	œâŒâ…ô›…À	»âŒâ…ú][›…Àâ»éâ…àÃŒN…ﬂVÿ◊JJN¬à€€ú›[\î›[OYÿ›[Y[ùò‹ôX]Q[[Y[ù
+	‹›[I N⁄[\î›[Kù^€€ù[ùXà€‹\ò]‹ëX[õ‹‹ÿ[Ÿ\‹^Nôõ^ÿ[Y€ãZ][\ŒòŸ[ù\éŸÿ\çúŸõ^]‹ò\ù‹ò\‹Y[ôŒçBà€‹\ò]‹ëX[õ‹‹ÿ[Ÿ[X›Ÿõ^åHHN›⁄Yò]]Œ€Z[ã]⁄YåBà€‹\ò]‹ëX[õ‹‹ÿ[ù]€û€X^]⁄YåL	N€Z[ã]⁄Yå›⁄]K\‹XŸNõõ›‹ò\€›ô\ôõ›ŒöY[é›^[›ô\ôõ›Œô[\⁄\ﬂBà€‹\ò]‹ëX[õ‹‹ÿ[‹[éô[\^Ÿ\‹^Nõõ€ô_Bà€‹\ò]‹ê€‹[›ÿõﬁ\⁄^ö[ôŒòõ‹ô\ãXõﬁŸ\‹^Nôõ^Ÿõ^Y\ôX›[€éò€€[[é€Z[ã]⁄Yå‹Y[ôŒå€›ô\ôõ›ŒöY[éÿòX⁄Ÿ‹õ›[ôùò\äKXÿ\ôŸôôäNÿ€€‹éùò\äKZ[öÀÃNÃÃò _H€‹\ò]‹ê€‹[›⁄Y[ó^Ÿ\‹^Nõõ€ôHZ[\‹ù[ùBàŸX[Ÿ“[\ê€€ùõ€ﬁŸõ^õõ€ôN‹‹⁄][€éúô[]]ôN‹Y[ôŒåLúÿõ‹ô\ãXõ›€Nå\€€Yò\äK[[ôKŸYLŸJNÿòX⁄Ÿ‹õ›[ôùò\äKXÿ\ôŸôôä_HŸX[Ÿ“[\ê€€ùõ€»õ‹\ò]‹ãX€‹[›ZXY\ûŸ\‹^Nôõ^ÿ[Y€ãZ][\ŒòŸ[ù\é⁄ù\›YûKX€€ù[ùú‹XŸKXô]ŸY[éŸÿ\éŸõ^õõ€ôN‹‹⁄][€éú›]XŒ€X\ô⁄[éå‹Y[ôŒåÿõ‹ô\éå€Z[ãZZY⁄çH€‹\ò]‹ê€‹[›õ‹\ò]‹ãX€‹[›ZXY\èô]ûŸ\‹^Nô‹öYŸÿ\å‹€Z[ã]⁄YåH€‹\ò]‹ê€‹[›õ‹\ò]‹ãX€‹[›ZXY\à›õ€ôﬁŸõ€ù\⁄^ôNåNH€‹\ò]‹ê€‹[›õ‹\ò]‹ãX€‹[›ZXY\à€X[Ÿõ€ù\⁄^ôNåLúÿ€€‹éùò\äK[]]YÕçÕÕôäN€›ô\ôõ›ŒöY[é›^[›ô\ôõ›Œô[\⁄\Œ›⁄]K\‹XŸNõõ›‹ò\Bà€‹\ò]‹ê€‹[›ù]€ã€‹\ò]‹ê€‹[›Ÿ[X›€‹\ò]‹ê€‹[››[[X\û^ÿõﬁ\⁄^ö[ôŒòõ‹ô\ãXõﬁ€Z[ãZZY⁄çŸõ€ùö[ö\ö]H€‹\ò]‹ê€‹[›ù]€ûÿõ‹ô\éå\€€Yò\äK[[ôKÿÿŸŸ Nÿõ‹ô\ã\òY]\Œé\‹Y[ôŒåLLúÿòX⁄Ÿ‹õ›[ôùò\äKXÿ\ôŸôôäNÿ€€‹éùò\äKZ[öÀÃNÃÃò Nÿ›\ú€‹éú⁄[ù\é›⁄]K\‹XŸNõõ‹õX[€›ô\ôõ›À]‹ò\õõ‹õX[€[ôKZZY⁄åKåç_H€‹\ò]‹ê€‹[›ù]€ãúö[X\ûK€‹\ò]‹ê€‹[›ù]€ñÿ\öXK\ô\‹ŸY]ùYW^ÿòX⁄Ÿ‹õ›[ôùò\äKXúò[ôYY\ÃMLåÿ Nÿõ‹ô\ãX€€‹éùò\äKXúò[ôYY\ÃMLåÿ Nÿ€€‹éàŸôôüH€‹\ò]‹ê€‹[›ù]€éô\ÿXõY€‹X⁄]NãçMNÿ›\ú€‹éôYò][H€‹\ò]‹ê€‹[›ù]€éôõÿ›\À]ö\⁄XõK€‹\ò]‹ê€‹[›Ÿ[X›ôõÿ›\À]ö\⁄XõK€‹\ò]‹ê€‹[›^\ôXNôõÿ›\À]ö\⁄XõK€‹\ò]‹ê€‹[››[[X\ûNôõÿ›\À]ö\⁄Xõ^€›][ôNåú€€Yò\äKXúò[ôÃåòMMÕJN€›][ôK[ŸôúŸ]åúH€‹\ò]‹ê€‹[›€‹Ÿ^›⁄Yç€Z[ã]⁄Yç‹Y[ôŒåZ[\‹ù[ùŸõ€ù\⁄^ôNåçúZ[\‹ù[ùBàŸX[Ÿ“[\ê€€ù[ùÿõﬁ\⁄^ö[ôŒòõ‹ô\ãXõﬁŸõ^åN€Z[ãZZY⁄å€Z[ã]⁄Yå€›ô\ôõ›À^Nò]]Œ€›ô\úÿ‹õ€XôZ]ö[‹éò€€ùZ[é‹Y[ôŒåLú‹ÿ‹õ€\Y[ôŒåLúŸ\‹^Nôõ^Ÿõ^Y\ôX›[€éò€€[[éŸÿ\åLúHŸX[Ÿ“[\ê€€ù[ù⁄Y[ó^Ÿ\‹^Nõõ€ôHZ[\‹ù[ùH€‹\ò]‹ê€‹[›õ‹\ò]‹ãX€‹[›XX›[€úﬁŸ\‹^Nôõ^Ÿõ^]‹ò\ù‹ò\Ÿÿ\é€X\ô⁄[éåŸõ^õõ€ô_H€‹\ò]‹ê€‹[›õ‹\ò]‹ãX€‹[›[[Ÿ\»ù]€ûŸõ^åHHL‹Y[ôŒéH€‹\ò]‹ê€‹[›õ‹\ò]‹ãX€‹[›\õ€\[Xô[Ÿ\‹^Nòõÿ⁄ŒŸõ€ù]ŸZY⁄çåŸõ€ù\⁄^ôNåM€[ôKZZY⁄åKçH€‹\ò]‹ê€‹[›õ€\ÿõﬁ\⁄^ö[ôŒòõ‹ô\ãXõﬁŸ\‹^Nòõÿ⁄ŒŸõ^õõ€ôN›⁄YåL	N€Z[ã]⁄Yå€Z[ãZZY⁄éMú€X^ZZY⁄åÃö€X\ô⁄[éå‹Y[ôŒåLúÿõ‹ô\éå\€€Yò\äK[[ôKÿÿŸŸ Nÿõ‹ô\ã\òY]\ŒåLŸõ€ù\⁄^ôNåMú€[ôKZZY⁄åKçÿòX⁄Ÿ‹õ›[ôùò\äK\\\ãŸéòYéJNÿ€€‹éö[ö\ö]‹ô\⁄^ôNùô\ùXÿ[H€‹\ò]‹ê€‹[›\⁄À€‹\ò]‹ê€‹[›€X\ûŸõ^åHHML€Z[ã]⁄YåH€‹\ò]‹ê€‹[››]\Œô[\^Ÿ\‹^Nõõ€ô_H€‹\ò]‹ê€‹[››]\ﬁ€X\ô⁄[éå€›ô\ôõ›À]‹ò\ò[û]⁄\ô_H€‹\ò]‹ê€‹[›õ‹\ò]‹ãX€‹[›\ô\›[Ÿõ^õõ€ôN€X^ZZY⁄õõ€ôN€X\ô⁄[éå‹Y[ôŒåLúÿõ‹ô\éå\€€Yò\äK[[ôKŸYLŸJNÿõ‹ô\ã\òY]\ŒåL›⁄]K\‹XŸNúôK]‹ò\€›ô\ôõ›À]‹ò\ò[û]⁄\ô_H€‹\ò]‹ê€‹[›[\]\ﬁŸõ^õõ€ôNÿõ‹ô\ã]‹å\€€Yò\äK[[ôKŸYLŸJN‹Y[ôÀ]‹éH€‹\ò]‹ê€‹[›[\]\»›[[X\û^ÿ›\ú€‹éú⁄[ù\é‹Y[ôŒåLŸõ€ù]ŸZY⁄çåH€‹\ò]‹ê€‹[›[\]\»[ú]€‹\ò]‹ê€‹[›[\]\»^\ôX^ÿõﬁ\⁄^ö[ôŒòõ‹ô\ãXõﬁ›⁄YåL	N€X^]⁄YåL	NŸõ€ù\⁄^ôNåMúH€‹\ò]‹ê€‹[›[\]\»Xô[Ÿ\‹^Nô‹öYŸÿ\çú€X\ô⁄[éåLHŸX[Ÿ–€€ú›[][€î›\ù€X\ô⁄[éåLúBàYYXJX^]⁄YéL
+^»€‹\ò]‹ê€‹[›‹‹⁄][€éôö^YﬁãZ[ô^åLåN€Yùé‹öY⁄é›‹òÿ[ ò\äK[‹\ò]‹ã]ö\›X[]‹
+H
+»
+Nÿõ›€Nò]]Œ›⁄Yò]]Œ⁄ZY⁄òÿ[ ò\äK[‹\ò]‹ã]ö\›X[ZZY⁄Lö
+HHMú
+N€X^ZZY⁄òÿ[ ò\äK[‹\ò]‹ã]ö\›X[ZZY⁄Lö
+HHMú
+N€X\ô⁄[éåÿõ‹ô\éå\€€Yò\äK[[ôKŸYLŸJNÿõ‹ô\ã\òY]\ŒåMúÿõﬁ\⁄Y›ŒåMúÃH€‹\ò]‹ëX[Ÿ–õŸVŸ]KX€‹[›[‹[è]ùYWH€‹\ò]‹ê€‹[›òX⁄Ÿõ‹‹‹⁄][€éôö^Y⁄[úŸ]åﬁãZ[ô^åLåÿòX⁄Ÿ‹õ›[ôàÃÃYMéHŸX[Ÿ“[\ê€€ù[ù‹Y[ôÀXõ›€NõX^
+Lú[ùäÿYôKX\ôXKZ[úŸ]Xõ›€JJ__BàŸÿ›[Y[ùöXYò\[ô
+[\î›[JN¬à€€ú›€€ò\î›[OYÿ›[Y[ùò‹ôX]Q[[Y[ù
+	‹›[I N›€€ò\î›[Kù^€€ù[ùXàYYXJX^]⁄YéL
+^»€‹\ò]‹ëX[Ÿ‹»õ‹\ò]‹ãYö[\úﬁŸ‹öY][\]KX€€[[úŒõZ[õX^
+YúäHÿ[Y€ãZ][\Œú›\ùH€‹\ò]‹ëX[Ÿ‹»õ‹\ò]‹ã\ŸX\ò⁄Ÿ‹öYX€€[[éåNŸ‹öY\õ›ŒåN€Z[ã]⁄YåH€‹\ò]‹îŸX\ò⁄ÿõﬁ\⁄^ö[ôŒòõ‹ô\ãXõﬁ⁄ZY⁄ç€Z[ãZZY⁄ç€X\ô⁄[éåH€‹\ò]‹ëö[\ú’ŸŸ€^ÿõﬁ\⁄^ö[ôŒòõ‹ô\ãXõﬁŸ‹öYX€€[[éåéŸ‹öY\õ›ŒåNÿ[Y€ã\Ÿ[éú›\ùŸ\‹^Nô‹öY‹XŸKZ][\ŒòŸ[ù\é›⁄Yç€Z[ã]⁄Yç⁄ZY⁄ç€Z[ãZZY⁄ç€X\ô⁄[éå‹Y[ôŒå_BàŸÿ›[Y[ùöXYò\[ô
+€€ò\î›[JN¬à€€ú›ö[\î›[OYÿ›[Y[ùò‹ôX]Q[[Y[ù
+	‹›[I NŸö[\î›[Kù^€€ù[ùXà€‹\ò]‹ëX[Ÿ‹»õ‹\ò]‹ãYö[\úﬁŸ‹öY][\]KX€€[[úŒõZ[õX^
+YúäHÿ[Y€ãZ][\Œú›\ùH€‹\ò]‹ëX[Ÿ‹»õ‹\ò]‹ã\ŸX\ò⁄‹‹⁄][€éúô[]]ôNŸ\‹^Nòõÿ⁄ŒŸ‹öYX€€[[éåNŸ‹öY\õ›ŒåN€Z[ã]⁄YåH€‹\ò]‹ëX[Ÿ‹»õ‹\ò]‹ã\ŸX\ò⁄à€‹\ò]‹îŸX\ò⁄ÿõﬁ\⁄^ö[ôŒòõ‹ô\ãXõﬁ›⁄YåL	N‹Y[ôÀZ[õ[ôKY[ôçúH€‹\ò]‹ëX[Ÿ‹»õ‹\ò]‹ã\ŸX\ò⁄à€‹\ò]‹îŸX\ò⁄€X\û‹‹⁄][€éòXú€€]NﬁãZ[ô^åé›‹çL	N‹öY⁄ç›ò[úŸõ‹õNùò[ú€]VJML	JNŸ\‹^Nô‹öY‹XŸKZ][\ŒòŸ[ù\éÿõﬁ\⁄^ö[ôŒòõ‹ô\ãXõﬁ›⁄YåÕ€Z[ã]⁄YåÕ⁄ZY⁄åÕ€Z[ãZZY⁄åÕ€X\ô⁄[éå‹Y[ôŒåÿõ‹ô\éåÿõ‹ô\ã\òY]\ŒçL	NÿòX⁄Ÿ‹õ›[ôùò[ú‹\ô[ùÿ€€‹éùò\äK[]]Y
+NŸõ€ù\⁄^ôNååú€[ôKZZY⁄å_H€‹\ò]‹ëX[Ÿ‹»õ‹\ò]‹ã\ŸX\ò⁄à€‹\ò]‹îŸX\ò⁄€X\ñ⁄Y[ó^Ÿ\‹^Nõõ€ôHZ[\‹ù[ùH€‹\ò]‹ëX[Ÿ‹»€‹\ò]‹ëö[\ú’ŸŸ€^Ÿ\‹^Nô‹öY‹XŸKZ][\ŒòŸ[ù\éŸ‹öYX€€[[éåéŸ‹öY\õ›ŒåN›⁄Yç⁄ZY⁄ç€Z[ã]⁄Yç€Z[ãZZY⁄ç‹Y[ôŒå€X\ô⁄[éåBà€‹\ò]‹ëX[Ÿ‹»€‹\ò]‹êYò[òŸY‹‹⁄][€éôö^YﬁãZ[ô^éŸ\‹^Nõõ€ôNŸ‹öY][\]KX€€[[úŒõZ[õX^
+YúäNŸÿ\åLú›⁄YõZ[äÃåÿ[ Lù»HMú
+JN€X^]⁄Yòÿ[ Lù»HMú
+N€X^ZZY⁄òÿ[ LöHMú
+N€›ô\ôõ›Œò]]Œ€›ô\úÿ‹õ€XôZ]ö[‹éò€€ùZ[éÿõﬁ\⁄^ö[ôŒòõ‹ô\ãXõﬁ‹Y[ôŒåMÿõ‹ô\éå\€€Yò\äK[[ôJNÿõ‹ô\ã\òY]\ŒåLÿòX⁄Ÿ‹õ›[ôùò\äKXÿ\ô
+Nÿ€€‹éùò\äKZ[ö Nÿõﬁ\⁄Y›ŒåçÃüH€‹\ò]‹ëX[Ÿ‹»€‹\ò]‹êYò[òŸYŸ]K[‹[è]ùYW^Ÿ\‹^Nô‹öYH€‹\ò]‹êYò[òŸYXô[Ÿ\‹^Nô‹öYŸÿ\ç\€Z[ã]⁄YåH€‹\ò]‹êYò[òŸYXô[⁄Y[ó^Ÿ\‹^Nõõ€ô_H€‹\ò]‹êYò[òŸYŸ[X››⁄YåL	N€Z[ã]⁄Yå€Z[ãZZY⁄ç€X\ô⁄[éåH€‹\ò]‹ëö[\îÿ]ôT›]\ﬁ€X\ô⁄[éåŸõ€ù\⁄^ôNåLúÿ€€‹éùò\äK[]]Y
+_H€‹\ò]‹ëö[\îÿ]ôT›]\Œô[\^Ÿ\‹^Nõõ€ô_Bà€‹\ò]‹î€›\òŸTX⁄Ÿ\ûŸ\‹^Nô‹öYŸÿ\ç\€Z[ã]⁄YåBà€‹\ò]‹î€›\òŸUöYŸŸ\ûÿõﬁ\⁄^ö[ôŒòõ‹ô\ãXõﬁŸ\‹^Nôõ^ÿ[Y€ãZ][\ŒòŸ[ù\é⁄ù\›YûKX€€ù[ùú‹XŸKXô]ŸY[éŸÿ\é›⁄YåL	N€Z[ã]⁄Yå€Z[ãZZY⁄ç‹Y[ôŒåLú€X\ô⁄[éåÿõ‹ô\éå\€€Yò\äK[[ôJNÿõ‹ô\ã\òY]\ŒéÿòX⁄Ÿ‹õ›[ôùò\äKXÿ\ô
+Nÿ€€‹éùò\äKZ[ö NŸõ€ùö[ö\ö]›^X[Y€éú›\ùBà€‹\ò]‹î€›\òŸUöYŸŸ\èú‹[û€›ô\ôõ›ŒöY[é›^[›ô\ôõ›Œô[\⁄\Œ›⁄]K\‹XŸNõõ›‹ò\Bà€‹\ò]‹î€›\òŸUöYŸŸ\à›ôﬁŸõ^õõ€ôNÿ€€‹éùò\äK[]]Y
+_Bà€‹\ò]‹î€›\òŸUöYŸŸ\ñÿ\öXKY^[ôY]ùYWH›ôﬁ›ò[úŸõ‹õNúõ›]JNY _Bà€‹\ò]‹î€›\òŸUöYŸŸ\éôõÿ›\À]ö\⁄Xõ^€›][ôNåú€€Yò\äKXúò[ô
+N€›][ôK[ŸôúŸ]åúBà€‹\ò]‹êYò[òŸY€‹\ò]‹î€›\òŸQö[\û€Z[ã]⁄Yå€X\ô⁄[éå‹Y[ôŒçÿõ‹ô\éå\€€Yò\äK[[ôJNÿõ‹ô\ã\òY]\ŒéÿòX⁄Ÿ‹õ›[ôùò\äKXÿ\ô
+_Bà€‹\ò]‹êYò[òŸY€‹\ò]‹î€›\òŸQö[\àXô[Ÿ\‹^Nôõ^ÿ[Y€ãZ][\ŒòŸ[ù\éŸÿ\é€Z[ãZZY⁄ç‹Y[ôŒåÿõ‹ô\ã\òY]\Œç\ÿ›\ú€‹éú⁄[ù\üBà€‹\ò]‹êYò[òŸY€‹\ò]‹î€›\òŸQö[\àXô[ôõÿ›\À]⁄][ã€‹\ò]‹êYò[òŸY€‹\ò]‹î€›\òŸQö[\àXô[ö›ô\ûÿòX⁄Ÿ‹õ›[ôùò\äK\\\ä_Bà€‹\ò]‹î€›\òŸTÿ€‹R[ùÿ€€‹éùò\äK[]]Y
+_Bà€‹\ò]‹êYò[òŸY€‹\ò]‹î€›\òŸQö[\àXô[⁄Y[ó^Ÿ\‹^Nõõ€ô_Bà€‹\ò]‹êYò[òŸY€‹\ò]‹î€›\òŸQö[\à[ú]›\OX⁄X⁄ÿõﬁ^›⁄YåMú⁄ZY⁄åMú€Z[ãZZY⁄å€X\ô⁄[éåÿXÿŸ[ùX€€‹éùò\äKXúò[ô
+_Bà€‹\ò]‹îõ›‹Œö\ ö\ Ÿ]K^ô\õö[À]öX[\õ›‹◊KŸ]KZ[ú›Y‹ò[KYX[ŸÀ\õ›‹◊JHù]€ãõ‹\ò]‹ã\õ› HŸ]KY[\KYX[ŸÀ[\›^Ÿ\‹^Nõõ€ô_H€‹\ò]‹ëö[\ú’ŸŸ€VŸ]KXX›]ôO]ùYW^ÿ€€‹éùò\äKXúò[ô
+Nÿõ‹ô\ãX€€‹éùò\äKXúò[ô
+_BàŸÿ›[Y[ùöXYò\[ô
+ö[\î›[JN¬à€€ú›ŸX\ò⁄ÿY[ô‘›[OYÿ›[Y[ùò‹ôX]Q[[Y[ù
+	‹›[I N‹ŸX\ò⁄ÿY[ô‘›[Kù^€€ù[ùIÀõ‹\ò]‹ã\õ›ÀZXY[ôﬁŸ\‹^Nôõ^ÿ[Y€ãZ][\ŒòŸ[ù\é€Z[ã]⁄YåKõ‹\ò]‹ã\õ›À\€›\òŸKZX€€ûŸ\‹^Nõõ€ôNŸõ^õõ€ô_H€‹\ò]‹îõ›‹÷Ÿ]K[][\K\€›\òŸ\◊Hõ‹\ò]‹ã\õ›À\€›\òŸKZX€€ûŸ\‹^Nö[õ[ôKXõÿ⁄Œ›⁄YåM⁄ZY⁄åM€X\ô⁄[ãZ[õ[ôKY[ôç\ÿ€€‹éùò\äK[]]Y
+_H€‹\ò]‹îŸX\ò⁄ÿY[ôﬁŸ\‹^Nôõ^ÿ[Y€ãZ][\ŒòŸ[ù\éŸÿ\ç‹€Z[ãZZY⁄åN€X\ô⁄[éåúúúÿ€€‹éùò\äK[]]Y
+NŸõ€ù\⁄^ôNåL\H€‹\ò]‹îŸX\ò⁄ÿY[ô÷⁄Y[ó^Ÿ\‹^Nõõ€ôHZ[\‹ù[ùH€‹\ò]‹îõ›‹÷Ÿ]K[ò]]ôK[\›X€€òŸX[YOéõõ›
+Ÿ]K^ô\õö[À]öX[\õ›‹◊JNõõ›
+Ÿ]KZ[ú›Y‹ò[KYX[ŸÀ\õ›‹◊J^›ö\⁄Xö[]NöY[é‹⁄[ù\ãY]ô[ùŒõõ€ô_Kõ‹\ò]‹ã\ŸX\ò⁄\‹[õô\ûŸ\‹^Nö[õ[ôKXõÿ⁄Œ›⁄YåM⁄ZY⁄åMÿõﬁ\⁄^ö[ôŒòõ‹ô\ãXõﬁÿõ‹ô\éåú€€Y€€‹ã[Z^
+[à‹ôÿãò\äKXúò[ô
+HçIKò\äK[[ôJJNÿõ‹ô\ã]‹X€€‹éùò\äKXúò[ô
+Nÿõ‹ô\ã\òY]\ŒçL	Nÿ[ö[X][€éõ‹\ò]‹ã\ŸX\ò⁄\‹[àç‹»[ôX\à[ôö[ö]_PŸ^Yúò[Y\»‹\ò]‹ã\ŸX\ò⁄\‹[û›ﬁ›ò[úŸõ‹õNúõ›]JÕåY __PYYXJôYô\úÀ\ôYXŸY[[›[€éúôYXŸJ^Àõ‹\ò]‹ã\ŸX\ò⁄\‹[õô\ûÿ[ö[X][€éõõ€ô__IŒŸÿ›[Y[ùöXYò\[ô
+ŸX\ò⁄ÿY[ô‘›[JN¬à]ö[\î‹›ô\ê€X[ù\J
+OOûﬂKö[\îôYô\ô[òŸ\”ÿYYYò[ŸKö[\îôYô\ô[òŸ\—õY⁄[ù[ö[\îÿ]ôT]Y]YOTõ€Z\ŸKúô\€€ôJ
+N¬à][XôYY€€ùô\úÿ][€è[ù[¬à€€ú››€ô\ï€‹ö—ö[\èJ
+OOàY[XôYY€€ùô\úÿ][€ââõY[Xô\èÀúõ€OOOI€›€ô\âœ…
+	€‹\ò]‹ê€€XY›YI OÀùò[Y_	…Œâ…Œ¬à€€ú›€€XY›YRYJ
+OOô[XôYY€€ùô\úÿ][€üY[Xô\èÀúõ€OOOI€›€ô\âœ……Œâ
+	€‹\ò]‹ê€€XY›YI OÀùò[Y_	…Œ¬à€€ú›€€XY›YU^ZŸ^OOä‹ùNû€Xô[âÙ'¥/Ù-t`4,4`¥/¥`	ÀŸ[éâÙ'4/¥.4-4.4,4.Ù/¥,Ù.	ÀôXYâÙ(¥/¥.Ùc4.¥/à4/Ù`4/¥`t/4/¥`¥`	ﬂK^éû€Xô[â”‹\ò]‹âÀŸ[éâ—X[‹[\±,[IÀôXYâ÷X[±,^àò^1,qg…ﬂK[éû€Xô[â”‹\ò]‹âÀŸ[éâ”^H⁄]…ÀôXYâ‘ôXY€õIﬂ_V⁄LNãõ[ô›XYŸW_ﬂJV⁄Ÿ^W_	…Œ¬à€€ú››€ô\ï€‹ö”Xô[J
+OOä‹ùNâÙ$¥`t-H4/¥/Ù-t`4,4`¥/¥`4b…À^éâ–∞Ô0Ôà‹\ò]‹õ\âÀ[éâ–[‹\ò]‹ú…ﬂV⁄LNãõ[ô›XYŸW_	–[‹\ò]‹ú… N¬à€€ú››€ô\ï€‹ö”ò[YOJ
+OOî›ö[ô Y[Xô\èÀô\‹^W€ò[Y_	–YZ[ö\›ò]‹â Kùö[J
+_	–YZ[ö\›ò]‹âŒ¬à]€€XY›YP⁄⁄XŸ\—õY⁄[ù[¬àù[ò›[€à⁄[ôŸP€€XY›YJ
+^¬à€€ú›öY]⁄[ôœHHX€€XY›YRY
 
-  const copilotTemplateStyle=document.createElement('style');copilotTemplateStyle.textContent='.operator-copilot-templates{display:grid;gap:8px;margin:8px 0}.operator-copilot-template-list{display:grid;gap:6px}.operator-copilot-template-row{display:flex;align-items:center;gap:6px}.operator-copilot-template-row [data-template-use]{flex:1;min-width:0;text-align:left;overflow-wrap:anywhere}.operator-copilot-template-row button{min-height:36px}.operator-copilot-templates label{display:grid;gap:4px}.operator-copilot-templates input,.operator-copilot-templates textarea{width:100%;box-sizing:border-box;background:var(--card);color:var(--ink);border:1px solid var(--line);border-radius:8px;padding:8px}.operator-copilot-templates textarea{min-height:90px;resize:vertical}@media(max-width:900px){.operator-copilot-template-row button{min-height:44px}.operator-copilot-templates .operator-copilot-actions button{flex:1;min-height:44px}}';document.head.append(copilotTemplateStyle);
-  function contextCount(key,value,language){const count=Math.max(0,Number(value)||0);if(language==='ru'){const rest=count%100,last=rest%10;let form;if(key==='messages')form=rest>=11&&rest<=14?'—Å–æ–æ–±—â–µ–Ω–∏–π':last===1?'—Å–æ–æ–±—â–µ–Ω–∏–µ':last>=2&&last<=4?'—Å–æ–æ–±—â–µ–Ω–∏—è':'—Å–æ–æ–±—â–µ–Ω–∏–π';else if(key==='voices')form=rest>=11&&rest<=14?'—Ç—Ä–∞–Ω—Å–∫—Ä–∏–ø—Ü–∏–π –∞—É–¥–∏–æ':last===1?'—Ç—Ä–∞–Ω—Å–∫—Ä–∏–ø—Ü–∏—è –∞—É–¥–∏–æ':last>=2&&last<=4?'—Ç—Ä–∞–Ω—Å–∫—Ä–∏–ø—Ü–∏–∏ –∞—É–¥–∏–æ':'—Ç—Ä–∞–Ω—Å–∫—Ä–∏–ø—Ü–∏–π –∞—É–¥–∏–æ';else if(key==='documents')form=rest>=11&&rest<=14?'–¥–æ–∫—É–º–µ–Ω—Ç–æ–≤':last===1?'–¥–æ–∫—É–º–µ–Ω—Ç':last>=2&&last<=4?'–¥–æ–∫—É–º–µ–Ω—Ç–∞':'–¥–æ–∫—É–º–µ–Ω—Ç–æ–≤';else form='—Ñ–æ—Ç–æ';return `${count} ${form}`;}const forms={az:{messages:'mesaj',voices:'audio transkripsiyasƒ±',images:'≈ü…ôkil',documents:'s…ôn…ôd'},en:{messages:count===1?'message':'messages',voices:count===1?'audio transcript':'audio transcripts',images:count===1?'photo':'photos',documents:count===1?'document':'documents'}}[language]||{messages:'messages',voices:'audio transcripts',images:'photos',documents:'documents'};return `${count} ${forms[key]}`;}
-  function showCopilotContext(usage){const box=$('operatorAIContextUsage');if(!box)return;box.replaceChildren();if(!usage||!Number.isFinite(Number(usage.messages))){box.hidden=true;return;}box.hidden=false;const language=i18n.language||'en';const number=(value)=>Math.max(0,Number(value)||0);const counts=[['messages',usage?.messages],['voices',usage?.voice_transcriptions],['images',usage?.images],['documents',usage?.documents]].filter(([,value])=>number(value)>0);const summary=document.createElement('span');summary.textContent=copilotText('context')+': '+(counts.length?counts.map(([key,value])=>contextCount(key,value,language)).join(' ¬∑ '):contextCount('messages',0,language));box.append(summary);if(number(usage.saved_visual_observations)){const saved=document.createElement('span');saved.textContent=' ¬∑ '+number(usage.saved_visual_observations)+' '+({ru:'—Å–æ—Ö—Ä–∞–Ω—ë–Ω–Ω—ã—Ö –Ω–∞–±–ª—é–¥–µ–Ω–∏–π —Ñ–æ—Ç–æ',az:'saxlanmƒ±≈ü ≈ü…ôkil m√º≈üahid…ôsi',en:'saved photo observations'}[language]||'saved photo observations');box.append(saved);}const skipped=Array.isArray(usage?.skipped)?usage.skipped:[];if(skipped.length){const intro=document.createElement('span');intro.textContent=` ¬∑ ${copilotText('skipped')}: ${skipped.length}`;box.append(intro);const details=document.createElement('details');const summaryNode=document.createElement('summary');summaryNode.textContent=copilotText('contextDetails');const list=document.createElement('ul');for(const item of skipped){const li=document.createElement('li');const kind=({voice:{ru:'–≥–æ–ª–æ—Å–æ–≤–æ–µ',az:'s…ôs',en:'voice'},image:{ru:'—Ñ–æ—Ç–æ',az:'≈ü…ôkil',en:'photo'},document:{ru:'–¥–æ–∫—É–º–µ–Ω—Ç',az:'s…ôn…ôd',en:'document'},video:{ru:'–≤–∏–¥–µ–æ',az:'video',en:'video'}}[item?.kind]?.[language])||item?.kind||'attachment';li.textContent=kind+' ‚Äî '+mediaSkipReason(item?.reason);list.append(li);}details.append(summaryNode,list);box.append(details);}}
-  const replyText=key=>({action:{ru:'–û—Ç–≤–µ—Ç–∏—Ç—å',az:'Cavabla',en:'Reply'},unavailable:{ru:'–û—Ç–≤–µ—Ç –Ω–µ–¥–æ—Å—Ç—É–ø–µ–Ω: –∏–¥–µ–Ω—Ç–∏—Ñ–∏–∫–∞—Ç–æ—Ä —Å–æ–æ–±—â–µ–Ω–∏—è –Ω–µ —Å–æ—Ö—Ä–∞–Ω—ë–Ω.',az:'Cavab …ôl√ßatan deyil: mesajƒ±n identifikatoru saxlanƒ±lmayƒ±b.',en:'Reply unavailable: the message identifier was not saved.'},copy:{ru:'–ö–æ–ø–∏—Ä–æ–≤–∞—Ç—å —Ç–µ–∫—Å—Ç',az:'M…ôtni kopyala',en:'Copy text'},copied:{ru:'–¢–µ–∫—Å—Ç —Å–∫–æ–ø–∏—Ä–æ–≤–∞–Ω',az:'M…ôtn kopyalandƒ±',en:'Text copied'},copyFailed:{ru:'–ù–µ —É–¥–∞–ª–æ—Å—å —Å–∫–æ–ø–∏—Ä–æ–≤–∞—Ç—å —Ç–µ–∫—Å—Ç',az:'M…ôtni kopyalamaq olmadƒ±',en:'Could not copy text'},closeMenu:{ru:'–ó–∞–∫—Ä—ã—Ç—å –º–µ–Ω—é',az:'Menyunu baƒüla',en:'Close menu'},preview:{ru:'–û—Ç–≤–µ—Ç –Ω–∞ —Å–æ–æ–±—â–µ–Ω–∏–µ',az:'Mesaja cavab',en:'Reply to message'},pending:{ru:'–ü—Ä–µ–¥—ã–¥—É—â–∏–π –æ—Ç–≤–µ—Ç –æ–∂–∏–¥–∞–µ—Ç –ø—Ä–æ–≤–µ—Ä–∫–∏ –æ—Ç–ø—Ä–∞–≤–∫–∏',az:'∆èvv…ôlki cavabƒ±n g√∂nd…ôrilm…ôsi yoxlanmalƒ±dƒ±r',en:'The previous reply needs a send status check'},remove:{ru:'–£–±—Ä–∞—Ç—å —Ü–∏—Ç–∞—Ç—É',az:'Sitatƒ± sil',en:'Remove quote'}}[key]?.[i18n.language]||'Reply');
-  const messageCopyText=message=>String(message?.has_transcription?(message.audio_transcript||message.body||''):(isAttachmentMessage(message)?attachmentCaption(message):message?.body||'')).replace(/\[Attachment pending_processing: contents not read\]/gi,'').replace(/\[CRM:[^\]]*\]/gi,'').trim();
-  const copyControlMarkup=message=>messageCopyText(message)?`<span class="operator-copy-control"><span data-copy-status role="status" aria-live="polite"></span><button type="button" class="operator-copy-message" data-copy-message="${esc(message.id||message.external_id||'')}" aria-label="${esc(replyText('copy'))}" title="${esc(replyText('copy'))}"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><rect x="8" y="8" width="12" height="13" rx="2"/><path d="M16 8V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h3"/></svg></button></span>`:'';
-  const deliveryCopy=state=>({ru:{sent:'–û—Ç–ø—Ä–∞–≤–ª–µ–Ω–æ',delivered:'–î–æ—Å—Ç–∞–≤–ª–µ–Ω–æ',read:'–ü—Ä–æ—á–∏—Ç–∞–Ω–æ',pending:'–û–∂–∏–¥–∞–µ—Ç –æ—Ç–ø—Ä–∞–≤–∫–∏',retrying:'–û—Ç–ø—Ä–∞–≤–∫–∞ –≥–æ—Ç–æ–≤–∏—Ç—Å—è',failed:'–û—à–∏–±–∫–∞ –¥–æ—Å—Ç–∞–≤–∫–∏',unknown:'–°—Ç–∞—Ç—É—Å –Ω–µ–∏–∑–≤–µ—Å—Ç–µ–Ω'},az:{sent:'G√∂nd…ôrilib',delivered:'√áatdƒ±rƒ±lƒ±b',read:'Oxunub',pending:'G√∂nd…ôrilm…ô g√∂zl…ônilir',retrying:'G√∂nd…ôrm…ô hazƒ±rlanƒ±r',failed:'√áatdƒ±rƒ±lma x…ôtasƒ±',unknown:'Status m…ôlum deyil'},en:{sent:'Sent',delivered:'Delivered',read:'Read',pending:'Waiting to send',retrying:'Preparing send',failed:'Delivery failed',unknown:'Status unknown'}}[i18n.language]||{})[state]||state;
-  function retainDeliveryEvidence(previous,page){
-    if(!previous||!sameDialog(previous.dialog,page.dialog))return;
-    const key=m=>m.direction==='outgoing'&&m.source==='connect'&&m.external_id&&m.source_channel_id&&m.source_conversation_id?JSON.stringify([m.id,m.external_id,m.source_channel_id,m.source_conversation_id,m.source_lead_id]):null;
-    const known=new Map((previous.messages||[]).map(m=>[key(m),m]));
-    const rank={sent:1,delivered:2,read:3};
-    for(const message of page.messages||[]){
-      const id=key(message),old=id&&known.get(id);if(!old)continue;
-      if(old.provider_message_id&&message.provider_message_id&&old.provider_message_id!==message.provider_message_id)continue;
-      const before=old.delivery_state,after=message.delivery_state;
-      if((['delivered','read'].includes(before)&&(rank[after]||0)<rank[before])||(before==='sent'&&['pending','retrying','unknown',undefined].includes(after))||(before==='failed'&&['pending','retrying','sent',undefined].includes(after)))message.delivery_state=before;
-    }
-  }
-  function deliveryMarkup(message){
-    if(message.direction!=='outgoing')return '';
-    const state=message.delivery_state;if(!['sent','delivered','read','pending','retrying','failed','unknown'].includes(state))return '';
-    const label=deliveryCopy(state);
-    if(!['sent','delivered','read'].includes(state))return `<span class="operator-delivery-note" data-delivery-state="${esc(state)}" role="status" title="${esc(label)}">${esc(label)}</span>`;
-    const count={sent:1,delivered:2,read:2}[state],width=14+5*(count-1);
-    return `<span class="operator-delivery-ticks" data-delivery-state="${state}" role="img" aria-label="${esc(label)}" title="${esc(label)}"><svg aria-hidden="true" width="${width}" height="14" viewBox="0 0 ${20+7*(count-1)} 20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${Array.from({length:count},(_,index)=>'<path d="m2 10 4 4 10-10" transform="translate('+(index*7)+' 0)"/>').join('')}</svg></span>`;
-  }
-  const completionText=key=>({complete:{ru:'–ó–∞–≤–µ—Ä—à–∏—Ç—å –æ–±—Ä–∞—â–µ–Ω–∏–µ',az:'M√ºraci…ôti tamamla',en:'Complete request'},heading:{ru:'–†–µ–∑—É–ª—å—Ç–∞—Ç –æ–±—Ä–∞—â–µ–Ω–∏—è',az:'M√ºraci…ôtin n…ôtic…ôsi',en:'Request outcome'},resolved:{ru:'–†–µ—à–µ–Ω–æ –∏ –ø–æ–¥—Ç–≤–µ—Ä–∂–¥–µ–Ω–æ',az:'H…ôll edildi v…ô t…ôsdiql…ôndi',en:'Resolved and confirmed'},unknown:{ru:'–†–µ–∫–æ–º–µ–Ω–¥–∞—Ü–∏–∏ –¥–∞–Ω—ã, —Ä–µ–∑—É–ª—å—Ç–∞—Ç –Ω–µ–∏–∑–≤–µ—Å—Ç–µ–Ω',az:'T√∂vsiy…ô verildi, n…ôtic…ô m…ôlum deyil',en:'Advice given, result unknown'},unresolved:{ru:'–ù–µ —Ä–µ—à–µ–Ω–æ',az:'H…ôll edilm…ôyib',en:'Unresolved'},info:{ru:'–ò–Ω—Ñ–æ—Ä–º–∞—Ü–∏–æ–Ω–Ω–∞—è –∫–æ–Ω—Å—É–ª—å—Ç–∞—Ü–∏—è',az:'M…ôlumat m…ôsl…ôh…ôti',en:'Informational'},note:{ru:'–ö–æ–º–º–µ–Ω—Ç–∞—Ä–∏–π —Å–æ—Ç—Ä—É–¥–Ω–∏–∫–∞ (–Ω–µ–æ–±—è–∑–∞—Ç–µ–ª—å–Ω–æ)',az:'∆èm…ôkda≈üƒ±n qeydi (m…ôcburi deyil)',en:'Employee note (optional)'},propose:{ru:'–ü—Ä–µ–¥–ª–æ–∂–∏—Ç—å –¥–æ–±–∞–≤–∏—Ç—å –æ–ø—ã—Ç –≤ –±–∞–∑—É –∑–Ω–∞–Ω–∏–π',az:'T…ôcr√ºb…ôni bilik bazasƒ±na …ôlav…ô etm…ôyi t…ôklif et',en:'Propose adding this experience to Knowledge'},save:{ru:'–ó–∞–≤–µ—Ä—à–∏—Ç—å –æ–±—Ä–∞—â–µ–Ω–∏–µ',az:'M√ºraci…ôti tamamla',en:'Complete request'},case:{ru:'–°–æ–∑–¥–∞—Ç—å –∫–µ–π—Å —Å AI',az:'AI il…ô hal yarat',en:'Create case with AI'},done:{ru:'–û–±—Ä–∞—â–µ–Ω–∏–µ –∑–∞–≤–µ—Ä—à–µ–Ω–æ. –ü—É–±–ª–∏–∫–∞—Ü–∏—è –∑–Ω–∞–Ω–∏—è –Ω–µ –≤—ã–ø–æ–ª–Ω—è–ª–∞—Å—å.',az:'M√ºraci…ôt tamamlandƒ±. Bilik d…ôrc edilm…ôdi.',en:'Request completed. No knowledge was published.'},creating:{ru:'–ü–æ–¥–≥–æ—Ç–æ–≤–∫–∞ –∫–∞–Ω–¥–∏–¥–∞—Ç–∞ –∫–µ–π—Å–∞‚Ä¶',az:'Hal namiz…ôdi hazƒ±rlanƒ±r‚Ä¶',en:'Preparing a case candidate‚Ä¶'},caseReady:{ru:'–ö–∞–Ω–¥–∏–¥–∞—Ç –æ—Ç–∫—Ä—ã—Ç –≤ —Ä–µ–¥–∞–∫—Ç–æ—Ä–µ –∫–µ–π—Å–æ–≤ –¥–ª—è –ø—Ä–æ–≤–µ—Ä–∫–∏.',az:'Namiz…ôd yoxlama √º√ß√ºn hallar redaktorunda a√ßƒ±ldƒ±.',en:'Candidate opened in the case editor for review.'},close:{ru:'–ó–∞–∫—Ä—ã—Ç—å',az:'Baƒüla',en:'Close'}}[key]?.[i18n.language]||'');
-  function notice(text){const node=$('operatorNotice');if(node&&node.textContent!==(text||''))node.textContent=text||'';}
-  const manualCaseCopy=key=>({ru:{intro:'–°–æ–∑–¥–∞—Ç—å –æ–±—Ä–∞—â–µ–Ω–∏–µ –ø–æ —ç—Ç–æ–º—É –¥–∏–∞–ª–æ–≥—É?',pending:'–ü—Ä–µ–¥—ã–¥—É—â–∏–π –∑–∞–ø—Ä–æ—Å –µ—â—ë –Ω–µ –ø–æ–¥—Ç–≤–µ—Ä–∂–¥—ë–Ω. –ú–æ–∂–Ω–æ –ø—Ä–æ–≤–µ—Ä–∏—Ç—å —Ç–æ—Ç –∂–µ –∑–∞–ø—Ä–æ—Å.',check:'–ü—Ä–æ–≤–µ—Ä–∏—Ç—å —Å–æ—Ö—Ä–∞–Ω—ë–Ω–Ω—ã–π –∑–∞–ø—Ä–æ—Å',mismatch:'–°–µ—Ä–≤–µ—Ä –Ω–µ –ø–æ–¥—Ç–≤–µ—Ä–¥–∏–ª —Ç–æ—á–Ω–æ–µ –æ–±—Ä–∞—â–µ–Ω–∏–µ. –°–æ–∑–¥–∞–Ω–∏–µ –ø—Ä–∏–æ—Å—Ç–∞–Ω–æ–≤–ª–µ–Ω–æ; –ø—Ä–æ–≤–µ—Ä—å—Ç–µ –æ–±—Ä–∞—â–µ–Ω–∏–µ –≤ CRM.',storage:'–ù–µ —É–¥–∞–ª–æ—Å—å —Å–æ—Ö—Ä–∞–Ω–∏—Ç—å –∑–∞–ø—Ä–æ—Å –≤ —ç—Ç–æ–º –±—Ä–∞—É–∑–µ—Ä–µ. –û–±—Ä–∞—â–µ–Ω–∏–µ –Ω–µ —Å–æ–∑–¥–∞–≤–∞–ª–æ—Å—å.',cancel:'–ó–∞–∫—Ä—ã—Ç—å'},az:{intro:'Bu dialoq √ºzr…ô m√ºraci…ôt yaradƒ±lsƒ±n?',pending:'∆èvv…ôlki sorƒüu h…ôl…ô t…ôsdiql…ônm…ôyib. Eyni sorƒüunu yoxlamaq olar.',check:'Saxlanmƒ±≈ü sorƒüunu yoxla',mismatch:'Server d…ôqiq m√ºraci…ôti t…ôsdiql…ôm…ôdi. Yaratma dayandƒ±rƒ±lƒ±b; CRM-d…ô m√ºraci…ôti yoxlayƒ±n.',storage:'Sorƒüunu bu brauzerd…ô saxlamaq olmadƒ±. M√ºraci…ôt yaradƒ±lmadƒ±.',cancel:'Baƒüla'},en:{intro:'Create a case for this conversation?',pending:'The previous request is unconfirmed. Check the same request.',check:'Check saved request',mismatch:'The server did not confirm the exact case. Creation is on hold; check the case in CRM.',storage:'Could not save this request in the browser. No case was created.',cancel:'Close'}}[i18n.language]||{})[key]||key;
-  const caseCreationText=key=>({
-    ru:{title:'–ó–∞–≥–æ–ª–æ–≤–æ–∫ –æ–±—Ä–∞—â–µ–Ω–∏—è',description:'–û–ø–∏—Å–∞–Ω–∏–µ –æ–±—Ä–∞—â–µ–Ω–∏—è',employeeRequest:'–ß—Ç–æ —Ç—Ä–µ–±—É–µ—Ç—Å—è —Å–æ—Ç—Ä—É–¥–Ω–∏–∫—É',savedWithoutAccess:'–û–±—Ä–∞—â–µ–Ω–∏–µ —Å–æ–∑–¥–∞–Ω–æ. –£ –≤–∞—Å –Ω–µ—Ç –ø—Ä–∞–≤–∞ –ø—Ä–æ—Å–º–æ—Ç—Ä–∞.',priority:'–ü—Ä–∏–æ—Ä–∏—Ç–µ—Ç',normal:'–û–±—ã—á–Ω—ã–π',high:'–í—ã—Å–æ–∫–∏–π',urgent:'–°—Ä–æ—á–Ω—ã–π'},
-    az:{title:'M√ºraci…ôtin ba≈ülƒ±ƒüƒ±',description:'M√ºraci…ôtin t…ôsviri',employeeRequest:'∆èm…ôkda≈üdan n…ô t…ôl…ôb olunur',savedWithoutAccess:'M√ºraci…ôt yaradƒ±ldƒ±. Baxƒ±≈ü icaz…ôniz yoxdur.',priority:'Prioritet',normal:'Adi',high:'Y√ºks…ôk',urgent:'T…ôcili'},
-    en:{title:'Case title',description:'Case description',employeeRequest:'What the employee needs to do',savedWithoutAccess:'Case created. You do not have permission to view it.',priority:'Priority',normal:'Normal',high:'High',urgent:'Urgent'}
-  }[i18n.language]||{})[key]||key;
-  const manualCaseFlights=new Set();
-  const canCreateManualCase=route=>!route?.lifecycle_enabled||(route.can_send===true&&route.lifecycle?.state==='accepted'&&String(route.lifecycle.operator_id)===String(member?.telegram_id)&&typeof route.lifecycle.id==='string'&&!!route.lifecycle.id&&Number.isSafeInteger(route.lifecycle.revision)&&route.lifecycle.revision>=0);
-  function manualCaseKey(route){
-    const key='tenant.operator.manual-case.'+identity(member)+'.'+String(route.lead_id);
-    if(route.lifecycle?.id){
-      const previous=key+'.'+JSON.stringify([route.channel_id,route.conversation_id,route.lifecycle.id]);
-      try{if(sessionStorage.getItem(key)===null&&sessionStorage.getItem(previous)!==null)return previous;}catch{}
-    }
-    return key;
-  }
-  function hasPendingManualCase(route){
-    try{return sessionStorage.getItem(manualCaseKey(route))!==null;}catch{return false;}
-  }
-  const canOpenManualCase=route=>canCreateManualCase(route)||hasPendingManualCase(route);
-  async function openManualCaseCreate(source,button,isCurrent,external=null){
-    if(button.disabled||$('operatorCreateCaseModal')||!canCreateSupport()||!hasRight('dialogs')||!canOpenManualCase(source))return;
-    button.disabled=true;
-    const owner=identity(member),key=external?JSON.stringify(['external-case',owner,source.channel_id,source.conversation_id,external.revision]):manualCaseKey(source);
-    const same=()=>owner===identity(member)&&canCreateSupport()&&hasRight('dialogs')&&isCurrent();
-    try{
-      let saved;try{saved=JSON.parse(sessionStorage.getItem(key)||'null');}catch{throw Error(manualCaseCopy('mismatch'));}
-      let route={...source};
-      if(!route.channel_id||!route.conversation_id){const history=await api('dialogs/history?'+new URLSearchParams({provider:'connect',lead_id:source.lead_id}));route=history.dialog||{};}
-      if(!same())return;
-      if(route.provider&&(external?!['tiktok','instagram'].includes(route.provider):route.provider!=='connect')||!route.channel_id||!route.conversation_id||String(route.lead_id)!==String(source.lead_id))throw Error(manualCaseCopy('mismatch'));
-      if(saved&&(!saved.payload||String(saved.payload.expected_tenant_id)!==String(member.tenant_id)||String(saved.payload.expected_user_id)!==String(member.telegram_id)||String(saved.payload.lead_id)!==String(route.lead_id)||saved.payload.channel_id!==route.channel_id||saved.payload.conversation_id!==route.conversation_id))throw Error(manualCaseCopy('mismatch'));
-      const modal=document.createElement('div');modal.id='operatorCreateCaseModal';modal.className='operator-complete-modal';
-      const card=document.createElement('section');card.className='operator-complete-card';card.setAttribute('role','dialog');card.setAttribute('aria-modal','true');card.setAttribute('aria-labelledby','operatorCreateCaseTitle');
-      const title=document.createElement('h2');title.id='operatorCreateCaseTitle';title.textContent=t('createTicket');
-      const form=document.createElement('form'),intro=document.createElement('p');intro.textContent=manualCaseCopy('intro');
-      const status=document.createElement('p');status.setAttribute('role','status');status.setAttribute('aria-live','polite');
-      const caseTitleLabel=document.createElement('label'),caseTitle=document.createElement('input');
-      caseTitleLabel.textContent=caseCreationText('title');caseTitle.name='title';caseTitle.required=true;caseTitle.maxLength=160;
-      caseTitleLabel.append(caseTitle);
-      const descriptionLabel=document.createElement('label'),description=document.createElement('textarea');
-      descriptionLabel.textContent=caseCreationText('description');description.required=true;description.maxLength=1000;description.rows=3;
-      description.name='description';descriptionLabel.append(description);
-      const requestLabel=document.createElement('label'),employeeRequest=document.createElement('textarea');
-      requestLabel.textContent=caseCreationText('employeeRequest');
-      employeeRequest.name='employee_request';employeeRequest.required=true;employeeRequest.maxLength=1000;employeeRequest.rows=3;
-      requestLabel.append(employeeRequest);
-      const priorityLabel=document.createElement('label'),priority=document.createElement('select');
-      priorityLabel.textContent=caseCreationText('priority');priority.id='operatorCreateCasePriority';
-      for(const value of ['normal','high','urgent']){
-        const option=document.createElement('option');option.value=value;option.textContent=caseCreationText(value);priority.append(option);
-      }
-      priorityLabel.append(priority);
-      const actions=document.createElement('div'),submit=document.createElement('button'),cancel=document.createElement('button');
-      actions.className='operator-complete-actions';
-      submit.type='submit';submit.className='primary';submit.textContent=t('createTicket');
-      cancel.type='button';cancel.className='outline';cancel.textContent=manualCaseCopy('cancel');
-      actions.append(submit,cancel);form.append(intro,caseTitleLabel,descriptionLabel,requestLabel,priorityLabel,status,actions);
-      card.append(title,form);modal.append(card);document.body.append(modal);
-      const paintSaved=()=>{
-        if(!saved)return;
-        if(saved.payload.description){
-          caseTitle.value=saved.payload.title||saved.payload.description.slice(0,160);caseTitle.disabled=true;
-          description.value=saved.payload.description;description.disabled=true;
-          employeeRequest.value=saved.payload.employee_request||saved.payload.next_steps||'';employeeRequest.disabled=true;
-          priority.value=saved.payload.priority||'normal';priority.disabled=true;
-        }
-        submit.textContent=manualCaseCopy('check');submit.disabled=manualCaseFlights.has(key);
-        status.textContent=manualCaseCopy('pending');
-      };paintSaved();
-      let posting=false;
-      for(const field of [caseTitle,description,employeeRequest]){
-        field.oninput=()=>{field.setCustomValidity('');status.textContent='';};
-      }
-      const dispose=()=>{modal.remove();document.removeEventListener('keydown',onKey,true);for(const type of ['tenant-profile','tenant-auth-invalid','tenant-chat-close','tenant-view'])document.removeEventListener(type,onScope);};const onScope=()=>{if(!same())dispose();};
-      const close=()=>{if(posting)return;dispose();if(same()){button.disabled=false;button.focus();}};cancel.onclick=close;modal.onclick=event=>{if(event.target===modal)close();};
-      const onKey=event=>{if(!modal.isConnected)return;if(event.key==='Escape'){event.preventDefault();event.stopPropagation();close();}else if(event.key==='Tab'){const controls=[...card.querySelectorAll('button,input,select,textarea')].filter(node=>!node.disabled&&!node.hidden);if(!controls.length)return;const first=controls[0],last=controls.at(-1);if(event.shiftKey&&document.activeElement===first){event.preventDefault();last.focus();}else if(!event.shiftKey&&document.activeElement===last){event.preventDefault();first.focus();}else if(!card.contains(document.activeElement)){event.preventDefault();first.focus();}}};document.addEventListener('keydown',onKey,true);for(const type of ['tenant-profile','tenant-auth-invalid','tenant-chat-close','tenant-view'])document.addEventListener(type,onScope);
-      form.onsubmit=async event=>{
-        event.preventDefault();if(posting||manualCaseFlights.has(key)||!same())return;
-        if(!saved?.payload.description){
-          if(!canCreateManualCase(route))return;
-          for(const [field,label] of [[caseTitle,'title'],[description,'description'],[employeeRequest,'employeeRequest']]){
-            if(!field.value.trim()){field.setCustomValidity(caseCreationText(label));field.reportValidity();return;}
-          }
-          const content={title:caseTitle.value.trim(),description:description.value.trim(),employee_request:employeeRequest.value.trim(),priority:priority.value};
-          const base=saved?.payload||{request_id:crypto.randomUUID(),lead_id:route.lead_id,channel_id:route.channel_id,conversation_id:route.conversation_id,
-            expected_tenant_id:member.tenant_id,expected_user_id:member.telegram_id,...(route.lifecycle_enabled?{episode_id:route.lifecycle.id,expected_revision:route.lifecycle.revision}:{})};
-          const proposed={...saved,payload:{...base,...content}};
-          try{sessionStorage.setItem(key,JSON.stringify(proposed));saved=proposed;}catch{status.textContent=manualCaseCopy('storage');return;}
-        }
-        paintSaved();posting=true;manualCaseFlights.add(key);submit.disabled=true;cancel.disabled=true;
-        try{
-          const payload=saved.payload;
-          if(external){
-            await external.create('ticket',payload.request_id,{title:payload.title,description:payload.description,
-              priority:payload.priority,next_steps:payload.employee_request});
-            sessionStorage.removeItem(key);dispose();document.dispatchEvent(new CustomEvent('tenant-support-changed'));
-            external.refresh();return;
-          }
-          const {result:created}=await rawApi(endpoint+'support-tickets',{method:'POST',body:JSON.stringify(payload),
-            signal:window.AbortSignal?.timeout?.(20000)});
-          const ticket=created?.ticket,receipt=created?.create_receipt;
-          const writeOnly=created?.readable===false&&receipt?.request_id===payload.request_id
-            &&String(receipt.tenant_id)===String(payload.expected_tenant_id)&&String(receipt.actor_id)===String(payload.expected_user_id);
-          const readable=created?.readable!==false&&/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(ticket?.id||'')
-            &&String(ticket.tenant_id)===String(payload.expected_tenant_id)&&ticket.create_request_id===payload.request_id
-            &&String(ticket.lead_id)===String(payload.lead_id)&&ticket.channel_id===payload.channel_id&&ticket.conversation_id===payload.conversation_id;
-          if(!writeOnly&&!readable)throw Error(manualCaseCopy('mismatch'));
-          sessionStorage.removeItem(key);dispose();
-          const shown=owner===identity(member)&&hasRight('dialogs')&&sameDialog(route,currentDialog)&&(same()||inDialogsView());
-          if(same()||shown){
-            if(shown&&!canCreateManualCase(currentDialog))button.remove();
-            else if(button.isConnected){button.disabled=false;button.focus({preventScroll:true});}
-            const feedback=shown?$('operatorChatError'):$('supportNotice');
-            if(feedback)feedback.textContent=writeOnly?caseCreationText('savedWithoutAccess'):t('ticketSaved');
-            const event=created.case_created_event;
-            if(readable&&shown&&event?.id==='support-case:'+ticket.id)showLifecycleTimelineEvent(event,'case_created');
-          }
-          if(owner===identity(member))document.dispatchEvent(new CustomEvent('tenant-support-changed'));
-        }catch(error){
-          const rejected=[400,409,413,415].includes(error.status);
-          if(rejected){sessionStorage.removeItem(key);saved=null;}
-          if(route.lifecycle_enabled&&error.status===409&&same()){
-            dispose();button.disabled=false;await openDialog(currentDialog||route,true);
-            if(owner===identity(member)&&sameDialog(route,currentDialog)&&$('operatorChatError'))$('operatorChatError').textContent=error.message;
-            return;
-          }
-          if(modal.isConnected){
-            if(rejected){caseTitle.disabled=false;description.disabled=false;employeeRequest.disabled=false;priority.disabled=false;submit.textContent=t('createTicket');}
-            status.textContent=rejected?error.message:error.message+' '+manualCaseCopy('pending');
-          }
-        }finally{posting=false;manualCaseFlights.delete(key);if(modal.isConnected){submit.disabled=false;cancel.disabled=false;if(!card.contains(document.activeElement))cancel.focus();}}
-      };
-      (saved?cancel:caseTitle).focus();
-    }catch(error){if(same()){const status=$('operatorChatError')||$('supportNotice');if(status)status.textContent=error.message;button.disabled=false;}}
-    finally{if(!same()){$('operatorCreateCaseModal')?.remove();button.disabled=false;}}
-  }
+N¬àõ‹ä€€ú›YŸà…€‹\ò]‹êYŸ[ù	À	€‹\ò]‹î›]I◊JI
+Y
+Kô\ÿXõY]öY]⁄[ôŒ¬à€‹ŸQX[Ÿ ò[ŸKùYJN‹Ÿ[X›YX[Ÿœ[ù[‹Ÿ[X›YX[Ÿ”›€ô\èI…Œ›öY]‘ô]\õëX[Ÿœ[ù[›öY]‘ô]\õëX[Ÿ”›€ô\èI…Œ¬àõ‹ôŸ]X[Ÿ”\›
 
-  const lifecycleText=key=>({takeover:{ru:'–ó–∞–±—Ä–∞—Ç—å —Å–µ–±–µ',az:'√úz…ôrim…ô g√∂t√ºr',en:'Take over'},dismiss:{ru:'–†–∏—Ç–æ—Ä–∏—á–µ—Å–∫–∏–π –≤–æ–ø—Ä–æ—Å',az:'Ritorik sual',en:'Rhetorical question'},accept:{ru:'–ü—Ä–∏–Ω—è—Ç—å –¥–∏–∞–ª–æ–≥',az:'Dialoqu q…ôbul et',en:'Accept dialogue'},start:{ru:'–ù–∞—á–∞—Ç—å –¥–∏–∞–ª–æ–≥',az:'Dialoqa ba≈üla',en:'Start dialogue'},close:{ru:'–ó–∞–≤–µ—Ä—à–∏—Ç—å',az:'Tamamla',en:'Complete'},transfer:{ru:'–ü–µ—Ä–µ–¥–∞—Ç—å',az:'√ñt√ºr',en:'Transfer'},recipient:{ru:'–°–æ—Ç—Ä—É–¥–Ω–∏–∫',az:'∆èm…ôkda≈ü',en:'Employee'},episode:{ru:'–ó–∞–≤–µ—Ä—à—ë–Ω–Ω–æ–µ –æ–±—Ä–∞—â–µ–Ω–∏–µ',az:'Tamamlanmƒ±≈ü m√ºraci…ôt',en:'Completed request'},cancel:{ru:'–û—Ç–º–µ–Ω–∞',az:'L…ôƒüv et',en:'Cancel'},case:{ru:'–û—Ç–ø—Ä–∞–≤–∏—Ç—å –≤ –∫–µ–π—Å—ã',az:'Hallara g√∂nd…ôr',en:'Send to cases'},casePublished:{ru:'–ö–µ–π—Å –æ–ø—É–±–ª–∏–∫–æ–≤–∞–Ω –¥–ª—è –Ω–∞–∑–Ω–∞—á–µ–Ω–Ω–æ–≥–æ –∞–≥–µ–Ω—Ç–∞.',az:'Hal t…ôyin edilmi≈ü agent √º√ß√ºn d…ôrc edildi.',en:'Case published for the assigned agent.'},caseDone:{ru:'–ß–µ—Ä–Ω–æ–≤–∏–∫ –∫–µ–π—Å–∞ —Å–æ–∑–¥–∞–Ω. –ü—É–±–ª–∏–∫–∞—Ü–∏–∏ –Ω–µ –±—ã–ª–æ.',az:'Halƒ±n qaralamasƒ± yaradƒ±ldƒ±. D…ôrc edilm…ôdi.',en:'Case draft created. Nothing was published.'},caseBudget:{ru:'AI –ø—Ä–æ–≤–µ—Ä–∏—Ç –≤—ã–±—Ä–∞–Ω–Ω–æ–µ –æ–±—Ä–∞—â–µ–Ω–∏–µ. –ü–æ–¥—Ç–≤–µ—Ä–∂–¥—ë–Ω–Ω–æ–µ —Ä–µ—à–µ–Ω–∏–µ –ø—É–±–ª–∏–∫—É–µ—Ç—Å—è —Ç–æ–ª—å–∫–æ –¥–ª—è –Ω–∞–∑–Ω–∞—á–µ–Ω–Ω–æ–≥–æ –∞–≥–µ–Ω—Ç–∞ –ø—Ä–∏ –Ω–∞–ª–∏—á–∏–∏ –≤–∞—à–∏—Ö –ø—Ä–∞–≤; –∏–Ω–∞—á–µ —Å–æ—Ö—Ä–∞–Ω—è–µ—Ç—Å—è —á–µ—Ä–Ω–æ–≤–∏–∫ —Å –ø—Ä–∏—á–∏–Ω–æ–π. –ò—Å–ø–æ–ª—å–∑—É–µ—Ç—Å—è –¥–µ–π—Å—Ç–≤—É—é—â–∏–π AI-–±—é–¥–∂–µ—Ç, –±–µ–∑ –¥–æ–ø–æ–ª–Ω–∏—Ç–µ–ª—å–Ω–æ–≥–æ –ø–ª–∞—Ç–Ω–æ–≥–æ –∞–Ω–∞–ª–∏–∑–∞ –≤–ª–æ–∂–µ–Ω–∏–π.',az:'AI se√ßilmi≈ü m√ºraci…ôti yoxlayacaq. T…ôsdiql…ônmi≈ü h…ôll yalnƒ±z h√ºquqlarƒ±nƒ±z olduqda t…ôyin edilmi≈ü agent √º√ß√ºn d…ôrc edilir, …ôks halda s…ôb…ôbi il…ô qaralama saxlanƒ±lƒ±r. M√∂vcud AI b√ºdc…ôsi istifad…ô olunur; …ôlav…ôl…ôr…ô …ôlav…ô √∂d…ôni≈ü yoxdur.',en:'AI checks only the selected completed request. Proven solutions publish to the assigned agent only with your existing permissions; otherwise a draft explains why. Uses the existing AI budget without additional paid attachment analysis.'},casePending:{ru:'–ê–Ω–∞–ª–∏–∑ –µ—â—ë –Ω–µ –∑–∞–≤–µ—Ä—à—ë–Ω. –ü–æ–≤—Ç–æ—Ä–Ω–æ–µ –Ω–∞–∂–∞—Ç–∏–µ –ø—Ä–æ–≤–µ—Ä–∏—Ç —Ç–æ—Ç –∂–µ –∑–∞–ø—Ä–æ—Å, –±–µ–∑ –Ω–æ–≤–æ–≥–æ –ø–ª–∞—Ç–Ω–æ–≥–æ –∑–∞–ø—É—Å–∫–∞.',az:'T…ôhlil h…ôl…ô tamamlanmayƒ±b. T…ôkrar klik eyni sorƒüunu yoxlayƒ±r, yeni √∂d…ôni≈üli i≈ü ba≈ülatmƒ±r.',en:'Analysis is not complete. Clicking again checks the same request without a new paid run.'},caseUnsuitable:{ru:'AI –Ω–µ –Ω–∞—à—ë–ª –º–∞—Ç–µ—Ä–∏–∞–ª–∞, –ø—Ä–∏–≥–æ–¥–Ω–æ–≥–æ –¥–ª—è –æ–±—É—á–µ–Ω–∏—è. –ö–µ–π—Å –Ω–µ —Å–æ–∑–¥–∞–Ω.',az:'AI t…ôlim √º√ß√ºn uyƒüun material tapmadƒ±. Hal yaradƒ±lmadƒ±.',en:'AI found no suitable learning material. No case was created.'},caseFailed:{ru:'–ß–µ—Ä–Ω–æ–≤–∏–∫ –Ω–µ —Å–æ–∑–¥–∞–Ω. –ù–æ–≤—ã–π –ø–ª–∞—Ç–Ω—ã–π –∑–∞–ø—É—Å–∫ –Ω–µ –≤—ã–ø–æ–ª–Ω—è–ª—Å—è. –ü—Ä–æ–≤–µ—Ä—å—Ç–µ —Ä–µ–∑—É–ª—å—Ç–∞—Ç –∞–Ω–∞–ª–∏–∑–∞ –≤ –¥–∏–∞–≥–Ω–æ—Å—Ç–∏–∫–µ.',az:'Qaralama yaradƒ±lmadƒ±. Yeni √∂d…ôni≈üli i≈ü ba≈üladƒ±lmadƒ±. T…ôhlilin n…ôtic…ôsini diaqnostikada yoxlayƒ±n.',en:'No draft was created. No new paid run was started. Review the analysis diagnostic.'},unavailable:{ru:'–î–∏–∞–ª–æ–≥ –±–æ–ª—å—à–µ –Ω–µ–¥–æ—Å—Ç—É–ø–µ–Ω –≤ –≤–∞—à–µ–π –æ—á–µ—Ä–µ–¥–∏.',az:'Dialoq artƒ±q n√∂vb…ônizd…ô …ôl√ßatan deyil.',en:'Dialogue is no longer available in your queue.'},retry:{ru:'–ü–æ–≤—Ç–æ—Ä–∏—Ç—å –ø—Ä–æ–≤–µ—Ä–∫—É',az:'Yenid…ôn yoxla',en:'Check again'}}[key]?.[i18n.language]||key);
-  const lifecycleRequests=new Map(),lifecycleListStates=new Map(),lifecycleInFlight=new Set();
-  let groupReplySwitch=null;
-  function rememberLifecycleListState(route,state){
-    if(!route?.lifecycle_enabled||!state||!Number.isInteger(state.revision))return;
-    const key=contextKey('lifecycle-list',route),previous=lifecycleListStates.get(key);
-    if(!previous||state.revision>=previous.revision)lifecycleListStates.set(key,{state:state.state,revision:state.revision,id:state.id,operator_id:state.operator_id,no_reply_needed:state.no_reply_needed===true});
-  }
-  const queueMode=()=>$('operatorLifecycle')?.value||'all';
-  const ownerOverviewMode=()=>member?.role==='owner'&&(!!embeddedConversation||queueMode()==='all');
-  let ownerOverviewWasActive=false;
-  const rememberOwnerOverviewMode=()=>{ownerOverviewWasActive=ownerOverviewMode();};
-  function setQueueModes(){const select=$('operatorLifecycle');if(!select)return;const value=select.value||'all';select.innerHTML=['all','active','completed'].map(key=>`<option value="${key}">${({all:{ru:'–í—Å–µ –¥–∏–∞–ª–æ–≥–∏',az:'B√ºt√ºn dialoqlar',en:'All dialogues'},active:{ru:'–í —Ä–∞–±–æ—Ç–µ',az:'ƒ∞≈üd…ô',en:'Active'},completed:{ru:'–ó–∞–≤–µ—Ä—à—ë–Ω–Ω—ã–µ',az:'Tamamlanmƒ±≈ü',en:'Completed'}})[key][i18n.language]||key}</option>`).join('');select.value=value;select.setAttribute('aria-label',({ru:'–°–æ—Å—Ç–æ—è–Ω–∏–µ –æ—á–µ—Ä–µ–¥–∏',az:'N√∂vb…ônin v…ôziyy…ôti',en:'Queue state'})[i18n.language]||'Queue state');rememberOwnerOverviewMode();}
-  function reconcileLifecycleRows(){
-    const reconcile=route=>{
-      rememberLifecycleListState(route,route.lifecycle);
-      const state=lifecycleListStates.get(contextKey('lifecycle-list',route));
-      if(!route.lifecycle_enabled||!state||state.revision<=Number(route.lifecycle?.revision??-1))return route;
-      // A successful acceptance/closure receipt can outrun an older list response.
-      return {...route,lifecycle:{...route.lifecycle,...state},
-        ...(['accepted','closed'].includes(state.state)?{missed_call_pending:false}:{})};
-    };
-    rows=rows.map(row=>row.group_sources?.length?{...reconcile(row),group_sources:row.group_sources.map(reconcile)}:reconcile(row));
-    const mode=queueMode(),matches=route=>mode==='all'||(mode==='completed'?['closed','dismissed'].includes(route.lifecycle?.state):!['closed','dismissed'].includes(route.lifecycle?.state)&&!(route.lifecycle_enabled&&route.lifecycle?.state==='waiting'&&route.lifecycle.has_inbound===false));
-    rows=rows.flatMap(row=>{
-      if(!row.group_sources?.length)return matches(row)?[row]:[];
-      const sources=row.group_sources.filter(matches);if(!sources.length)return [];if(sources.length===row.group_sources.length)return [row];
-      // A matching sibling must not keep a completed/outgoing-only route as the card representative.
-      const representative=sources.find(source=>sameDialog(source,row))||sources.reduce((latest,source)=>(Date.parse(source.last_message_at)||0)>(Date.parse(latest.last_message_at)||0)?source:latest);
-      return [{...row,...representative,group_sources:sources,unread_count:Math.max(...sources.map(source=>Number(source.unread_count)||0))}];
-    });
-  }
-  function updateLifecycleList(route,state,fromHistory=false){
-    if(fromHistory){
-      const previous=lifecycleListStates.get(contextKey('lifecycle-list',route));
-      if(!route.lifecycle_enabled||!state||previous&&previous.revision===state.revision&&previous.state===state.state){
-        updateSelectedDialogRows();return;
-      }
-    }
-    rememberLifecycleListState(route,state);reconcileLifecycleRows();renderRows();
-  }
-  const completeAllCopy=key=>({
-    confirmCompany:{ru:'–ü–æ–ø—ã—Ç–∞—Ç—å—Å—è –∑–∞–≤–µ—Ä—à–∏—Ç—å –¥–æ {count} –ø—Ä–∏–Ω—è—Ç—ã—Ö –¥–∏–∞–ª–æ–≥–æ–≤ —Å —É–∫–∞–∑–∞–Ω–Ω–æ–π –∫–æ–º–ø–∞–Ω–∏–µ–π? –ü–µ—Ä–µ–¥ –∑–∞–≤–µ—Ä—à–µ–Ω–∏–µ–º —Å–µ—Ä–≤–µ—Ä –ø—Ä–æ–≤–µ—Ä–∏—Ç –ø—Ä–∏–≤—è–∑–∫—É –∏ –∞–¥—Ä–µ—Å –∫–∞–∂–¥–æ–≥–æ –¥–∏–∞–ª–æ–≥–∞. –ù–µ –ø—Ä–æ—à–µ–¥—à–∏–µ –ø—Ä–æ–≤–µ—Ä–∫—É –∏ –Ω–æ–≤—ã–µ –¥–∏–∞–ª–æ–≥–∏ –æ—Å—Ç–∞–Ω—É—Ç—Å—è –≤ –æ—á–µ—Ä–µ–¥–∏.',az:'≈ûirk…ôt …ôlaq…ôsi olan {count} q…ôbul edilmi≈ü dialoqu tamamlamaƒüa √ßalƒ±≈üaq? Server h…ôr dialoqun ≈üirk…ôtini v…ô √ºnvanƒ±nƒ± yoxlayacaq. Yoxlamadan ke√ßm…ôy…ôn v…ô yeni dialoqlar n√∂vb…ôd…ô qalacaq.',en:'Try to complete up to {count} accepted dialogues with a company link? The server will verify each link and dialogue address before completing it. New dialogues and any that fail verification stay open.'},
-    title:{ru:'–û—Ç–º–µ—Ç–∏—Ç—å –≤—Å–µ –¥–∏–∞–ª–æ–≥–∏ –∑–∞–≤–µ—Ä—à—ë–Ω–Ω—ã–º–∏',az:'B√ºt√ºn dialoqlarƒ± tamamlanmƒ±≈ü i≈üar…ôl…ô',en:'Mark all dialogues completed'},
-    loading:{ru:'–ü—Ä–æ–≤–µ—Ä—è—é –¥–æ—Å—Ç—É–ø–Ω—ã–µ –¥–∏–∞–ª–æ–≥–∏‚Ä¶',az:'∆èl√ßatan dialoqlar yoxlanƒ±lƒ±r‚Ä¶',en:'Checking accessible dialogues‚Ä¶'},
-    checking:{ru:'–ü—Ä–æ–≤–µ—Ä–µ–Ω–æ –∏—Å—Ç–æ—á–Ω–∏–∫–æ–≤: {count}. –ü–æ–∫–∞ –Ω–∏—á–µ–≥–æ –Ω–µ –∏–∑–º–µ–Ω–µ–Ω–æ.',az:'Yoxlanƒ±lmƒ±≈ü m…ônb…ôl…ôr: {count}. H…ôl…ô he√ß n…ô d…ôyi≈üm…ôyib.',en:'Sources checked: {count}. Nothing changed yet.'},
-    applying:{ru:'–ó–∞–≤–µ—Ä—à–µ–Ω–æ: {done}. –û—Å—Ç–∞–ª–æ—Å—å –ø—Ä–æ–≤–µ—Ä–∏—Ç—å: {remaining}.',az:'Tamamlandƒ±: {done}. Qalan: {remaining}.',en:'Completed: {done}. Remaining: {remaining}.'},
-    confirm:{ru:'–ó–∞–≤–µ—Ä—à–∏—Ç—å {count} –∏—Å—Ç–æ—á–Ω–∏–∫–æ–≤ –¥–∏–∞–ª–æ–≥–æ–≤ –≤–æ –≤—Å–µ–π –¥–æ—Å—Ç—É–ø–Ω–æ–π –æ—á–µ—Ä–µ–¥–∏ (—Ñ–∏–ª—å—Ç—Ä—ã –Ω–µ —É—á–∏—Ç—ã–≤–∞—é—Ç—Å—è)? –ë—É–¥—É—Ç –∑–∞–≤–µ—Ä—à–µ–Ω—ã —Ç–æ–ª—å–∫–æ –ø—Ä–∏–Ω—è—Ç—ã–µ –≤–∞–º–∏ –¥–∏–∞–ª–æ–≥–∏. –ù–æ–≤—ã–µ –¥–∏–∞–ª–æ–≥–∏ –Ω–µ –∏–∑–º–µ–Ω—è—Ç—Å—è. –ß—É–∂–∏–µ –ø—Ä–∏–Ω—è—Ç—ã–µ –¥–∏–∞–ª–æ–≥–∏ –Ω–µ –∏–∑–º–µ–Ω—è—Ç—Å—è. –ù–µ–ø—Ä–æ—á–∏—Ç–∞–Ω–Ω—ã–µ —Å–æ–æ–±—â–µ–Ω–∏—è –æ—Å—Ç–∞–Ω—É—Ç—Å—è –Ω–µ–ø—Ä–æ—á–∏—Ç–∞–Ω–Ω—ã–º–∏.',az:'B√ºt√ºn …ôl√ßatan n√∂vb…ôd…ô {count} dialoq m…ônb…ôyi tamamlansƒ±n (filtrl…ôr n…ôz…ôr…ô alƒ±nmƒ±r)? Yalnƒ±z q…ôbul etdiyiniz dialoqlar tamamlanacaq. Yeni dialoqlar d…ôyi≈üm…ôy…ôc…ôk. Ba≈üqalarƒ±nƒ±n q…ôbul etdiyi dialoqlar v…ô oxunmamƒ±≈ü sayƒüaclar d…ôyi≈üm…ôy…ôc…ôk.',en:'Complete {count} dialogue sources across your accessible queue (filters ignored)? Only dialogue sources accepted by you will be completed. New items will not change. Items accepted by others and unread counters will not change.'},
-    done:{ru:'–ó–∞–≤–µ—Ä—à–µ–Ω–æ: {done}. –ü—Ä–æ–ø—É—â–µ–Ω–æ –∏–∑-–∑–∞ –∏–∑–º–µ–Ω–µ–Ω–∏–π –∏–ª–∏ –¥–æ—Å—Ç—É–ø–∞: {skipped}. –ù–µ –ø–æ–¥—Ç–≤–µ—Ä–∂–¥–µ–Ω–æ: {unknown}. –ù–µ –æ–±—Ä–∞–±–æ—Ç–∞–Ω–æ: {remaining}.',az:'Tamamlandƒ±: {done}. D…ôyi≈üiklik v…ô ya giri≈ü s…ôb…ôbind…ôn buraxƒ±ldƒ±: {skipped}. T…ôsdiql…ônm…ôdi: {unknown}. ƒ∞≈ül…ônm…ôdi: {remaining}.',en:'Completed: {done}. Skipped after changes or access restrictions: {skipped}. Unconfirmed: {unknown}. Not processed: {remaining}.'},
-    interrupted:{ru:'–û–ø–µ—Ä–∞—Ü–∏—è –ø—Ä–µ—Ä–≤–∞–Ω–∞. –°–æ—Ö—Ä–∞–Ω–µ–Ω–æ: {done}. –ü—Ä–æ–ø—É—â–µ–Ω–æ: {skipped}. –†–µ–∑—É–ª—å—Ç–∞—Ç –Ω–µ –ø–æ–¥—Ç–≤–µ—Ä–∂–¥—ë–Ω: {unknown}. –ù–µ –æ–±—Ä–∞–±–æ—Ç–∞–Ω–æ: {remaining}. –û–±–Ω–æ–≤–∏—Ç–µ —Å–ø–∏—Å–æ–∫ –ø–µ—Ä–µ–¥ –Ω–æ–≤–æ–π –ø–æ–ø—ã—Ç–∫–æ–π.',az:'∆èm…ôliyyat dayandƒ±rƒ±ldƒ±. Saxlanƒ±ldƒ±: {done}. Buraxƒ±ldƒ±: {skipped}. T…ôsdiql…ônm…ôdi: {unknown}. ƒ∞≈ül…ônm…ôdi: {remaining}. Yenid…ôn c…ôhd etm…ôzd…ôn …ôvv…ôl siyahƒ±nƒ± yenil…ôyin.',en:'Operation interrupted. Saved: {done}. Skipped: {skipped}. Unconfirmed: {unknown}. Not processed: {remaining}. Refresh the list before trying again.'},
-    excluded:{ru:'–ù–µ –≤–∫–ª—é—á–µ–Ω–æ –≤ –æ–ø–µ—Ä–∞—Ü–∏—é: {excluded} (–Ω–µ—Ç –≤—Ö–æ–¥—è—â–µ–≥–æ —Å–æ–æ–±—â–µ–Ω–∏—è: {noInbound}; –ø—Ä–∏–Ω—è—Ç–æ –¥—Ä—É–≥–∏–º —Å–æ—Ç—Ä—É–¥–Ω–∏–∫–æ–º: {otherOwner}; –¥–µ–π—Å—Ç–≤–∏–µ –Ω–µ–¥–æ—Å—Ç—É–ø–Ω–æ: {unavailable}). –≠—Ç–∏ –¥–∏–∞–ª–æ–≥–∏ –Ω–µ –∏–∑–º–µ–Ω–µ–Ω—ã.',az:'∆èm…ôliyyata daxil edilm…ôdi: {excluded} (g…ôl…ôn mesaj yoxdur: {noInbound}; ba≈üqa …ôm…ôkda≈ü q…ôbul edib: {otherOwner}; …ôm…ôliyyat …ôl√ßatan deyil: {unavailable}). Bu dialoqlar d…ôyi≈üdirilm…ôdi.',en:'Not included in this operation: {excluded} (no incoming message: {noInbound}; accepted by another employee: {otherOwner}; action unavailable: {unavailable}). These dialogues were not changed.'},
-    empty:{ru:'–ù–µ—Ç –¥–æ—Å—Ç—É–ø–Ω—ã—Ö –¥–∏–∞–ª–æ–≥–æ–≤ –¥–ª—è –∑–∞–≤–µ—Ä—à–µ–Ω–∏—è.',az:'Tamamlamaq √º√ß√ºn …ôl√ßatan dialoq yoxdur.',en:'No eligible dialogues to complete.'},
-    limit:{ru:'–ù–µ —É–¥–∞–ª–æ—Å—å –ø–æ–ª—É—á–∏—Ç—å –ø–æ–ª–Ω—É—é –æ—á–µ—Ä–µ–¥—å. –ù–∏—á–µ–≥–æ –Ω–µ –∏–∑–º–µ–Ω–µ–Ω–æ.',az:'Tam n√∂vb…ôni …ôld…ô etm…ôk m√ºmk√ºn olmadƒ±. He√ß n…ô d…ôyi≈üm…ôdi.',en:'Could not obtain the complete queue. Nothing changed.'}
-  }[key]?.[i18n.language]||key);
-  function completeAllNotice(text){const node=$('operatorBulkCompletionStatus');if(node){node.textContent=text||'';node.hidden=!text;}}
-  let completeAllBusy=false;
-  async function completeAllDialogs(){
-    const button=$('operatorCompleteAll');
-    if(completeAllBusy||!hasRight('dialogs'))return;
-    const owner=identity(member),version=epoch,current=()=>owner===identity(member)&&version===epoch&&hasRight('dialogs');
-    completeAllBusy=true;button.disabled=true;
-    let done=0,skipped=0,unknown=0,remaining=0,applying=false,companyGate=false;
-    const excluded={noInbound:0,otherOwner:0,unavailable:0,company:0,noReply:0};
-    let completedView=null;
-    const exclusionSummary=()=>completeAllCopy('excluded').replace('{excluded}',String(Object.values(excluded).reduce((a,b)=>a+b,0))).replace('{noInbound}',String(excluded.noInbound)).replace('{otherOwner}',String(excluded.otherOwner)).replace('{unavailable}',String(excluded.unavailable));
-    const withExclusions=text=>text+' '+exclusionSummary()+
-      (excluded.company?' '+companyCloseText('bulkChoice').replace('{count}',String(excluded.company)):'')+
-      (excluded.noReply?' '+companyCloseText('bulkWaiting').replace('{count}',String(excluded.noReply)):'');
-    try{
-      completeAllNotice(completeAllCopy('loading'));
-      // Snapshot every page before asking for confirmation. Never fetch more
-      // candidates after approval: new arrivals must not join this operation.
-      const routes=new Map(),offsets=new Set();let offset=0;
-      while(offset!==null){
-        if(!current())return;
-        if(offsets.has(offset)||offsets.size>=1000)throw Error(completeAllCopy('limit'));
-        offsets.add(offset);
-        const page=await api('dialogs?'+new URLSearchParams({offset,completion_preview:1,lifecycle:'active'}));
-        if(!current())return;
-        if(page.completion_preview!==true)throw Error(completeAllCopy('limit'));
-        for(const row of page.dialogs||[])for(const route of row.group_sources?.length?row.group_sources:[row]){
-          if(route.provider==='connect'&&route.lifecycle_enabled&&['waiting','accepted'].includes(route.lifecycle?.state))routes.set(dialogKey(route),route);
-        }
-        completeAllNotice(completeAllCopy('checking').replace('{count}',String(routes.size)));
-        offset=page.next_offset??null;
-      }
-      const candidates=[];
-      for(const route of routes.values()){
-        if(!current())return;
-        // Preparation uses the server's read-only, authorized batch snapshot.
-        // Existing mutations still recheck ownership, source grants and tokens.
-        const fresh=route,state=fresh?.lifecycle;
-        if(!fresh.lifecycle_enabled||!Number.isInteger(state?.revision)){excluded.unavailable++;continue;}
-        if(state.bulk_company_gate)companyGate=true;
-        if(state.bulk_company_gate==='choose'){excluded.company++;continue;}
-        if(state.bulk_company_gate==='no_reply_separate'){excluded.noReply++;continue;}
-        if(state.state==='waiting'&&(state.bulk_waiting===true||state.no_reply_needed===true||(!('bulk_waiting' in state)&&state.can_dismiss===true))){excluded.noReply++;continue;}
-        const action=state.state==='accepted'&&state.can_close&&String(state.operator_id)===String(member.telegram_id)?'close':null;
-        if(!action){
-          if(state.state==='waiting'&&state.has_inbound===false)excluded.noInbound++;
-          else if(state.state==='accepted'&&String(state.operator_id)!==String(member.telegram_id))excluded.otherOwner++;
-          else excluded.unavailable++;
-          continue;
-        }
-        candidates.push({route:fresh,payload:{provider:fresh.provider,channel_id:fresh.channel_id,conversation_id:fresh.conversation_id,lead_id:fresh.lead_id,action,expected_revision:state.revision,request_id:crypto.randomUUID()}});
-      }
-      if(!current())return;
-      if(!candidates.length){completeAllNotice(withExclusions(completeAllCopy('empty')));return;}
-      if(!window.confirm(withExclusions(completeAllCopy(companyGate?'confirmCompany':'confirm').replace('{count}',String(candidates.length))))){completeAllNotice('');return;}
-      applying=true;remaining=candidates.length;
-      for(const {route,payload} of candidates){
-        if(!current())return;
-        remaining--;
-        completeAllNotice(completeAllCopy('applying').replace('{done}',String(done)).replace('{remaining}',String(remaining+1)));
-        try{
-          // The existing mutation locks and rechecks permissions, revision and
-          // inbound ID and writes its own idempotent receipt and audit record.
-          const result=await api('dialogs_lifecycle','POST',payload);
-          if(!current())return;
-          if(!result.lifecycle||result.lifecycle.state!=='closed'||!Number.isInteger(result.lifecycle.revision)||result.lifecycle.revision<=payload.expected_revision){unknown++;break;}
-          done++;updateLifecycleList(route,result.lifecycle);
-          if(sameDialog(route,currentDialog)&&Number(currentDialog.lifecycle?.revision??-1)<=result.lifecycle.revision){
-            if(currentPage){
-              currentDialog={...currentDialog,can_send:false,lifecycle:{...currentDialog.lifecycle,...result.lifecycle,can_close:false,can_transfer:false}};
-              currentPage.dialog=currentDialog;renderDialog(currentPage,{suppressRead:true});
-              completedView={route:currentDialog,revision:openRevision,serial:dialogReadSerial};
-            }
-          }
-        }catch(error){
-          if(!current())return;
-          if(error.status===422&&route.lifecycle?.bulk_company_gate==='prelinked_unverified')excluded.company++;
-          else if([403,404,409].includes(error.status))skipped++;
-          else {unknown++;break;} // Network ambiguity: do not blindly retry.
-        }
-      }
-      if(current())completeAllNotice(withExclusions(completeAllCopy(unknown?'interrupted':'done').replace('{done}',String(done)).replace('{skipped}',String(skipped)).replace('{unknown}',String(unknown)).replace('{remaining}',String(remaining))));
-    }catch(error){if(current())completeAllNotice(applying?withExclusions(completeAllCopy('interrupted').replace('{done}',String(done)).replace('{skipped}',String(skipped)).replace('{unknown}',String(unknown+1)).replace('{remaining}',String(remaining))):error.message);}
-    finally{
-      completeAllBusy=false;if(button.isConnected)button.disabled=false;
-      if(completedView)void refreshCompletedViewActions(completedView,current);
-    }
-  }
-  async function refreshCompletedViewActions(view,current){
-    // The receipt proves the transition, not fresh permissions. Retrieve only
-    // the selected route's capability and leave history/scroll/reminders alone.
-    const revision=view.route.lifecycle.revision;
-    const same=()=>current()&&inDialogsView()&&
-      sameDialog(currentDialog,view.route)&&currentPage&&
-      view.revision===openRevision&&view.serial===dialogReadSerial&&
-      currentDialog.lifecycle?.revision===revision;
-    if(!same())return;
-    try{
-      const fresh=(await api('dialogs/history?'+dialogueHistoryQuery(view.route)))?.dialog;
-      if(!same()||!sameDialog(fresh,view.route)||fresh.lifecycle?.revision!==revision||
-        fresh.lifecycle?.state!==view.route.lifecycle.state)return;
-      const startHost=$('operatorAcceptAction'),primaryHost=$('operatorPrimaryAction');
-      if(!startHost||!primaryHost)return;
-      const missing=new Set();
-      if(fresh.lifecycle.can_start===true&&!startHost.querySelector('[data-operator-lifecycle="start"]'))missing.add('start');
-      const transferNew=canSidebarTransfer(fresh)&&!$('operatorSidebarTransfer');
-      if(!missing.size&&!transferNew)return;
-      Object.assign(currentDialog.lifecycle,{can_start:fresh.lifecycle.can_start,can_transfer:fresh.lifecycle.can_transfer});
-      currentPage.dialog=currentDialog;
-      if(transferNew)renderDialog(currentPage,{suppressRead:true});
-      else renderLifecycleActions(currentDialog,primaryHost,missing);
-    }catch{} // Keep actions disabled until the server confirms them.
-  }
-  let closeLifecycleModal=()=>{};
-  function removeLifecycleDialog(route){
-    dialogPageCache.delete(pageCacheKey(route));
-    forgetDialogPreview(route);
-    rows=rows.filter(row=>!sameDialog(row,route));
-    if(sameDialog(selectedDialog,route)){selectedDialog=null;selectedDialogOwner='';}
-    if(sameDialog(viewReturnDialog,route)){viewReturnDialog=null;viewReturnDialogOwner='';}
-    if(sameDialog(currentDialog,route)){
-      closeDialog(true,true);
-      const state={...history.state};for(const key of ['operatorDialog','operatorDialogOwner','operatorDialogHistoryEntry','operatorHelper'])delete state[key];history.replaceState(state,'');
-    }
-    helperDrafts.delete(contextKey('helper',route));
-    for(const kind of ['draft','incoming-case-draft'])try{sessionStorage.removeItem(contextKey(kind,route));}catch{}
-    closeLifecycleModal();
-    if($('operatorRows'))renderRows();
-  }
-  const removalCopy=()=>({
-    ru:{label:'–£–¥–∞–ª–∏—Ç—å –¥–∏–∞–ª–æ–≥',confirm:'–£–±—Ä–∞—Ç—å —ç—Ç–æ—Ç –¥–∏–∞–ª–æ–≥ –∏–∑ —Å–ø–∏—Å–∫–∞ –Ω–∞ –≤—ã–±—Ä–∞–Ω–Ω–æ–º –∫–∞–Ω–∞–ª–µ? –ü–µ—Ä–µ–ø–∏—Å–∫–∞ —Å–æ—Ö—Ä–∞–Ω–∏—Ç—Å—è. –ù–æ–≤–æ–µ —Å–æ–æ–±—â–µ–Ω–∏–µ –∫–ª–∏–µ–Ω—Ç–∞ –≤–µ—Ä–Ω—ë—Ç –¥–∏–∞–ª–æ–≥ –≤ —Å–ø–∏—Å–æ–∫.',done:'–î–∏–∞–ª–æ–≥ —É–¥–∞–ª—ë–Ω –∏–∑ —Å–ø–∏—Å–∫–∞.',failed:'–ù–µ —É–¥–∞–ª–æ—Å—å –ø–æ–¥—Ç–≤–µ—Ä–¥–∏—Ç—å —É–¥–∞–ª–µ–Ω–∏–µ –¥–∏–∞–ª–æ–≥–∞.'},
-    az:{label:'Dialoqu sil',confirm:'Bu dialoq se√ßilmi≈ü kanalƒ±n siyahƒ±sƒ±ndan silinsin? Yazƒ±≈üma saxlanƒ±lacaq. M√º≈üt…ôrinin yeni mesajƒ± dialoqu siyahƒ±ya qaytaracaq.',done:'Dialoq siyahƒ±dan silindi.',failed:'Dialoqun silinm…ôsi t…ôsdiql…ônm…ôdi.'},
-    en:{label:'Delete conversation',confirm:'Remove this conversation from the selected channel‚Äôs list? The history will be kept. A new customer message will bring it back.',done:'Conversation removed from the list.',failed:'Conversation removal could not be confirmed.'}
-  }[i18n.language]);
-  function removalButton(route, menu, same){
-    const button=document.createElement('button');
-    button.type='button';button.className='danger';button.dataset.operatorRemoveDialog='true';
-    button.textContent=removalCopy().label;
-    const owner=identity(member);
-    let requestId;
-    button.onclick=async()=>{
-      if(button.disabled||!same()||!window.confirm(removalCopy().confirm))return;
-      requestId ||= crypto.randomUUID();
-      button.disabled=true;
-      const proof={provider:route.provider,channel_id:route.channel_id,conversation_id:route.conversation_id,lead_id:route.lead_id};
-      try{
-        const result=await api('dialogs/remove','POST',{...proof,request_id:requestId,confirmed:true});
-        if(!result?.removed||Object.keys(proof).some(key=>String(result[key])!==String(proof[key])))throw Error('invalid_receipt');
-        if(owner!==identity(member))return;
-        menu.open=false;
-        listRevision++;listFlight=null;lastListAt=0;
-        removeLifecycleDialog(route);
-        await refresh(false,false,{suppressRead:true});
-        if(owner===identity(member))notice(removalCopy().done);
-      }catch(error){
-        if(same())$('operatorChatError').textContent=error.status===403?t('noAccess'):removalCopy().failed;
-      }finally{if(button.isConnected)button.disabled=false;}
-    };
-    return button;
-  }
-  function showLifecycleTransferReceipt(route,event){
-    // Drop the old route and its messages before showing the confirmed handoff.
-    removeLifecycleDialog(route);
-    if(event?.kind!=='transfer'||!validOperatorEvent(event)||!$('view-dialogs')?.classList.contains('active'))return;
-    const header=$('operatorConversationHeader'),content=$('operatorConversationContent');
-    if(!header||!content)return;
-    header.innerHTML=`<button type="button" class="operator-back-to-list" data-operator-back aria-label="${esc(t('backToList'))}" title="${esc(t('backToList'))}">‚Äπ</button><div class="operator-conversation-empty">${esc(t('dialogs'))}</div>`;
-    content.innerHTML='<section id="operatorTransferConfirmation" class="operator-dialog-shell"><div id="chatRows" class="operator-chat-history" role="status"></div></section>';
-    placeOperatorEvents($('chatRows'),{operator_events:[event]});
-    $('operatorWorkspace').dataset.selected='true';
-    $('operatorDialogs').dataset.conversationOpen='true';
-    header.querySelector('[data-operator-back]').focus();
-  }
-  function lifecycleUnavailable(error,route){
-    if(route?.lifecycle_enabled&&[403,404,409].includes(error.status)){removeLifecycleDialog(route);notice(lifecycleText('unavailable'));return true;}return false;
-  }
-  function showLifecycleTimelineEvent(event,kind){
-    if(!currentPage||!sameDialog(currentPage.dialog,currentDialog)||event?.kind!==kind||!validOperatorEvent(event))return;
-    retainOperatorEvents(currentPage,kind==='case_created'?{case_created_events:[event]}:{operator_events:[event]});
-    const chat=$('chatRows');
-    if(!chat)return;
-    const follow=atBottom(chat),top=chat.scrollTop,anchor=follow?null:timelineViewportAnchor(chat);
-    placeOperatorEvents(chat,currentPage);
-    setTimelineScroll(chat,follow?chat.scrollHeight:timelineScrollTop(top,anchor),true);
-  }
-  function applyLifecycleReceipt(route,action,result){
-    const state=result.lifecycle,controls=result.controls;
-    const accepted=action==='accept'||action==='start';
-    if(!currentPage||!sameDialog(currentPage.dialog,route)||!state||
-       state.revision!==Number(route.lifecycle?.revision)+1||
-       String(state.operator_id)!==String(member.telegram_id)||
-       state.state!==(accepted?'accepted':'closed'))return;
-    showLifecycleTimelineEvent(result.operator_event,action);
-    const previous=currentDialog.lifecycle;
-    if(Number(previous?.revision)>=state.revision)return;
-    const {company_completion,group_restart_episode_id,...prior}=previous||{};
-    const lifecycle={...prior,can_accept:false,can_dismiss:false,can_takeover:false,
-      can_close:accepted,can_transfer:false,can_start:false,can_submit_case:false,
-      no_reply_needed:false,...controls?.lifecycle,...state};
-    if(controls?.closed_episode){
-      const episode=controls.closed_episode;
-      lifecycle.completed_episodes=[episode,...(prior.completed_episodes||[]).filter(old=>old.id!==episode.id)].slice(0,20);
-    }
-    const canSend=accepted&&controls?.can_send===true&&
-      !currentDialog.archive_read_only&&!currentDialog.owner_overview_read_only&&!currentDialog.search_overview_read_only;
-    // A pre-transition read of this view must not replace the receipt or
-    // remove a dialogue the server has just confirmed is ours.
-    dialogReadSerial++;
-    pendingDialogRoute=null;
-    $('operatorConversationContent')?.setAttribute('aria-busy','false');
-    currentDialog={...currentDialog,lifecycle,can_send:canSend,send_block_reason:canSend?'':'dialog_accept_required',missed_call_pending:false};
-    if(controls?.group_work_revision){
-      delete lifecycle.group_available;
-      currentDialog.group_work_revision=controls.group_work_revision;
-    }
-    selectedDialog=currentDialog;
-    currentPage={...currentPage,dialog:currentDialog,scroll_to_latest:false};
-    renderDialog(currentPage,{suppressRead:true});
-    if(accepted)window.tenantDialogueCompany?.refresh?.();
-  }
-  function applyGroupParticipationReceipt(route,action,result){
-    const controls=result.controls,lifecycle=controls?.lifecycle;
-    showLifecycleTimelineEvent(result.operator_event,action);
-    if(!currentPage||!sameDialog(currentPage.dialog,route)||!lifecycle?.group_work||
-       !Number.isSafeInteger(lifecycle.revision)||lifecycle.revision<=Number(currentDialog.lifecycle?.revision??-1)||
-       currentDialog.archive_read_only||currentDialog.owner_overview_read_only||currentDialog.search_overview_read_only)return;
-    const canSend=action==='join_group'&&controls.can_send===true;
-    currentDialog={...currentDialog,...controls.group_dialog,lifecycle:{...currentDialog.lifecycle,...lifecycle},
-      group_work_revision:controls.group_work_revision,can_send:canSend,
-      send_block_reason:canSend?'':controls.group_dialog?.send_block_reason||'dialog_accept_required'};
-    selectedDialog=currentDialog;
-    currentPage={...currentPage,dialog:currentDialog,scroll_to_latest:false};
-    renderDialog(currentPage,{suppressRead:true});
-  }
-  async function lifecycleAction(route,action,button,target,episodeId){
-    if(button.disabled||!sameDialog(route,currentDialog))return;
-    const groupId=route.lifecycle?.group_work?.id||route.lifecycle?.group_restart_episode_id;
-    const version=epoch,view=openRevision,key=contextKey('lifecycle',route)+'.'+version+'.'+route.lifecycle?.revision+'.'+action+'.'+(target||'')+'.'+(episodeId||'');
-    if(lifecycleInFlight.has(key))return;
-    let payload=lifecycleRequests.get(key);
-    if(!payload){payload={provider:route.provider,channel_id:route.channel_id,conversation_id:route.conversation_id,lead_id:route.lead_id,action,expected_revision:route.lifecycle?.revision,request_id:crypto.randomUUID(),...(target?{target_employee_id:Number(target)}:{}),...(action==='dismiss'?{message_id:route.lifecycle?.last_inbound_id,individual_no_reply:true}:{}),...(episodeId?{episode_id:episodeId}:{}),...(action==='close'?{company_choice:'unchanged'}:{}),...(groupId?{expected_group_episode_id:groupId}:{})};lifecycleRequests.set(key,payload);}
-    lifecycleInFlight.add(key);button.disabled=true;
-    const participation=action==='join_group'||action==='leave_group';
-    const confirmingGroup=route.lifecycle?.group_available&&['accept','start'].includes(action);
-    const originalLabel=button.textContent;
-    const pendingLabel=confirmingGroup||participation
-      ?groupWorkText(({accept:'accepting',start:'starting',join_group:'joining',leave_group:'leaving'})[action]):null;
-    if(pendingLabel){
-      button.setAttribute('aria-busy','true');
-      button.textContent=pendingLabel;
-    }
-    try{
-      const result=await api('dialogs_lifecycle','POST',payload);
-      lifecycleRequests.delete(key);
-      if(version!==epoch)return;
-      if(participation||['accept','takeover','start','close','dismiss'].includes(action))
-        updateLifecycleList(route,(participation&&result.controls?.lifecycle)||result.lifecycle||result.dialog?.lifecycle);
-      if(view!==openRevision||!sameDialog(route,currentDialog))return;
-      closeLifecycleModal();dialogPageCache.delete(pageCacheKey(route));forgetDialogPreview(route);
-      if(result.group_changed){
-        if(participation&&result.operator_event){
-          applyGroupParticipationReceipt(route,action,result);
-          void openDialog(currentDialog,true,'',{suppressRead:true});
-          listFlight=null;lastListAt=0;void refresh(false,false,{suppressRead:true});return;
-        }
-        if(result.controls&&['accept','start'].includes(action))applyLifecycleReceipt(route,action,result);
-        if(['leave_group','close'].includes(action)){
-          if($('sendChat'))$('sendChat').disabled=true;
-          if($('chatText'))$('chatText').disabled=true;
-        }
-        await openDialog(currentDialog,true,'',{suppressRead:true});
-        listFlight=null;lastListAt=0;void refresh(false,false,{suppressRead:true});return;
-      }
-      // A successful receipt is authoritative even while history is refreshing.
-      if(['accept','takeover','start','close'].includes(action))button.remove();
-      if(route.provider==='operator_widget'){
-        showLifecycleTimelineEvent(result.operator_event,action==='dismiss'?'no_reply':action);
-        if(action==='transfer'){closeDialog();void refresh();return;}
-        if(action==='close'&&result.lifecycle?.state==='closed'){
-          if($('sendChat'))$('sendChat').disabled=true;
-          if($('chatText'))$('chatText').disabled=true;
-        }
-        await openDialog(route,true,'',{suppressRead:true});void refresh();return;
-      }
-      if(action==='accept'||action==='close'){
-        applyLifecycleReceipt(route,action,result);
-        return;
-      }
-      if(action==='start'||action==='takeover')showLifecycleTimelineEvent(result.operator_event,action);
-      if(action==='start')window.tenantDialogueCompany?.refresh?.();
-      if(action==='transfer'){showLifecycleTransferReceipt(route,result.operator_event);void refresh();return;}
-      if(action==='dismiss'){
-        if(currentPage&&result.lifecycle?.state==='accepted'&&result.lifecycle?.no_reply_needed===true){
-          showLifecycleTimelineEvent(result.operator_event,'no_reply');
-          if(Number(currentDialog.lifecycle?.revision??-1)<=result.lifecycle.revision){
-            currentDialog={...currentDialog,lifecycle:{...currentDialog.lifecycle,...result.lifecycle,can_dismiss:false}};
-            currentPage.dialog=currentDialog;renderDialog(currentPage,{suppressRead:true});
-          }
-        }
-        void refresh(false,false,{revalidateSelected:true,suppressRead:true});return;
-      }
-      if(action==='case'){await openDialog(route,true);if(version===epoch&&sameDialog(route,currentDialog)&&$('operatorChatError')){const key=result.publication?.state==='published'?'casePublished':result.case_state==='completed'&&result.case_id?'caseDone':result.case_state==='not_suitable'?'caseUnsuitable':['running','unknown'].includes(result.case_state)?'casePending':'caseFailed';$('operatorChatError').textContent=lifecycleText(key)+(result.suitability?.reason?' '+result.suitability.reason:'')+(result.publication?.state==='draft'&&result.publication.reason?' '+result.publication.reason:'');}return;}
-      await openDialog({...route,...(result.dialog||{}),lifecycle:result.lifecycle||result.dialog?.lifecycle||route.lifecycle},true);
-    }catch(error){
-      if(version===epoch&&view===openRevision&&sameDialog(route,currentDialog)){
-        if(action==='dismiss'&&error.status===409){
-          await openDialog(route,true,'',{suppressRead:true});
-          const status=$('operatorChatError');if(status&&sameDialog(route,currentDialog))status.textContent=error.message;
-          return;
-        }
-        if([403,409].includes(error.status)&&(groupId||route.lifecycle?.group_available)){
-          closeLifecycleModal();dialogPageCache.delete(pageCacheKey(route));forgetDialogPreview(route);
-          await openDialog(route,true,'',{suppressRead:true,revalidateAccess:true});
-          if(sameDialog(route,currentDialog)&&$('operatorChatError'))$('operatorChatError').textContent=error.message;
-          void refresh(false,false,{suppressRead:true});return;
-        }
-        const unavailable=lifecycleUnavailable(error,route);
-        if(unavailable){if(action==='start')void refresh();}
-        else{
-          const status=$('operatorLifecycleStatus')||$('operatorChatError');if(status)status.textContent=error.message;
-          button.disabled=false;
-          if(action==='leave_group'||button.hasAttribute('data-group-close'))return;
-          const label=button.querySelector('.operator-lifecycle-label');
-          if(label)label.textContent=lifecycleText('retry');
-          else if(action!=='dismiss')button.textContent=lifecycleText('retry');}
-      }
-    }finally{
-      lifecycleInFlight.delete(key);button.removeAttribute('aria-busy');
-      if(pendingLabel&&version===epoch&&view===openRevision&&sameDialog(route,currentDialog)&&button.isConnected){
-        button.disabled=false;
-        if(button.textContent===pendingLabel)button.textContent=originalLabel;
-      }
-    }
-  }
-  const groupWorkText=key=>({
-    ru:{join:'–ü—Ä–∏—Å–æ–µ–¥–∏–Ω–∏—Ç—å—Å—è',return:'–í–µ—Ä–Ω—É—Ç—å—Å—è –≤ –¥–∏–∞–ª–æ–≥',leave:'–ó–∞–≤–µ—Ä—à–∏—Ç—å —Å–≤–æ—ë —É—á–∞—Å—Ç–∏–µ',close:'–ó–∞–≤–µ—Ä—à–∏—Ç—å –æ–±—â–∏–π –¥–∏–∞–ª–æ–≥',transfer:'–ü–µ—Ä–µ–¥–∞—Ç—å –≤–µ–¥–µ–Ω–∏–µ',accepting:'–ü—Ä–∏–Ω–∏–º–∞–µ–º‚Ä¶',starting:'–ù–∞—á–∏–Ω–∞–µ–º‚Ä¶',joining:'–ü–æ–¥–∫–ª—é—á–∞–µ–º‚Ä¶',leaving:'–ó–∞–≤–µ—Ä—à–∞–µ–º —É—á–∞—Å—Ç–∏–µ‚Ä¶',leader:'–í–µ–¥—É—â–∏–π',participant:'–£—á–∞—Å—Ç–Ω–∏–∫',number:'–ù–æ–º–µ—Ä –æ—Ç–ø—Ä–∞–≤–∫–∏',offline:'–£—Å—Ç–∞–Ω–æ–≤–∏—Ç–µ —Å—Ç–∞—Ç—É—Å ¬´–í —Å–µ—Ç–∏¬ª, —á—Ç–æ–±—ã –æ—Ç–≤–µ—Ç–∏—Ç—å.',join_group:'–ü–æ–¥–∫–ª—é—á–∏–ª—Å—è –∫ –¥–∏–∞–ª–æ–≥—É',leave_group:'–ó–∞–≤–µ—Ä—à–∏–ª —É—á–∞—Å—Ç–∏–µ',transfer_group:'–í–µ–¥–µ–Ω–∏–µ –ø–µ—Ä–µ–¥–∞–Ω–æ'},
-    az:{join:'Qo≈üul',return:'Dialoqa qayƒ±t',leave:'ƒ∞≈ütirakƒ±mƒ± tamamla',close:'√úmumi dialoqu tamamla',transfer:'R…ôhb…ôrliyi √∂t√ºr',accepting:'Q…ôbul edilir‚Ä¶',starting:'Ba≈üladƒ±lƒ±r‚Ä¶',joining:'Qo≈üulur‚Ä¶',leaving:'ƒ∞≈ütirak tamamlanƒ±r‚Ä¶',leader:'Aparƒ±cƒ±',participant:'ƒ∞≈ütirak√ßƒ±',number:'G√∂nd…ôr…ôn n√∂mr…ô',offline:'Cavab verm…ôk √º√ß√ºn ¬´Onlayn¬ª statusunu se√ßin.',join_group:'Dialoqa qo≈üuldu',leave_group:'ƒ∞≈ütirakƒ± tamamladƒ±',transfer_group:'R…ôhb…ôrlik √∂t√ºr√ºld√º'},
-    en:{join:'Join',return:'Return to dialogue',leave:'Complete my participation',close:'Complete the group conversation',transfer:'Transfer lead',accepting:'Accepting‚Ä¶',starting:'Starting‚Ä¶',joining:'Joining‚Ä¶',leaving:'Completing participation‚Ä¶',leader:'Lead',participant:'Participant',number:'Sending number',offline:'Go online to reply.',join_group:'Joined the conversation',leave_group:'Completed their participation',transfer_group:'Lead transferred'}
-  }[i18n.language]||{})[key];
-  function openGroupWorkModal(route){
-    closeLifecycleModal();
-    const peers=route.lifecycle?.group_work?.colleagues||[];
-    if(!peers.length)return;
-    const modal=document.createElement('div');modal.id='operatorLifecycleModal';modal.className='operator-complete-modal';
-    modal.innerHTML=`<section class="operator-complete-card" role="dialog" aria-modal="true" aria-labelledby="operatorLifecycleTitle">
-      <h2 id="operatorLifecycleTitle">${esc(groupWorkText('transfer'))}</h2>
-      <select aria-label="${esc(groupWorkText('transfer'))}"></select>
-      <p id="operatorLifecycleStatus" role="status"></p>
-      <div class="operator-complete-actions">
-        <button type="button" class="primary" data-group-transfer>${esc(groupWorkText('transfer'))}</button>
-        <button type="button" class="outline" data-cancel>${esc(lifecycleText('cancel'))}</button>
-      </div></section>`;
-    const select=modal.querySelector('select');
-    for(const peer of peers)select.append(new Option(peer.name||clientCardText('staff'),peer.employee_id));
-    const events=['tenant-chat-close','tenant-auth-invalid','tenant-profile','tenant-view'];
-    const close=()=>{modal.remove();document.removeEventListener('keydown',key,true);for(const name of events)document.removeEventListener(name,close);closeLifecycleModal=()=>{};};
-    const key=event=>{if(event.key==='Escape'){event.preventDefault();event.stopImmediatePropagation();close();}};
-    document.addEventListener('keydown',key,true);for(const name of events)document.addEventListener(name,close);
-    closeLifecycleModal=close;
-    modal.querySelector('[data-cancel]').onclick=close;
-    modal.onclick=event=>{if(event.target===modal)close();};
-    modal.querySelector('[data-group-transfer]').onclick=event=>void lifecycleAction(route,'transfer_group',event.currentTarget,select.value);
-    document.body.append(modal);select.focus();
-  }
-  const transferSidebarText=key=>({
-    ru:{empty:'–ù–µ—Ç –¥–æ—Å—Ç—É–ø–Ω—ã—Ö —Å–æ—Ç—Ä—É–¥–Ω–∏–∫–æ–≤ –≤ —Å–µ—Ç–∏.',loading:'–ü—Ä–æ–≤–µ—Ä—è–µ–º, –∫—Ç–æ –≤ —Å–µ—Ç–∏‚Ä¶',failed:'–ù–µ —É–¥–∞–ª–æ—Å—å –ø–µ—Ä–µ–¥–∞—Ç—å –¥–∏–∞–ª–æ–≥. –ü—Ä–æ–≤–µ—Ä—å—Ç–µ —Å–ø–∏—Å–æ–∫ –∏ –ø–æ–ø—Ä–æ–±—É–π—Ç–µ —Å–Ω–æ–≤–∞.',stale:'–î–∏–∞–ª–æ–≥ –∏–ª–∏ —Å—Ç–∞—Ç—É—Å —Å–æ—Ç—Ä—É–¥–Ω–∏–∫–∞ –∏–∑–º–µ–Ω–∏–ª—Å—è. –û–±–Ω–æ–≤–∏—Ç–µ —Å–ø–∏—Å–æ–∫.',sending:'–ü–µ—Ä–µ–¥–∞—ë–º –¥–∏–∞–ª–æ–≥‚Ä¶',retry:'–û–±–Ω–æ–≤–∏—Ç—å —Å–ø–∏—Å–æ–∫'},
-    az:{empty:'∆èl√ßatan onlayn …ôm…ôkda≈ü yoxdur.',loading:'Onlayn …ôm…ôkda≈ülar yoxlanƒ±lƒ±r‚Ä¶',failed:'Dialoqu √∂t√ºrm…ôk olmadƒ±. Siyahƒ±nƒ± yoxlayƒ±b yenid…ôn c…ôhd edin.',stale:'Dialoq v…ô ya …ôm…ôkda≈üƒ±n statusu d…ôyi≈üib. Siyahƒ±nƒ± yenil…ôyin.',sending:'Dialoq √∂t√ºr√ºl√ºr‚Ä¶',retry:'Siyahƒ±nƒ± yenil…ô'},
-    en:{empty:'No eligible employees online.',loading:'Checking who is online‚Ä¶',failed:'Could not transfer the conversation. Check the list and try again.',stale:'The conversation or employee status changed. Refresh the list.',sending:'Transferring conversation‚Ä¶',retry:'Refresh list'}
-  }[i18n.language]||{})[key];
-  const transferStaffText=key=>({
-    ru:{loading:'–ó–∞–≥—Ä—É–∂–∞–µ–º —Å–æ—Ç—Ä—É–¥–Ω–∏–∫–æ–≤‚Ä¶',empty:'–ù–µ—Ç —Å–æ—Ç—Ä—É–¥–Ω–∏–∫–æ–≤ —Å –¥–æ—Å—Ç—É–ø–æ–º –∫ —ç—Ç–æ–º—É –∏—Å—Ç–æ—á–Ω–∏–∫—É.'},
-    az:{loading:'∆èm…ôkda≈ülar y√ºkl…ônir‚Ä¶',empty:'Bu m…ônb…ôy…ô giri≈ü icaz…ôsi olan …ôm…ôkda≈ü yoxdur.'},
-    en:{loading:'Loading employees‚Ä¶',empty:'No employees have access to this source.'}
-  }[i18n.language]||{})[key];
-  const canSidebarTransfer=route=>['connect','operator_widget'].includes(route?.provider)&&!route.archive_read_only&&!route.owner_overview_read_only&&route.lifecycle?.can_transfer===true;
-  const sidebarTransferFlights=new Set();
-  function mountSidebarTransfer(host,route,current){
-    const menu=host?.querySelector('details');if(!menu||!canSidebarTransfer(route))return ()=>{};
-    const results=menu.querySelector('[data-transfer-targets]'),status=menu.querySelector('[role=status]'),retry=menu.querySelector('[data-transfer-retry]');
-    const profile=member, owner=identity(profile), revision=route.lifecycle.revision;
-    const exact={provider:route.provider,channel_id:route.channel_id,conversation_id:route.conversation_id,lead_id:route.lead_id,expected_revision:revision};
-    const flightKey=contextKey('sidebar-transfer',route)+'.'+revision;
-    const routeCurrent=()=>current()&&host.isConnected&&menu.closest('dialog')?.open&&
-      canSidebarTransfer(currentDialog)&&currentDialog.lifecycle.revision===revision;
-    let choiceRead=null;
-    const cancel=()=>{choiceRead?.abort();choiceRead=null;results.replaceChildren();};
-    const eligibleTarget=employee=>employee&&Number.isSafeInteger(employee.employee_id)&&
-      employee.employee_id!==Number(profile.telegram_id)&&typeof employee.name==='string'&&employee.name.trim();
-    async function load(){
-      cancel();retry.hidden=true;
-      if(!menu.open||!routeCurrent())return;
-      if(sidebarTransferFlights.has(flightKey)){status.textContent=transferSidebarText('sending');return;}
-      const read=new AbortController();choiceRead=read;
-      const live=()=>choiceRead===read&&menu.open&&routeCurrent();
-      status.textContent=['owner','admin'].includes(profile.role)?transferStaffText('loading'):transferSidebarText('loading');
-      try{
-        const query=new URLSearchParams({...exact,expected_tenant_id:String(profile.tenant_id),expected_user_id:String(profile.telegram_id)});
-        const req=await fetch(endpoint+'dialogs/transfer-candidates?'+query,{cache:'no-store',credentials:'same-origin',signal:read.signal});
-        const payload=await req.json();
-        if(!live())return;
-        if(!req.ok||payload?.success!==true||!Array.isArray(payload.result?.targets))throw Object.assign(Error(),{status:req.status});
-        const allowOffline=payload.result.allow_offline===true;
-        const seen=new Set();
-        for(const employee of payload.result.targets){
-          if(!eligibleTarget(employee)||seen.has(employee.employee_id))continue;
-          seen.add(employee.employee_id);
-          const b=document.createElement('button');b.type='button';b.textContent=employee.name;
-          b.onclick=()=>void transfer(employee.employee_id,allowOffline);
-          results.append(b);
-        }
-        status.textContent=seen.size?'':allowOffline?transferStaffText('empty'):transferSidebarText('empty');
-      }catch(error){if(live()){status.textContent=transferSidebarText([403,404,409].includes(error.status)?'stale':'failed');retry.hidden=false;}}
-      finally{if(choiceRead===read)choiceRead=null;}
-    }
-    async function transfer(target,allowOffline){
-      if(!menu.open||!routeCurrent()||sidebarTransferFlights.has(flightKey))return;
-      const requestKey=flightKey+'.'+target;
-      let request=lifecycleRequests.get(requestKey);
-      if(!request){
-        request={...exact,action:'transfer',target_employee_id:target,
-          ...(allowOffline?{allow_offline:true}:{online_only:true}),request_id:crypto.randomUUID()};
-        lifecycleRequests.set(requestKey,request);
-      }
-      sidebarTransferFlights.add(flightKey);cancel();retry.hidden=true;status.textContent=transferSidebarText('sending');
-      try{
-        const res=await fetch(endpoint+'dialogs_lifecycle',{method:'POST',cache:'no-store',credentials:'same-origin',
-          headers:{'Content-Type':'application/json'},body:JSON.stringify({...request,expected_tenant_id:profile.tenant_id,expected_user_id:profile.telegram_id})});
-        const payload=await res.json();
-        if(!res.ok||payload?.success!==true)throw Object.assign(Error(),{status:res.status});
-        lifecycleRequests.delete(requestKey);
-        if(owner!==identity(member)||!hasRight('dialogs'))return;
-        if(sameDialog(route,currentDialog)&&currentDialog.lifecycle?.revision===revision){
-          showLifecycleTransferReceipt(route,payload.result?.operator_event);
-        }
-        void refresh();
-      }catch(error){
-        if([400,403,404,409,422].includes(error.status))lifecycleRequests.delete(requestKey);
-        if(menu.open&&routeCurrent()){status.textContent=transferSidebarText([403,404,409].includes(error.status)?'stale':'failed');retry.hidden=false;}
-      }finally{sidebarTransferFlights.delete(flightKey);}
-    }
-    retry.onclick=()=>void load();
-    menu.ontoggle=()=>{if(menu.open)void load();else cancel();};
-    return ()=>{menu.open=false;cancel();};
-  }
-  function openLifecycleEpisodeCase(route){
-    closeLifecycleModal();
-    const modal=document.createElement('div');modal.id='operatorLifecycleModal';modal.className='operator-complete-modal';
-    modal.innerHTML=`<section class="operator-complete-card" role="dialog" aria-modal="true" aria-labelledby="operatorLifecycleTitle"><h2 id="operatorLifecycleTitle">${esc(lifecycleText('case'))}</h2><form><label>${esc(lifecycleText('episode'))}<select required data-episode-select><option value=""></option></select></label><p class="sub">${esc(lifecycleText('caseBudget'))}</p><p id="operatorLifecycleStatus" role="status"></p><div class="operator-complete-actions"><button type="submit" class="primary" disabled>${esc(lifecycleText('case'))}</button><button type="button" class="outline" data-cancel>${esc(lifecycleText('cancel'))}</button></div></form></section>`;
-    const select=modal.querySelector('select'),submit=modal.querySelector('[type=submit]');
-    for(const episode of route.lifecycle.completed_episodes||[]){
-      const option=document.createElement('option');option.value=String(episode.id);option.disabled=!!episode.case_id;
-      option.textContent=[episode.accepted_at,episode.closed_at].map(value=>i18n.date(value)).join(' ‚Üí ')+(episode.case_id?' ¬∑ '+lifecycleText('caseDone'):'');select.append(option);
-    }
-    const owner=identity(member),events=['tenant-chat-close','tenant-auth-invalid','tenant-profile','tenant-view'];
-    const close=()=>{modal.remove();document.removeEventListener('keydown',key,true);for(const name of events)document.removeEventListener(name,close);closeLifecycleModal=()=>{};};
-    const key=event=>{if(event.key==='Escape'){event.preventDefault();event.stopImmediatePropagation();close();}};
-    document.addEventListener('keydown',key,true);for(const name of events)document.addEventListener(name,close);closeLifecycleModal=close;
-    modal.querySelector('[data-cancel]').onclick=closeLifecycleModal;modal.onclick=event=>{if(event.target===modal)closeLifecycleModal();};
-    select.onchange=()=>{submit.disabled=!select.value;};
-    modal.querySelector('form').onsubmit=event=>{event.preventDefault();if(owner!==identity(member)||!sameDialog(route,currentDialog)){closeLifecycleModal();return;}const chosen=(route.lifecycle.completed_episodes||[]).find(episode=>String(episode.id)===select.value&&!episode.case_id);if(chosen)void lifecycleAction(route,'case',submit,null,chosen.id);};document.body.append(modal);
-  }
-  const companyCloseText=key=>({
-    bulkChoice:{ru:'–û—Å—Ç–∞–≤–ª–µ–Ω–æ –≤ —Ä–∞–±–æ—Ç–µ, –Ω—É–∂–Ω–∞ –ø—Ä–æ–≤–µ—Ä–∫–∞ –∫–æ–º–ø–∞–Ω–∏–∏: {count}.',az:'≈ûirk…ôt yoxlanmalƒ±dƒ±r, i≈üd…ô qaldƒ±: {count}.',en:'Left open for company verification: {count}.'},
-    bulkWaiting:{ru:'–ù–µ –ø—Ä–∏–Ω—è—Ç—ã –≤ —Ä–∞–±–æ—Ç—É: {count}.',az:'H…ôl…ô q…ôbul edilm…ôyib: {count}.',en:'Not yet accepted: {count}.'}
-  }[key]?.[i18n.language]||key);
-  const internalCommentLabel=()=>({ru:'–í–Ω—É—Ç—Ä–µ–Ω–Ω–∏–π –∫–æ–º–º–µ–Ω—Ç–∞—Ä–∏–π',az:'Daxili ≈ü…ôrh',en:'Internal comment'}[i18n.language]||'Internal comment');
-  composerStyle.textContent+=`.operator-chat-history .operator-timeline-event.operator-internal-comment{display:grid;grid-template-columns:minmax(0,max-content) auto;align-items:baseline;max-width:min(100%,600px);background:transparent}.operator-internal-comment>span{grid-row:1;grid-column:1}.operator-internal-comment>time{grid-row:1;grid-column:2}.operator-internal-comment>[data-internal-comment-body]{grid-row:2;grid-column:1/-1;justify-self:center;max-width:100%;box-sizing:border-box;margin:0;padding:5px 9px;border-radius:8px;background:var(--paper);color:var(--ink);font-size:13px;font-weight:500;text-align:start;white-space:pre-wrap;overflow-wrap:anywhere}`;
-  function showInternalComment(comment){
-    retainInternalComments(currentPage,{internal_comments:[comment]});
-    const chat=$('chatRows');
-    if(chat){
-      const follow=atBottom(chat),top=chat.scrollTop,anchor=follow?null:timelineViewportAnchor(chat);
-      placeOperatorEvents(chat,currentPage);
-      setTimelineScroll(chat,follow?chat.scrollHeight:timelineScrollTop(top,anchor),true);
-    }
-  }
-  function decorateLifecycleAction(button,action){
-    button.dataset.operatorLifecycle=action;
-  if(action==='dismiss'||action==='close'){
-    const label=button.textContent;
-    button.setAttribute('aria-label',label);button.title=label;
-    const path=action==='dismiss'?'M20 11.5a8 8 0 0 1-8 8 9 9 0 0 1-3-.5l-5 1 1.2-4.2A8 8 0 1 1 20 11.5ZM9.8 9a2.2 2.2 0 0 1 4.4 0c0 1.5-2.2 1.7-2.2 3m0 3h.01':'M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0Zm-13 0 2.5 2.5L16 9';
-    button.innerHTML=`<svg class="operator-lifecycle-icon" aria-hidden="true" viewBox="0 0 24 24"><path d="${path}"/></svg>`;
-    if(action==='dismiss')button.classList.add('operator-icon-action');
-    else{
-      const text=document.createElement('span');text.className='operator-lifecycle-label';text.textContent=label;button.append(text);
-    }
-  }
-  }
+N‹õ›‹œV◊N€ô^ŸôúŸ][ù[€\›\›]L€\›õY⁄[ù[€\›ô]ö\⁄[€ä Œ›\]Qö[\í[ôXÿ]‹ä
+N‹ô[ô\îõ›‹ 
+N›õ⁄YôYúô\⁄
 
-  function renderLifecycleActions(route,host,only=null){
-    const state=route.lifecycle||{};
-    if(!only&&route.provider==='operator_widget'&&['waiting','closed'].includes(state.state)&&
-      !state.can_accept&&!state.can_start&&state.action_block_reason){
-      const reason=document.createElement('span');
-      reason.className='sub';reason.setAttribute('role','status');
-      reason.dataset.widgetActionReason='';
-      reason.textContent=t(state.action_block_reason);
-      $('operatorAcceptAction').append(reason);
-    }
-    for(const [action,allowed] of [['takeover',state.can_takeover===true],['accept',state.state==='waiting'&&state.can_accept&&(state.last_inbound_id||member?.role==='owner'||(route.provider==='connect'&&route.last_message_type==='call_missed'&&route.last_message_direction==='system'))],['start',['closed','dismissed'].includes(state.state)&&state.can_start],['dismiss',state.state==='accepted'&&(state.can_dismiss||(state.can_close&&state.no_reply_needed))&&queueMode()!=='completed'],['close',state.can_close===true],['case',state.can_submit_case||(state.completed_episodes||[]).some(episode=>!episode.case_id)]]){
-      if(!allowed||(only&&!only.has(action)))continue;
-      const button=document.createElement('button');
-      button.type='button';
-      button.className=['accept','start','takeover'].includes(action)?'primary':'outline';
-      button.dataset.operatorLifecycle=action;
-      if(action==='takeover')button.textContent=({ru:'–ó–∞–±—Ä–∞—Ç—å —Å–µ–±–µ',az:'√úz…ôrim…ô g√∂t√ºr',en:'Take over'}[i18n.language]||'Take over');
-      else if(action==='close'&&state.group_work?.role){
-        button.dataset.groupClose='';
-        button.textContent=groupWorkText('close');
-      }else button.textContent=lifecycleText(action);
-      decorateLifecycleAction(button,action);
-      if(action==='dismiss'){const marked=state.no_reply_needed===true;button.setAttribute('aria-pressed',String(marked));button.disabled=marked;}
-      if(action==='case')button.title=lifecycleText('caseBudget');
-      button.onclick=()=>{
-        if(action==='case'&&state.completed_episodes?.length)openLifecycleEpisodeCase(route);
-        else void lifecycleAction(route,action,button);
-      };if(['accept','start','takeover'].includes(action))$('operatorAcceptAction').append(button);else if(action==='close'||action==='dismiss')$('operatorActiveLifecycleActions').append(button);else host.append(button);
-    }
-  }
-  function openCompletion(route){
-    const old=$('operatorCompleteModal');old?.remove();let requestId='',analysisId='';
-    const modal=document.createElement('div');modal.className='operator-complete-modal';modal.id='operatorCompleteModal';modal.setAttribute('role','presentation');
-    const outcomes=[['resolved_confirmed',completionText('resolved')],['recommendations_unknown',completionText('unknown')],['unresolved',completionText('unresolved')],['informational',completionText('info')]];
-    modal.innerHTML=`<section class="operator-complete-card" role="dialog" aria-modal="true" aria-labelledby="operatorCompleteTitle"><h2 id="operatorCompleteTitle">${completionText('heading')}</h2><form><label>${completionText('heading')}<select required>${outcomes.map(([value,label])=>`<option value="${value}">${label}</option>`).join('')}</select></label><label>${completionText('note')}<textarea maxlength="1200"></textarea></label><label><input type="checkbox" data-propose> ${completionText('propose')}</label><p role="status"></p><div class="operator-complete-actions"><button class="primary" type="submit">${completionText('save')}</button><button class="outline" type="button" data-close>${completionText('close')}</button><button class="outline" type="button" data-case hidden>${completionText('case')}</button></div></form></section>`;
-    document.body.append(modal);const form=modal.querySelector('form'),status=form.querySelector('[role=status]'),save=form.querySelector('[type=submit]'),caseButton=form.querySelector('[data-case]');
-    form.querySelector('[data-propose]').disabled=!route.agent_id;form.querySelector('[data-propose]').title=route.agent_id?'':trainingText('noAgent');
-    const close=()=>modal.remove();modal.querySelector('[data-close]').onclick=close;modal.onclick=e=>{if(e.target===modal)close();};
-    form.onsubmit=async event=>{event.preventDefault();if(save.disabled)return;save.disabled=true;requestId=requestId||crypto.randomUUID();const propose=form.querySelector('[data-propose]').checked;
-      try{const result=await api('support-tickets/complete','POST',{request_id:requestId,lead_id:route.lead_id,channel_id:route.channel_id,conversation_id:route.conversation_id,outcome:form.querySelector('select').value,note:form.querySelector('textarea').value,propose_knowledge:propose});
-        const ticket=result.ticket;if(!ticket?.id)throw new Error('–û–±—Ä–∞—â–µ–Ω–∏–µ –Ω–µ –ø–æ–¥—Ç–≤–µ—Ä–∂–¥–µ–Ω–æ —Å–µ—Ä–≤–µ—Ä–æ–º.');document.dispatchEvent(new CustomEvent('tenant-support-changed'));status.textContent=completionText('done');form.querySelector('select').disabled=true;form.querySelector('textarea').disabled=true;form.querySelector('[data-propose]').disabled=true;save.hidden=true;
-        if(propose){caseButton.hidden=false;caseButton.dataset.ticketId=ticket.id;}else modal.querySelector('[data-close]').focus();
-      }catch(error){status.textContent=error.message;save.disabled=false;}
-    };
-    caseButton.onclick=async()=>{if(caseButton.disabled)return;if(!route.agent_id){status.textContent=trainingText('noAgent');return;}caseButton.disabled=true;analysisId=analysisId||crypto.randomUUID();status.textContent=completionText('creating');
-      try{const response=await rawApi(endpoint+'knowledge-candidates',{method:'POST',body:JSON.stringify({expected_tenant_id:member?.tenant_id,expected_user_id:member?.telegram_id,request_id:analysisId,provider:'connect',channel_id:route.channel_id,conversation_id:route.conversation_id,history_mode:'channel',ticket_id:caseButton.dataset.ticketId,language:['ru','az','en'].includes(i18n.language)?i18n.language:'az'})});
-        const candidates=response.result?.candidates||[];if(!candidates.length)throw new Error('AI –Ω–µ —Å—Ñ–æ—Ä–º–∏—Ä–æ–≤–∞–ª –∫–∞–Ω–¥–∏–¥–∞—Ç–∞. –ü–æ–≤—Ç–æ—Ä–Ω—ã–π –∑–∞–ø—Ä–æ—Å —Å –Ω–æ–≤—ã–º ID –Ω–µ –≤—ã–ø–æ–ª–Ω—è–ª—Å—è.');
-        const candidate=candidates[0];status.textContent=completionText('caseReady');const nav=document.querySelector('.nav [data-view="support_cases"]');if(!nav||nav.hidden)throw new Error('–û—Ç–∫—Ä–æ–π—Ç–µ —Ä–∞–∑–¥–µ–ª ¬´–ö–µ–π—Å—ã –ø–æ–¥–¥–µ—Ä–∂–∫–∏¬ª, —á—Ç–æ–±—ã –ø—Ä–æ–≤–µ—Ä–∏—Ç—å –∫–∞–Ω–¥–∏–¥–∞—Ç–∞.');nav.click();setTimeout(()=>window.tenantKnowledgeCases?.openCard(candidate.id),600);setTimeout(close,900);
-      }catch(error){status.textContent=error.message;caseButton.disabled=false;}
-    };
-  }
-  const trainingText=key=>({button:{ru:'–ù–∞ –æ–±—É—á–µ–Ω–∏–µ',az:'T…ôlim…ô g√∂nd…ôr',en:'Send for learning'},noAgent:{ru:'–°–Ω–∞—á–∞–ª–∞ –Ω–∞–∑–Ω–∞—á—å—Ç–µ –∞–≥–µ–Ω—Ç–∞ –¥–∏–∞–ª–æ–≥—É',az:'∆èvv…ôlc…ô dialoqa agent t…ôyin edin',en:'Assign an agent to this conversation first'},noAccess:{ru:'–ù–µ—Ç –¥–æ—Å—Ç—É–ø–∞ –∫ –∫–µ–π—Å–∞–º',az:'Hallara giri≈ü yoxdur',en:'No access to cases'},title:{ru:'–í—ã–±–µ—Ä–∏—Ç–µ –≥—Ä–∞–Ω–∏—Ü—ã –æ–±—Ä–∞—â–µ–Ω–∏—è',az:'M√ºraci…ôtin s…ôrh…ôdl…ôrini se√ßin',en:'Select the request boundaries'},start:{ru:'–ü–µ—Ä–≤–æ–µ —Å–æ–æ–±—â–µ–Ω–∏–µ',az:'ƒ∞lk mesaj',en:'First message'},end:{ru:'–ü–æ—Å–ª–µ–¥–Ω–µ–µ —Å–æ–æ–±—â–µ–Ω–∏–µ',az:'Son mesaj',en:'Last message'},submit:{ru:'–û—Ç–ø—Ä–∞–≤–∏—Ç—å –Ω–∞ —Ä–∞–∑–±–æ—Ä',az:'Baxƒ±lmaƒüa g√∂nd…ôr',en:'Send for review'},loading:{ru:'–ü–æ–¥–≥–æ—Ç–æ–≤–∫–∞ –∫–µ–π—Å–∞‚Ä¶',az:'Hal hazƒ±rlanƒ±r‚Ä¶',en:'Preparing case‚Ä¶'},sent:{ru:'–ü—Ä–∏–Ω—è—Ç–æ –Ω–∞ —Ä–∞–∑–±–æ—Ä. –í–ª–æ–∂–µ–Ω–∏—è –º–æ–≥—É—Ç —Ç—Ä–µ–±–æ–≤–∞—Ç—å –æ—Ç–¥–µ–ª—å–Ω–æ–≥–æ –∞–Ω–∞–ª–∏–∑–∞.',az:'Baxƒ±lmaƒüa q…ôbul edildi. ∆èlav…ôl…ôr ayrƒ±ca t…ôhlil t…ôl…ôb ed…ô bil…ôr.',en:'Accepted for review. Attachments may require separate analysis.'},duplicate:{ru:'–≠—Ç–æ –æ–±—Ä–∞—â–µ–Ω–∏–µ —É–∂–µ –æ—Ç–ø—Ä–∞–≤–ª–µ–Ω–æ.',az:'Bu m√ºraci…ôt artƒ±q g√∂nd…ôrilib.',en:'This request was already submitted.'},retry:{ru:'–ü–æ–≤—Ç–æ—Ä–∏—Ç—å –ø–æ—Å–ª–µ —Å–±–æ—è –ø–æ–¥–≥–æ—Ç–æ–≤–∫–∏',az:'Hazƒ±rlƒ±q x…ôtasƒ±ndan sonra yenid…ôn c…ôhd et',en:'Retry after preparation failure'},retryReady:{ru:'–°–±–æ–π –ø—Ä–æ–∏–∑–æ—à—ë–ª –¥–æ –æ—Ç–ø—Ä–∞–≤–∫–∏ –º–æ–¥–µ–ª–∏. –ú–æ–∂–Ω–æ –ø–æ–≤—Ç–æ—Ä–∏—Ç—å –≤—Ä—É—á–Ω—É—é.',az:'X…ôta model…ô g√∂nd…ôrilm…ôzd…ôn …ôvv…ôl ba≈ü verdi. ∆èl il…ô yenid…ôn c…ôhd ed…ô bil…ôrsiniz.',en:'Preparation failed before model dispatch. You can retry manually.'},failed:{ru:'–ù–µ —É–¥–∞–ª–æ—Å—å –ø–æ–¥–≥–æ—Ç–æ–≤–∏—Ç—å –∫–µ–π—Å.',az:'Hal hazƒ±rlana bilm…ôdi.',en:'Could not prepare the case.'},earlier:{ru:'–ü–æ–∫–∞–∑–∞–Ω—ã –¥–æ 30 –ø–æ—Å–ª–µ–¥–Ω–∏—Ö —Å–æ–æ–±—â–µ–Ω–∏–π. –í—ã–±–µ—Ä–∏—Ç–µ –æ–¥–Ω–æ –æ–±—Ä–∞—â–µ–Ω–∏–µ. –î–ª–∏–Ω–Ω—ã–µ —Ç–µ–∫—Å—Ç—ã –∞–Ω–∞–ª–∏–∑–∏—Ä—É—é—Ç—Å—è –ø–æ —Å–æ–∫—Ä–∞—â—ë–Ω–Ω—ã–º –≤—ã–¥–µ—Ä–∂–∫–∞–º, –Ω–µ —Ü–µ–ª–∏–∫–æ–º.',az:'∆èn √ßox 30 son mesaj g√∂st…ôrilir. Bir m√ºraci…ôt se√ßin. Uzun m…ôtnl…ôr tam deyil, qƒ±saldƒ±lmƒ±≈ü hiss…ôl…ôrl…ô t…ôhlil olunur.',en:'Up to 30 recent messages are shown. Select one request. Long texts are analyzed as shortened excerpts, not in full.'}}[key]?.[i18n.language]||'');
-  const trainingMessageKind=kind=>{const value=String(kind||'').toLowerCase(),labels={ru:{text:'–¢–µ–∫—Å—Ç',attachment:'–í–ª–æ–∂–µ–Ω–∏–µ'},az:{text:'M…ôtn',attachment:'Qo≈üma'},en:{text:'Text',attachment:'Attachment'}}[i18n.language]||{text:'Text',attachment:'Attachment'};if(value==='text')return labels.text;const key=value==='image'?'photo':['audio','voice','voice_message','ptt'].includes(value)?'voiceMessage':value==='video'?'video':['document','file'].includes(value)?'file':'';return key?t(key):labels.attachment;};
-  const trainingRoleLabel=role=>({customer:t('customer'),operator:t('operator'),employee:t('employee'),participant:t('groupParticipant'),ai:t('aiAgent'),system:t('system')})[String(role||'').toLowerCase()]||t('system');
-  const trainingMessageLabel=(item,index)=>{const preview=String(item.text||'').replace(/\[Attachment pending_processing: contents not read\]/g,' ').replace(/\s+/g,' ').trim(),kind=trainingMessageKind(item.message_type||item.media_kind),time=item.happened_at?i18n.date(item.happened_at):({ru:'–í—Ä–µ–º—è –Ω–µ–∏–∑–≤–µ—Å—Ç–Ω–æ',az:'Vaxt m…ôlum deyil',en:'Time unavailable'}[i18n.language]||'Time unavailable'),name=String(item.sender_name||'').trim(),sender=name?[name,trainingRoleLabel(item.role)].join(' ¬∑ '):trainingRoleLabel(item.role);return [String(index+1)+'. '+sender,time,kind,preview].filter(Boolean).join(' ¬∑ ');};
-  async function openTraining(route,same){
-    const old=$('operatorTrainingModal');old?.remove();const modal=document.createElement('div');modal.className='operator-complete-modal';modal.id='operatorTrainingModal';
-    modal.innerHTML=`<section class="operator-complete-card" role="dialog" aria-modal="true"><h2>${esc(trainingText('title'))}</h2><p data-agent></p><p>${esc(trainingText('earlier'))}</p><label>${esc(trainingText('start'))}<select data-start></select></label><label>${esc(trainingText('end'))}<select data-end></select></label><p role="status"></p><div class="operator-complete-actions"><button type="button" class="primary" data-submit disabled>${esc(trainingText('submit'))}</button><button type="button" class="outline" data-retry hidden>${esc(trainingText('retry'))}</button><button type="button" class="outline" data-close>${esc(completionText('close'))}</button></div></section>`;
-    document.body.append(modal);const status=modal.querySelector('[role=status]'),send=modal.querySelector('[data-submit]');modal.querySelector('[data-close]').onclick=()=>modal.remove();
-    const expected={expected_tenant_id:member?.tenant_id,expected_user_id:member?.telegram_id},call=(path,data)=>rawApi(endpoint+'knowledge-candidates/'+path,{method:'POST',body:JSON.stringify({...expected,...data})});
-    try{const result=(await call('operator-preview',{channel_id:route.channel_id,conversation_id:route.conversation_id})).result;if(!same()||!modal.isConnected){modal.remove();return;}
-      modal.querySelector('[data-agent]').textContent=result.agent.agent_name;const items=result.messages||[],start=modal.querySelector('[data-start]'),end=modal.querySelector('[data-end]');
-      for(const select of [start,end]){const option=document.createElement('option');option.value='';option.textContent='‚Äî';select.append(option);}items.forEach((item,index)=>{const label=trainingMessageLabel(item,index);for(const select of [start,end]){const option=document.createElement('option');option.value=String(index);option.textContent=label;select.append(option);}});let busy=false,retryId=null;const retry=modal.querySelector('[data-retry]');const checkBounds=()=>{retryId=null;retry.hidden=true;send.disabled=busy||start.value===''||end.value===''||Number(start.value)>Number(end.value)||Number(end.value)-Number(start.value)+1>(result.max_messages||30);};start.onchange=checkBounds;end.onchange=checkBounds;checkBounds();
-      const submitAttempt=async(parentId=null)=>{
-        if(busy)return;if(!same()||!modal.isConnected){modal.remove();return;}
-        const first=Number(start.value),last=Number(end.value);
-        if(start.value===''||end.value===''||first>last||last-first+1>(result.max_messages||30)){status.textContent=trainingText('title');return;}
-        busy=true;send.disabled=true;retry.disabled=true;start.disabled=true;end.disabled=true;status.textContent=trainingText('loading');
-        try{
-          const response=(await call('operator-submit',{channel_id:route.channel_id,conversation_id:route.conversation_id,message_ids:items.slice(first,last+1).map(item=>item.id),agent_id:result.agent.agent_id,agent_version:result.agent.agent_version,assignment_revision:result.agent.assignment_revision,...(parentId?{retry_request_id:parentId}:{})})).result;
-          if(!same()||!modal.isConnected){modal.remove();return;}
-          retryId=response.preflight_retry_available===true&&response.request?.id?response.request.id:null;retry.hidden=!retryId;
-          const state=response.request?.execution_status;
-          if(retryId)status.textContent=trainingText('retryReady');
-          else if(response.already_submitted&&(state==='running'||(state==='completed'&&(response.candidates||[]).length)))status.textContent=trainingText('duplicate');
-          else if(state==='completed'&&(response.candidates||[]).length)status.textContent=trainingText('sent');
-          else status.textContent=trainingText('failed');
-        }catch(error){if(modal.isConnected)status.textContent=error.message||trainingText('failed');}
-        finally{busy=false;if(modal.isConnected){send.disabled=false;retry.disabled=false;start.disabled=false;end.disabled=false;}}
-      };
-      send.onclick=()=>submitAttempt();retry.onclick=()=>retryId?submitAttempt(retryId):undefined;
-    }catch(error){if(modal.isConnected)status.textContent=error.message||trainingText('failed');}
-  }
-  async function rawApi(url,options={}, {optionalScopedRead=false}={}){
-    const version=epoch,who=identity(member);
-    const isRead=(options.method||'GET')==='GET',headers={};
-    if(options.body)headers['Content-Type']='application/json';
-    if(isRead){
-      headers['X-Tenant-Id']=String(member?.tenant_id||'');
-      headers['X-User-Id']=String(member?.telegram_id||'');
-      if(url.startsWith(endpoint+'dialogs/history?')){
-        const query=new URLSearchParams(url.slice(url.indexOf('?')+1));
-        if(query.get('provider')==='connect'&&query.get('compact_history')==='1'&&!query.has('before')&&!query.has('anchor'))
-          headers['X-Dialog-Defer-Transfer-Targets']='1';
-      }
-    }
-    const response=await fetch(url,{...options,credentials:'same-origin',cache:'no-store',headers:{...headers,...options.headers}});
-    const payload=await response.json();
-    if(options.dialogHistoryRead)checkDialogHistorySignal(options.signal);
-    if(!document?.body||version!==epoch||who!==identity(member))throw new Error(t('companyChanged'));
-    const unverifiedScope=payload.scope_verified!==true;
-    if(!optionalScopedRead&&(response.status===401||(unverifiedScope&&(response.status===403||((options.method||'GET')==='GET'&&response.status===409))))){profileChanged({});if(response.status===409)void window.tenantRequestCoordinator?.revalidateProfile().catch(()=>{});}
-    if((options.method||'GET')!=='GET'&&!url.endsWith('/dialogs/delivery-statuses')){if(url.endsWith('/dialogs/read')&&listFlight)readRefreshAfterListFlight=true;listFlight=null;lastListAt=0;}
-    if(!response.ok||!payload.success){
-      const resource=url.startsWith(endpoint)?url.slice(endpoint.length).split('?')[0]:'';
-      if([401,403,404].includes(response.status)&&['dialogs','dialogs/history','dialogs/updates'].includes(resource)){
-        const requested=resource==='dialogs/history'?Object.fromEntries(new URL(url,location.origin).searchParams):null;
-        const deniedOpen=serverWindows&&requested&&sameDialog(requested,currentDialog);
-        window.tenantDialogOnlineCache?.revoke();
-        if(deniedOpen&&!currentDialog&&$('operatorConversationContent')){
-          const status=document.createElement('p');status.id='operatorChatError';status.className='operator-error';
-          status.setAttribute('role','status');status.textContent=payload.error||t('noAccess');
-          $('operatorConversationContent').replaceChildren(status);
-        }
-        if(serverWindows&&resource==='dialogs/history'&&inDialogsView()&&!document.hidden&&hasRight('dialogs'))
-          void refresh(false,false,{listOnly:true});
-      }
-      const error=new Error(payload.error||t('error'));
-      error.status=response.status;
-      error.keepRequest=payload.keep_request!==false;
-      error.deliveryPhase=payload.delivery_phase;
-      error.errorCode=payload.error_code;
-      throw error;
-    }
-    if(payload.cache_page?.read_window_ms){
-      const start=window.tenantRequestCoordinator?.readStart?.(response);
-      if(start)historyResponseStarts.set(payload,start);
-    }
-    return payload;
-  }
-  const historyResponseStarts=new WeakMap();
-  const restoredTranscripts=new WeakSet();
-  const grantedPages=new WeakMap();
-  let intentRead=null,intentTimer,activeHistoryRead=null;
-  const checkDialogHistorySignal=signal=>{if(signal?.aborted)throw signal.reason||new DOMException('Dialog history read cancelled','AbortError');};
-  const dialogHistoryOptions=signal=>signal?{signal,dialogHistoryRead:true}:{};
-  const ordinaryConnectHistory=route=>!embeddedConversation&&route?.provider==='connect'&&
-    !route.colleague_read_only&&!route.archive_read_only&&!route.owner_overview_read_only&&
-    !route.search_overview_read_only&&!route.case_attachment&&!route.source_message_id&&
-    !route.history_pair_id&&!route.history_merge_id&&!isDialogGroup(route);
-  function cancelDialogHistoryRead(){
-    const prior=activeHistoryRead;activeHistoryRead=null;
-    if(prior)prior.controller.abort();
-  }
-  function selectDialogHistoryRead(route){
-    if(!ordinaryConnectHistory(route)){cancelDialogHistoryRead();return null;}
-    const key=dialogKey(route),owner=identity(member);
-    if(activeHistoryRead?.key!==key||activeHistoryRead.owner!==owner||activeHistoryRead.epoch!==epoch){
-      cancelDialogHistoryRead();
-      activeHistoryRead={key,owner,epoch,controller:new AbortController(),pages:new Map()};
-    }
-    return activeHistoryRead.controller.signal;
-  }
-  function dialogHistorySignal(route){
-    if(!ordinaryConnectHistory(route))return null;
-    if(activeHistoryRead?.key===dialogKey(route)&&activeHistoryRead.owner===identity(member)&&activeHistoryRead.epoch===epoch)
-      return activeHistoryRead.controller.signal;
-    return sameDialog(route,currentDialog)&&inDialogsView()?selectDialogHistoryRead(route):null;
-  }
-  const cancelIntent=()=>{clearTimeout(intentTimer);const prior=intentRead;intentRead=null;prior?.controller?.abort();};
-  document.addEventListener('tenant-dialog-read-window-ended',cancelIntent);
-  function prepareRecentDialog(event){
-    const button=event.target?.closest?.('#operatorRows [data-open-operator]');
-    if(!button||button.contains(event.relatedTarget))return;
-    clearTimeout(intentTimer);
-    const row=rows[Number(button.dataset.openOperator)],cache=window.tenantDialogOnlineCache;
-    if(!row||!cache||!serverWindows||!inDialogsView()||document.hidden||navigator.onLine===false||
-       sameDialog(row,currentDialog)||isDialogGroup(row)||colleagueId()||row.history_merge_id||
-       row.search_overview_read_only||row.case_attachment||row.source_message_id)return;
-    if(row.provider==='connect'&&window.tenantDialogReadAccess?.enabled('connect'))return;
-    const params=timelineHistoryQuery(row),key=historyPermissionKey(params),path='dialogs/history?'+params;
-    if(cache.permission(key)||intentRead?.path===path)return;
-    intentTimer=setTimeout(async()=>{
-      if(!button.isConnected||!button.matches(':hover,:focus-within')||document.hidden||navigator.onLine===false)return;
-      const version=epoch,check=cache.startCheck();
-      const hit=cache.peek('page',path,member?.tenant_id,member?.telegram_id)||await cache.lookup('page',path,member?.tenant_id,member?.telegram_id);
-      if(!hit?.meta||version!==epoch||!cache.remaining(check)||sameDialog(row,currentDialog)||pendingDialogRoute||intentRead)return;
-      const controller=ordinaryConnectHistory(row)?new AbortController():null;
-      const pending={path,controller,promise:readOnlinePage(path,cache,false,controller?.signal)};
-      intentRead=pending;
-      try{
-        const page=await pending.promise,receipt=grantedPages.get(page);
-        if(receipt&&cache.remaining(receipt))receipt.intentPage=page;
-      }catch{}finally{if(intentRead===pending)intentRead=null;}
-    },150);
-  }
-  document.addEventListener('pointerover',prepareRecentDialog,{passive:true});
-  document.addEventListener('focusin',prepareRecentDialog);
-  const readWindowKey=(path,params)=>path+'?'+params.toString();
-  function historyPermissionKey(params){
-    const scope=new URLSearchParams(params);
-    scope.delete('operator_events_revision');
-    return readWindowKey('dialogs/history',scope);
-  }
-  let activeReadWindow=null,renewReadTimer,expireReadTimer,suspendedRoute=null,restoringGap=null,serverWindows=false;
-  function stopReadWindow(){
-    clearTimeout(renewReadTimer);clearTimeout(expireReadTimer);activeReadWindow=null;
-  }
-  let separateRead=null;
-  const separateFor=route=>separateRead&&sameDialog(separateRead.route,route)?separateRead:null;
-  function showMobileSuspendedRoute(next){
-    if(!next||!['connect','operator_widget'].includes(next.provider)||!window.matchMedia?.('(max-width:900px)').matches||!inDialogsView())return;
-    const header=$('operatorConversationHeader'),content=$('operatorConversationContent');
-    if(!header||!content)return;
-    const status=(navigator.onLine===false
-      ?{ru:'–ù–µ—Ç —Å–≤—è–∑–∏. –ú–µ—Å—Ç–æ –≤ –¥–∏–∞–ª–æ–≥–µ —Å–æ—Ö—Ä–∞–Ω–µ–Ω–æ.',az:'Baƒülantƒ± yoxdur. Dialoqda yeriniz saxlanƒ±lƒ±b.',en:'Offline. Your place in the conversation is saved.'}
-      :{ru:'–ü—Ä–æ–≤–µ—Ä—è–µ–º –¥–æ—Å—Ç—É–ø –∫ –¥–∏–∞–ª–æ–≥—É‚Ä¶',az:'Dialoqa giri≈ü yoxlanƒ±lƒ±r‚Ä¶',en:'Checking access to the conversation‚Ä¶'})[i18n.language]||t('loading');
-    $('operatorWorkspace').dataset.selected='true';$('operatorDialogs').dataset.conversationOpen='true';
-    header.innerHTML=`<button type="button" class="operator-back-to-list" data-operator-back aria-label="${esc(t('backToList'))}">‚Äπ</button>`;
-    content.innerHTML=`<section class="operator-dialog-shell" data-mobile-dialog-suspended><p role="status">${esc(status)}</p></section>`;
-  }
-  function hideReadWindow(reason,keepSeparate=false){
-    if(!activeReadWindow&&!(currentDialog&&(serverWindows||reason==='offline')))return;
-    const last=currentDialog;
-    const boundary=currentPage?.messages?.at(-1);
-    const interrupted=restoringGap?.key===dialogKey(last)?restoringGap:null;
-    restoringGap=null;
-    stopReadWindow();
-    if(!last||embeddedConversation)return;
-    // Keep identifiers and geometry only. The transcript itself is withheld
-    // until the server independently authorizes the restored pages.
-    suspendedRoute=['offline','expired','profile'].includes(reason)&&
-      !last.colleague_read_only&&!last.search_overview_read_only?{
-      provider:last.provider,channel_id:last.channel_id,lead_id:last.lead_id,conversation_id:last.conversation_id,owner:identity(member),
-      readingPosition:dialogReadingPosition($('chatRows'),displayedPage),
-      ...(widgetFullHistory(last,last.widget_revision)?{widgetResume:last.widget_revision}:{}),
-      lastSeen:interrupted?.id||boundary?.id,lastSeenAt:interrupted?.at||boundary?.happened_at||boundary?.created_at}:null;
-    closeDialog(false,true,true,false,keepSeparate);
-    document.dispatchEvent(new CustomEvent('tenant-chat-history-reset',{detail:{dropCache:true}}));
-    showMobileSuspendedRoute(suspendedRoute);
-    if(reason==='expired'&&!keepSeparate&&suspendedRoute&&inDialogsView()&&!document.hidden&&navigator.onLine!==false){
-      const {readingPosition,lastSeen,lastSeenAt,owner,widgetResume,...next}=suspendedRoute;suspendedRoute=null;
-      void openDialog(next,true,'',{suppressRead:true,keepGroupSource:true,readingPosition,widgetResume,revalidateAccess:!!widgetResume});
-    }
-  }
-  function armReadWindow(route,receipt){
-    const cache=window.tenantDialogOnlineCache;
-    if(!cache||!receipt||embeddedConversation||!sameDialog(route,currentDialog))return;
-    stopReadWindow();activeReadWindow=receipt;
-    const left=cache.remaining(receipt);
-    if(left<=0){hideReadWindow('expired');return;}
-    expireReadTimer=setTimeout(()=>{if(activeReadWindow===receipt)hideReadWindow('expired');},Math.ceil(left));
-    // Start one renewal halfway through the existing grant. In production a
-    // valid history read can take over six seconds. Waiting until the last
-    // 3.5 seconds makes an otherwise healthy open chat expire and reopen.
-    // Neither a pending request nor its failure extends the current grant.
-    const renew=()=>{
-      if(activeReadWindow!==receipt||!sameDialog(route,currentDialog)||document.hidden||!inDialogsView()||navigator.onLine===false)return;
-      const remaining=cache.remaining(receipt);
-      if(remaining<=0)return; // The original expiry timer remains authoritative.
-      if(pendingDialogRoute){
-        // A group/message refresh may occupy this slot. It can fail or be
-        // superseded, so do not discard the only renewal attempt permanently.
-        renewReadTimer=setTimeout(renew,Math.min(250,remaining));
-        return;
-      }
-      void openDialog(currentDialog,true,'',{renewReadWindow:true,suppressRead:true,keepGroupSource:true}).catch(()=>{}).finally(()=>{
-        // Only a new authorized receipt rearms the deadline. A failed or
-        // superseded read may retry within the current window, one at a time.
-        if(activeReadWindow!==receipt)return;
-        const remaining=cache.remaining(receipt);
-        if(remaining>0)renewReadTimer=setTimeout(renew,Math.min(1000,remaining));
-      });
-    };
-    renewReadTimer=setTimeout(renew,Math.max(0,left-7500));
-  }
-  document.addEventListener('tenant-dialog-read-window-ended',event=>{
-    hideReadWindow(event.detail?.reason);
-    const reason=event.detail?.reason;
-    if(reason==='revoked'||reason==='sources'){
-      suspendedRoute=null;selectedDialog=null;selectedDialogOwner='';viewReturnDialog=null;viewReturnDialogOwner='';
-      dialogPageCache.clear();clearDialogPreviewCache();
-      document.dispatchEvent(new CustomEvent('tenant-chat-history-reset',{detail:{dropCache:true}}));
-    }
-    if((serverWindows||['offline','revoked','sources'].includes(reason))&&['revoked','sources','offline','profile'].includes(reason)){
-      if(reason!=='sources'){listRevision++;listFlight=null;}
-      lastListAt=0;
-      if(reason==='offline')concealDialogList();
-      else{
-        forgetDialogList();rows=[];nextOffset=null;
-        $('operatorRows')?.replaceChildren();
-      }
-      badge(0);
-    }
-  });
-  function resumeSuspended(){
-    const next=suspendedRoute;
-    if(!next||!inDialogsView()||next.owner!==identity(member)||currentDialog||pendingDialogRoute||document.hidden||navigator.onLine===false||!hasRight('dialogs'))return;
-    suspendedRoute=null;
-    const {lastSeen,lastSeenAt,owner,readingPosition,widgetResume,...route}=next;
-    void openDialog(route,true,'',{suppressRead:true,keepGroupSource:true,readingPosition,widgetResume,revalidateAccess:!!widgetResume}).then(opened=>{
-      if(opened&&!widgetResume&&lastSeen&&sameDialog(route,currentDialog))void restoreMissedPages(route,lastSeen,lastSeenAt);
-    });
-    return true;
-  }
-  async function restoreMissedPages(route,lastSeen,lastSeenAt){
-    const revision=openRevision,cursors=new Set(),cutoff=Date.parse(lastSeenAt);
-    const gap={key:dialogKey(route),id:lastSeen,at:lastSeenAt};
-    restoringGap=gap;
-    try{
-      while(restoringGap===gap&&revision===openRevision&&sameDialog(route,currentDialog)&&!document.hidden&&navigator.onLine!==false){
-        const page=currentPage,cursor=page?.next_before,records=page?.messages,button=$('operatorEarlier');
-        if(!cursor||cursors.has(cursor)||!records?.length||!button?.onclick||button.disabled||
-            records.some(message=>String(message.id)===String(lastSeen)))return;
-        const oldest=Date.parse(records[0].happened_at||records[0].created_at);
-        if(Number.isFinite(cutoff)&&oldest<cutoff||!Number.isFinite(cutoff)&&cursors.size>=10)return;
-        // Use the existing authorized pager after painting the current window.
-        // If the scope or cursor changes, its normal navigation guard wins.
-        cursors.add(cursor);
-        await button.onclick();
-      }
-    }finally{
-      if(restoringGap===gap)restoringGap=null;
-    }
-  }
-  document.addEventListener('tenant-auth-invalid',()=>{suspendedRoute=null;separateRead?.close();separateRead=null;stopReadWindow();});
-  async function readOnlinePage(path, cache, full=false, signal) {
-    checkDialogHistorySignal(signal);
-    const version=epoch, who=identity(member);
-    if(navigator.onLine===false)throw new Error(t('error'));
-    const [resource,query]=path.split('?'), params=new URLSearchParams(query);
-    // message_revision asks for extra envelope metadata; rows have the same scope.
-    params.delete('message_revision');
-    const key=readWindowKey(resource,params);
-    const hit=cache.peek('page',key,member?.tenant_id,member?.telegram_id)||
-      await cache.lookup('page',key,member?.tenant_id,member?.telegram_id);
-    checkDialogHistorySignal(signal);
-    if(version!==epoch||who!==identity(member))throw new Error(t('companyChanged'));
-    const firstHistoryPage=resource==='dialogs/history'&&params.get('compact_history')==='1'&&
-      !params.has('before')&&!params.has('anchor');
-    const selectedHistory=firstHistoryPage&&sameDialog(currentDialog,Object.fromEntries(params));
-    const requestOptions={...(selectedHistory?{priority:'high'}:{}),...dialogHistoryOptions(signal)};
-    if(!hit)return (await rawApi(endpoint+path,requestOptions)).result;
-    const proof=full?null:hit.meta?.proof,hashes=proof?.rows||[];
-    const ownCheck=cache.startCheck(),check={...ownCheck};
-    // Read a small disk baseline concurrently. Only the authorized server
-    // manifest below determines which bytes, if any, may enter the view.
-    const eagerReadLimit=firstHistoryPage?1024*1024:65536;
-    const diskBaseline=proof&&!hit.rows&&hit.meta.bytes<=eagerReadLimit?cache.read(hit):null;
-    const payload=await rawApi(endpoint+path,{headers:{'X-Dialog-Cache':'1','X-Dialog-Rows':hashes.join(','),'X-Dialog-Context':proof?.context||''},
-      ...requestOptions});
-    const issued=historyResponseStarts.get(payload);
-    if(issued){check.start=Math.min(check.start,issued.start);check.wall=Math.min(check.wall,issued.wall);}
-    const result=payload.result, manifest=payload.cache_page;
-    if(!manifest)return result;
-    if(resource==='dialogs'&&manifest.online_only===true)serverWindows=true;
-    const field=resource==='dialogs'?'dialogs':'messages', records=result[field];
-    if(manifest.field!==field||!Array.isArray(records)||records.length!==manifest.hashes.length)
-      throw new Error(t('error'));
-    const references=records.some(Number.isInteger);
-    const prior=references||manifest.reuse_context?await (diskBaseline||cache.read(hit)):null;
-    const previous=prior?.[field];
-    checkDialogHistorySignal(signal);
-    if(version!==epoch||who!==identity(member))throw new Error(t('companyChanged'));
-    if(manifest.reuse_context&&(!prior||proof?.context!==manifest.context)||
-        references&&(!previous||records.some((row,i)=>Number.isInteger(row)&&(!previous[row]||hashes[row]!==manifest.hashes[i])))){
-      // Another tab replaced/evicted this exact baseline during the network request.
-      if(full)throw new Error(t('error'));
-      return readOnlinePage(path,cache,true,signal);
-    }
-    if(manifest.reuse_context)Object.assign(result,prior);
-    result[field]=records.map(row=>Number.isInteger(row)?previous[row]:row);
-    if(field==='messages'&&manifest.read_window_ms===15000&&result.dialog&&!separateFor(Object.fromEntries(params))){
-      serverWindows=true;
-      const previousReceipt=cache.permission(historyPermissionKey(params));
-      const receipt=cache.grant(historyPermissionKey(params),check,manifest.read_window_ms);
-      if(!receipt&&!full&&issued&&issued.start<ownCheck.start&&cache.remaining(ownCheck))
-        return readOnlinePage(path,cache,true,signal);
-      if(!receipt)throw new Error(t('companyChanged'));
-      receipt.version=[manifest.context,...manifest.hashes].join(',');
-      receipt.dialog=result.dialog;
-      grantedPages.set(result,receipt);
-      if(previousReceipt?.transcript&&!previousReceipt.transcript.isConnected&&manifest.reuse_context&&
-          records.every((row,i)=>row===i)&&records.length===hashes.length){
-        receipt.transcript=previousReceipt.transcript;
-      }else if(records.length<=10){
-        const simple=result.messages.every(message=>message.message_type==='text'&&
-          ['incoming','outgoing'].includes(message.direction)&&!message.quote_message_id&&!message.quoted_message&&
-          !message.sources?.length&&!message.reactions?.length&&!message.participant_phone);
-        const markup=simple?cachedDialogMessageMarkup(result.dialog,result):
-          messageMarkup(result.messages,result.dialog,{readOnly:true,canReply:()=>false,quoteItems:result.messages});
-        if(markup.length<=65536){
-          receipt.transcript=document.createElement('div');
-          receipt.transcript.className='operator-chat-history';
-          receipt.transcript.id='chatRows';receipt.transcript.inert=true;
-          const stack=document.createElement('div'),template=document.createElement('template');
-          template.innerHTML=markup;
-          stack.append(template.content);
-          receipt.transcript.style.display='flex';
-          receipt.transcript.style.flexDirection='column-reverse';
-          stack.style.flex='none';
-          receipt.transcript.append(stack);
-        }
-      }
-    }
-    if(field==='messages'&&references)restoredTranscripts.add(result);
-    if(resource==='dialogs'&&!params.get('observed_operator_id')&&params.get('offset')==='0'&&!result.groups_pending)
-      await cache.observeSources(hit,result.channels);
-    if(!hit.meta||manifest.context!==proof?.context||hashes.length!==manifest.hashes.length||hashes.some((hash,i)=>hash!==manifest.hashes[i])){
-      const snapshot=JSON.stringify(result);
-      void cache.write(hit,{rows:manifest.hashes,context:manifest.context},JSON.parse(snapshot),snapshot.length*2+256);
-    }
-    return result;
-  }
-  const requestApi=async(path,method,data,signal)=>{
-    checkDialogHistorySignal(signal);
-    if(method==='GET'&&intentRead?.path===path){
-      const pending=intentRead;
-      if(!signal||pending.controller){
-        const cancel=()=>pending.controller.abort();
-        if(signal){
-          signal.addEventListener('abort',cancel,{once:true});
-          const release=()=>signal.removeEventListener('abort',cancel);
-          void pending.promise.then(release,release);
-        }
-        return pending.promise;
-      }
-    }
-    if(method==='GET'&&window.tenantDialogOnlineCache&&/^(dialogs|dialogs\/history)\?/.test(path))
-      return readOnlinePage(path,window.tenantDialogOnlineCache,false,signal);
-    return (await rawApi(endpoint+path,{method,...dialogHistoryOptions(signal),...(data?{body:JSON.stringify({...data,expected_tenant_id:member?.tenant_id,expected_user_id:member?.telegram_id})}:{})})).result;
-  };
-  const api=async(path,method='GET',data,signal)=>{
-    const scope=activeHistoryRead;
-    if(method!=='GET'||!signal||scope?.controller.signal!==signal)return requestApi(path,method,data,signal);
-    // Existing request sharing ends at headers. Keep this exact authorized
-    // route reconstruction shared through body and cache receipt processing.
-    // The coordinator version changes on mutations and reauthorization.
-    const key=[window.tenantRequestCoordinator?.readRevision?.()||0,path].join('\n');
-    let flight=scope.pages.get(key);
-    if(!flight){
-      flight={result:requestApi(path,method,data,signal),consumers:0};
-      scope.pages.set(key,flight);
-      const clear=()=>{if(scope.pages.get(key)===flight)scope.pages.delete(key);};
-      void flight.result.then(clear,clear);
-    }
-    flight.consumers+=1;
-    const page=await flight.result;
-    checkDialogHistorySignal(signal);
-    if(flight.consumers===1||!page||typeof page!=='object')return page;
-    // Rendering and pagination mutate page rows. Give independent callers
-    // their own page data, but preserve the same server-issued permission.
-    const copy=JSON.parse(JSON.stringify(page));
-    const receipt=grantedPages.get(page);
-    if(receipt)grantedPages.set(copy,receipt);
-    if(restoredTranscripts.has(page))restoredTranscripts.add(copy);
-    return copy;
-  };
-  const readSelectedHistory=(path,route)=>api(path,'GET',undefined,dialogHistorySignal(route));
-  const resetHistoryWindows=new WeakSet();
-  async function bridgeHistoryWindow(route,prior,latest,stillCurrent,signal){
-    if(!prior?.messages?.length||!latest?.messages?.length||!latest.next_before||!sameDialog(latest.dialog,route)||
-        prior.anchor_message_id||latest.anchor_message_id||historyMergeChanged(prior,latest)||
-        dialogRenderScope(prior.dialog)!==dialogRenderScope(latest.dialog))return latest;
-    const known=new Set(prior.messages.map(row=>String(row.id)));
-    const overlaps=page=>page.messages.some(row=>known.has(String(row.id)));
-    if(overlaps(latest))return latest;
-    const pages=[],cursors=new Set();
-    let page=latest;
-    // A very old view restarts at the authoritative latest window with its own
-    // paging cursor. Never splice two disconnected parts of a conversation.
-    while(page.next_before&&!overlaps(page)&&pages.length<10&&stillCurrent()){
-      if(cursors.has(page.next_before))break;
-      cursors.add(page.next_before);
-      const query=timelineHistoryQuery(route);
-      query.set('before',page.next_before);
-      const older=await api('dialogs/history?'+query,'GET',undefined,signal);
-      if(!Array.isArray(older?.messages)||!sameDialog(older.dialog,route)||
-          historyMergeChanged(latest,older)||dialogRenderScope(older.dialog)!==dialogRenderScope(latest.dialog))break;
-      pages.push(older);page=older;
-    }
-    if(!overlaps(page)){resetHistoryWindows.add(latest);return latest;}
-    const seen=new Set();
-    latest.messages=pages.reverse().concat(latest).flatMap(part=>part.messages).filter(row=>{
-      const key=String(row.id);if(seen.has(key))return false;seen.add(key);return true;
-    });
-    latest.next_before=page.next_before;
-    for(const older of pages)retainOperatorEvents(latest,older,{older:true});
-    return latest;
-  }
-  async function restoreReadingWindow(route,page,{id,oldestId,loadedCount},stillCurrent,admitted=()=>true){
-    const boundary=oldestId||id;
-    const contains=part=>part.messages?.some(message=>String(message.id)===boundary);
-    if(!boundary||contains(page)||!page.next_before||page.anchor_message_id)return;
-    const previous=[],cursors=new Set();
-    let part=page;
-    // Re-read the older window using the new permissions before a redraw.
-    // Do not bring older rows from the previous permission scope into it.
-    const maxPages=Math.ceil(loadedCount/50)+1;
-    while(part.next_before&&previous.length<maxPages&&!contains(part)&&stillCurrent()){
-      const cursor=part.next_before;
-      if(cursors.has(cursor))break;
-      cursors.add(cursor);
-      const query=timelineHistoryQuery(route);
-      query.delete('compact_history');
-      query.set('before',cursor);
-      const older=await readSelectedHistory('dialogs/history?'+query,route);
-      if(!stillCurrent()||!admitted(older)||!Array.isArray(older?.messages)||!sameDialog(older.dialog,page.dialog)||
-          historyMergeChanged(page,older)||older.dialog.history_pair_id!==page.dialog.history_pair_id||
-          older.dialog.archive_read_only!==page.dialog.archive_read_only||
-          older.dialog.owner_overview_read_only!==page.dialog.owner_overview_read_only||
-          older.dialog.search_overview_read_only!==page.dialog.search_overview_read_only)return;
-      previous.unshift(older);
-      part=older;
-    }
-    if(!stillCurrent()||!previous.length)return;
-    if(!contains(part)&&!previous.some(segment=>segment.messages.some(message=>String(message.id)===id)))return;
-    const boundaryIndex=part.messages.findIndex(message=>String(message.id)===boundary);
-    if(boundaryIndex>0)previous[0]={...part,messages:part.messages.slice(boundaryIndex)};
-    const seen=new Set();
-    page.messages=previous.concat(page).flatMap(segment=>segment.messages).filter(message=>{
-      const key=String(message.id);
-      if(seen.has(key))return false;
-      seen.add(key);
-      return true;
-    });
-    page.next_before=boundaryIndex>0?boundary:part.next_before;
-    for(const older of previous)retainOperatorEvents(page,older,{older:true});
-    return true;
-  }
-  async function readDialogHistory(route,page,groupWorkRefresh,optionalGroupSource=false){
-    const path='dialogs/history?'+timelineHistoryQuery(route,page,groupWorkRefresh);
-    const session=embeddedConversation;
-    if(!session&&!optionalGroupSource){
-      const view=openRevision,version=epoch,signal=groupWorkRefresh?null:dialogHistorySignal(route);
-      const latest=await api(path,'GET',undefined,signal);
-      return bridgeHistoryWindow(route,page,latest,()=>view===openRevision&&version===epoch&&sameDialog(route,currentDialog),signal);
-    }
-    const signal=session?.controller.signal;
-    const read=path=>rawApi(endpoint+path,{signal},{optionalScopedRead:true});
-    try{return (await read(path)).result;}
-    catch(error){
-      // Reuse the normal cross-owner search-view gate on the exact linked
-      // route. Opening a support case is not a new transcript permission.
-      if(error.status!==404||!session?.supportCase||embeddedConversation!==session||signal?.aborted
-          ||route.provider!=='connect'||!route.channel_id||!route.lead_id||!route.conversation_id
-          ||route.search_overview_read_only||route.case_attachment||route.source_message_id||optionalGroupSource)throw error;
-      const preview={...route,search_overview_read_only:true,search_overview_query:route.conversation_id};
-      const {result}=await read('dialogs/history?'+timelineHistoryQuery(preview,null,false));
-      if(!sameDialog(result?.dialog,route)||result.dialog.search_overview_read_only!==true||result.dialog.can_send!==false)throw error;
-      result.dialog.search_overview_query=preview.search_overview_query;
-      return result;
-    }
-  }
-  const duplicateCopy=(key)=>({
-    ru:{title:'–ü–æ–∏—Å–∫ –¥—É–±–ª–µ–π',phone:'–ü–æ –Ω–æ–º–µ—Ä—É',name:'–ü–æ –∏–º–µ–Ω–∏',missing:'–î–∏–∞–ª–æ–≥–∏ –±–µ–∑ –Ω–æ–º–µ—Ä–∞',search:'–ù–∞–π—Ç–∏',query:'–ò–º—è –∏–ª–∏ –ø–æ—Å–ª–µ–¥–Ω–∏–µ 7 —Ü–∏—Ñ—Ä –Ω–æ–º–µ—Ä–∞',close:'–ó–∞–∫—Ä—ã—Ç—å',open:'–û—Ç–∫—Ä—ã—Ç—å',prev:'–ü—Ä–µ–¥—ã–¥—É—â–∞—è',next:'–°–ª–µ–¥—É—é—â–∞—è',count:'{index} –∏–∑ {total}',more:'–ï—â—ë',empty:'–î–∏–∞–ª–æ–≥–∏ –Ω–µ –Ω–∞–π–¥–µ–Ω—ã.',unavailable:'–û–±—ä–µ–¥–∏–Ω–µ–Ω–∏–µ –ø–æ–∫–∞ –Ω–µ–¥–æ—Å—Ç—É–ø–Ω–æ',noPhone:'–ù–µ—Ç –ø–æ–¥—Ç–≤–µ—Ä–∂–¥—ë–Ω–Ω–æ–≥–æ –Ω–æ–º–µ—Ä–∞',noName:'–ë–µ–∑ –∏–º–µ–Ω–∏',failed:'–ù–µ —É–¥–∞–ª–æ—Å—å –≤—ã–ø–æ–ª–Ω–∏—Ç—å –¥–µ–π—Å—Ç–≤–∏–µ. –û–±–Ω–æ–≤–∏—Ç–µ –ø–æ–∏—Å–∫ –∏ –ø–æ–ø—Ä–æ–±—É–π—Ç–µ —Å–Ω–æ–≤–∞.',busy:'–ó–∞–≥—Ä—É–∑–∫–∞‚Ä¶',manual:'–£–∫–∞–∑–∞—Ç—å –Ω–æ–º–µ—Ä –¥–ª—è –æ—Ç–æ–±—Ä–∞–∂–µ–Ω–∏—è',save:'–°–æ—Ö—Ä–∞–Ω–∏—Ç—å'},
-    az:{title:'T…ôkrar dialoqlarƒ± tap',phone:'N√∂mr…ôy…ô g√∂r…ô',name:'Ada g√∂r…ô',missing:'N√∂mr…ôsiz dialoqlar',search:'Axtar',query:'Ad v…ô ya n√∂mr…ônin son 7 r…ôq…ômi',close:'Baƒüla',open:'A√ß',prev:'∆èvv…ôlki',next:'N√∂vb…ôti',count:'{index} / {total}',more:'Daha √ßox',empty:'Dialoq tapƒ±lmadƒ±.',unavailable:'Birl…ô≈üdirm…ô h…ôl…ô m√ºmk√ºn deyil',noPhone:'T…ôsdiql…ônmi≈ü n√∂mr…ô yoxdur',noName:'Adsƒ±z',failed:'∆èm…ôliyyat ba≈ü tutmadƒ±. Axtarƒ±≈üƒ± yenil…ôyib t…ôkrar yoxlayƒ±n.',busy:'Y√ºkl…ônir‚Ä¶',manual:'G√∂st…ôril…ôc…ôk n√∂mr…ô',save:'Yadda saxla'},
-    en:{title:'Find duplicates',phone:'By phone',name:'By name',missing:'Dialogs without a phone',search:'Search',query:'Name or last 7 digits',close:'Close',open:'Open',prev:'Previous',next:'Next',count:'{index} of {total}',more:'More',empty:'No dialogs found.',unavailable:'Merging is not available yet',noPhone:'No verified phone',noName:'No name',failed:'Could not complete the action. Refresh the search and try again.',busy:'Loading‚Ä¶',manual:'Set display phone',save:'Save'}
-  }[i18n.language]||{})[key]||({title:'Find duplicates',close:'Close'}[key]||key);
-  const canUseDuplicateSearch=()=>member?.role==='owner'&&hasRight('dialogs');
-  const mergeCopy=key=>({
-    ru:{start:'–û–±—ä–µ–¥–∏–Ω–∏—Ç—å',status:'–°—Ç–∞—Ç—É—Å –æ–±—ä–µ–¥–∏–Ω–µ–Ω–∏—è',running:'–í—ã–ø–æ–ª–Ω—è–µ—Ç—Å—è –æ–±—ä–µ–¥–∏–Ω–µ–Ω–∏–µ',done:'–î–∏–∞–ª–æ–≥–∏ –æ–±—ä–µ–¥–∏–Ω–µ–Ω—ã',steps:'–ü—Ä–æ—Ü–µ–Ω—Ç—ã –ø–æ–∫–∞–∑—ã–≤–∞—é—Ç —ç—Ç–∞–ø—ã –æ–±—ä–µ–¥–∏–Ω–µ–Ω–∏—è. –°–æ–æ–±—â–µ–Ω–∏—è –∑–∞–≥—Ä—É–∑—è—Ç—Å—è –ø–æ –º–µ—Ä–µ –ø—Ä–æ—Å–º–æ—Ç—Ä–∞.',ready:'–°–æ–æ–±—â–µ–Ω–∏—è –∑–∞–≥—Ä—É–∂–∞—é—Ç—Å—è –ø–æ –º–µ—Ä–µ –ø—Ä–æ—Å–º–æ—Ç—Ä–∞.',queue:'–û–∂–∏–¥–∞–Ω–∏–µ –æ–±—Ä–∞–±–æ—Ç–∫–∏',cancel:'–û—Ç–º–µ–Ω–∏—Ç—å –æ–±—ä–µ–¥–∏–Ω–µ–Ω–∏–µ',cancelled:'–û–±—ä–µ–¥–∏–Ω–µ–Ω–∏–µ –æ—Ç–º–µ–Ω–µ–Ω–æ',blocked:'–≠—Ç–∏ –¥–∏–∞–ª–æ–≥–∏ –Ω–µ–ª—å–∑—è –±–µ–∑–æ–ø–∞—Å–Ω–æ –æ–±—ä–µ–¥–∏–Ω–∏—Ç—å.',failed:'–ù–µ —É–¥–∞–ª–æ—Å—å –ø—Ä–æ–≤–µ—Ä–∏—Ç—å –æ–±—ä–µ–¥–∏–Ω–µ–Ω–∏–µ. –û—Ç–∫—Ä–æ–π—Ç–µ —Å—Ç–∞—Ç—É—Å –µ—â—ë —Ä–∞–∑.',empty:'–î–ª—è —ç—Ç–æ–π –ø–∞—Ä—ã –ø–æ–∫–∞ –Ω–µ—Ç –∑–∞–¥–∞–Ω–∏—è.',processed:'–ü—Ä–æ–≤–µ—Ä–µ–Ω–æ: {n}',left:'–ü–µ—Ä–≤—ã–π –¥–∏–∞–ª–æ–≥',right:'–í—Ç–æ—Ä–æ–π –¥–∏–∞–ª–æ–≥'},
-    az:{start:'Birl…ô≈üdir',status:'Birl…ô≈üdirm…ô v…ôziyy…ôti',running:'Birl…ô≈üdirm…ô davam edir',done:'Dialoqlar birl…ô≈üdirildi',steps:'Faiz birl…ô≈üdirm…ô m…ôrh…ôl…ôl…ôrini g√∂st…ôrir. Mesajlar baxdƒ±qca y√ºkl…ônir.',ready:'Mesajlar baxdƒ±qca y√ºkl…ônir.',queue:'Emal g√∂zl…ônilir',cancel:'Birl…ô≈üdirm…ôni l…ôƒüv et',cancelled:'Birl…ô≈üdirm…ô l…ôƒüv edildi',blocked:'Bu dialoqlarƒ± t…ôhl√ºk…ôsiz birl…ô≈üdirm…ôk olmur.',failed:'Birl…ô≈üdirm…ôni yoxlamaq olmadƒ±. V…ôziyy…ôti yenid…ôn a√ßƒ±n.',empty:'Bu c√ºtl√ºk √º√ß√ºn h…ôl…ô tap≈üƒ±rƒ±q yoxdur.',processed:'Yoxlanƒ±lƒ±b: {n}',left:'Birinci dialoq',right:'ƒ∞kinci dialoq'},
-    en:{start:'Merge',status:'Merge status',running:'Merging dialogs',done:'Dialogs merged',steps:'Progress tracks merge steps. Messages load as you view them.',ready:'Messages load as you view them.',queue:'Waiting to be processed',cancel:'Cancel merge',cancelled:'Merge cancelled',blocked:'These dialogs cannot be safely merged.',failed:'Could not check the merge. Open the status again.',empty:'No job exists for this pair yet.',processed:'Checked: {n}',left:'First dialog',right:'Second dialog'}
-  }[i18n.language]||{})[key]||key;
-  function mergeBlocked(code){
-    const messages={
-      ru:{display_changed:'–ò–º—è –∏–ª–∏ –Ω–æ–º–µ—Ä –∏–∑–º–µ–Ω–∏–ª–∏—Å—å. –°—Ä–∞–≤–Ω–∏—Ç–µ –¥–∏–∞–ª–æ–≥–∏ –∑–∞–Ω–æ–≤–æ.',capacity_reached:'–î–æ—Å—Ç–∏–≥–Ω—É—Ç –ª–∏–º–∏—Ç –∞–∫—Ç–∏–≤–Ω—ã—Ö –æ–±—ä–µ–¥–∏–Ω–µ–Ω–∏–π –¥–ª—è —ç—Ç–æ–≥–æ –∏—Å—Ç–æ—á–Ω–∏–∫–∞.',lifecycle_in_use:'–£ –æ–¥–Ω–æ–≥–æ –∏–∑ –¥–∏–∞–ª–æ–≥–æ–≤ –µ—Å—Ç—å –∏—Å—Ç–æ—Ä–∏—è —Ä–∞–±–æ—Ç—ã. –¢–∞–∫–∏–µ –¥–∏–∞–ª–æ–≥–∏ –ø–æ–∫–∞ –Ω–µ –æ–±—ä–µ–¥–∏–Ω—è—é—Ç—Å—è.',identity_unproven:'–ù–µ —É–¥–∞–ª–æ—Å—å –ø–æ–¥—Ç–≤–µ—Ä–¥–∏—Ç—å, —á—Ç–æ —ç—Ç–æ –æ–¥–∏–Ω –∫–æ–Ω—Ç–∞–∫—Ç WhatsApp.',scope_changed:'–î–æ—Å—Ç—É–ø –∏–ª–∏ –∏—Å—Ç–æ—á–Ω–∏–∫ –∏–∑–º–µ–Ω–∏–ª—Å—è. –ü—Ä–æ–≤–µ—Ä—å—Ç–µ –¥–∏–∞–ª–æ–≥–∏ —Å–Ω–æ–≤–∞.',stale_proof:'–î–∞–Ω–Ω—ã–µ –ø–æ–¥–∫–ª—é—á–µ–Ω–∏—è –∏–∑–º–µ–Ω–∏–ª–∏—Å—å. –ü—Ä–æ–≤–µ—Ä—å—Ç–µ –¥–∏–∞–ª–æ–≥–∏ —Å–Ω–æ–≤–∞.'},
-      az:{display_changed:'Ad v…ô ya n√∂mr…ô d…ôyi≈üib. Dialoqlarƒ± yenid…ôn m√ºqayis…ô edin.',capacity_reached:'Bu m…ônb…ô √ºzr…ô aktiv birl…ô≈üdirm…ô h…ôddin…ô √ßatƒ±lƒ±b.',lifecycle_in_use:'Dialoqlardan birinin i≈ü tarix√ß…ôsi var. Bel…ô dialoqlar h…ôl…ô birl…ô≈üdirilmir.',identity_unproven:'Bunun eyni WhatsApp kontaktƒ± olduƒüu t…ôsdiql…ônm…ôdi.',scope_changed:'Giri≈ü v…ô ya m…ônb…ô d…ôyi≈üdi. Dialoqlarƒ± yenid…ôn yoxlayƒ±n.',stale_proof:'Baƒülantƒ± m…ôlumatlarƒ± d…ôyi≈üdi. Dialoqlarƒ± yenid…ôn yoxlayƒ±n.'},
-      en:{display_changed:'The display name or number has changed. Compare the dialogs again.',capacity_reached:'This source has reached the active merge limit.',lifecycle_in_use:'One dialog has workflow history and cannot currently be merged.',identity_unproven:'The two dialogs could not be verified as the same WhatsApp contact.',scope_changed:'Access or the source changed. Check the dialogs again.',stale_proof:'The connection details changed. Check the dialogs again.'}
-    };
-    return messages[i18n.language]?.[code]||mergeCopy('blocked');
-  }
-  const canUseHistoryMerge=source=>canUseDuplicateSearch()&&capabilities.dialog_history_merge===true&&
-    typeof capabilities.dialog_history_merge_source_id==='string'&&!!capabilities.dialog_history_merge_source_id&&
-    (source===undefined||source===capabilities.dialog_history_merge_source_id);
-  let mergeDialog=null;
-  const mergeRequests=new Map();
-  const mergeInProgress=job=>['queued','running','processing'].includes(job?.state);
-  const mergeScopeCurrent=state=>state.epoch===epoch&&state.owner===identity(member)&&canUseHistoryMerge(state.source);
-  const mergeCurrent=state=>state===mergeDialog&&mergeScopeCurrent(state);
-  function closeMergeDialog(){
-    const state=mergeDialog;if(!state)return;
-    mergeDialog=null;
-    clearTimeout(state.timer);
-    if(state.node.open&&typeof state.node.close==='function')state.node.close();
-    state.node.remove();
-    if(duplicateDialog&&canUseHistoryMerge())duplicateDialog.node.querySelector('[data-dupe-merge-status]')?.focus();
-  }
-  function renderMergeDialog(state){
-    if(!mergeCurrent(state))return;
-    const {node,job}=state;
-    const progress=node.querySelector('progress'),text=node.querySelector('[data-dupe-merge-progress]');
-    const done=job?.state==='completed',parsed=job?.processed,total=job?.total;
-    const count=Number.isSafeInteger(parsed)&&parsed>=0?parsed:null;
-    const known=Number.isSafeInteger(total)&&total>0&&count!==null&&count<=total;
-    const percent=done?100:known&&count<total?Math.floor(count*100/total):null;
-    node.querySelector('h2').textContent=mergeCopy(done?'done':mergeInProgress(job)||state.loading?'running':'status');
-    progress.hidden=!done&&!mergeInProgress(job)&&state.loading!==true;
-    const note=node.querySelector('[data-dupe-merge-note]');
-    note.hidden=!done&&!mergeInProgress(job);
-    note.textContent=done?mergeCopy('ready'):mergeCopy('steps');
-    if(percent===null)progress.removeAttribute('value');else progress.value=percent;
-    text.textContent=state.error?mergeCopy('failed'):
-      !job?(state.loading?duplicateCopy('busy'):mergeCopy('empty')):job.state==='blocked'?mergeBlocked(job.code):
-      job.state==='failed'?mergeCopy('failed'):['cancelled','canceled'].includes(job.state)?mergeCopy('cancelled'):
-      percent!==null?percent+'%':count!==null&&count>0?mergeCopy('processed').replace('{n}',String(count)):
-      job.state==='queued'?mergeCopy('queue'):duplicateCopy('busy');
-    const cancel=node.querySelector('[data-dupe-merge-cancel]');
-    cancel.hidden=!mergeInProgress(job)||!job.id;
-    cancel.disabled=state.loading;
-  }
-  function scheduleMergePoll(state){
-    if(!mergeCurrent(state)||!mergeInProgress(state.job)||!state.job.id)return;
-    clearTimeout(state.timer);
-    state.timer=setTimeout(()=>{
-      if(!mergeCurrent(state))return;
-      if(document.hidden){scheduleMergePoll(state);return;}
-      void mergeStatusRequest(state,'status',{job_id:state.job.id});
-    },2500);
-  }
-  async function mergeStatusRequest(state,operation,fields){
-    if(!mergeCurrent(state)||state.loading)return;
-    clearTimeout(state.timer);
-    state.loading=true;renderMergeDialog(state);
-    try{
-      const result=await api('dialogs/history-merges','POST',{operation,...fields});
-      if(!mergeCurrent(state))return;
-      const job=result&&Object.hasOwn(result,'job')?result.job:result;
-      if(job==null&&operation!=='latest')throw Error('Missing job');
-      if(job!=null&&(!job.id||!['queued','running','processing','completed','cancelled','canceled','blocked','failed'].includes(job.state)))throw Error('Unknown job state');
-      if(state.job&&job&&state.job.id!==job.id)throw Error('Job changed');
-      if(job?.state==='completed'&&state.job?.state!=='completed'){
-        void refresh(false,false);
-        if(duplicateCurrent(state.search))void searchDuplicateDialogs(state.search,state.search.mode);
-      }
-      state.job=job;
-    }catch{
-      if(mergeCurrent(state))state.error=true;
-    }finally{
-      if(mergeCurrent(state)){
-        state.loading=false;renderMergeDialog(state);
-        if(!state.error)scheduleMergePoll(state);
-      }
-    }
-  }
-  const mergeDisplayCopy=()=>({
-    ru:{name:'–ò–º—è –≤ –æ–±—â–µ–π –∫–∞—Ä—Ç–æ—á–∫–µ',phone:'–¢–µ–ª–µ—Ñ–æ–Ω –≤ –æ–±—â–µ–π –∫–∞—Ä—Ç–æ—á–∫–µ',source:'–î–∏–∞–ª–æ–≥',choose:'–í—ã–±–µ—Ä–∏—Ç–µ –≤–∞—Ä–∏–∞–Ω—Ç',none:'–ù–µ—Ç –¥–æ—Å—Ç—É–ø–Ω–æ–≥–æ –≤–∞—Ä–∏–∞–Ω—Ç–∞',load:'–ó–∞–≥—Ä—É–∂–∞–µ–º –≤–∞—Ä–∏–∞–Ω—Ç—ã –∏–º–µ–Ω–∏ –∏ —Ç–µ–ª–µ—Ñ–æ–Ω–∞‚Ä¶',failed:'–ù–µ —É–¥–∞–ª–æ—Å—å –ø—Ä–æ–≤–µ—Ä–∏—Ç—å –≤–∞—Ä–∏–∞–Ω—Ç—ã.',retry:'–ü–æ–≤—Ç–æ—Ä–∏—Ç—å'},
-    az:{name:'√úmumi kartdakƒ± ad',phone:'√úmumi kartdakƒ± telefon',source:'Dialoq',choose:'Variant se√ßin',none:'Variant m√∂vcud deyil',load:'Ad v…ô telefon variantlarƒ± y√ºkl…ônir‚Ä¶',failed:'Variantlarƒ± yoxlamaq m√ºmk√ºn olmadƒ±.',retry:'Yenid…ôn yoxla'},
-    en:{name:'Display name on the combined card',phone:'Phone on the combined card',source:'Dialogue',choose:'Choose an option',none:'No option available',load:'Loading name and phone options‚Ä¶',failed:'Could not verify display options.',retry:'Retry'},
-  })[i18n.language]||{name:'Display name',phone:'Display phone',source:'Dialogue',choose:'Choose an option',none:'No option available',load:'Loading display options‚Ä¶',failed:'Could not verify display options.',retry:'Retry'};
-  const mergeComparePair=(group,panel)=>{
-    const picks=[...panel.querySelectorAll('[data-dupe-merge-pick]')];
-    const [left,right]=(group.length===2?[0,1]:picks.map(input=>Number(input.value))).map(i=>group[i]);
-    if(!left||!right||left.channel_id!==right.channel_id||left.lead_id===right.lead_id||left.conversation_id===right.conversation_id||
-       ![left,right].every(row=>row.provider==='connect'&&Number.isSafeInteger(row.lead_id)&&row.lead_id>0&&typeof row.conversation_id==='string'&&!!row.conversation_id)||
-       !canUseHistoryMerge(left.channel_id))return null;
-    return {left,right,key:JSON.stringify([dialogKey(left),dialogKey(right)].sort())};
-  };
-  function mergeDisplayOptions(result,pair){
-    const field=(rows,key)=>{
-      if(!Array.isArray(rows)||rows.length>2)throw Error('Invalid display options');
-      const found=new Map();
-      for(const item of rows){
-        if(![pair.left.lead_id,pair.right.lead_id].includes(item?.lead_id)||typeof item[key]!=='string')throw Error('Out-of-pair display option');
-        const label=item[key].trim();
-        if(!label||label.length>180||/[\x00-\x1f\x7f]/.test(label)||(key==='display_phone'&&!verifiedDialogPhone({phone:label})))throw Error('Invalid display option');
-        if(found.has(item.lead_id))throw Error('Ambiguous display option');
-        found.set(item.lead_id,label);
-      }
-      return [...found].map(([lead_id,label])=>({lead_id,label}));
-    };
-    if(typeof result?.display_revision!=='string'||!/^[a-f0-9]{64}$/.test(result.display_revision))throw Error('Invalid display revision');
-    return {revision:result.display_revision,name:field(result.name_choices,'display_name'),phone:field(result.phone_choices,'display_phone')};
-  }
-  function wireMergeDisplayChoices(search,group,panel,start,statusButton,busy){
-    const slot=panel.querySelector('[data-dupe-display]'),picks=[...panel.querySelectorAll('[data-dupe-merge-pick]')];
-    const copy=mergeDisplayCopy();
-    let loadGeneration=0;
-    const current=(pair,generation)=>duplicateCurrent(search)&&generation===loadGeneration&&slot.isConnected&&mergeComparePair(group,panel)?.key===pair.key;
-    const disable=()=>{start.disabled=true;start.onclick=null;slot.replaceChildren();};
-    const load=()=>{
-      const generation=++loadGeneration;disable();
-      const pair=mergeComparePair(group,panel);
-      statusButton.disabled=busy||!pair;
-      if(busy||!pair)return;
-      const previews=search.mergePreviews;
-      let preview=previews.get(pair.key);
-      if(!preview){
-        if(previews.size>=8)previews.delete(previews.keys().next().value);
-        preview=api('dialogs/duplicates/preview','POST',{left:duplicateRoute(pair.left),right:duplicateRoute(pair.right)})
-          .then(result=>mergeDisplayOptions(result,pair));
-        previews.set(pair.key,preview);
-      }
-      const note=document.createElement('p');note.setAttribute('role','status');note.textContent=copy.load;slot.append(note);
-      preview.then(choices=>{
-        if(!current(pair,generation))return;
-        slot.replaceChildren();
-        const fields={};
-        for(const key of ['name','phone']){
-          const label=document.createElement('label'),select=document.createElement('select');
-          const options=choices[key];
-          label.textContent=copy[key];select.dataset.dupeDisplayField=key;fields[key]=select;
-          select.add(new Option(options.length?copy.choose:copy.none,''));
-          for(const [index,option] of options.entries()){
-            const source=option.lead_id===pair.left.lead_id?1:2;
-            select.add(new Option(option.label+' ¬∑ '+copy.source+' '+source,String(index)));
-          }
-          select.disabled=!options.length;label.append(select);slot.append(label);
-        }
-        function display(){
-          const picked={revision:choices.revision};
-          for(const key of ['name','phone']){
-            const options=choices[key],value=fields[key].value;
-            if(!options.length)picked[key+'_lead_id']=null;
-            else if(!/^\d+$/.test(value)||!options[Number(value)])return null;
-            else picked[key+'_lead_id']=options[Number(value)].lead_id;
-          }
-          return picked;
-        }
-        for(const select of Object.values(fields))select.onchange=()=>{start.disabled=!current(pair,generation)||!display();};
-        start.onclick=()=>{const selected=display();if(current(pair,generation)&&selected)openMergeDialog(search,group,'create',selected);};
-        start.disabled=!display();
-      },()=>{
-        if(!current(pair,generation))return;
-        note.textContent=copy.failed;
-        const retry=document.createElement('button');retry.type='button';retry.className='outline';retry.textContent=copy.retry;
-        retry.onclick=()=>{if(!current(pair,generation))return;previews.delete(pair.key);load();};
-        slot.append(retry);
-      });
-    };
-    for(const select of picks)select.onchange=load;
-    load();
-  }
-  function openMergeDialog(search,group,operation,display=null){
-    if(!duplicateCurrent(search)||!canUseHistoryMerge()||mergeDialog||group.length<2)return;
-    const panel=search.node.querySelector('[data-dupe-results]');
-    const pair=mergeComparePair(group,panel);
-    if(!pair||(operation==='create'&&!display))return;
-    const {left,right}=pair;
-    const [a,b]=[left,right].sort((a,b)=>dialogKey(a).localeCompare(dialogKey(b)));
-    const routes={left:duplicateRoute(a),right:duplicateRoute(b)};
-    const node=document.createElement('dialog');
-    node.id='operatorHistoryMerge';node.setAttribute('aria-labelledby','operatorHistoryMergeTitle');
-    node.innerHTML=`<header><h2 id="operatorHistoryMergeTitle"></h2><button type="button" class="outline" data-dupe-merge-close aria-label="${esc(duplicateCopy('close'))}">√ó</button></header><p role="status" data-dupe-merge-progress></p><p class="sub" data-dupe-merge-note hidden></p><progress max="100" aria-label="${esc(mergeCopy('running'))}"></progress><button type="button" class="outline" data-dupe-merge-cancel hidden>${esc(mergeCopy('cancel'))}</button>`;
-    const state={node,search,owner:search.owner,epoch:search.epoch,source:left.channel_id,job:null,loading:false,error:false};
-    mergeDialog=state;document.body.append(node);
-    const close=node.querySelector('[data-dupe-merge-close]');
-    close.onclick=closeMergeDialog;
-    node.addEventListener('cancel',event=>{event.preventDefault();closeMergeDialog();});
-    node.querySelector('[data-dupe-merge-cancel]').onclick=()=>{if(state.job?.id)void mergeStatusRequest(state,'cancel',{job_id:state.job.id});};
-    if(typeof node.showModal==='function')node.showModal();else node.setAttribute('open','');
-    close.focus();
-    if(operation==='latest'){void mergeStatusRequest(state,'latest',routes);return;}
-    const key=JSON.stringify([state.owner,pair.key,display]);
-    // Do not create a second job while an earlier click for this pair is still
-    // unacknowledged, even if the owner closed and reopened the progress modal.
-    const requestId=mergeRequests.get(key)||crypto.randomUUID();
-    if(!mergeRequests.has(key)&&mergeRequests.size>=20)mergeRequests.delete(mergeRequests.keys().next().value);
-    mergeRequests.set(key,requestId);
-    void mergeStatusRequest(state,'create',{...routes,display,request_id:requestId}).finally(()=>{
-      if(state.job&&mergeRequests.get(key)===requestId)mergeRequests.delete(key);
-    });
-  }
-  let duplicateDialog=null;
-  const duplicateRoute=row=>({provider:'connect',channel_id:row.channel_id,conversation_id:row.conversation_id,lead_id:row.lead_id});
-  const duplicateCardName=row=>{const name=dialogTitle(row);return name===t('whatsappContact')?duplicateCopy('noName'):name;};
-  function syncDuplicateButton(){
-    const button=$('operatorFindDuplicates');
-    if(button){button.hidden=!canUseDuplicateSearch();button.textContent=duplicateCopy('title');}
-  }
-  function closeDuplicateSearch(force=false){
-    const state=duplicateDialog;if(!state||state.stage==='saving'&&!force)return;
-    closeMergeDialog();
-    duplicateDialog=null;
-    if(state.node.open&&typeof state.node.close==='function')state.node.close();
-    state.node.remove();
-    if(!force&&canUseDuplicateSearch())$('operatorSearch')?.focus();
-  }
-  const duplicateCurrent=state=>state===duplicateDialog&&state.epoch===epoch&&state.owner===identity(member)&&canUseDuplicateSearch();
-  function duplicateGroups(state){
-    const groups=new Map();
-    for(const row of state.results){
-      if(!Number.isSafeInteger(row.candidate_group))continue;
-      // Defense-in-depth: a server group cannot authorize a cross-source pair.
-      const key=JSON.stringify([row.candidate_group,row.channel_id]);
-      if(!groups.has(key))groups.set(key,[]);
-      groups.get(key).push(row);
-    }
-    return [...groups.values()].filter(group=>group.length>=2);
-  }
-  const completedDuplicateRoute=row=>Boolean(row.archive_read_only||['closed','dismissed'].includes(row.lifecycle?.state));
-  const duplicateDisplayPhoneEditable=row=>row.display_phone_editable===true&&!completedDuplicateRoute(row)
-    &&!row.contact_identity_conflict&&!row.identity_conflict&&!verifiedDialogPhone(row)&&!contactDetails(row)?.phone;
-  const duplicateCardDetails=row=>[verifiedDialogPhone(row)||verifiedDialogPhone({phone:row.manual_display_phone}),row.channel_name].filter(Boolean).join(' ¬∑ ');
-  function renderDuplicateResults(state){
-    if(!duplicateCurrent(state))return;
-    const panel=state.node.querySelector('[data-dupe-results]');
-    const groups=duplicateGroups(state),group=groups[state.groupIndex]||[],busy=['searching','saving'].includes(state.stage);
-    const status=state.node.querySelector('[data-dupe-status]');
-    status.textContent=state.error||((busy)?duplicateCopy('busy'):'');
-    state.node.querySelectorAll('[data-dupe-form] input,[data-dupe-form] button').forEach(el=>el.disabled=state.stage==='saving');
-    state.node.querySelector('[data-dupe-close]').disabled=state.stage==='saving';
-    const visible=state.mode==='missing'?state.results:group;
-    const cards=visible.map(row=>{
-      const index=state.results.indexOf(row);
-      // No internal route identifiers ever enter displayed HTML or attributes.
-      return `<div class="operator-dupe-row"><button type="button" class="outline operator-dupe-open" data-dupe-open="${index}"><strong data-user-content>${esc(duplicateCardName(row))}</strong><span data-user-content>${esc(duplicateCardDetails(row))}</span><small>${esc(duplicateCopy('open'))}</small></button>
-      ${state.mode==='missing'&&duplicateDisplayPhoneEditable(row)?`<form data-dupe-phone-form="${index}"><input type="tel" maxlength="32" aria-label="${esc(duplicateCopy('manual'))}" placeholder="${esc(duplicateCopy('manual'))}" required ${busy?'disabled':''}><button type="submit" class="outline" ${busy?'disabled':''}>${esc(duplicateCopy('save'))}</button></form>`:''}</div>`;
-    }).join('');
-    panel.innerHTML=cards?(state.mode==='missing'?cards:`<div class="operator-dupe-pair">${cards}</div>`):((state.searched&&!busy&&!state.error)?`<p>${esc(duplicateCopy('empty'))}</p>`:'');
-    if(groups.length&&state.mode!=='missing'){
-      const count=duplicateCopy('count').replace('{index}',String(state.groupIndex+1)).replace('{total}',String(groups.length));
-      panel.insertAdjacentHTML('afterbegin',`<nav class="operator-dupe-actions"><button type="button" class="outline" data-dupe-prev ${busy||!state.groupIndex?'disabled':''}>‚Üê <span>${esc(duplicateCopy('prev'))}</span></button><span aria-live="polite" data-dupe-count>${esc(count)}</span><button type="button" class="outline" data-dupe-next ${busy||state.groupIndex>=groups.length-1?'disabled':''}><span>${esc(duplicateCopy('next'))}</span> ‚Üí</button></nav>`);
-      panel.querySelector('[data-dupe-prev]').onclick=()=>move(-1);
-      panel.querySelector('[data-dupe-next]').onclick=()=>move(1);
-      function move(increment){
-        const next=state.groupIndex+increment;
-        if(!duplicateCurrent(state)||busy||next<0||next>=groups.length)return;
-        state.error='';state.groupIndex=next;renderDuplicateResults(state);
-        panel.querySelector(increment>0?'[data-dupe-next]:not(:disabled)':'[data-dupe-prev]:not(:disabled)')?.focus();
-      }
-    }
-    if(state.mode!=='missing'&&group.length){
-      if(!canUseHistoryMerge(group[0]?.channel_id)){
-        panel.insertAdjacentHTML('beforeend',`<p data-dupe-merge-unavailable>${esc(duplicateCopy('unavailable'))}</p>`);
-      }else{
-        const options=group.map((row,index)=>`<option value="${index}">${esc(duplicateCardName(row))}</option>`).join('');
-        panel.insertAdjacentHTML('beforeend',`${group.length>2?`<div class="operator-dupe-actions"><label>${esc(mergeCopy('left'))}<select data-dupe-merge-pick>${options}</select></label><label>${esc(mergeCopy('right'))}<select data-dupe-merge-pick>${options}</select></label></div>`:''}<div data-dupe-display></div><div class="operator-dupe-actions"><button type="button" class="primary" data-dupe-merge-start ${busy?'disabled':''}>${esc(mergeCopy('start'))}</button><button type="button" class="outline" data-dupe-merge-status ${busy?'disabled':''}>${esc(mergeCopy('status'))}</button></div>`);
-        const selectors=[...panel.querySelectorAll('[data-dupe-merge-pick]')];
-        if(selectors.length)selectors[1].value='1';
-        const start=panel.querySelector('[data-dupe-merge-start]'),statusButton=panel.querySelector('[data-dupe-merge-status]');
-        wireMergeDisplayChoices(state,group,panel,start,statusButton,busy);
-        statusButton.onclick=()=>openMergeDialog(state,group,'latest');
-      }
-    }
-    if(state.offset!=null)panel.insertAdjacentHTML('beforeend',`<button type="button" class="outline" data-dupe-more ${busy?'disabled':''}>${esc(duplicateCopy('more'))}</button>`);
-    panel.querySelectorAll('[data-dupe-open]').forEach(button=>button.onclick=()=>{
-      const row=state.results[Number(button.dataset.dupeOpen)];
-      if(!duplicateCurrent(state)||!row||state.stage==='saving')return;
-      closeDuplicateSearch();void openDialog(row,false,'',{userOpened:true});
-    });
-    panel.querySelectorAll('[data-dupe-phone-form]').forEach(form=>form.onsubmit=event=>{
-      event.preventDefault();
-      const input=form.querySelector('input');
-      if(!verifiedDialogPhone({phone:input.value})){
-        input.setCustomValidity(duplicateCopy('noPhone'));input.reportValidity();input.oninput=()=>input.setCustomValidity('');return;
-      }
-      void saveDuplicateDisplayPhone(state,Number(form.dataset.dupePhoneForm),input.value);
-    });
-    const more=panel.querySelector('[data-dupe-more]');
-    if(more)more.onclick=()=>void searchDuplicateDialogs(state,state.mode,true);
-  }
-  async function searchDuplicateDialogs(state,mode,append=false){
-    if(!duplicateCurrent(state)||state.stage==='saving')return;
-    const rev=++state.rev;
-    state.error='';state.stage='searching';state.searched=true;
-    if(!append){state.results=[];state.offset=null;state.groupIndex=0;state.mergePreviews.clear();}
-    state.mode=mode;
-    renderDuplicateResults(state);
-    try{
-      const result=await api('dialogs/duplicates','POST',{mode,offset:append?state.offset:0});
-      if(!duplicateCurrent(state)||rev!==state.rev)return;
-      const incoming=Array.isArray(result?.dialogs)?result.dialogs.filter(row=>row?.provider==='connect'&&row.channel_id&&row.conversation_id&&row.lead_id):[];
-      const rowsByKey=new Map(state.results.map(row=>[dialogKey(row),row]));
-      for(const row of incoming)rowsByKey.set(dialogKey(row),row);
-      state.results=[...rowsByKey.values()];
-      state.offset=Number.isSafeInteger(result?.next_offset)?result.next_offset:null;
-    }catch{if(duplicateCurrent(state)&&rev===state.rev)state.error=duplicateCopy('failed');}
-    if(duplicateCurrent(state)&&rev===state.rev){state.stage='results';renderDuplicateResults(state);}
-  }
-  async function saveDuplicateDisplayPhone(state,index,value){
-    const row=state.results[index],phone=String(value).trim();
-    if(!duplicateCurrent(state)||!row||state.stage!=='results'||!verifiedDialogPhone({phone})||!duplicateDisplayPhoneEditable(row))return;
-    state.stage='saving';state.error='';renderDuplicateResults(state);
-    try{
-      const result=await api('dialogs/contact-display-phone','POST',{...duplicateRoute(row),phone});
-      if(!duplicateCurrent(state))return;
-      const saved=verifiedDialogPhone({phone:result?.display_phone});
-      if(!saved)throw new Error('no display phone');
-      state.results=state.results.filter(item=>!sameDialog(item,row));
-      void refresh(false,false);
-    }catch{if(duplicateCurrent(state))state.error=duplicateCopy('failed');}
-    if(duplicateCurrent(state)){state.stage='results';renderDuplicateResults(state);}
-  }
-  function openDuplicateSearch(){
-    if(!canUseDuplicateSearch()||duplicateDialog)return;
+N¬àBàù[ò›[€àÿY€€XY›YS‹[€ú 
+^¬à€€ú›[\]OI
+	€‹\ò]‹ê€€XY›YU[\]I N¬àYä][\]J\ô]\õé¬àYäY[Xô\èÀúõ€OOOI€›€ô\â ^¬àYäI
+	€‹\ò]‹ê€€XY›YI J^¬à[\]KòYù\ä[\]Kò€€ù[ùò€€ôSõŸJùYJJN¬à€€ú›Ÿ[X›I
+	€‹\ò]‹ê€€XY›YI N¬à	
+	€‹\ò]‹ê€€XY›YSXô[	 Kôö\ú›[[Y[ù⁄[ù^€€ù[ùX€€XY›YU^
+	€Xô[	 N¬àŸ[X›òY
+ô]»‹[€ä›€ô\ï€‹ö”Xô[
 
-    const node=document.createElement('dialog');
-    node.id='operatorDuplicateSearch';node.setAttribute('aria-labelledby','operatorDuplicateTitle');
-    node.innerHTML=`<header><h2 id="operatorDuplicateTitle">${esc(duplicateCopy('title'))}</h2><button type="button" class="outline" data-dupe-close aria-label="${esc(duplicateCopy('close'))}">√ó</button></header>
-      <form data-dupe-form>
-        <label><input type="checkbox" data-dupe-mode="phone" checked> ${esc(duplicateCopy('phone'))}</label>
-        <label><input type="checkbox" data-dupe-mode="name"> ${esc(duplicateCopy('name'))}</label>
-        <button type="submit" class="primary">${esc(duplicateCopy('search'))}</button>
-      </form>
-      <p role="status" data-dupe-status></p><section data-dupe-results></section>`;
-    const state={node,owner:identity(member),epoch,rev:0,mode:'phone',offset:null,results:[],groupIndex:0,mergePreviews:new Map(),stage:'results'};
-    duplicateDialog=state;document.body.append(node);
-    const form=node.querySelector('form'),phone=form.querySelector('[data-dupe-mode="phone"]'),name=form.querySelector('[data-dupe-mode="name"]');
-    form.onsubmit=event=>{event.preventDefault();void searchDuplicateDialogs(state,phone.checked?(name.checked?'both':'phone'):(name.checked?'name':'missing'));};
-    node.querySelector('[data-dupe-close]').onclick=()=>closeDuplicateSearch();
-    node.addEventListener('cancel',event=>{event.preventDefault();closeDuplicateSearch();});
-    if(typeof node.showModal==='function')node.showModal();else node.setAttribute('open','');
-    phone.focus();
-  }
-  function install(){
-    const host=$('operatorDialogs');if(!host||$('operatorRows'))return;
-    host.innerHTML=`<div class="operator-workspace" id="operatorWorkspace"><section class="operator-list-pane" aria-label="${esc(t('dialogs'))}"><div class="operator-filters"><div class="operator-search"><label class="operator-search-label" for="operatorSearch" data-i18n="search">${t('search')}</label><input type="search" id="operatorSearch" autocomplete="off" data-lpignore="true" data-1p-ignore="true" data-i18n-placeholder="searchShort" placeholder="${esc(t('searchShort'))}" aria-label="${esc(t('search'))}"><button type="button" class="outline" id="operatorSearchClear" aria-label="${esc(t('clearSearch'))}" title="${esc(t('clearSearch'))}" hidden>√ó</button></div><button type="button" class="outline operator-filter-toggle" id="operatorFiltersToggle" aria-expanded="false" aria-controls="operatorAdvanced" aria-label="${esc(t('filters'))}" title="${esc(t('filters'))}"><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 5h16l-6.5 7.5V19l-3 1v-7.5z"/></svg></button><div class="operator-advanced" id="operatorAdvanced" role="group" aria-label="${esc(t('filters'))}" data-open="false"><label><span data-i18n="channel">${t('channel')}</span><select id="operatorChannel"></select></label><div id="operatorSourcePicker"><span id="operatorSourceLabel"></span><button id="operatorSourceTrigger" type="button" aria-expanded="false" aria-controls="operatorSourceFilter" aria-labelledby="operatorSourceLabel operatorSourceSelection"><span id="operatorSourceSelection"></span><svg aria-hidden="true" width="14" height="14" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="m2.5 4.5 3.5 3.5 3.5-3.5"/></svg></button><fieldset id="operatorSourceFilter" aria-labelledby="operatorSourceLabel" hidden>${['',...dialogueSources].map(source=>'<label><input type="checkbox" data-source-filter="'+source+'"><span></span></label>').join('')}</fieldset><small id="operatorSourceScopeHint" hidden></small></div><label><span data-i18n="agent">${t('agent')}</span><select id="operatorAgent"></select></label><label><span data-i18n="status">${t('status')}</span><select id="operatorState"></select></label><label><span id="operatorFilterScopeLabel">${esc(filterCopy('scope'))}</span><select id="operatorLifecycle"></select></label><template id="operatorColleagueTemplate"><label id="operatorColleagueLabel"><span></span><select id="operatorColleague"></select></label></template><p id="operatorFilterSaveStatus" role="status" aria-live="polite"></p></div></div><div id="operatorInboxModes" class="operator-source-items" role="group" aria-label="${esc(t('dialogs'))}"></div><div id="operatorCommentPublications" hidden></div><p id="operatorResultsCount" class="operator-results-count" aria-live="polite"></p><p id="operatorSearchLoading" role="status" aria-live="polite" hidden><span class="operator-search-spinner" aria-hidden="true"></span><span>${t('searching')}</span></p><p id="operatorNotice" role="status" aria-live="polite"></p><p id="operatorBulkCompletionStatus" role="status" aria-live="polite" hidden></p><p id="operatorPullStatus" class="operator-pull-status" role="status" aria-live="polite" hidden></p><div id="operatorListScroll"><div id="operatorRows" role="listbox" aria-label="${esc(t('dialogs'))}"></div><button type="button" class="outline" id="operatorMore" hidden>${t('more')}</button></div></section><section class="operator-conversation-pane" id="operatorConversationPane" data-selected="false"><header id="operatorConversationHeader" class="operator-conversation-header"><div class="operator-conversation-empty">${t('chooseDialog')}</div></header><div id="operatorConversationLayout"><div id="operatorConversationContent" class="operator-conversation-content"><div class="operator-conversation-placeholder">${t('chooseDialog')}</div></div></div><section id="operatorPublicationConversation" hidden></section></section></div>`;
-    const style=document.createElement('style');style.textContent=`.operator-panel{background:var(--card);color:var(--ink)}.operator-copilot-header{display:none}.operator-filters{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:7px;margin:0 0 7px}.operator-filters label{min-width:0;margin:0}.operator-advanced{grid-column:1/-1;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px}.operator-tools-menu{position:relative;align-self:center}.operator-tools-menu summary{display:grid;place-items:center;width:36px;height:36px;border:1px solid var(--line);border-radius:8px;color:var(--ink);background:var(--card);font-size:22px;line-height:1;cursor:pointer;list-style:none}.operator-tools-menu summary::-webkit-details-marker{display:none}.operator-tools-menu[open] summary{border-color:var(--brand)}.operator-tools-menu>button{position:absolute;z-index:5;right:0;top:calc(100% + 4px);width:max-content;max-width:min(260px,80vw);background:var(--card);color:var(--ink);box-shadow:0 8px 24px #0002}.operator-tools-menu>button[hidden]{display:none!important}.operator-tools-menu[open]{z-index:8}.operator-tools-menu[open]>button:not([hidden]){position:relative;inset:auto;display:block;width:100%;max-width:min(260px,80vw);text-align:left}.operator-tools-menu[open] #operatorSoundStatus:not(:empty){position:relative;max-width:min(260px,80vw);padding:4px 8px;background:var(--card);border:1px solid var(--line);border-radius:6px;box-shadow:0 8px 24px #0002}.operator-filters input,.operator-filters select{min-width:0;width:100%;color:var(--ink);background:var(--card)}.operator-row{display:grid;grid-template-columns:minmax(160px,1.4fr) minmax(120px,1fr) minmax(160px,1fr) auto;align-items:center;gap:16px;padding:17px 0;border-bottom:1px solid var(--line)}.operator-row small{display:block;color:var(--muted);overflow-wrap:anywhere}.operator-state{display:inline-flex;border-radius:20px;background:var(--paper);padding:4px 9px;font-size:12px;font-weight:650}.operator-state[data-state=automatic]{color:var(--app-success-ink,#11865b);background:color-mix(in srgb,var(--app-success-ink,#11865b) 10%,var(--card))}.operator-state[data-state=manual],.operator-state.operator-row-company{color:var(--brand);background:color-mix(in srgb,var(--brand) 11%,var(--card))}.operator-state[data-state=needs_assignment],.operator-state[data-state=attention],.operator-state[data-state=human],.operator-state[data-state=paused]{color:var(--app-warning-ink,#8a5a00);background:var(--app-warning-bg,#fff2d9)}.operator-state[data-state=no_agent]{color:var(--muted);background:var(--paper)}.operator-state[data-state=blocked],.operator-state[data-state=error]{color:var(--danger,#b42318);background:color-mix(in srgb,var(--danger,#b42318) 9%,var(--card))}.operator-chat-meta{display:flex;flex-wrap:wrap;gap:14px;padding:14px 0}.operator-chat-meta>div{min-width:100px;overflow-wrap:anywhere}.operator-chat-meta small{display:block;color:var(--muted)}.operator-chat-actions{display:flex;gap:8px;flex-wrap:wrap}.operator-chat-notice{color:var(--app-warning-ink,#8a5a00);background:var(--app-warning-bg,#fff2d9);border-radius:10px;padding:11px;margin:12px 0}.operator-chat-history{max-height:45vh;overflow:auto;overscroll-behavior:contain;padding:8px 0}.operator-message{max-width:88%;margin:10px 0;padding:11px 13px;border:1px solid var(--line);border-radius:12px;background:var(--paper);white-space:pre-wrap;overflow-wrap:anywhere}.operator-message[data-direction=outgoing]{margin-left:auto;background:color-mix(in srgb,var(--brand) 10%,var(--card))}.operator-message[data-direction=system]{max-width:100%;text-align:center;background:transparent;border-style:dashed}.operator-message small{display:block;color:var(--muted);font-size:11px;margin-top:5px}.operator-composer{display:flex;flex-direction:column;gap:8px;margin:12px 0;padding:9px;border:1px solid var(--line);border-radius:12px;background:var(--card);color:var(--ink);min-width:0}.operator-composer textarea{display:block;width:100%;box-sizing:border-box;min-width:0;resize:none;overflow-y:hidden;min-height:54px;max-height:180px;background:transparent;color:var(--ink);padding:7px;border:0;outline:none}.operator-composer-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap}.operator-composer-actions button{min-height:36px;padding:7px 11px}.operator-composer-actions #sendChat{margin-left:auto}.operator-chat-actions button:disabled{opacity:.55;cursor:not-allowed}.operator-error{color:var(--danger,#b42318);overflow-wrap:anywhere}.operator-results-count{margin:2px 2px 6px;color:var(--muted);font-size:11px}.operator-pull-status{margin:2px;color:var(--muted);font-size:12px}.operator-pull-status[hidden]{display:none!important}.operator-results-count:empty{display:none}#dialogsAttentionCount,#supportUnresolvedCount{margin-left:auto;font-size:11px;flex:none}@media(max-width:850px){.operator-filters{grid-template-columns:1fr 1fr}.operator-search{grid-column:1/-1}.operator-row{grid-template-columns:1fr auto}.operator-row>div:nth-child(2){grid-column:1}.operator-row>button{grid-column:2;grid-row:1/4}.operator-chat-history{max-height:42dvh}}@media(max-width:440px){.operator-filters{grid-template-columns:1fr}.operator-search{grid-column:auto}.operator-composer{flex-direction:column;align-items:stretch}.operator-chat-actions button{flex:1;white-space:normal}.operator-row{gap:10px}.operator-message{max-width:96%}}`;
-    style.textContent+=`.operator-filter-toggle{display:none}.operator-display-name{display:flex;flex-wrap:wrap;gap:8px;align-items:end;margin:12px 0}.operator-display-name label{flex:1;min-width:190px}.operator-display-name input{width:100%;box-sizing:border-box;color:var(--ink);background:var(--card)}@media(max-width:600px){.operator-filter-toggle{display:block}.operator-advanced{display:none}.operator-advanced[data-open=true]{display:grid;grid-template-columns:1fr;gap:8px;grid-column:1/-1}}`;
-    style.textContent+=`@media(prefers-reduced-motion:no-preference){.operator-message-enter{animation:operator-message-appear 150ms ease-out both}}@keyframes operator-message-appear{from{opacity:.55;transform:translateY(4px)}to{opacity:1;transform:translateY(0)}}@media(prefers-reduced-motion:reduce){.operator-message-enter{animation:none!important}}`;
-    document.head.appendChild(style);
-    style.textContent+=`.operator-display-name{display:none}.operator-dialog-shell{display:flex;flex:1;min-height:0;flex-direction:column;padding:0 2px}.operator-dialog-head{display:flex;align-items:center;justify-content:space-between;gap:10px;min-width:0}.operator-dialog-head-main{display:flex;align-items:center;gap:8px;min-width:0;flex:1}.operator-dialog-title{display:flex;align-items:center;gap:4px;min-width:0;font-size:18px;font-weight:700}.operator-dialog-title-text{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.operator-channel-label{color:var(--muted);font-size:12px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.operator-icon-button{border:0;background:transparent;color:var(--muted);padding:4px 6px;line-height:1;font-size:16px;cursor:pointer}.operator-icon-button:hover,.operator-icon-button:focus-visible{color:var(--ink);background:var(--paper);border-radius:7px}.operator-title-edit,.operator-inline-name-edit{display:flex;align-items:center;gap:4px;min-width:0}.operator-title-edit input,.operator-inline-name-edit input{min-width:0;width:min(290px,55vw);color:var(--ink);background:var(--card);border:1px solid var(--line);border-radius:7px;padding:5px 7px}.operator-dialog-summary{display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:8px 0;border-bottom:1px solid var(--line)}.operator-dialog-summary .operator-summary-item{font-size:12px;color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:180px}.operator-primary-action{display:flex;gap:8px;flex-wrap:wrap;margin-left:auto;max-width:100%}.operator-more-actions{position:relative}.operator-more-actions summary{list-style:none}.operator-more-actions summary::-webkit-details-marker{display:none}.operator-more-actions[open] .operator-action-menu{display:grid}.operator-action-menu{display:none;position:absolute;right:0;top:calc(100% + 5px);z-index:4;min-width:210px;padding:6px;background:var(--card);border:1px solid var(--line);border-radius:10px;box-shadow:0 9px 24px #0002}.operator-action-menu button{justify-content:flex-start;text-align:left;border:0;background:transparent;color:var(--ink);padding:8px;border-radius:6px}.operator-action-menu button:hover,.operator-action-menu button:focus-visible{background:var(--paper)}.operator-status-explanation{margin:8px 0;font-size:12px;color:var(--app-warning-ink,#8a5a00)}.operator-dialog-details{margin:7px 0;font-size:12px;color:var(--muted)}.operator-dialog-details summary{cursor:pointer}.operator-dialog-details dl{display:grid;grid-template-columns:auto minmax(0,1fr);gap:5px 10px;margin:8px 0}.operator-dialog-details dd{margin:0;overflow-wrap:anywhere}.operator-chat-history{flex:1;min-height:220px;max-height:none}.operator-message{padding:10px 12px}.operator-message-meta{position:relative;display:flex;align-items:center;gap:4px;color:var(--muted);font-size:11px;margin-top:6px;white-space:normal}.operator-message-meta time{white-space:nowrap}.operator-participant-name[data-participant-menu]{cursor:pointer}.operator-participant-name[data-participant-menu]:focus-visible{outline:1px solid var(--brand);outline-offset:2px;border-radius:3px}.operator-participant-menu{position:absolute;z-index:3;left:0;bottom:calc(100% + 5px);padding:4px;background:var(--card);border:1px solid var(--line);border-radius:8px;box-shadow:0 7px 18px #0002}.operator-participant-menu button{border:0;background:transparent;color:var(--ink);padding:6px 8px;white-space:nowrap}.operator-media-card{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-top:7px;padding:7px 8px;background:var(--card);border:1px solid var(--line);border-radius:9px;white-space:normal}.operator-media-card span:first-child{font-size:12px;color:var(--muted)}.operator-message-caption{margin-top:7px}.operator-composer{margin:10px 0 0}.operator-composer textarea{min-height:54px}.operator-audio-duration{font-size:11px;color:var(--muted)}@media(max-width:600px){.operator-dialog-title{font-size:16px}.operator-channel-label{max-width:105px}.operator-dialog-summary{gap:6px}.operator-dialog-summary .operator-summary-item{max-width:128px}.operator-primary-action{margin-left:0}.operator-action-menu{position:fixed;right:14px;max-width:calc(100vw - 28px)}}@media(max-width:440px){.operator-composer-actions{flex-wrap:wrap}.operator-composer-actions button{width:auto;max-width:100%}.operator-composer-actions #sendChat{margin-left:auto}.operator-title-edit input{width:48vw}.operator-dialog-summary .operator-summary-item{max-width:100px}}`;
-    style.textContent+=`.operator-assignment-form{padding:12px;border:1px solid var(--line);border-radius:10px}.operator-assignment-form select{display:block;width:100%;max-width:100%;margin-top:6px}.operator-assignment-form p{font-size:12px;overflow-wrap:anywhere}.operator-assignment-form button{margin:4px 6px 0 0}@media(max-width:440px){.operator-assignment-form button{width:100%;margin-right:0}}`;
-    style.textContent+=`.operator-media-card{align-items:center}.operator-media-card[data-media-kind=image]{display:grid;justify-items:start}.operator-media-card .operator-media-preview{display:block;max-width:min(190px,70vw);max-height:150px;object-fit:cover;border-radius:7px;cursor:zoom-in}.operator-media-card .operator-media-preview.is-expanded{max-width:100%;max-height:65vh;cursor:zoom-out}.operator-media-card .operator-media-audio{display:flex;align-items:center;gap:7px;width:min(290px,100%)}.operator-media-card .operator-media-audio button{flex:none;min-width:34px;height:34px;border-radius:50%;padding:0}.operator-media-card .operator-media-audio input{min-width:0;flex:1;accent-color:var(--brand)}.operator-media-card .operator-media-video{display:block;max-width:min(310px,100%);max-height:220px;border-radius:7px;background:#000}.operator-media-file-meta{font-size:11px;color:var(--muted)}@media(max-width:440px){.operator-media-card .operator-media-preview{max-width:100%;max-height:132px}.operator-media-card .operator-media-audio{width:100%}}`;
-    style.textContent+=`#operatorDiagnosticsModal{position:fixed;inset:0;z-index:18000;display:grid;place-items:center;padding:clamp(12px,3vw,28px)}#operatorDiagnosticsModal[hidden]{display:none!important}.operator-diagnostics-backdrop{position:absolute;inset:0;background:#071d1688;backdrop-filter:blur(3px)}.operator-diagnostics-card{position:relative;z-index:1;width:min(520px,100%);max-height:min(90dvh,720px);display:flex;flex-direction:column;overflow:hidden;background:var(--card);color:var(--ink);border:1px solid var(--line);border-radius:18px;box-shadow:0 24px 80px #0005}.operator-diagnostics-card>header{display:flex;align-items:flex-start;justify-content:space-between;gap:14px;padding:18px 22px;border-bottom:1px solid var(--line)}.operator-diagnostics-card h2{margin:0;font-size:20px}.operator-diagnostics-card header p{margin:5px 0 0;color:var(--muted);overflow-wrap:anywhere}.operator-diagnostics-body{overflow:auto;padding:16px 22px}#operatorReplyDiagnostics:empty{display:none}.operator-diagnostic-row{display:grid;grid-template-columns:24px minmax(0,1fr);gap:10px;padding:11px 0}.operator-diagnostic-row strong{display:block}.operator-diagnostic-row p{margin:4px 0 0;color:var(--muted);overflow-wrap:anywhere}.operator-diagnostic-icon{display:grid;place-items:center;width:20px;height:20px;border:1px solid var(--line);border-radius:50%;font-weight:800;font-size:12px}.operator-diagnostic-row[data-state=ok] .operator-diagnostic-icon{color:#11733b;border-color:#19a65a}.operator-diagnostic-row[data-state=blocked] .operator-diagnostic-icon{color:#a4231a;border-color:#df5b48}.operator-diagnostic-actions{margin:14px 0 0;padding:16px 0;border-top:1px solid var(--line)}.operator-diagnostic-actions h3{margin:0 0 8px;font-size:15px}.operator-diagnostic-actions p{margin:6px 0}.operator-diagnostic-actions p[data-primary=true]{font-weight:700}.operator-diagnostic-technical{margin-top:14px;padding-top:10px;border-top:1px solid var(--line)}.operator-diagnostic-technical summary{cursor:pointer;min-height:44px;padding:10px 0}.operator-diagnostic-technical-row{padding:10px 0;border-top:1px solid var(--line)}.operator-diagnostic-technical-row h4{margin:0 0 6px;font-size:13px}.operator-diagnostic-technical-row p{margin:0;color:var(--muted);overflow-wrap:anywhere}.operator-diagnostic-technical-row dl{display:grid;grid-template-columns:minmax(100px,auto) 1fr;gap:5px 10px;margin:0;font-size:12px}.operator-diagnostic-technical-row dd{margin:0;overflow-wrap:anywhere}@media(max-width:600px){.operator-diagnostics-card{max-height:94dvh}.operator-diagnostics-card>header,.operator-diagnostics-body{padding:15px 16px}.operator-diagnostics-card h2{font-size:18px}}@media(max-width:390px){#operatorDiagnosticsModal{padding:0}.operator-diagnostics-card{width:100%;height:100dvh;max-height:none;border-radius:0}.operator-diagnostic-technical-row dl{grid-template-columns:1fr}}`;
-    style.textContent+=`#operatorGroupSettingsModal{position:fixed;inset:0;z-index:18000;display:grid;place-items:center;padding:clamp(12px,3vw,28px)}#operatorGroupSettingsModal[hidden]{display:none!important}.operator-group-settings-backdrop{position:absolute;inset:0;background:#071d1688;backdrop-filter:blur(3px)}.operator-group-settings-card{position:relative;z-index:1;width:min(760px,100%);max-height:min(90dvh,920px);display:flex;flex-direction:column;overflow:hidden;background:var(--card);color:var(--ink);border:1px solid var(--line);border-radius:18px;box-shadow:0 24px 80px #0005}.operator-group-settings-card>header{display:flex;align-items:flex-start;justify-content:space-between;gap:14px;padding:16px 18px;border-bottom:1px solid var(--line)}.operator-group-settings-card h2{margin:0;font-size:18px}.operator-group-settings-card header p{margin:5px 0 0;color:var(--muted);overflow-wrap:anywhere}.operator-group-settings-body{overflow:auto;padding:14px 18px}.operator-group-agent{padding:12px 0;border-bottom:1px solid var(--line)}.operator-group-agent:last-child{border-bottom:0}.operator-group-agent h3{margin:0;font-size:16px}.operator-group-agent p{margin:5px 0 0;color:var(--muted);overflow-wrap:anywhere}.operator-group-settings-form{margin-top:12px;padding-top:12px;border-top:1px solid var(--line)}.operator-group-settings-form label{display:block;margin:8px 0}.operator-group-settings-form select,.operator-group-settings-form input{display:block;width:100%;box-sizing:border-box;margin-top:5px;color:var(--ink);background:var(--card)}.operator-group-settings-form input{padding:8px;border:1px solid var(--line);border-radius:8px}.operator-group-settings-form select{min-height:40px}.operator-group-settings-actions{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}.operator-results-count{margin:2px 2px 6px;color:var(--muted);font-size:11px}.operator-pull-status{margin:2px;color:var(--muted);font-size:12px}.operator-pull-status[hidden]{display:none!important}.operator-results-count:empty{display:none}@media(max-width:600px){.operator-group-settings-card{max-height:94dvh}.operator-group-settings-card>header,.operator-group-settings-body{padding:15px 16px}.operator-group-settings-card h2{font-size:18px}}@media(max-width:390px){#operatorGroupSettingsModal{padding:0}.operator-group-settings-card{width:100%;height:100dvh;max-height:none;border-radius:0}}`;
-    style.textContent+=`.operator-copilot{border:1px solid var(--line);border-radius:10px;padding:10px;margin-top:8px;background:var(--paper);color:var(--ink)}.operator-copilot[hidden]{display:none}.operator-copilot-actions{display:flex;flex-wrap:wrap;gap:6px}.operator-copilot textarea{box-sizing:border-box;width:100%;min-height:56px;resize:vertical;color:var(--ink);background:var(--card);border:1px solid var(--line);border-radius:8px;padding:8px}.operator-copilot-result{white-space:pre-wrap;overflow-wrap:anywhere;max-height:220px;overflow:auto;padding:8px;background:var(--card);border-radius:8px}.operator-copilot-result[hidden]{display:none}.operator-complete-modal{position:fixed;inset:0;z-index:22000;display:grid;place-items:center;padding:16px;background:#071d1688}.operator-complete-card{width:min(520px,100%);max-height:90dvh;overflow:auto;background:var(--card);color:var(--ink);border:1px solid var(--line);border-radius:14px;padding:18px;box-shadow:0 24px 80px #0005}.operator-complete-card h2{margin:0 0 12px;font-size:19px}.operator-complete-card label{display:block;margin:10px 0;color:var(--ink)}.operator-complete-card select,.operator-complete-card textarea,.operator-complete-card input[name=title]{box-sizing:border-box;width:100%;margin-top:5px;color:var(--ink);background:var(--card);border:1px solid var(--line);border-radius:8px;padding:9px}.operator-complete-card textarea{min-height:76px}.operator-complete-actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:14px}`;
-    style.textContent+=`.operator-dialog-head{position:relative;display:flex;flex-direction:column;align-items:stretch;justify-content:center;gap:4px;min-height:0;padding:7px 14px!important;color:var(--ink);background:var(--card);border-bottom:1px solid var(--line)}.operator-dialog-head-row,.operator-dialog-head-secondary{display:flex;align-items:center;gap:8px;min-width:0;min-height:30px}.operator-dialog-head-main{display:flex;align-items:center;gap:8px;min-width:0;flex:1}.operator-dialog-title{font-size:16px;min-width:0}.operator-dialog-title-text,.operator-channel-label,.operator-agent-label,.operator-assignee-label{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.operator-channel-label{max-width:220px}.operator-agent-label,.operator-assignee-label{max-width:180px}.operator-primary-action{display:flex;align-items:center;gap:6px;flex-wrap:nowrap;margin-left:auto;min-width:0}.operator-primary-action button{min-height:30px;padding:5px 9px;font-size:12px;white-space:nowrap}.operator-more-actions{flex:none}.operator-status-explanation{position:absolute;z-index:6;top:calc(100% - 2px);right:44px;max-width:min(420px,calc(100vw - 56px));margin:0;padding:9px 12px;background:var(--app-warning-bg,var(--card));color:var(--app-warning-ink,#8a5a00);border:1px solid var(--line);border-radius:8px;box-shadow:0 8px 24px #0002;overflow-wrap:anywhere}.operator-status-explanation[hidden]{display:none}.operator-chat-history{flex:1;min-height:0;max-height:none;overflow:auto;overscroll-behavior:contain;padding:8px 10px}.operator-composer{flex:none;margin:8px 8px 10px;padding:8px 10px;gap:4px;background:var(--card);border:1px solid var(--line);border-radius:16px;box-shadow:0 2px 8px #0000000a}.operator-composer textarea{min-height:50px;max-height:160px;padding:7px 8px}.operator-composer-actions{display:flex;align-items:center;gap:4px;flex-wrap:nowrap}.operator-composer-actions button{min-height:34px;padding:6px 9px;border:0!important;background:transparent;color:var(--muted);box-shadow:none!important;font-size:12px}.operator-composer-actions button:hover,.operator-composer-actions button:focus-visible{background:var(--paper);color:var(--ink)}.operator-composer-actions #sendChat{display:inline-flex;align-items:center;justify-content:center;margin-left:auto;width:36px;height:36px;min-width:36px;padding:0;border-radius:50%;background:var(--brand);color:var(--on-brand,#fff);font-size:20px;font-weight:700;line-height:1}.operator-composer-actions #sendChat:disabled{opacity:.5}.operator-error:empty,#operatorAIReplyStatus:empty,#operatorSendReason:empty{display:none}#operatorEarlier,#operatorLatestIncoming{flex:none;align-self:flex-start;margin:3px 10px;padding:3px 6px;border:0;background:transparent;color:var(--brand);font-size:12px}@media(max-width:600px){.operator-dialog-head{padding:6px 10px!important}.operator-dialog-head-row,.operator-dialog-head-secondary{gap:5px}.operator-dialog-head-secondary{flex-wrap:wrap}.operator-agent-label,.operator-assignee-label{max-width:110px}.operator-primary-action{margin-left:auto;flex-wrap:wrap}.operator-composer-actions{flex-wrap:wrap}}@media(max-width:440px){.operator-dialog-title{max-width:48vw}.operator-channel-label{max-width:70px}.operator-primary-action button{font-size:11px;padding:4px 6px}.operator-composer{margin:6px;padding:6px 8px}.operator-composer-actions button{font-size:11px;padding:5px 6px}}`;document.head.appendChild(style);
-    const workspaceStyle=document.createElement('style');workspaceStyle.textContent=`#operatorListScroll{display:contents}#view-dialogs{height:calc(100dvh - 104px);min-height:440px;overflow:hidden}#operatorDialogs{height:100%;min-height:0;display:flex;flex-direction:column}.operator-page-top{flex:none;align-items:center;margin:0 0 10px;min-height:42px}.operator-page-top h1{font-size:21px}.operator-page-top p{font-size:12px}.operator-page-top>div:last-child{display:flex;align-items:center;gap:8px}.operator-page-top button{padding:7px 10px;font-size:12px}.operator-workspace{display:grid;grid-template-columns:minmax(270px,25fr) minmax(0,75fr);gap:8px;flex:1;min-height:0;overflow:hidden}.operator-list-pane,.operator-conversation-pane{min-width:0;min-height:0;overflow:hidden;border:1px solid var(--line);border-radius:13px;background:var(--card);color:var(--ink)}.operator-list-pane{display:flex;flex-direction:column;padding:10px}.operator-filters{grid-template-columns:minmax(0,1fr) auto;gap:7px;margin:0 0 7px}.operator-search{grid-column:1}.operator-filters input,.operator-filters select{height:38px;padding:7px 10px;border:1px solid var(--line);border-radius:8px}#operatorDialogs #operatorSearch{height:44px;min-height:44px}.operator-filter-toggle{height:36px;padding:6px 10px}.operator-advanced{grid-column:1/-1;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px}.operator-advanced label{display:grid;gap:3px;color:var(--muted);font-size:11px}.operator-advanced select{font-size:12px}.operator-bulk-preview{max-height:160px;overflow:auto;flex:none}.operator-bulk-preview[hidden]{display:none!important}.operator-list-pane>#operatorNotice{flex:none;margin:0;color:var(--danger);font-size:12px}.operator-list-pane>#operatorNotice:empty{display:none}.operator-list-pane #operatorRows{flex:1;min-height:0;overflow-y:auto;overflow-x:hidden;overscroll-behavior:contain;scrollbar-gutter:auto}.operator-row{position:relative;display:grid;grid-template-columns:34px minmax(0,1fr);align-items:center;gap:9px;width:100%;padding:9px 7px;margin:0;border:0;border-bottom:1px solid var(--line);border-radius:0;background:transparent;color:var(--ink);text-align:left;cursor:pointer}.operator-row:hover{background:var(--paper)}.operator-row[aria-selected=true],.operator-row[aria-pressed=true]{background:color-mix(in srgb,var(--brand) 10%,var(--card));box-shadow:inset 3px 0 var(--brand)}.operator-row-avatar{display:grid;place-items:center;width:32px;height:32px;border-radius:50%;background:color-mix(in srgb,var(--brand) 12%,var(--card));color:var(--brand);font-weight:700}.operator-row-body{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:2px 9px;min-width:0}.operator-row-copy{display:grid;align-content:start;gap:2px;min-width:0}.operator-row-body>.operator-row-preview{grid-column:1/-1}.operator-row-title,.operator-row-sub,.operator-row-preview{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.operator-row-title{font-size:13px;font-weight:650}.operator-row-sub,.operator-row-preview,.operator-row-time{font-size:11px;color:var(--muted)}.operator-row-meta{display:flex;flex-direction:column;align-items:flex-end;align-self:start;gap:4px;min-width:0;max-width:100%}.operator-row-indicators{display:flex;align-items:center;justify-content:flex-end;gap:5px;flex-wrap:wrap}.operator-row-time{align-self:end;white-space:normal;text-align:right;overflow-wrap:anywhere;max-width:110px}.operator-row-status{grid-column:1/-1;justify-self:start;max-width:100%;font-size:10px;padding:2px 7px}.operator-list-pane #operatorMore{flex:none;align-self:stretch;margin-top:7px}.operator-conversation-pane{display:flex;flex-direction:column;position:relative}.operator-conversation-header{display:flex;align-items:center;justify-content:space-between;gap:8px;min-height:60px;flex:none;padding:7px 12px;border-bottom:1px solid var(--line);background:var(--card);color:var(--ink)}.operator-conversation-header .operator-dialog-head-row{flex:1;min-width:0}.operator-conversation-header .operator-dialog-head-secondary{flex:none}.operator-conversation-header .operator-dialog-title{max-width:min(34vw,390px)}.operator-conversation-header .operator-dialog-title-text{max-width:100%}.operator-conversation-header .operator-channel-label{max-width:160px}.operator-conversation-header .operator-state{font-size:10px;padding:3px 7px;white-space:nowrap}.operator-conversation-header .operator-primary-action{margin-left:0}.operator-conversation-header .operator-action-menu{max-height:min(65vh,600px);overflow:auto}.operator-conversation-header .operator-action-menu #operatorPrimaryAction{display:grid;gap:2px;padding-bottom:4px;margin-bottom:4px;border-bottom:1px solid var(--line)}.operator-conversation-header .operator-primary-action button,.operator-conversation-header .operator-action-menu button{width:100%;min-height:34px;padding:7px 9px;color:var(--ink);background:transparent;text-align:left;justify-content:flex-start;border:0}.operator-conversation-header .operator-action-menu .operator-assignment-form{display:block}.operator-conversation-header .operator-status-explanation{position:absolute;right:38px;top:calc(100% + 3px);max-width:min(390px,calc(100% - 24px))}.operator-back-to-list{display:none;flex:none;padding:5px 7px;background:transparent;color:var(--brand);font-size:18px}.operator-conversation-content{display:flex;flex:1;min-height:0;overflow:hidden}.operator-conversation-placeholder{display:grid;place-items:center;width:100%;color:var(--muted);padding:24px;text-align:center}.operator-dialog-shell{display:flex;flex:1;min-height:0;min-width:0;padding:0}.operator-dialog-body{display:flex;flex:1;min-height:0;min-width:0;overflow:hidden}.operator-accept-action{flex:none;display:flex;justify-content:center;padding:6px 10px;border-bottom:1px solid var(--line);background:var(--card)}.operator-accept-action:empty{display:none}.operator-accept-action button{width:100%;min-height:36px;padding:7px 12px}.operator-chat-main{display:flex;flex:1;min-width:0;min-height:0;flex-direction:column}.operator-chat-scrollarea{display:flex;flex:1;min-height:0;flex-direction:column;overflow:hidden}.operator-chat-history{width:100%;min-width:0}.operator-chat-main>#operatorAIReplyStatus,.operator-chat-main>#operatorSendReason{flex:none;padding:0 10px;margin:0}.operator-ai-context{flex:none;margin:0;padding:0 10px 5px;color:var(--muted);font-size:11px;overflow-wrap:anywhere}.operator-ai-context[hidden]{display:none}.operator-ai-context details{display:inline-block;margin-left:7px}.operator-ai-context summary{cursor:pointer;color:var(--brand)}.operator-ai-context ul{margin:5px 0;padding-left:20px}.operator-copilot{width:min(310px,40%);flex:none;min-width:0;height:100%;overflow:auto;margin:0;border:0;border-left:1px solid var(--line);border-radius:0;padding:10px;background:var(--paper)}.operator-copilot[hidden]{display:none!important}.operator-copilot-result{max-height:35vh}.operator-message{max-width:min(88%,720px)}.operator-conversation-pane:has(.operator-dialog-shell) .operator-conversation-empty{display:none}@media(max-width:1050px){.operator-workspace{grid-template-columns:minmax(270px,25fr) minmax(0,75fr);gap:8px}.operator-list-pane{padding:8px}.operator-conversation-header{padding:6px 8px}.operator-conversation-header .operator-agent-label,.operator-conversation-header .operator-assignee-label{max-width:110px}.operator-copilot{width:270px}}@media(max-width:900px){#view-dialogs.active{height:calc(100dvh - 168px);min-height:0}.operator-page-top{margin-bottom:6px}.operator-page-top p{display:none}.operator-workspace{grid-template-columns:minmax(0,1fr);gap:0}.operator-list-pane,.operator-conversation-pane{grid-column:1;grid-row:1;border-radius:11px}.operator-workspace[data-selected=true] .operator-list-pane{display:none}.operator-workspace:not([data-selected=true]) .operator-conversation-pane{display:none}.operator-conversation-pane{height:100%}.operator-back-to-list{display:inline-flex}.operator-conversation-header{min-height:54px}.operator-copilot{width:min(280px,40%)}.operator-row{padding:10px 8px}}@media(max-width:520px){.operator-advanced{grid-template-columns:1fr}.operator-filters{grid-template-columns:minmax(0,1fr) auto}.operator-conversation-header{min-height:58px;padding:5px}.operator-conversation-header .operator-dialog-head-row{flex-wrap:wrap}.operator-conversation-header .operator-dialog-head-main{gap:4px}.operator-conversation-header .operator-dialog-title{max-width:46vw;font-size:14px}.operator-conversation-header .operator-channel-label{max-width:70px;font-size:10px}.operator-conversation-header .operator-dialog-head-secondary{min-width:0}.operator-conversation-header .operator-agent-label,.operator-conversation-header .operator-assignee-label{max-width:76px;font-size:10px}.operator-conversation-header .operator-action-menu{position:fixed;right:10px;top:62px;max-width:calc(100vw - 20px)}.operator-dialog-body{position:relative}.operator-dialog-body:has(.operator-copilot:not([hidden])){flex-direction:column}.operator-dialog-body:has(.operator-copilot:not([hidden])) .operator-copilot{width:100%;height:auto;max-height:38%;border-left:0;border-top:1px solid var(--line)}.operator-composer{margin:6px;padding:6px}.operator-composer-actions{gap:2px}.operator-composer-actions button{padding:5px 6px;font-size:11px}.operator-message{max-width:96%}}`;
-    workspaceStyle.textContent+=`@media(max-width:520px){.operator-conversation-head-copy{flex-direction:column;align-items:stretch;gap:2px}.operator-conversation-header .operator-dialog-head-main{flex:1 1 150px;min-width:150px;flex-wrap:wrap}.operator-conversation-header .operator-dialog-title{flex:0 1 auto;max-width:46vw}.operator-conversation-header .operator-client-phone{font-size:10px}}`;workspaceStyle.textContent+=`@media(max-width:600px){.operator-advanced{display:none}.operator-advanced[data-open=true]{display:grid;grid-template-columns:1fr}}.operator-list-pane [hidden]{display:none!important}.operator-conversation-content>[data-operator-dialog]{width:100%}.operator-row:focus-visible{outline:2px solid var(--brand);outline-offset:-2px}.operator-row-preview:empty{display:none}.operator-search-label{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}.operator-conversation-head-copy{display:flex;flex:1;min-width:0;align-items:center;gap:10px}.operator-conversation-header .operator-dialog-head{display:flex;flex:1;min-width:0;flex-direction:column;gap:2px}.operator-conversation-header .operator-dialog-head-row{width:100%;min-height:25px;gap:7px}.operator-conversation-header .operator-dialog-head-main{gap:6px}.operator-conversation-header .operator-client-phone{flex:none;color:var(--muted);font-size:12px;white-space:nowrap}.operator-conversation-header .operator-dialog-head-secondary{min-width:0;gap:7px}.operator-conversation-header .operator-more-actions{flex:none}.operator-conversation-header .operator-more-actions summary{display:grid;place-items:center;width:30px;height:30px;padding:0;border-radius:7px;font-size:20px}.operator-conversation-header .operator-action-menu{display:none;position:absolute;right:0;top:calc(100% + 4px);z-index:10;min-width:220px;padding:7px;border:1px solid var(--line);border-radius:10px;background:var(--card);box-shadow:0 8px 24px #0003}.operator-conversation-header .operator-more-actions[open] .operator-action-menu{display:grid}.operator-conversation-header .operator-action-menu #operatorMenuExtra{display:grid}.operator-conversation-header .operator-primary-action{display:grid;min-width:0}.operator-conversation-header .operator-primary-action button{white-space:normal}.operator-conversation-header .operator-assignment-form{padding:8px}.operator-dialog-body #operatorChatError:not(:empty){flex:none;padding:5px 10px}.operator-chat-main{overflow:hidden}.operator-chat-scrollarea>#operatorEarlier{flex:none}.operator-chat-history{overflow-y:auto;overscroll-behavior:contain;scrollbar-gutter:stable}`;
-    workspaceStyle.textContent+=`.operator-lifecycle-badge{align-self:center;flex:none;display:inline-flex;align-items:center;white-space:nowrap;border-radius:999px;padding:3px 8px;font-size:11px;font-weight:600;line-height:1.25;background:var(--panel);color:var(--text);border:1px solid var(--border)}.operator-lifecycle-badge[data-lifecycle-state="waiting"]{background:#be123c;color:#fff;border-color:transparent}.operator-lifecycle-badge[data-lifecycle-state="accepted"]{background:#1d4ed8;color:#fff;border-color:transparent}.operator-lifecycle-badge[data-lifecycle-state="closed"]{color:var(--muted)}.operator-unread-count{align-self:center;flex:none;min-width:22px;height:22px;padding:0 6px;display:inline-flex;align-items:center;justify-content:center;border-radius:999px;background:#b91c1c;color:#fff;font-size:11px;font-weight:700;line-height:1;font-variant-numeric:tabular-nums}.operator-tools-menu #operatorSoundStatus{display:block;max-width:240px;padding:4px 8px;color:var(--muted);font-size:12px}.operator-tools-menu[open] #operatorSoundStatus:empty{display:none}`;
-    workspaceStyle.textContent+=`
-      #operatorInboxModes{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));flex:none;gap:4px;margin:0 0 8px}
-      #operatorInboxModes button[data-inbox-tab]{min-width:0;min-height:44px;padding:4px 6px;line-height:1.15;font-size:13px;overflow-wrap:anywhere;border:0;border-bottom:2px solid transparent;border-radius:0;background:transparent;color:var(--muted);box-shadow:none}
-      #operatorInboxModes button[data-inbox-tab][aria-pressed=true]{background:transparent;color:var(--brand);border-bottom-color:currentColor;font-weight:700}
-      #operatorWorkspace #operatorInboxModes{display:flex;flex-wrap:nowrap;overflow-x:auto;overflow-y:hidden;scrollbar-width:none;overscroll-behavior-x:contain}
-      #operatorWorkspace #operatorInboxModes::-webkit-scrollbar{display:none}
-      #operatorWorkspace #operatorInboxModes>button{flex:0 0 auto;white-space:nowrap}
-      #operatorWorkspace #operatorInboxModes>button[hidden]{display:none!important}
-      .operator-comment-unread{display:inline-grid;place-items:center;min-width:18px;min-height:18px;padding-inline:3px;margin-inline-start:5px;border-radius:999px;background:#b42318;color:white;font-size:11px;font-weight:650;font-variant-numeric:tabular-nums}
-      #operatorWorkspace[data-inbox-mode=comments] .operator-list-pane>:not(.operator-filters):not(#operatorInboxModes):not(#operatorCommentPublications),
-      #operatorWorkspace[data-inbox-mode=comments] #operatorConversationPane>:not(#operatorPublicationConversation){display:none!important}
-      #operatorCommentPublications{overflow:auto;min-height:0;min-width:0;width:100%;box-sizing:border-box;flex:1}
-      #operatorRows .operator-row > .new-company-badge{grid-column:1/-1;justify-self:stretch;display:block;min-width:0;margin-inline:0;box-sizing:border-box;white-space:normal;overflow-wrap:anywhere;text-align:start}
-      #operatorCommentPublications button.operator-row{display:block;width:100%;box-sizing:border-box;text-align:start;margin:0;white-space:normal;overflow-wrap:anywhere}
-      #operatorCommentPublications button[data-comment-platform][hidden]{display:none}
-      #operatorCommentPublications .operator-publication-name{display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden;font-size:14px;font-weight:600}
-      #operatorCommentPublications .operator-publication-platform{display:inline-block;margin:2px 0;font-size:11px;color:var(--muted);font-weight:600}
-      #operatorCommentPublications button[data-comment-selected=true]{background:color-mix(in srgb,var(--brand) 10%,var(--card));box-shadow:inset 3px 0 var(--brand)}
-      #operatorCommentPublications .operator-publication-date{display:block;font-size:11px;color:var(--muted)}
-      #operatorPublicationConversation:not([hidden]),.operator-publication-provider:not([hidden]),.operator-publication-pane:not([hidden]){display:flex;flex-direction:column;flex:1;min-height:0;min-width:0;overflow:hidden}
-      .operator-publication-head{display:flex;flex:none;align-items:flex-start;gap:8px;padding:8px 12px;border-bottom:1px solid var(--line);min-width:0}
-      .operator-publication-head h3{flex:1;margin:0;font-size:15px;min-width:0;overflow-wrap:anywhere}
-      .operator-publication-pane>.operator-chat-history{box-sizing:border-box;flex:1;min-height:0;overflow-y:auto;overscroll-behavior:contain;background:var(--paper);padding:12px}
-      .operator-publication-pane .operator-comment-entry{margin-block-end:12px}
-      .operator-publication-pane .operator-comment-bubble{max-width:min(100%,660px);border:1px solid var(--line);border-radius:4px 14px 14px 14px;background:var(--card)}
-      .operator-publication-pane .operator-comment-bubble p{font-size:14px;line-height:1.5}
-      .operator-publication-pane .operator-comment-bubble strong{font-size:12px;font-weight:600;color:var(--brand)}
-      .operator-publication-pane .operator-comment-bubble time,.operator-publication-pane .operator-comment-meta{display:inline-block;margin-inline-end:8px}
-      .operator-publication-pane .operator-comment-entry[data-comment-own=true]>.operator-comment-content{text-align:end}
-      .operator-publication-pane .operator-comment-entry[data-comment-own=true]>.operator-row-avatar{order:1}
-      .operator-publication-pane .operator-comment-entry[data-comment-own=true]>.operator-comment-content>.operator-comment-bubble{text-align:start;border-radius:14px 4px 14px 14px;background:color-mix(in srgb,var(--brand) 12%,var(--card))}
-      .operator-publication-pane .operator-comment-entry[data-comment-own=true]>.operator-comment-content>.operator-comment-actions{justify-content:end}
-      .operator-publication-pane .operator-comment-replies{text-align:start}
-      .operator-publication-pane:not([data-publication-selected])>.operator-comment-idle,.operator-publication-footer:not(:empty)+.operator-comment-idle{display:none}
-      .operator-comment-idle{flex:none;padding:8px 12px;border-top:1px solid var(--line);background:var(--card)}
-      .operator-comment-idle textarea{resize:none;color:var(--muted)}
-      .operator-comment-idle button:disabled{opacity:.55}
-      .operator-comment-entry{display:flex;align-items:flex-start;gap:8px;margin:0 0 14px;min-width:0}
-      .operator-comment-entry>.operator-row-avatar{flex:none}
-      .operator-comment-content{min-width:0;flex:1}
-      .operator-comment-bubble{display:inline-block;max-width:min(100%,660px);box-sizing:border-box;padding:8px 12px;border-radius:4px 14px 14px 14px;background:var(--card);color:var(--ink);overflow-wrap:anywhere}
-      .operator-comment-bubble[data-quick-reply]{cursor:pointer}
-      .operator-comment-bubble[data-quick-reply]:focus-visible{outline:2px solid var(--brand);outline-offset:2px}
-      .operator-comment-bubble p{margin:3px 0;white-space:pre-wrap}
-      .operator-comment-bubble :is(strong,time){display:block}
-      .operator-comment-bubble time,.operator-comment-meta{font-size:11px;color:var(--muted)}
-      .operator-comment-actions{display:flex;gap:4px;flex-wrap:wrap;align-items:center;margin-top:3px}
-      .operator-comment-actions button{padding:3px 6px;min-height:26px;font-size:11px}
-      .operator-comment-replies{margin:8px 0 0 8px;padding-left:8px;border-left:1px solid var(--line);min-width:0}
-      .operator-comment-replies .operator-comment-replies{margin-left:0;padding-left:4px}
-      .operator-publication-footer:empty,.operator-comment-note:empty{display:none}
-      .operator-publication-footer{flex:none;border-top:1px solid var(--line);background:var(--card)}
-      .operator-comment-composer textarea{box-sizing:border-box;width:100%;min-height:38px;max-height:100px;resize:vertical;border:0;background:transparent;color:var(--ink)}
-      .operator-comment-field,.operator-social-direct-field{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:end;gap:6px;border:1px solid var(--line);border-radius:17px;padding:4px 6px;background:var(--card);min-width:0}
-      .operator-comment-field:focus-within,.operator-social-direct-field:focus-within{border-color:var(--brand)}
-      #operatorDialogs :is(.operator-comment-field,.operator-social-direct-field) textarea{min-width:0;box-shadow:none;border:0;background:transparent;margin:0}
-      #operatorDialogs :is(.operator-comment-field,.operator-social-direct-field) button[type=submit]{width:36px;height:36px;min-width:36px;padding:0;display:grid;place-items:center;border-radius:50%;background:var(--brand);color:var(--on-brand,#fff)}
-      .operator-comment-field button[type=submit] svg,.operator-social-direct-field button[type=submit] svg{width:19px;height:19px}
-      .operator-social-direct-field .operator-composer-actions{display:flex;align-items:center;gap:4px;margin:0}
-      .operator-comment-context{display:flex;justify-content:space-between;gap:8px;align-items:center}
-      .operator-comment-quote{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:var(--muted)}
-      .operator-comment-quote-parent{min-width:0;padding-inline-start:7px;border-inline-start:2px solid var(--brand)}
-      .operator-publication-head{position:relative;z-index:2}
-      .operator-publication-caption-control{display:block;min-width:0}
-      #operatorDialogs .operator-publication-caption-trigger{display:block;box-sizing:border-box;width:100%;min-width:0;min-height:34px;margin:0;padding:2px 0;border:0;background:transparent;box-shadow:none;color:var(--ink);text-align:start;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-      #operatorDialogs .operator-publication-caption-trigger:focus-visible{outline:2px solid var(--brand);outline-offset:2px}
-      .operator-publication-caption-preview{display:none;position:absolute;inset-inline:8px;top:calc(100% - 8px);max-width:660px;max-height:45dvh;box-sizing:border-box;overflow:auto;overscroll-behavior:contain;padding:12px;border:1px solid var(--line);border-radius:12px;background:var(--card);color:var(--ink);white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.45}
-      .operator-publication-caption-trigger[aria-expanded=true]+.operator-publication-caption-preview{display:block}
-      @media(hover:hover){
-        .operator-publication-caption-control:not([data-caption-dismissed]):hover>.operator-publication-caption-preview{display:block}
-      }
-      .operator-publication-caption-preview a{color:var(--brand);text-decoration:underline;text-underline-offset:2px}
-      .operator-comment-actions-popup{display:inline-block;position:relative}
-      .operator-comment-actions-popup[open]+.operator-comment-reply-inline>button,.operator-comment-actions:has(.operator-comment-reply-inline>button[hidden])>.operator-comment-actions-popup{display:none}
-      .operator-comment-reply-unavailable,.operator-comment-open-original{align-self:center;font-size:11px}
-      .operator-comment-reply-unavailable{color:var(--muted)}
-      .operator-comment-actions-popup>summary{min-width:26px;cursor:pointer;padding:3px 6px}
-      .operator-comment-composer .operator-comment-send{border-radius:20px;background:var(--brand);color:var(--on-brand,#fff)}
-      .operator-comment-composer .operator-comment-send:disabled{opacity:.55}
-      .operator-comment-target,.operator-comment-note{display:block;color:var(--muted);font-size:12px;overflow-wrap:anywhere}
-      #operatorPublicationConversation [data-publications-back]{display:none}
-      #operatorPublicationConversation [hidden]{display:none!important}
-      @media(max-width:900px){
-        #operatorWorkspace[data-inbox-mode=comments]:not([data-publication-open=true]) .operator-list-pane{display:flex!important}
-        #operatorWorkspace[data-inbox-mode=comments]:not([data-publication-open=true]) #operatorConversationPane{display:none!important}
-        #operatorWorkspace[data-inbox-mode=comments][data-publication-open=true] .operator-list-pane{display:none!important}
-        #operatorWorkspace[data-inbox-mode=comments][data-publication-open=true] #operatorConversationPane{display:flex!important}
-        #operatorPublicationConversation [data-publications-back]{display:inline-flex;align-self:flex-start;margin:4px 8px}
-        .operator-comment-composer textarea{font-size:16px}
-      }`;
-    document.head.appendChild(workspaceStyle);
-    style.textContent+=`.operator-group-composer-source:not([hidden]){display:flex;align-items:center;flex-wrap:wrap;gap:6px 10px;margin:0 2px 4px}.operator-group-composer-source label,.operator-group-composer-source select{max-width:100%;min-width:0}.operator-group-composer-source [data-group-reply-source]{display:flex;align-items:center;gap:8px;flex:1 0 100%}.operator-group-composer-source button{padding:5px 9px;font-size:12px}`;
-    const rowStatusStyle=document.createElement('style');rowStatusStyle.textContent='#operatorRows .operator-row :is(.operator-row-status,.operator-row-company){font-weight:400}.operator-row-company,.operator-row-source{display:block;min-width:0;width:fit-content;max-width:100%;box-sizing:border-box;padding:2px 7px;font-size:10px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.operator-row-context{grid-column:1/-1;display:flex;align-items:center;gap:8px;min-width:0}.operator-row-source{margin-inline-start:auto;padding-inline-end:0;text-align:end;color:var(--brand);font-weight:400}.operator-row-sub:empty,.operator-row-indicators:empty{display:none}.operator-row-context-with-preview .operator-row-preview{flex:1 1 0;min-width:0}.operator-row-context-with-preview .operator-row-source{max-width:55%}.operator-needs-employee{grid-column:1/-1;display:block;width:fit-content;max-width:100%;padding:2px 6px;border-radius:6px;color:var(--text);background:color-mix(in srgb,#eab308 22%,var(--card));font-size:11px;line-height:1.35;white-space:normal}';document.head.append(rowStatusStyle);
-    const mobileStyle=document.createElement('style');mobileStyle.textContent=`@media(max-width:900px){#view-dialogs.active{height:calc(var(--operator-visual-height,100dvh) - 104px);min-height:0;padding-bottom:env(safe-area-inset-bottom)}#operatorDialogs[data-conversation-open=true]>.operator-page-top{display:none}.operator-list-pane,.operator-conversation-pane,.operator-conversation-content,.operator-dialog-body,.operator-chat-main{min-height:0}.operator-list-pane #operatorRows,.operator-chat-history{-webkit-overflow-scrolling:touch;overscroll-behavior:contain}.operator-chat-scrollarea{flex:1 1 0;min-height:0}.operator-chat-history{flex:1 1 0;min-height:0;max-height:none;overflow-y:auto}.operator-chat-scrollarea>#operatorEarlier,.operator-chat-scrollarea>#operatorNewMessages{flex:none}.operator-row{min-height:66px}.operator-filters input,.operator-filters select,.operator-composer textarea,.operator-copilot textarea{font-size:16px}.operator-composer{margin-bottom:max(6px,env(safe-area-inset-bottom));}.operator-dialog-body{position:relative}.operator-copilot-backdrop{display:none}.operator-dialog-body[data-copilot-open=true] .operator-copilot-backdrop{display:block;position:absolute;inset:0;z-index:20;border:0;padding:0;background:#071d1688}.operator-copilot-backdrop[hidden]{display:none!important}.operator-dialog-body .operator-copilot{position:absolute;left:8px;right:8px;bottom:calc(var(--operator-composer-height,76px) + env(safe-area-inset-bottom) + 10px);z-index:21;width:auto;height:auto;max-height:min(68%,520px);overflow:auto;margin:0;border:1px solid var(--line);border-radius:16px;background:var(--card);box-shadow:0 16px 42px #0004;padding:12px}.operator-copilot-header{display:flex;align-items:center;justify-content:space-between;gap:8px;min-height:36px;padding-bottom:8px;border-bottom:1px solid var(--line);margin-bottom:8px}.operator-copilot-header strong{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.operator-copilot-header button{flex:none;min-width:36px;min-height:36px;font-size:20px}.operator-copilot textarea{width:100%;max-width:100%;min-height:76px;max-height:20dvh;box-sizing:border-box}.operator-copilot-result{max-height:22dvh;overflow:auto}.operator-composer textarea{scroll-margin-bottom:8px}#operatorCopilotBackdrop{touch-action:manipulation}}@media(max-width:440px){.operator-dialog-body .operator-copilot{left:6px;right:6px;padding:10px}.operator-composer-actions button{min-height:40px;touch-action:manipulation}.operator-row{padding:11px 8px}}@media(orientation:landscape) and (max-width:900px){#view-dialogs.active{height:calc(var(--operator-visual-height,100dvh) - 104px)}.operator-dialog-body .operator-copilot{max-height:min(62%,340px)}.operator-composer{margin:3px 4px 4px;padding:4px 6px}#chatText{min-height:34px!important;max-height:64px}.operator-composer-actions button{min-height:32px;padding:4px 7px}#chatSendReview{max-height:48px;overflow:auto;flex:none;margin:4px 4px 0!important;padding:4px 6px!important}#chatSendReview>button{min-height:32px;padding:4px 8px;font-size:11px}}`;
-    mobileStyle.textContent+=` .operator-menu-agent{display:none}.operator-composer #chatText,.operator-composer #chatText:focus,.operator-composer #chatText:focus-visible{border:0!important;box-shadow:none!important;outline:none!important}.operator-composer:focus-within{border-color:var(--line)!important;box-shadow:none!important}.operator-composer:has(#chatText:focus-visible){outline:none!important;outline-offset:0!important}.operator-composer #chatText{scrollbar-width:none}.operator-composer #chatText::-webkit-scrollbar{width:0;height:0}.operator-composer #chatText:focus{scrollbar-width:thin}.operator-composer #chatText:focus::-webkit-scrollbar{width:6px;height:6px}@media(max-width:900px){body[data-app-ui=kwid]:has(#view-dialogs.active) main{padding-top:64px!important}#view-dialogs.active{height:calc(var(--operator-visual-height,100dvh) - 64px)}#view-dialogs.active .operator-list-pane{border-radius:0;padding:4px 6px}.operator-filters input,.operator-filter-toggle,.operator-tools-menu summary{min-height:44px}.operator-filter-toggle,.operator-tools-menu summary{min-width:44px}.operator-conversation-header{position:relative;padding-right:50px}.operator-conversation-header .operator-dialog-head-secondary{position:absolute;right:4px;top:4px}.operator-conversation-header .operator-dialog-head-secondary>.operator-agent-label{display:none}.operator-conversation-header .operator-dialog-head-secondary>.operator-assignee-label{display:none}.operator-conversation-header .operator-more-actions summary{width:44px;height:44px}.operator-conversation-header .operator-action-menu{position:absolute;top:calc(100% + 4px);right:0;max-width:calc(100vw - 16px)}.operator-menu-agent{display:grid;gap:3px;padding:8px 9px;border-bottom:1px solid var(--line);overflow-wrap:anywhere}.operator-menu-agent small{color:var(--muted)}}`;
-    mobileStyle.textContent+=`.operator-status-compact{display:none}@media(max-width:900px){.operator-conversation-header .operator-dialog-head-row{display:block}.operator-conversation-header .operator-dialog-head-main{display:grid;grid-template-columns:auto minmax(0,1fr);gap:0 5px;min-width:0}.operator-conversation-header .operator-dialog-title{grid-column:1/-1;max-width:calc(100% - 100px);min-height:34px}.operator-conversation-header .operator-client-phone{min-width:0;overflow:hidden;text-overflow:ellipsis}.operator-conversation-header .operator-channel-label{min-width:0}.operator-conversation-header .operator-agent-label{max-width:90px;font-size:10px}.operator-conversation-header #operatorCreateTicketHost button{min-height:30px;padding:4px 7px;font-size:11px}.operator-conversation-header .operator-dialog-head-secondary{min-height:0}}`;
-    mobileStyle.textContent+=`@media(max-width:900px){body:has(#view-dialogs.active #operatorDialogs[data-conversation-open=true]) .app-topbar{display:none}#view-dialogs.active:has(#operatorDialogs[data-conversation-open=true]){position:fixed;z-index:36;top:var(--operator-visual-top,0px);left:0;width:100%;height:var(--operator-visual-height,100dvh);min-height:0;max-height:none;box-sizing:border-box;margin:0;padding:env(safe-area-inset-top) 0 0;overflow:hidden;background:var(--card)}#view-dialogs.active:has(#operatorDialogs[data-conversation-open=true]) .operator-workspace{width:100%;max-width:none;grid-template-columns:minmax(0,1fr);gap:0}#view-dialogs.active:has(#operatorDialogs[data-conversation-open=true]) .operator-conversation-pane{width:100%;max-width:none;min-width:0;border:0;border-radius:0;box-sizing:border-box}#view-dialogs.active:has(#operatorDialogs[data-conversation-open=true]) .operator-workspace[data-selected=true] .operator-conversation-pane{animation:operator-chat-enter 170ms ease-out both}#view-dialogs.active:has(#operatorDialogs[data-conversation-open=true]) .operator-composer{margin-bottom:max(6px,env(safe-area-inset-bottom))}}@keyframes operator-chat-enter{from{opacity:0;transform:translateX(12px)}to{opacity:1;transform:translateX(0)}}@media(prefers-reduced-motion:reduce){#view-dialogs.active .operator-workspace[data-selected=true] .operator-conversation-pane{animation:none!important}}@media(max-width:900px){body[data-app-ui=kwid] .operator-composer #chatText{background:transparent!important;border:0!important;box-shadow:none!important;outline:none!important;min-height:38px;padding:5px 7px!important}body[data-app-ui=kwid] .operator-composer-actions button{min-height:44px!important}body[data-app-ui=kwid] .operator-composer-actions #sendChat{width:44px;height:44px;min-width:44px}}@media(max-width:600px){.operator-filters{grid-template-columns:minmax(0,1fr) 44px;align-items:center}.operator-search{grid-column:1}.operator-filter-toggle{display:grid;place-items:center;width:44px;min-width:44px;height:44px;min-height:44px;padding:0}.operator-advanced{grid-column:1/-1}}.operator-dialog-loading{display:flex;flex-direction:column;justify-content:flex-end;gap:12px;padding:18px;box-sizing:border-box}.operator-dialog-skeleton-line{display:block;width:min(78%,420px);height:42px;border-radius:12px;background:color-mix(in srgb,var(--muted) 12%,var(--card))}.operator-dialog-skeleton-line:nth-child(even){align-self:flex-end;width:min(64%,350px)}.operator-dialog-skeleton-label{padding:6px;color:var(--muted);font-size:12px}`;
-    mobileStyle.textContent+=`.operator-create-ticket-compact{display:inline-flex;align-items:center;justify-content:center;gap:4px;min-height:32px;padding:4px 8px;white-space:nowrap}.operator-create-ticket-compact>span:first-child{font-size:18px;font-weight:700;line-height:1}`;
-    mobileStyle.textContent+=`@media(max-width:900px){body:has(#view-dialogs.active #operatorDialogs:not([data-conversation-open=true])) main{padding-left:0!important;padding-right:0!important}body:has(#view-dialogs.active #operatorDialogs:not([data-conversation-open=true])) .operator-list-pane{padding-left:max(6px,env(safe-area-inset-left));padding-right:max(6px,env(safe-area-inset-right))}}`;
-    // Keep the mobile conversation header to one toolbar row; details stay in the existing menu/card.
-    mobileStyle.textContent+=`@media(max-width:900px){#operatorConversationHeader{padding:4px;gap:2px;min-height:56px}#operatorConversationHeader .operator-back-to-list{width:32px;min-width:32px;min-height:44px;justify-content:center;padding:0}#operatorConversationHeader .operator-conversation-head-copy{flex-direction:row;align-items:center;gap:4px}#operatorConversationHeader .operator-dialog-head-row{width:auto;flex:1;min-width:0}.operator-conversation-header .operator-dialog-head-main{min-width:0;gap:0 4px}#operatorConversationHeader .operator-dialog-title{max-width:100%;min-width:0;min-height:0;font-size:14px;line-height:20px}#operatorConversationHeader .operator-dialog-title-text{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}#operatorConversationHeader #operatorClientCardOpen{width:44px;min-width:44px;height:44px;min-height:44px;margin:0 4px 0 0}#operatorConversationHeader .operator-conversation-header .operator-header-avatar{width:30px;height:30px}.operator-conversation-header .operator-client-phone,#operatorConversationHeader .operator-channel-label{font-size:10px;line-height:12px;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}#operatorConversationHeader .operator-dialog-head-secondary{position:static;display:flex;flex:none;align-items:center;gap:2px;min-height:44px}#operatorConversationHeader #operatorCreateTicketHost button{width:auto;min-width:44px;height:44px;min-height:44px;padding:0 5px}#operatorConversationHeader .operator-more-actions{position:relative}#operatorConversationHeader .operator-action-menu{max-width:calc(100vw - 16px)}}`;
-    document.head.appendChild(mobileStyle);
-    const compactCompanyCloseStyle=document.createElement('style');compactCompanyCloseStyle.textContent=`
-    `;document.head.append(compactCompanyCloseStyle);
-    const missedCallPreviewStyle=document.createElement('style');missedCallPreviewStyle.textContent='.operator-row-preview-missed-pending{color:var(--danger,#b42318)!important;font-weight:600}';document.head.append(missedCallPreviewStyle);
-    bindFilterPopover();
-    $('operatorInboxModes').addEventListener('keydown',event=>{
-      if(!['ArrowLeft','ArrowRight','Home','End'].includes(event.key))return;
-      const tabs=[...event.currentTarget.querySelectorAll('button:not([hidden]):not(:disabled)')];
-      const index=tabs.indexOf(event.target);if(index<0)return;
-      const step=event.key==='ArrowLeft'?-1:1;
-      const next=event.key==='Home'?0:event.key==='End'?tabs.length-1:(index+step+tabs.length)%tabs.length;
-      event.preventDefault();
-      tabs[next].focus();
-    });
-    try{listScrollTop=Number(sessionStorage.getItem(`tenant.operator.list-scroll.${member?.tenant_id||''}.${member?.telegram_id||''}`))||0;}catch{listScrollTop=0;}
-    [$('operatorRows'),$('operatorListScroll')].forEach(node=>node.addEventListener('scroll',()=>{listScrollTop=operatorListScroller().scrollTop;try{sessionStorage.setItem(`tenant.operator.list-scroll.${member?.tenant_id||''}.${member?.telegram_id||''}`,String(listScrollTop));}catch{}}));
-    $('operatorConversationPane').dataset.selected='false';
-    $('operatorConversationHeader').addEventListener('click',event=>{if(event.target.closest('[data-operator-back]'))closeDialog();});
-    $('operatorMore').onclick=()=>refresh(true);
-    const rowsNode=$('operatorRows');rowsNode.addEventListener('touchstart',event=>{pullStartY=operatorListScroller().scrollTop===0?(event.touches[0]?.clientY??null):null;},{passive:true});rowsNode.addEventListener('touchend',async event=>{const startY=pullStartY,endY=event.changedTouches[0]?.clientY??0;pullStartY=null;if(startY===null||endY-startY<72||operatorListScroller().scrollTop!==0||pullRefreshBusy||autoRefreshBusy)return;pullRefreshBusy=true;rowsNode.dataset.refreshing='true';rowsNode.setAttribute('aria-busy','true');const status=$('operatorPullStatus');if(status){status.textContent=pullRefreshLabel();status.hidden=false;}try{await refresh();}finally{pullRefreshBusy=false;delete rowsNode.dataset.refreshing;rowsNode.removeAttribute('aria-busy');if(status)status.hidden=true;}},{passive:true});
-    syncDuplicateButton();
-    const dupeStyle=document.createElement('style');
-    dupeStyle.textContent=`#operatorDuplicateSearch [data-dupe-display]{display:grid;gap:6px;margin:8px 0}#operatorDuplicateSearch [data-dupe-display]>label{display:grid;gap:4px}#operatorDuplicateSearch [data-dupe-display] select{min-width:0;max-width:100%;margin:0}#operatorDuplicateSearch{width:min(470px,calc(100% - 24px));max-height:85dvh;overflow:auto;box-sizing:border-box;border:1px solid var(--line);border-radius:12px;padding:14px;background:var(--card);color:var(--ink)}#operatorDuplicateSearch::backdrop{background:#071d1677}#operatorDuplicateSearch header,#operatorDuplicateSearch form,.operator-dupe-actions{display:flex;align-items:center;gap:6px;flex-wrap:wrap}#operatorDuplicateSearch header{justify-content:space-between}#operatorDuplicateSearch h2{font-size:18px;margin:0}#operatorDuplicateSearch form{margin:12px 0 8px}#operatorDuplicateSearch [data-dupe-phone-form] input{flex:1;min-width:135px}#operatorDuplicateSearch .operator-dupe-pair{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}#operatorDuplicateSearch .operator-dupe-pair>*{min-width:0;overflow-wrap:anywhere}#operatorDuplicateSearch .operator-dupe-row input[type=checkbox]{width:auto}#operatorDuplicateSearch [data-dupe-results]{display:grid;gap:7px}#operatorDuplicateSearch .operator-dupe-row{display:grid;gap:4px;padding:6px;border:1px solid var(--line);border-radius:8px}#operatorDuplicateSearch .operator-dupe-open{display:grid;gap:2px;text-align:start;overflow-wrap:anywhere}#operatorDuplicateSearch .operator-dupe-open span{color:var(--muted);font-size:12px}#operatorDuplicateSearch label select{display:block;max-width:100%}#operatorDuplicateSearch [hidden],#operatorFindDuplicates[hidden]{display:none!important}#operatorHistoryMerge{width:min(360px,calc(100% - 24px));box-sizing:border-box;border:1px solid var(--line);border-radius:12px;padding:14px;background:var(--card);color:var(--ink)}#operatorHistoryMerge::backdrop{background:#071d1677}#operatorHistoryMerge header{display:flex;align-items:center;justify-content:space-between;gap:8px}#operatorHistoryMerge h2{font-size:17px;margin:0}#operatorHistoryMerge p{margin:10px 0 6px;font-variant-numeric:tabular-nums}#operatorHistoryMerge progress{display:block;width:100%;height:5px;margin-bottom:10px;accent-color:var(--brand)}#operatorHistoryMerge [hidden]{display:none!important}`;
-    document.head.append(dupeStyle);
-    document.addEventListener('tenant-employee-status-changed',()=>{if($('view-dialogs')?.classList.contains('active'))void refresh(false,false,{suppressRead:true});});
-    // This is an explicit browser permission only; Web Push enrollment remains in profile settings.
-    updateBrowserNoticeButton();
-    const unlockFromPage=event=>{if(event.target?.closest?.('#operatorSoundToggle'))return;void unlockMessageSound();};window.addEventListener('pointerdown',unlockFromPage,{once:true,passive:true});window.addEventListener('keydown',unlockFromPage,{once:true});loadSoundPreference();
-    filterIds.forEach(id=>$(id).onchange=()=>{
-      if(id==='operatorLifecycle'){
-        const wasOverview=ownerOverviewWasActive;
-        rememberOwnerOverviewMode();
-        if(wasOverview&&!ownerOverviewWasActive&&(currentDialog?.owner_overview_read_only||pendingDialogRoute))closeDialog();
-      }
-      if(!colleagueId())saveFilterPreferences();else updateFilterIndicator();if(id==='operatorChannel')renderSourceBar();refresh();
-    });
-    $('operatorSourceFilter').addEventListener('change',selectDialogueSource);
-    // Search autofill hints and idle protection are shared across the app.
-    window.tenantSearchInputs?.protect($('operatorSearch'));
-    const searchInput=$('operatorSearch'),searchClear=$('operatorSearchClear');let searchRefreshTimer=null;const writeSearchValue=value=>{if(window.tenantSearchInputs?.write)window.tenantSearchInputs.write(searchInput,value);else searchInput.value=value;};const scheduleSearchRefresh=(immediate=false)=>{searchClear.hidden=!searchInput.value;clearTimeout(searchRefreshTimer);searchRefreshTimer=null;if(inboxMode==='comments'){filterCommentPublications();return;}if(immediate){void refresh();return;}searchRefreshTimer=setTimeout(()=>{searchRefreshTimer=null;void refresh();},250);};searchInput.addEventListener('input',()=>scheduleSearchRefresh());searchInput.addEventListener('search',()=>{if(!searchInput.value)writeSearchValue('');scheduleSearchRefresh(true);});searchClear.addEventListener('click',event=>{event.preventDefault();event.stopPropagation();clearTimeout(searchRefreshTimer);searchRefreshTimer=null;writeSearchValue('');setSearchLoading(false);scheduleSearchRefresh(true);searchInput.focus({preventScroll:true});});
-    setOptions('operatorChannel',[],'allChannels');setOptions('operatorAgent',[],'allAgents');setStates();setQueueModes();
-    renderSourceBar();
-  }
-  function setStates(){const select=$('operatorState'),value=select.value;select.innerHTML='<option value="">'+t('allStates')+'</option>'+['automatic','review','manual','needs_assignment','attention','no_agent'].map(key=>`<option value="${key}">${t(key==='automatic'?'filterAiAutomatic':key==='review'?'filterAiReview':key==='manual'?'filterAiManual':key==='needs_assignment'?'filterNeedsAssignment':key==='attention'?'filterNeedsReview':'filterNoAgent')}</option>`).join('');select.value=[...select.options].some(option=>option.value===value)?value:'';}
-  const bulkText=key=>({preview:{ru:'–ü—Ä–µ–¥–ø—Ä–æ—Å–º–æ—Ç—Ä –º–∞—Å—Å–æ–≤–æ–≥–æ –Ω–∞–∑–Ω–∞—á–µ–Ω–∏—è',az:'K√ºtl…ôvi t…ôyinatƒ±n √∂nizl…ôm…ôsi',en:'Preview bulk assignment'},title:{ru:'–ü—Ä–æ–≤–µ—Ä–∫–∞ –Ω–∞–∑–Ω–∞—á–µ–Ω–∏–π',az:'T…ôyinatlarƒ±n yoxlanmasƒ±',en:'Assignment review'},confirm:{ru:'–ù–∞–∑–Ω–∞—á–∏—Ç—å –ø–æ–¥—Ö–æ–¥—è—â–∏—Ö –∞–≥–µ–Ω—Ç–æ–≤',az:'Uyƒüun agentl…ôri t…ôyin et',en:'Assign eligible agents'},summary:{ru:'–î–∏–∞–ª–æ–≥–æ–≤: {total}; —É–∂–µ –Ω–∞–∑–Ω–∞—á–µ–Ω–æ: {assigned}; –æ–¥–∏–Ω –∫–∞–Ω–¥–∏–¥–∞—Ç: {one}; –Ω–µ—Å–∫–æ–ª—å–∫–æ: {multiple}; –Ω–µ—Ç –∫–∞–Ω–¥–∏–¥–∞—Ç–æ–≤: {none}; –≥—Ä—É–ø–ø—ã: {groups}; –ø–æ–¥—Ö–æ–¥—è—Ç: {groupEligible}; handoff: {handoff}.',az:'Dialoqlar: {total}; artƒ±q t…ôyin edilib: {assigned}; bir namiz…ôd: {one}; bir ne√ß…ô: {multiple}; namiz…ôd yoxdur: {none}; qruplar: {groups}; uyƒüun qruplar: {groupEligible}; handoff: {handoff}.',en:'Dialogues: {total}; already assigned: {assigned}; one candidate: {one}; multiple: {multiple}; none: {none}; groups: {groups}; eligible groups: {groupEligible}; handoffs: {handoff}.'},confirmPrompt:{ru:'–ù–∞–∑–Ω–∞—á–∏—Ç—å –µ–¥–∏–Ω—Å—Ç–≤–µ–Ω–Ω–æ–≥–æ –ø–æ–¥—Ö–æ–¥—è—â–µ–≥–æ –∞–≥–µ–Ω—Ç–∞ –≤–æ –≤—Å–µ—Ö –ø–æ–∫–∞–∑–∞–Ω–Ω—ã—Ö –ø–æ–¥—Ö–æ–¥—è—â–∏—Ö –¥–∏–∞–ª–æ–≥–∞—Ö –∏ –≥—Ä—É–ø–ø–∞—Ö? –ê–≤—Ç–æ–æ—Ç–≤–µ—Ç—ã –æ—Å—Ç–∞–Ω—É—Ç—Å—è –≤—ã–∫–ª—é—á–µ–Ω–Ω—ã–º–∏; —Å—É—â–µ—Å—Ç–≤—É—é—â–∏–µ handoff –∏ —Å–æ—Å—Ç–æ—è–Ω–∏—è —Å–æ—Ö—Ä–∞–Ω—è—é—Ç—Å—è.',az:'G√∂st…ôril…ôn uyƒüun dialoq v…ô qruplarda yegan…ô uyƒüun agent t…ôyin edilsin? Avtomatik cavablar s√∂nd√ºr√ºlm√º≈ü qalacaq; m√∂vcud handoff v…ô v…ôziyy…ôtl…ôr saxlanƒ±lƒ±r.',en:'Assign the only eligible agent to every shown eligible dialogue and group? Automatic replies remain off; existing handoffs and states are preserved.'},done:{ru:'–ù–∞–∑–Ω–∞—á–µ–Ω–∏–µ –∑–∞–≤–µ—Ä—à–µ–Ω–æ: {assigned}; –ø—Ä–æ–ø—É—â–µ–Ω–æ –∏–∑-–∑–∞ –∏–∑–º–µ–Ω–µ–Ω–∏–π –∏–ª–∏ –æ—à–∏–±–æ–∫: {skipped}.',az:'T…ôyinat tamamlandƒ±: {assigned}; d…ôyi≈üiklik v…ô ya x…ôtalara g√∂r…ô buraxƒ±ldƒ±: {skipped}.',en:'Assignment complete: {assigned}; skipped due to changes or errors: {skipped}.'}}[key]?.[i18n.language]||'');
-  function bulkCopy(key,params={}){let value=bulkText(key);for(const [name,text]of Object.entries(params))value=value.replaceAll('{'+name+'}',String(text));return value;}
-  const bulkField=(key)=>({ru:{channel:'–ù–æ–º–µ—Ä WhatsApp / –∫–∞–Ω–∞–ª',chooseChannel:'–í—ã–±–µ—Ä–∏—Ç–µ –∫–∞–Ω–∞–ª',agent:'AI-–∞–≥–µ–Ω—Ç',chooseAgent:'–í—ã–±–µ—Ä–∏—Ç–µ –∞–≥–µ–Ω—Ç–∞',review:'–ü—Ä–æ–≤–µ—Ä–∏—Ç—å –ø–æ–¥—Ö–æ–¥—è—â–∏–µ –¥–∏–∞–ª–æ–≥–∏',missing:'–í—ã–±–µ—Ä–∏—Ç–µ –∫–∞–Ω–∞–ª –∏ –∞–≥–µ–Ω—Ç–∞.',noChannels:'–ù–µ—Ç –∞–∫—Ç–∏–≤–Ω—ã—Ö –ø—Ä–∏–≤—è–∑–∞–Ω–Ω—ã—Ö WhatsApp-–∫–∞–Ω–∞–ª–æ–≤.',warning:'–ù–∞–∑–Ω–∞—á–µ–Ω–∏–µ –Ω–µ –≤–∫–ª—é—á–∞–µ—Ç –∞–≤—Ç–æ–º–∞—Ç–∏—á–µ—Å–∫–∏–µ –æ—Ç–≤–µ—Ç—ã. –°—É—â–µ—Å—Ç–≤—É—é—â–∏–µ –Ω–∞–∑–Ω–∞—á–µ–Ω–∏—è –∏ handoff –Ω–µ –º–µ–Ω—è—é—Ç—Å—è.'},az:{channel:'WhatsApp n√∂mr…ôsi / kanal',chooseChannel:'Kanal se√ßin',agent:'AI agent',chooseAgent:'Agent se√ßin',review:'Uyƒüun dialoqlarƒ± yoxla',missing:'Kanal v…ô agent se√ßin.',noChannels:'Aktiv qo≈üulmu≈ü WhatsApp kanalƒ± yoxdur.',warning:'T…ôyinat avtomatik cavablarƒ± aktivl…ô≈üdirmir. M√∂vcud t…ôyinatlar v…ô handoff d…ôyi≈ümir.'},en:{channel:'WhatsApp number / channel',chooseChannel:'Choose a channel',agent:'AI agent',chooseAgent:'Choose an agent',review:'Review eligible dialogues',missing:'Select a channel and agent.',noChannels:'No active linked WhatsApp channels.',warning:'Assignment does not enable automatic replies. Existing assignments and handoffs remain unchanged.'}}[i18n.language]||{})[key]||key;
-  const bulkResultLine=(channel,agent,total,eligible,assigned,multiple,groups,groupEligible)=>({ru:`–ö–∞–Ω–∞–ª: ${channel} ¬∑ –ê–≥–µ–Ω—Ç: ${agent} ¬∑ –î–∏–∞–ª–æ–≥–æ–≤: ${total} ¬∑ –ü–æ–¥—Ö–æ–¥—è—Ç: ${eligible} ¬∑ –£–∂–µ –Ω–∞–∑–Ω–∞—á–µ–Ω—ã: ${assigned} ¬∑ –ù–µ—Å–∫–æ–ª—å–∫–æ –∫–∞–Ω–¥–∏–¥–∞—Ç–æ–≤: ${multiple} ¬∑ –ì—Ä—É–ø–ø—ã: ${groups} ¬∑ –ü–æ–¥—Ö–æ–¥—è—Ç: ${groupEligible}`,az:`Kanal: ${channel} ¬∑ Agent: ${agent} ¬∑ Dialoqlar: ${total} ¬∑ Uyƒüundur: ${eligible} ¬∑ Artƒ±q t…ôyin olunub: ${assigned} ¬∑ Bir ne√ß…ô namiz…ôd: ${multiple} ¬∑ Qruplar: ${groups} ¬∑ Uyƒüun qruplar: ${groupEligible}`,en:`Channel: ${channel} ¬∑ Agent: ${agent} ¬∑ Dialogues: ${total} ¬∑ Eligible: ${eligible} ¬∑ Already assigned: ${assigned} ¬∑ Multiple candidates: ${multiple} ¬∑ Groups: ${groups} ¬∑ Eligible groups: ${groupEligible}`}[i18n.language]||'');
-  const bulkInventoryLine=s=>({ru:`–ò–Ω–≤–µ–Ω—Ç–∞—Ä–∏–∑–∞—Ü–∏—è: –æ–¥–∏–Ω –∫–∞–Ω–¥–∏–¥–∞—Ç ${s.single_candidate_unassigned||0}; –Ω–µ—Å–∫–æ–ª—å–∫–æ ${s.multiple_candidates||0}; –Ω–µ—Ç –∫–∞–Ω–¥–∏–¥–∞—Ç–∞ ${s.no_candidate||0}; –≥—Ä—É–ø–ø—ã –±–µ–∑ –æ—Å–Ω–æ–≤–Ω–æ–≥–æ –∞–≥–µ–Ω—Ç–∞ ${s.group_without_primary_agent||0}; legacy-–Ω–µ–æ–¥–Ω–æ–∑–Ω–∞—á–Ω–æ—Å—Ç—å ${s.legacy_ambiguity||0}; handoff/–æ—Å—Ç–∞–Ω–æ–≤–ª–µ–Ω–Ω—ã–µ ${s.handoff_and_exceptions||0}.`,az:`ƒ∞nventar: bir namiz…ôd ${s.single_candidate_unassigned||0}; bir ne√ß…ô ${s.multiple_candidates||0}; namiz…ôd yoxdur ${s.no_candidate||0}; …ôsas agentsiz qruplar ${s.group_without_primary_agent||0}; legacy qeyri-m√º…ôyy…ônliyi ${s.legacy_ambiguity||0}; handoff/dayandƒ±rƒ±lmƒ±≈ü ${s.handoff_and_exceptions||0}.`,en:`Inventory: one candidate ${s.single_candidate_unassigned||0}; multiple ${s.multiple_candidates||0}; none ${s.no_candidate||0}; groups without a primary agent ${s.group_without_primary_agent||0}; legacy ambiguity ${s.legacy_ambiguity||0}; handoff/stopped ${s.handoff_and_exceptions||0}.`}[i18n.language]||'');
-  const bulkReasonLabels={already_assigned:['—É–∂–µ –Ω–∞–∑–Ω–∞—á–µ–Ω','artƒ±q t…ôyin olunub','already assigned'],multiple_candidates:['–Ω–µ—Å–∫–æ–ª—å–∫–æ –ø–æ–¥—Ö–æ–¥—è—â–∏—Ö –∞–≥–µ–Ω—Ç–æ–≤','bir ne√ß…ô uyƒüun agent','multiple eligible agents'],no_candidate:['–Ω–µ—Ç –ø–æ–¥—Ö–æ–¥—è—â–µ–≥–æ –∞–≥–µ–Ω—Ç–∞','uyƒüun agent yoxdur','no eligible agent'],legacy_channel_ambiguous:['–Ω–µ–æ–¥–Ω–æ–∑–Ω–∞—á–Ω–∞—è –ø—Ä–∏–≤—è–∑–∫–∞ –∫–∞–Ω–∞–ª–∞','kanal baƒülantƒ±sƒ± qeyri-m√º…ôyy…ôndir','channel binding is ambiguous'],handoff:['—Å–æ—Ö—Ä–∞–Ω—ë–Ω handoff','handoff saxlanƒ±lƒ±b','handoff preserved'],group_active_state_preserved:['–≥—Ä—É–ø–ø–∞ —É–∂–µ –∞–∫—Ç–∏–≤–Ω–∞, —Å–æ—Å—Ç–æ—è–Ω–∏–µ —Å–æ—Ö—Ä–∞–Ω–µ–Ω–æ','qrup aktivdir, v…ôziyy…ôt saxlanƒ±lƒ±b','group is active; state preserved'],group_messages_not_allowed:['–∞–≥–µ–Ω—Ç—É –Ω–µ —Ä–∞–∑—Ä–µ—à–µ–Ω—ã –≥—Ä—É–ø–ø—ã','agent…ô qruplar √º√ß√ºn icaz…ô verilm…ôyib','agent is not allowed in groups'],no_connect_scope:['–∞–≥–µ–Ω—Ç –Ω–µ –Ω–∞—Å—Ç—Ä–æ–µ–Ω –¥–ª—è –∫–∞–Ω–∞–ª–∞','agent kanal √º√ß√ºn t…ôyin edilm…ôyib','agent is not scoped to this channel'],agent_disabled:['–∞–≥–µ–Ω—Ç –≤—ã–∫–ª—é—á–µ–Ω','agent deaktivdir','agent is disabled'],connect_admission_blocked:['–æ–±—è–∑–∞—Ç–µ–ª—å–Ω—ã–µ –ø—Ä–æ–≤–µ—Ä–∫–∏ Connect –Ω–µ –ø—Ä–æ–π–¥–µ–Ω—ã','Connect yoxlamalarƒ± ke√ßilm…ôyib','Connect admission checks did not pass'],selected_agent_not_candidate:['–≤—ã–±—Ä–∞–Ω–Ω—ã–π –∞–≥–µ–Ω—Ç –Ω–µ –ø–æ–¥—Ö–æ–¥–∏—Ç —ç—Ç–æ–º—É –¥–∏–∞–ª–æ–≥—É','se√ßilmi≈ü agent bu dialoqa uyƒüun deyil','selected agent does not match this dialogue']};
-  const bulkSkippedLine=items=>({ru:'–ü—Ä–æ–ø—É—â–µ–Ω–æ: ',az:'Buraxƒ±lƒ±b: ',en:'Skipped: '}[i18n.language]||'Skipped: ')+items.map(([reason,count])=>`${bulkReasonLabels[reason]?.[['ru','az','en'].indexOf(i18n.language)]||reason}: ${count}`).join(' ¬∑ ');
-  async function openBulkAssignmentPreview(){
-    const button=$('operatorBulkAssignment'),box=$('operatorBulkPreview');if(!button||!box||member?.role!=='owner')return;
-    button.disabled=true;box.hidden=false;box.style.cssText='margin:12px 0;padding:12px;border:1px solid var(--line);border-radius:10px;background:var(--card);color:var(--ink)';box.textContent=bulkCopy('title')+'‚Ä¶';
-    try{
-      const [connect,agents]=await Promise.all([
-        fetch('/api/platform/integrations/connect',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'channels',api_key:''})}).then(async r=>{const v=await r.json();if(!r.ok||!v.success)throw Error(v.error||'WhatsApp kanallarƒ± y√ºkl…ônm…ôdi.');return v.channels||[];}),
-        api('agents').then(value=>Array.isArray(value)?value:value.agents||[])
-      ]);
-      const channels=connect.filter(c=>c.id&&c.linked&&c.active&&!c.phoneConflict),eligibleAgents=agents.filter(a=>a.enabled!==false&&Array.isArray(a.scopes)&&a.scopes.some(s=>s.provider==='connect'));
-      box.replaceChildren();const channelLabel=document.createElement('label');channelLabel.textContent=bulkField('channel');const channel=document.createElement('select');channel.setAttribute('aria-label',bulkField('channel'));channel.append(new Option(bulkField('chooseChannel'),''));channels.forEach(c=>{const id=String(c.id||c.channel_id),phone=String(c.phone||c.phone_number||''),name=String(c.name||'WhatsApp');channel.add(new Option([phone,name,id].filter(Boolean).join(' ¬∑ '),id));});if(!channels.length)channel.add(new Option(bulkField('noChannels'),''));channelLabel.append(channel);
-      const agentLabel=document.createElement('label');agentLabel.textContent=bulkField('agent');const agent=document.createElement('select');agent.setAttribute('aria-label',bulkField('agent'));agent.append(new Option(bulkField('chooseAgent'),''));eligibleAgents.forEach(a=>agent.add(new Option(a.name,String(a.id))));agentLabel.append(agent);box.append(channelLabel,agentLabel);
-      channel.onchange=()=>{if(channel.value){const select=$('operatorChannel'),value='connect:'+channel.value;if(![...select.options].some(option=>option.value===value))select.add(new Option(channel.selectedOptions[0]?.textContent||value,value));select.value=value;select.dispatchEvent(new Event('change',{bubbles:true}));}};
-      const resultBox=document.createElement('div');resultBox.setAttribute('role','status');box.append(resultBox);
-      const showPreview=document.createElement('button');showPreview.type='button';showPreview.className='outline';showPreview.textContent=bulkField('review');box.append(showPreview);
-      showPreview.onclick=async()=>{if(!channel.value||!agent.value){resultBox.textContent=bulkField('missing');return;}showPreview.disabled=true;resultBox.textContent='‚Ä¶';try{
-        const params=new URLSearchParams({channel_id:channel.value,agent_id:agent.value}),preview=await api('dialogs/agent-assignment-bulk?'+params),s=preview.summary||{};
-        resultBox.replaceChildren();const heading=document.createElement('p');heading.textContent=bulkResultLine(channel.selectedOptions[0]?.textContent||channel.value,agent.selectedOptions[0]?.textContent||'',s.total||0,(preview.eligible||[]).length,s.assigned||0,s.multiple_candidates||0,s.group||0,s.group_eligible||0);const inventory=document.createElement('p');inventory.textContent=bulkInventoryLine(s);resultBox.append(heading,inventory);
-        const reasons=Object.entries(preview.skipped_reasons||{});if(reasons.length){const p=document.createElement('p');p.textContent=bulkSkippedLine(reasons);resultBox.append(p);}
-        const caution=document.createElement('p');caution.textContent=bulkField('warning');resultBox.append(caution);
-        if(preview.eligible?.length){const confirm=document.createElement('button');confirm.type='button';confirm.className='primary';confirm.textContent=bulkCopy('confirm');confirm.onclick=async()=>{if(!window.confirm(bulkCopy('confirmPrompt')))return;confirm.disabled=true;try{const result=await api('dialogs/agent-assignment-bulk','POST',{confirmed:true,channel_id:channel.value,agent_id:agent.value,preview_token:preview.preview_token,batch_id:crypto.randomUUID()});resultBox.textContent=bulkCopy('done',{assigned:result.assigned||0,skipped:result.skipped||0});await refresh();}catch(error){resultBox.textContent=error.message;confirm.disabled=false;}};resultBox.append(confirm);}
-      }catch(error){resultBox.textContent=error.message;}finally{showPreview.disabled=false;}};
-    }catch(error){box.textContent=error.message;}finally{button.disabled=false;}
-  }
+K	… JN¬àŸ[X›òY
+ô]»‹[€ä›€ô\ï€‹ö”ò[YJ
+K	€›€ã]€‹ö… JN¬àŸ[X›õ€ò⁄[ôŸOX⁄[ôŸP€€XY›YN¬à⁄[ô›Àô\‹]⁄]ô[ù
+ô]»]ô[ù
+	‹ô\⁄^ôI JN¬àBàBà€€ú››€ô\è[Y[Xô\èÀúõ€OOOI€›€ô\âŒ¬àYä
+[›€ô\ââõY[Xô\èÀúõ€HOOI€‹\ò]‹â _€€XY›YP⁄⁄XŸ\—õY⁄
+\ô]\õé¬à€€ú›ô\ú⁄[€èY\ÿ⁄\ò[\œ[ô]»TìŸX\ò⁄\ò[\ ÿ€€XY›YW€‹[€úŒâÃIÀ^X›Y›[ò[ù⁄YõY[Xô\ãù[ò[ù⁄Y^X›Y›\Ÿ\ó⁄YõY[Xô\ãù[Y‹ò[W⁄YJN¬à€€ú›õY⁄X\J	ŸX[Ÿ‹œ… ‹\ò[\ Kù[äô\›[Oû¬àYäô\ú⁄[€àOOY\ÿ⁄
+\ô]\õé¬à€€ú›]òZ[XõO\ô\›[ô[òXõYOO]ùYIâàH\ô\›[õ‹\ò]‹úœÀõ[ô›¬à]Ÿ[X›I
+	€‹\ò]‹ê€€XY›YI N¬àYä\Ÿ[X›	âàX]òZ[XõJ\ô]\õé¬àYä\Ÿ[X›
+^¬à	
+	€‹\ò]‹ê€€XY›YU[\]I KòYù\ä	
+	€‹\ò]‹ê€€XY›YU[\]I Kò€€ù[ùò€€ôSõŸJùYJJN¬àŸ[X›I
+	€‹\ò]‹ê€€XY›YI N‹Ÿ[X›õ€ò⁄[ôŸOX⁄[ôŸP€€XY›YN¬à	
+	€‹\ò]‹ê€€XY›YSXô[	 Kôö\ú›[[Y[ù⁄[ù^€€ù[ùX€€XY›YU^
+	€Xô[	 N¬àBà€€ú›⁄‹Ÿ[è\Ÿ[X›ùò[YN¬àŸ[X›úô\XŸP⁄[ô[äô]»‹[€ä›€ô\è€›€ô\ï€‹ö”Xô[
 
-  document.addEventListener('tenant-view',event=>{if(event.detail?.view!=='dialogs')closeComments();});
-  for(const event of ['tenant-profile','tenant-auth-pending','tenant-auth-invalid'])
-    document.addEventListener(event,()=>{if(commentsSession)closeComments();publicationSearch='';});
-  document.addEventListener('tenant-chat-open',()=>{if(commentsSession)closeComments();});
+Nò€€XY›YU^
+	‹Ÿ[â K	… JN¬àYä›€ô\ä\Ÿ[X›òY
+ô]»‹[€ä›€ô\ï€‹ö”ò[YJ
+K	€›€ã]€‹ö… JN¬àYä]òZ[XõJYõ‹ä€€ú›][HŸàô\›[õ‹\ò]‹ú \Ÿ[X›òY
+ô]»‹[€ä][Kõò[YK][KöY
+JN¬àŸ[X›ùò[YOVÀããúŸ[X›õ‹[€ú◊Kú€€YJ‹[€èOõ‹[€ãùò[YOOOX⁄‹Ÿ[äOÿ⁄‹Ÿ[éâ…Œ¬àYä⁄‹Ÿ[àOO\Ÿ[X›ùò[YJ\Ÿ[X›õ€ò⁄[ôŸJ
+N¬àYä[›€ô\ââàX]òZ[XõJI
+	€‹\ò]‹ê€€XY›YSXô[	 Kúô[[›ôJ
+N¬àYä	
+	€‹\ò]‹êYò[òŸY	 Kô]\Ÿ]õ‹[èOOI›ùYI ]⁄[ô›Àô\‹]⁄]ô[ù
+ô]»]ô[ù
+	‹ô\⁄^ôI JN¬àJKòÿ]⁄
 
-  let inboxMode='chats',commentsSession=null;
-  let chatSearch='',publicationSearch='';
-  function filterPublication(row,query){
-    const title=row.querySelector('.operator-publication-name')?.textContent.toLocaleLowerCase()||'';
-    row.hidden=!title.includes(query);
-  }
-  const publicationQuery=()=>searchValue($('operatorSearch')).trim().toLocaleLowerCase();
-  function filterCommentPublications(){
-    const query=publicationQuery();
-    for(const row of $('operatorCommentPublications').querySelectorAll('button[data-comment-platform]'))filterPublication(row,query);
-  }
-  const inboxModes=['chats','tiktok','instagram'];
-  const commentSourceAvailable=name=>hasRight('dialogs')&&Boolean(name==='tiktok'
-    ?capabilities.tiktok_zernio_read?.comments&&window.tenantZernioTrial
-    :capabilities.instagram_inbox&&window.tenantInstagramComments);
-  let instagramCommentUnread=0,instagramCommentReadThrough=0;
-  function setInstagramCommentUnread(summary,readThrough=0){
-    if(!commentSourceAvailable('instagram'))return;
-    if(Number.isSafeInteger(readThrough)&&readThrough>0)
-      instagramCommentReadThrough=Math.max(instagramCommentReadThrough,readThrough);
-    const valid=Number.isSafeInteger(summary?.unread)&&summary.unread>0&&
-      Number.isSafeInteger(summary.head)&&summary.head>instagramCommentReadThrough;
-    instagramCommentUnread=valid?summary.unread:0;
-    renderSourceBar();
-  }
-  const commentModeLabel=name=>({
-    ru:{tiktok:'–ö–æ–º–º–µ–Ω—Ç–∞—Ä–∏–∏ TikTok',instagram:'–ö–æ–º–º–µ–Ω—Ç–∞—Ä–∏–∏ Instagram'},
-    az:{tiktok:'TikTok ≈ü…ôrhl…ôri',instagram:'Instagram ≈ü…ôrhl…ôri'},
-    en:{tiktok:'TikTok comments',instagram:'Instagram comments'},
-  }[i18n.language]||{})[name]||name;
-  const inboxText=()=>({
-    ru:['–ß–∞—Ç—ã','–ö–æ–º–º–µ–Ω—Ç–∞—Ä–∏–∏','–ö–æ–º–º–µ–Ω—Ç–∞—Ä–∏–∏ –Ω–µ–¥–æ—Å—Ç—É–ø–Ω—ã','–ö –ø—É–±–ª–∏–∫–∞—Ü–∏—è–º'],
-    az:['√áatlar','≈û…ôrhl…ôr','≈û…ôrhl…ôr …ôl√ßatan deyil','Payla≈üƒ±mlara qayƒ±t'],
-    en:['Chats','Comments','Comments are unavailable','Back to publications']
-  }[i18n.language]||['Chats','Comments','Comments are unavailable','Back to publications']);
-  function closeComments(){
-    const hadComments=!!commentsSession;
-    commentsSession?.abort.abort();commentsSession=null;inboxMode='chats';
-    const workspace=$('operatorWorkspace');
-    if(workspace)delete workspace.dataset.publicationOpen;
-    if(hadComments){$('operatorCommentPublications')?.replaceChildren();$('operatorPublicationConversation')?.replaceChildren();}
-    renderSourceBar();
-  }
-  function openComments(provider,trigger){
-    if(!member||embeddedConversation||colleagueId()||!commentSourceAvailable(provider))return;
-    if(commentsSession?.provider===provider){
-      if($('operatorWorkspace')?.dataset.publicationOpen==='true')commentsSession.hideThread();
-      return;
-    }
-    const list=$('operatorCommentPublications'),pane=$('operatorPublicationConversation'),workspace=$('operatorWorkspace');
-    if(!list||!pane||!workspace)return;
-    if(nativeDialog()||currentDialog||pendingDialogRoute)closeDialog(false,true,true);
-    closeComments();
-    const session=commentsSession={abort:new AbortController(),provider:null,panels:new Map()};
-    const labels=inboxText(),back=document.createElement('button');
-    back.type='button';back.className='outline';back.dataset.publicationsBack='';back.textContent=labels[3];pane.append(back);
-    session.hideThread=()=>{
-      for(const item of session.panels.values())item.restoreKey='';
-      delete workspace.dataset.publicationOpen;
-      (list.querySelector('[data-comment-selected=true]')||trigger)?.focus({preventScroll:true});
-    };
-    back.onclick=()=>{
-      if(history.state?.operatorPublicationOwner===identity(member)&&history.state.operatorPublication)history.back();
-      else session.hideThread();
-    };
-    const activate=(item,open=false)=>{
-      session.provider=item.provider;
-      for(const part of session.panels.values()){
-        part.content.hidden=part!==item;
-        part.publications.hidden=part!==item;
-      }
-      for(const row of list.querySelectorAll('button[data-comment-platform]')){
-        row.dataset.commentSelected=String(row.dataset.commentPlatform===item.provider&&row.getAttribute('aria-pressed')==='true');
-      }
-      if(open){workspace.dataset.publicationOpen='true';back.focus({preventScroll:true});}
-    };
-    session.restoreThread=(name,key)=>{
-      const item=session.panels.get(name);if(!item)return;
-      item.restoreKey=key;
-      if(item.key===key){item.restoreKey='';activate(item,true);}
-      else item.show?.(key);
-    };
-    const adapters=[
-      ['tiktok','TikTok',capabilities.tiktok_zernio_read?.comments&&window.tenantZernioTrial&&
-        (panel=>window.tenantZernioTrial.mountComments(member,capabilities.tiktok_zernio_read.source_id,session.abort.signal,panel))],
-      ['instagram','Instagram',capabilities.instagram_inbox&&window.tenantInstagramComments&&
-        (panel=>window.tenantInstagramComments.open(member,session.abort.signal,panel))],
-    ];
-    for(const [name,label,mount] of adapters){
-      if(name!==provider||!mount)continue;
-      const publications=document.createElement('section');publications.dataset.commentProvider=name;
-      publications.setAttribute('aria-label',label);list.append(publications);
-      const content=document.createElement('section');content.className='operator-publication-provider';content.hidden=true;pane.append(content);
-      const detail=document.createElement('section');detail.className='operator-publication-pane';content.append(detail);
-      const footer=document.createElement('div');footer.className='operator-publication-footer';
-      const idle=document.createElement('div');idle.className='operator-comment-idle';
-      const field=document.createElement('div');field.className='operator-comment-field';
-      const replyLabels=({
-        ru:['–í—ã–±–µ—Ä–∏—Ç–µ –∫–æ–º–º–µ–Ω—Ç–∞—Ä–∏–π –¥–ª—è –æ—Ç–≤–µ—Ç–∞','–û—Ç–ø—Ä–∞–≤–∏—Ç—å –æ—Ç–≤–µ—Ç'],
-        az:['Cavab verm…ôk √º√ß√ºn ≈ü…ôrh se√ßin','Cavabƒ± g√∂nd…ôr'],
-        en:['Choose a comment to reply to','Send reply'],
-      })[i18n.language]||['Choose a comment to reply to','Send reply'];
-      const prompt=document.createElement('textarea'),send=document.createElement('button');
-      prompt.rows=1;prompt.disabled=true;prompt.placeholder=replyLabels[0];prompt.setAttribute('aria-label',replyLabels[0]);
-      send.type='submit';send.disabled=true;send.textContent='‚Üë';send.setAttribute('aria-label',replyLabels[1]);
-      window.tenantDialogComposer?.setSendIcon?.(send);
-      field.append(prompt,send);idle.append(field);
-      const item={provider:name,content,publications,key:'',restoreKey:'',show:null};session.panels.set(name,item);
-      mount({
-        list:publications,detail,footer,
-        openChat:closeComments,
-        markPublication:row=>{
-          row.dataset.commentPlatform=name;
-          const badge=document.createElement('span');badge.className='operator-publication-platform';badge.textContent=label;
-          row.append(badge);
-          if(inboxMode==='comments')filterPublication(row,publicationQuery());
-        },
-        bindRestore:show=>{item.show=show;if(item.restoreKey)show(item.restoreKey);},
-        select:({focus=false,key=''}={})=>{
-          if(commentsSession!==session||!key)return;
-          item.key=String(key);
-          detail.dataset.publicationSelected='';
-          const restoring=item.restoreKey===item.key;
-          const mobile=window.matchMedia('(max-width:900px)').matches;
-          if(!focus&&!restoring&&session.provider!==name)return;
-          if(restoring)item.restoreKey='';
-          activate(item,mobile&&(focus||restoring));
-          if(!mobile||!focus||restoring)return;
-          const before=history.state||{},owner=identity(member),next={...before,view:'dialogs',operatorPublication:{provider:name,key:item.key},operatorPublicationOwner:owner};
-          for(const k of ['operatorDialog','operatorDialogOwner','operatorDialogHistoryEntry','operatorHelper'])delete next[k];
-          if((before.operatorPublicationOwner===owner&&before.operatorPublication)||
-              (before.operatorDialogOwner===owner&&before.operatorDialogHistoryEntry!==false))history.replaceState(next,'');
-          else{
-            history.replaceState({...before,operatorPublicationList:name,operatorPublicationListOwner:owner},'');
-            history.pushState(next,'');
-          }
-        },
-      });
-      detail.append(footer,idle);
-    }
-    const initial=session.panels.get(provider)||session.panels.values().next().value;
-    if(initial)activate(initial);
-    else{const empty=document.createElement('p');empty.textContent=labels[2];list.append(empty);}
-    inboxMode='comments';renderSourceBar();
-  }
-  function bindPublicCommentReply(bubble,reply,menu){
-    bubble.dataset.quickReply='';
-    bubble.tabIndex=0;
-    bubble.setAttribute('role','button');
-    bubble.addEventListener('click',event=>{
-      if(event.defaultPrevented||menu?.open||event.target.closest('button,a,input,textarea')||window.getSelection()?.isCollapsed===false)return;
-      reply();
-    });
-    bubble.addEventListener('keydown',event=>{
-      if(event.target!==bubble||!['Enter',' '].includes(event.key))return;
-      event.preventDefault();
-      reply();
-    });
-  }
-  function bindPublicCommentMenu(bubble,menu,signal){
-    const eligible=event=>!menu.hidden&&!event.target.closest('button,a,textarea,input,select,summary');
-    let hold=null;
-    const cancel=()=>{if(hold){clearTimeout(hold.timer);hold=null;}};
-    const open=()=>{if(menu.isConnected&&!signal?.aborted)menu.open=true;};
-    const options=signal?{signal}:undefined;
-    bubble.addEventListener('contextmenu',event=>{if(eligible(event)){event.preventDefault();cancel();open();}},options);
-    bubble.addEventListener('pointerdown',event=>{
-      if(event.pointerType!=='touch'||!event.isPrimary||!eligible(event))return;
-      cancel();hold={id:event.pointerId,x:event.clientX,y:event.clientY,timer:setTimeout(open,500)};
-    },options);
-    bubble.addEventListener('pointermove',event=>{
-      if(hold?.id===event.pointerId&&Math.hypot(event.clientX-hold.x,event.clientY-hold.y)>10)cancel();
-    },options);
-    for(const kind of ['pointerup','pointercancel','pointerleave'])bubble.addEventListener(kind,cancel,options);
-    signal?.addEventListener('abort',cancel,{once:true});
-  }
-  function renderSourceBar(){
-    const bar=$('operatorInboxModes'),workspace=$('operatorWorkspace');
-    if(!bar||!workspace)return;
-    const labels=inboxText();
-    if(!bar.children.length)for(const mode of inboxModes){
-      const button=document.createElement('button');button.type='button';button.dataset.inboxTab=mode;
-      button.onclick=()=>mode==='chats'?closeComments():openComments(mode,button);bar.append(button);
-    }
-    for(const [i,mode] of inboxModes.entries()){
-      const button=bar.children[i],title=mode==='chats'?labels[0]:commentModeLabel(mode);
-      const count=mode==='instagram'&&commentSourceAvailable(mode)?instagramCommentUnread:0;
-      const accessible=count?title+' ¬∑ '+count:title;
-      if(button.dataset.renderedLabel!==accessible){
-        button.dataset.renderedLabel=accessible;button.textContent=title;
-        button.setAttribute('aria-label',accessible);
-        if(count){
-          const unread=document.createElement('span');unread.className='operator-comment-unread';
-          unread.textContent=String(count);unread.setAttribute('aria-hidden','true');button.append(unread);
-        }
-      }
-      button.setAttribute('aria-pressed',String(mode==='chats'?inboxMode==='chats':commentsSession?.provider===mode));
-      button.disabled=mode!=='chats'&&!!(embeddedConversation||colleagueId());
-      button.hidden=mode!=='chats'&&!commentSourceAvailable(mode);
-    }
-    if(workspace.dataset.inboxMode&&workspace.dataset.inboxMode!==inboxMode){
-      const search=$('operatorSearch');
-      if(inboxMode==='comments')chatSearch=search.value;
-      else publicationSearch=search.value;
-      const value=inboxMode==='comments'?publicationSearch:chatSearch;
-      if(window.tenantSearchInputs?.write)window.tenantSearchInputs.write(search,value);
-      else search.value=value;
-      $('operatorSearchClear').hidden=!value;
-      if(inboxMode==='comments')filterCommentPublications();
-    }
-    workspace.dataset.inboxMode=inboxMode;
-    paintSourceFilter();
-    for(const id of ['operatorCommentPublications','operatorPublicationConversation'])$(id).hidden=inboxMode==='chats';
-  }
-  function setOptions(id,items,placeholder){
-    const select=$(id),channelFilter=id==='operatorChannel',selected=select.selectedOptions[0]?.textContent;
-    const value=channelFilter&&!isDialogueChannel(select.value)?'':select.value;
-    const entries=[['',t(placeholder)]];
-    if(channelFilter)listedDialogueSources=new Set(items.map(item=>providerOf(item.id)));
-    if(id==='operatorAgent')entries.push(['unassigned',t('noAgent')]);
-    for(const item of items){
-      if(!channelFilter||isDialogueChannel(item.id))entries.push([String(item.id),String(item.name||item.id)]);
-    }
-    if(value&&!entries.some(([id])=>id===value))entries.push([value,selected||value]);
-    if(select.options.length!==entries.length||!entries.every(([id,text],i)=>select.options[i].value===id&&select.options[i].textContent===text)){
-      select.replaceChildren(...entries.map(([id,text])=>new Option(text,id)));
-      select.value=value;
-    }
-    if(channelFilter)renderSourceBar();
-  }
-  let lastUnreadCount=null,readRefreshAfterListFlight=false,tikTokUnread=0,instagramUnread=0;
-  let nativeListCount=0,zernioListCount=0,zernioListHasMore=false,instagramListCount=0,instagramListHasMore=false;
-  let displayedListScope='',displayedListSelection='',completeListScope='',listConcealed=false,listRetryTimer=null,listRestoreDepth=null;
-  const listSelection=()=>JSON.stringify([identity(member),filterSnapshot(),searchValue($('operatorSearch')).trim(),ownerWorkFilter(),colleagueId(),ownerOverviewMode()]);
-  const listFirstPageSize=20,listMorePageSize=10;
-  // Page size and offset are transport details, not part of the authorized list scope.
-  const listPageKey=(key,offset,size)=>key.replace(/([?&]offset=)[^&]*/,(_,prefix)=>prefix+offset)
-    .replace(/([?&]page_size=)[^&]*/,(_,prefix)=>prefix+size);
-  const listReadScope=key=>listPageKey(key,0,listFirstPageSize);
-  const listReadNotice=retrying=>({
-    ru:retrying?'–°–≤—è–∑—å –ø—Ä–µ—Ä–≤–∞–ª–∞—Å—å. –ü–æ–≤—Ç–æ—Ä—è–µ–º –∑–∞–≥—Ä—É–∑–∫—É –¥–∏–∞–ª–æ–≥–æ–≤‚Ä¶':'–ù–µ —É–¥–∞–ª–æ—Å—å –æ–±–Ω–æ–≤–∏—Ç—å –¥–∏–∞–ª–æ–≥–∏. –ü–æ–≤—Ç–æ—Ä–∏—Ç–µ –ø–æ–ø—ã—Ç–∫—É.',
-    az:retrying?'Baƒülantƒ± k…ôsildi. Dialoqlar yenid…ôn y√ºkl…ônir‚Ä¶':'Dialoqlarƒ± yenil…ôm…ôk alƒ±nmadƒ±. Yenid…ôn c…ôhd edin.',
-    en:retrying?'Connection interrupted. Retrying conversations‚Ä¶':'Conversations could not be refreshed. Please try again.'
-  }[i18n.language]||'Conversations could not be refreshed. Please try again.');
-  const externalListSelector='[data-zernio-trial-rows],[data-instagram-dialog-rows]';
-  function visibleExternalList(){
-    return [...($('operatorRows')?.querySelectorAll(':is('+externalListSelector+') button.operator-row')||[])]
-      .some(row=>row.getClientRects().length&&getComputedStyle(row).visibility==='visible');
-  }
-  function syncListVisibility(){
-    const host=$('operatorRows'),count=$('operatorResultsCount');
-    if(host){
-      const external=!!host.querySelector(':scope > :is('+externalListSelector+')');
-      // Native read-window expiry cannot hide an independently authorized adapter.
-      host.hidden=listConcealed&&!external;host.inert=listConcealed&&!external;
-      host.toggleAttribute('data-native-list-concealed',listConcealed);
-      for(const child of host.children)if(!child.matches(externalListSelector))child.inert=listConcealed;
-    }
-    if(count)count.hidden=listConcealed||!displayedListScope;
-    if(listConcealed&&$('operatorMore'))$('operatorMore').hidden=true;
-  }
-  function concealDialogList(){
-    clearTimeout(listRetryTimer);listRetryTimer=null;listConcealed=true;syncListVisibility();
-  }
-  function forgetDialogList(){
-    clearTimeout(listRetryTimer);listRetryTimer=null;
-    displayedListScope='';displayedListSelection='';completeListScope='';listConcealed=false;listRestoreDepth=null;nativeListCount=0;syncListVisibility();
-  }
-  function paintDialogueListCount(){
-    const label=$('operatorResultsCount');if(!label)return;
-    const count=nativeListCount+(sourceAllows('tiktok')?zernioListCount:0)+(sourceAllows('instagram')?instagramListCount:0);
-    const more=(sourceAllows('tiktok')&&zernioListHasMore)||(sourceAllows('instagram')&&instagramListHasMore);
-    const text=t('dialogResultCount').replace('{count}',String(count)+(more?'+':''));
-    if(label.textContent!==text)label.textContent=text;
-    label.hidden=listConcealed||!displayedListScope;
-  }
-  function setZernioListCount(count,hasMore){
-    zernioListCount=count;zernioListHasMore=hasMore;syncListVisibility();if(visibleExternalList())setSearchLoading(false);paintDialogueListCount();
-  }
-  function setInstagramListCount(count,hasMore){instagramListCount=count;instagramListHasMore=hasMore;paintDialogueListCount();}
-  function badge(count){const node=$('dialogsAttentionCount');lastUnreadCount=Number(count)||0;const value=lastUnreadCount+tikTokUnread+instagramUnread;if(node){node.textContent=value>99?'99+':String(value);node.hidden=value===0;node.setAttribute('aria-label',({ru:'–ù–µ–ø—Ä–æ—á–∏—Ç–∞–Ω–Ω—ã–µ —Å–æ–æ–±—â–µ–Ω–∏—è',az:'Oxunmamƒ±≈ü mesajlar',en:'Unread messages'})[i18n.language]||'Unread messages')+': '+value;}}
-  function setTikTokUnread(count){tikTokUnread=count;badge(lastUnreadCount);}
-  function setInstagramUnread(count){instagramUnread=count;badge(lastUnreadCount);}
-  function soundInstagramIncoming(account,thread,message){soundOnce({provider:'instagram',channel_id:account,conversation_id:thread},message);}
-  function soundTikTokIncoming(account,thread,message){soundOnce({provider:'tiktok',channel_id:account,conversation_id:thread},message);}
-  function alertTikTokIncoming(route,message,viewing){
-    const owner=identity(member);
-    if(!owner||member.active===false||capabilities.tiktok_zernio_read?.source_id!==route.channel_id)return;
-    soundTikTokIncoming(route.channel_id,route.conversation_id,message);
-    if(viewing)return;
-    const label=({ru:'–ù–æ–≤–æ–µ —Å–æ–æ–±—â–µ–Ω–∏–µ –≤ TikTok',az:'TikTok-da yeni mesaj',en:'New TikTok message'})[i18n.language]||'New TikTok message';
-    notice(label);
-    if(!window.Notification||Notification.permission!=='granted')return;
-    const receipt=dialogKey(route)+':'+message,key=notificationReceiptKey();
-    const show=()=>{
-      if(owner!==identity(member)||notificationReceipts.has(receipt))return;
-      try{const recent=JSON.parse(localStorage.getItem(key)||'[]');if(recent.includes(receipt))return;
-        localStorage.setItem(key,JSON.stringify([...recent.slice(-99),receipt]));}catch{}
-      notificationReceipts.add(receipt);
-      try{
-        const notification=new Notification(label,{tag:dialogKey(route),
-          silent:!soundEnabled||soundContext?.state==='running',icon:'/icon-192.png'});
-        notification.onclick=()=>{
-          notification.close?.();
-          if(owner!==identity(member))return;
-          window.focus();
-          window.tenantAppNavigate?.('dialogs',false);
-          void openDialog(route,true);
-        };
-      }catch{}
-    };
-    if(navigator.locks?.request)void navigator.locks.request('tenant.operator.tiktok-notice.'+owner,show).catch(()=>{});
-    else show();
-  }
-  function observeLatestMessages(nextRows){
-    const snapshotTime=Date.now();let selectedChanged=false;
-    for(const row of nextRows||[]){const key=dialogKey(row),latest=String(row.last_message_id||''),previous=latestMessageIds.get(key),at=Date.parse(row.last_message_at||'');
-      const isNew=hasInitialDialogSnapshot&&(previous?!!latest&&latest!==previous:Number.isFinite(at)&&at>lastDialogSnapshotAt);
-      if(isNew&&row.last_message_direction==='incoming'){soundOnce(row,latest);notifyIncomingOnce(row,latest);if(sameDialog(row,currentDialog))selectedChanged=true;}
-      if(latest)latestMessageIds.set(key,latest);
-    }
-    const selected=(nextRows||[]).flatMap(row=>row.group_sources||[row]).find(row=>sameDialog(row,currentDialog));
-    if(selected?.last_message_id&&String(selected.last_message_id)!==String(currentPage?.dialog?.last_message_id||''))selectedChanged=true;
-    if(!hasInitialDialogSnapshot){hasInitialDialogSnapshot=true;lastDialogSnapshotAt=snapshotTime;}return selectedChanged;
-  }
-  function refresh(append=false,reuse=false,options={}){
-    if(embeddedConversation){
-      if(document.hidden||!currentDialog||pendingDialogRoute||lifecycleInFlight.size)return Promise.resolve();
-      return refreshEmbeddedConversation();
-    }
-    if(!hasRight('dialogs'))return Promise.resolve();install();
-    if(!filterPreferencesLoaded){const version=epoch;if(!displayedListScope||listConcealed)setSearchLoading(true,'loading');return loadFilterPreferences().then(()=>{if(version===epoch&&hasRight('dialogs'))return refresh(append,reuse,options);});}
-    if(inDialogsView()&&!document.hidden)syncNativeDialogSources();
-    const work=ownerWorkFilter();
-    const workOptions=work==='own-work'?{own_work:'1'}:work?{work_operator_id:work}:{paired_history:'1'};
-    const search=searchValue($('operatorSearch')).trim(),overview=ownerOverviewMode()||Boolean(search)||Boolean(work);
-    const observed=colleagueId(),sources=sourceFilterQuery();
-    const pageSize=append?listMorePageSize:listFirstPageSize;
-    const key=observed?'dialogs?'+new URLSearchParams({search,channel:$('operatorChannel').value,lifecycle:queueMode(),...sources,
-      offset:append?nextOffset||0:0,page_size:pageSize,observed_operator_id:observed,expected_tenant_id:member.tenant_id,expected_user_id:member.telegram_id}):
-      'dialogs?'+new URLSearchParams({search,channel:$('operatorChannel').value,agent:$('operatorAgent').value,state:$('operatorState').value,lifecycle:queueMode(),...sources,offset:append?nextOffset||0:0,page_size:pageSize,...workOptions,defer_busy_groups:'1',...(!work&&queueMode()==='all'?{mixed_history_card:'1'}:{}),...(ownerOverviewMode()?{owner_overview:'1'}:{}),...(search?{search_overview:'1'}:{}),...(overview?{expected_tenant_id:member.tenant_id,expected_user_id:member.telegram_id}:{})});
-    // A later page cannot reauthorize the concealed head (or another filter).
-    if(append&&(listConcealed||displayedListScope!==listReadScope(key)))return refresh(false,false,{...options,keepPages:true});
-    if(listFlight?.key===key)return listFlight.promise;
-    if(reuse&&!append&&!listConcealed&&key===lastListKey&&Date.now()-lastListAt<5000){renderRows(false,true);return Promise.resolve();}
-    clearTimeout(listRetryTimer);listRetryTimer=null;
-    const scope=listReadScope(key),selection=listSelection();
-    if(listRestoreDepth?.scope!==scope)listRestoreDepth=null;
-    if(displayedListScope&&displayedListScope!==scope)concealDialogList();
-    setSearchLoading((!displayedListScope||listConcealed&&!(options.tabReturn&&displayedListScope===scope))&&!visibleExternalList(),search?'searching':'loading');
-    const revision=++listRevision,version=epoch;
-    const restoreCount=listRestoreDepth?.count||0;
-    const loadedCount=(options.keepPages||restoreCount>0)&&!append&&displayedListScope===scope?Math.max(rows.length,nextOffset||0,restoreCount):0;
-    let retryBusyGroups=false,retryTransport=false,retryRestore=false;
-    $('operatorRows').setAttribute('aria-busy','true');
-    const promise=(async()=>{try{
-      const needsRevision=!observed&&!append&&!messageRevision;
-      const result=await api(needsRevision?key+'&message_revision=1':key);
-      if(version!==epoch||revision!==listRevision||navigator.onLine===false)return;
-      if(serverWindows&&document.hidden){
-        if(!observed)observeLatestMessages(result.dialogs||[]);
-        return;
-      }
-      const groupsPending=result.groups_pending===true;
-      retryBusyGroups=groupsPending&&!options.busyGroupsRetried;
-      // Keep a visible authorized snapshot while group checks are incomplete.
-      // After suspension, publish only rows authorized by this fresh response;
-      // an unchecked old group must not block (or reappear with) those rows.
-      if(groupsPending&&!listConcealed&&(append||completeListScope===scope||loadedCount>0)){notice(t('dialogGroupsPending'));return result;}
-      // Preserve only the explicitly requested depth, without permission to
-      // show old rows. Publish the fresh head before restoring further pages.
-      const deferRestore=listConcealed&&loadedCount>0;
-      if(deferRestore){
-        listRestoreDepth={scope,count:loadedCount};
-        retryRestore=!groupsPending&&result.next_offset!=null&&result.next_offset<loadedCount;
-      }
-      while(!groupsPending&&!deferRestore&&result.next_offset!=null&&result.next_offset<loadedCount){
-        const offset=result.next_offset;
-        const page=await api(listPageKey(key,offset,listMorePageSize));
-        if(version!==epoch||revision!==listRevision)return;
-        if(page.groups_pending){retryBusyGroups=!options.busyGroupsRetried;notice(t('dialogGroupsPending'));return page;}
-        const combined=result.dialogs.concat(page.dialogs);
-        result.dialogs=[...new Map(combined.map(row=>[dialogListKey(row),row])).values()];
-        result.next_offset=page.next_offset>offset?page.next_offset:null;
-      }
-      if(!groupsPending&&!retryRestore)listRestoreDepth=null;
-      if(needsRevision&&typeof result.message_revision==='string'){
-        messageRevision=result.message_revision;
-        companyRevision=typeof result.company_revision==='string'?result.company_revision:'';
-        scheduleMessageUpdates();
-      }
-      if(observed){
-        rows=(append?rows:[]).concat((result.dialogs||[]).map(row=>({...row,observed_operator_id:observed})));
-        nextOffset=result.next_offset;lastListKey=key;lastListAt=Date.now();
-        displayedListScope=scope;displayedListSelection=selection;completeListScope=groupsPending?'':scope;listConcealed=false;
-        nativeListCount=Number(result.total_count)||0;paintDialogueListCount();
-        setOptions('operatorChannel',result.channels,'allChannels');renderRows();notice('');
-        if(currentDialog?.colleague_read_only&&!pendingDialogRoute)
-          await openColleagueDialog(currentDialog,true);
-        return result;
-      }
-      const retainListNodes=displayedListScope===scope;
-      const selectedChanged=observeLatestMessages(result.dialogs);rows=append?[...new Map(rows.concat(result.dialogs).map(row=>[dialogListKey(row),row])).values()]:result.dialogs;nextOffset=result.next_offset;
-      displayedListScope=scope;displayedListSelection=selection;completeListScope=groupsPending?'':scope;listConcealed=false;
-      reconcileLifecycleRows();lastListKey=key;lastListAt=Date.now();
-      if(result.reset_channel===true){$('operatorChannel').value='';updateFilterIndicator();}
-      nativeListCount=Number(result.total_count)||0;paintDialogueListCount();badge(result.unread_count);setOptions('operatorChannel',result.channels,'allChannels');setOptions('operatorAgent',result.agents,'allAgents');renderRows(groupsPending,retainListNodes||options.messageChangeOnly===true);notice(groupsPending&&rows.length?t('dialogGroupsPending'):'');
-      if(options.listOnly)return result;
-      const liveHistory=options.liveHistory;
-      const historyUpdated=liveHistory&&sameDialog(liveHistory.route,currentDialog)&&await liveHistory.promise;
-      if(version!==epoch||revision!==listRevision)return;
-      if(liveHistory&&!historyUpdated&&sameDialog(liveHistory.route,currentDialog)&&!pendingDialogRoute)return;
-      if(historyUpdated&&sameDialog(liveHistory.route,currentDialog)){
-        const listed=(result.dialogs||[]).flatMap(row=>row.group_sources||[row]).find(row=>sameDialog(row,currentDialog));
-        if(!listed?.last_message_id||String(listed.last_message_id)===String(currentPage?.dialog?.last_message_id))return result;
-      }
-      const nameHint=(result.dialogs||[]).find(row=>isDirectConnectDialog(row)&&sameDialog(row,currentDialog));
-      const nameOnly=Boolean(!selectedChanged&&!options.revalidateSelected&&nameHint&&currentPage?.dialog&&
-        sameDialog(nameHint,currentPage.dialog)&&nameHint.customer_name!==currentPage.dialog.customer_name);
-      if(currentDialog&&!pendingDialogRoute&&(!options.messageChangeOnly||selectedChanged||nameOnly)&&
-        (currentDialog.lifecycle_enabled||currentDialog.wecall||historyMergeId(currentPage)||options.revalidateSelected)){
-        if(separateFor(currentDialog)&&!options.revalidateSelected)
-          await appendNewMessages(currentDialog,options.suppressRead===true||nameOnly,nameOnly);
-        else await openDialog(currentDialog,true,'',{suppressRead:options.suppressRead===true||nameOnly,revalidateAccess:options.revalidateSelected===true});
-      }else if(nameOnly&&!pendingDialogRoute)await appendNewMessages(currentDialog,true,true);
-      else if(currentDialog&&!pendingDialogRoute&&(selectedChanged||$('operatorHistoryRefreshError')))
-        await appendNewMessages(currentDialog,options.suppressRead===true);
-      else if(currentDialog&&!options.suppressRead)void markDialogReadIfVisible(currentPage);
-      return result;
-    }catch(error){if(version===epoch&&revision===listRevision){
-      const transient=error instanceof TypeError||error.status>=500||error.status===408||error.status===429;
-      retryTransport=transient&&(options.transportRetries||0)<2;
-      notice(transient?listReadNotice(retryTransport):error.message);
-    }}
-    finally{
-      if(version===epoch&&revision===listRevision){
-        listFlight=null;$('operatorRows').setAttribute('aria-busy','false');setSearchLoading(false);
-        if(retryRestore||retryBusyGroups||retryTransport)listRetryTimer=setTimeout(()=>{
-          listRetryTimer=null;
-          if(version===epoch&&revision===listRevision&&selection===listSelection()&&inDialogsView()&&!document.hidden&&navigator.onLine!==false)
-            void refresh(append,false,{...options,suppressRead:true,messageChangeOnly:true,
-              busyGroupsRetried:retryBusyGroups||options.busyGroupsRetried,
-              transportRetries:(options.transportRetries||0)+(retryTransport?1:0)});
-        },retryRestore?0:retryTransport?1000*(1+(options.transportRetries||0)):1500);
-      }
-    }})();
-    listFlight={key,promise};return promise;
-  }
-  const audioEvidenceFields=['has_transcription','audio_transcript','analysis_state','analysis_diagnostic','analysis_receipt_diagnostic'];
-  function updateVisualEvidence(latest,route,sourceIds=null){
-    const chat=$('chatRows');if(!chat||!currentPage||!sameDialog(route,currentDialog)||!sameDialog(latest.dialog,route))return;
-    for(const fresh of latest.messages||[]){
-      if(fresh.source!=='connect'||!['image','video','document'].includes(fresh.message_type)||(sourceIds&&!sourceIds.has(String(fresh.external_id))))continue;
-      const old=(currentPage.messages||[]).find(item=>String(item.id||item.external_id)===String(fresh.id||fresh.external_id)&&String(item.external_id)===String(fresh.external_id)&&String(item.source_channel_id||route.channel_id)===String(fresh.source_channel_id||route.channel_id));
-      if(!old)continue;
-      // The visible preview belongs to its own bytes; a replacement's receipt
-      // cannot certify that preview. Full history reload restores new media.
-      old.analysis_state=old.media_version===fresh.media_version?fresh.analysis_state:'not_requested';
-      const article=[...chat.querySelectorAll('[data-message-id]')].find(node=>node.dataset.messageId===String(old.id||old.external_id));
-      const label=article?.querySelector('.operator-media-analysis');if(label)label.textContent=mediaAnalysisLabel(old);
-    }
-    rememberDialogPage(route,currentPage);
-  }
-  function updateAudioEvidence(latest,route,sourceIds=null){
-    const chat=$('chatRows');if(!chat||!currentPage||!sameDialog(route,currentDialog)||!sameDialog(latest.dialog,route))return;
-    const top=chat.scrollTop;
-    for(const fresh of latest.messages||[]){
-      if(fresh.source!=='connect'||!['audio','voice','voice_message','ptt'].includes(String(fresh.message_type||'').toLowerCase())||(sourceIds&&!sourceIds.has(String(fresh.external_id))))continue;
-      const old=(currentPage.messages||[]).find(item=>String(item.id||item.external_id)===String(fresh.id||fresh.external_id)&&String(item.external_id)===String(fresh.external_id)&&String(item.source_channel_id||route.channel_id)===String(fresh.source_channel_id||route.channel_id));
-      if(!old||audioEvidenceFields.every(key=>JSON.stringify(old[key])===JSON.stringify(fresh[key])))continue;
-      const article=[...chat.querySelectorAll('[data-message-id]')].find(node=>node.dataset.messageId===String(old.id||old.external_id));
-      for(const key of audioEvidenceFields){if(Object.prototype.hasOwnProperty.call(fresh,key))old[key]=fresh[key];else delete old[key];}
-      if(!article)continue;
-      const template=document.createElement('template');template.innerHTML=dialogMessageMarkup([old],route);
-      const label=article.querySelector('.operator-media-analysis'),nextLabel=template.content.querySelector('.operator-media-analysis');if(label&&nextLabel)label.textContent=nextLabel.textContent;
-      // Keep the native player, quote controls and employee editor in place.
-      for(const selector of ['[data-audio-transcript]','[data-audio-diagnostic]']){
-        const prior=article.querySelector(selector),next=template.content.querySelector(selector),focused=prior?.contains(document.activeElement),opened=prior?.open;
-        if(next){if(opened)next.open=true;if(prior)prior.replaceWith(next);else article.insertBefore(next,article.querySelector('footer'));if(focused)next.querySelector('summary')?.focus({preventScroll:true});}else prior?.remove();
-      }
-      const footer=article.querySelector('[data-message-footer-actions]');if(footer)footer.innerHTML=deliveryMarkup(old)+copyControlMarkup(old);
-    }
-    chat.scrollTop=top;rememberDialogPage(route,currentPage);
-  }
-  function updateDeliveryEvidence(latest,route){
-    const chat=$('chatRows');if(!chat||!currentPage||!sameDialog(route,currentDialog)||!sameDialog(latest.dialog,route))return;
-    retainDeliveryEvidence(currentPage,latest);
-    const top=chat.scrollTop;
-    for(const fresh of latest.messages||[]){
-      if(fresh.source!=='connect'||fresh.direction!=='outgoing')continue;
-      const old=(currentPage.messages||[]).find(item=>item.source===fresh.source&&item.direction==='outgoing'&&String(item.id)===String(fresh.id)&&String(item.external_id)===String(fresh.external_id)&&String(item.source_channel_id||route.channel_id)===String(fresh.source_channel_id||route.channel_id)&&String(item.source_conversation_id||route.conversation_id)===String(fresh.source_conversation_id||route.conversation_id));
-      if(!old||old.delivery_state===fresh.delivery_state)continue;
-      if(Object.prototype.hasOwnProperty.call(fresh,'delivery_state'))old.delivery_state=fresh.delivery_state;else delete old.delivery_state;
-      const article=[...chat.querySelectorAll('article[data-message-id]')].find(node=>node.dataset.messageId===String(old.id));
-      const footer=article?.querySelector('[data-message-footer-actions]');if(!footer)continue;
-      const prior=footer.querySelector('[data-delivery-state]'),markup=deliveryMarkup(old);
-      if(prior){if(markup)prior.outerHTML=markup;else prior.remove();}else if(markup)footer.insertAdjacentHTML('afterbegin',markup);
-    }
-    chat.scrollTop=top;
-  }
-  function refreshDeliveryStatuses(page,route){
-    if(!page||route?.provider!=='connect'||route.archive_read_only||route.owner_overview_read_only||route.search_overview_read_only||route.colleague_read_only)return;
-    const messages=(page.messages||[]).filter(message=>message.source==='connect'&&message.direction==='outgoing'
-      &&String(message.source_conversation_id||route.conversation_id)===String(route.conversation_id)
-      &&String(message.external_id||'').startsWith('connect:')
-      &&/^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i.test(String(message.id||'')));
-    if(!messages.length)return;
-    const requests=messages.map(message=>({id:String(message.id),channel_id:String(message.source_channel_id||route.channel_id),
-      conversation_id:String(message.source_conversation_id||route.conversation_id),lead_id:Number(message.source_lead_id||route.lead_id)}));
-    const key=dialogKey(route)+':'+requests.map(item=>item.id).sort().join(',');
-    if(deliveryStatusCompleted.has(key)||deliveryStatusFlights.has(key)||(deliveryStatusAttempts.get(key)||0)>Date.now()-5000)return;
-    deliveryStatusAttempts.set(key,Date.now());while(deliveryStatusAttempts.size>24)deliveryStatusAttempts.delete(deliveryStatusAttempts.keys().next().value);
-    const version=epoch;
-    const promise=api('dialogs/delivery-statuses','POST',{provider:'connect',channel_id:route.channel_id,
-      conversation_id:route.conversation_id,lead_id:route.lead_id,messages:requests}).then(result=>{
-      if(version!==epoch||!sameDialog(route,currentDialog)||!currentPage||!sameDialog(route,currentPage.dialog))return;
-      const statuses=result.statuses||{},fresh=[];
-      for(const item of currentPage.messages||[]){const state=statuses[String(item.id)];if(state)fresh.push({...item,delivery_state:state});}
-      updateDeliveryEvidence({dialog:route,messages:fresh},route);
-      if(fresh.length){deliveryStatusCompleted.add(key);while(deliveryStatusCompleted.size>24)deliveryStatusCompleted.delete(deliveryStatusCompleted.values().next().value);}
-    }).catch(()=>{}).finally(()=>deliveryStatusFlights.delete(key));
-    deliveryStatusFlights.set(key,promise);
-  }
-  function historyRefreshError(message=''){
-    let warning=$('operatorHistoryRefreshError');
-    if(!message){warning?.remove();return;}
-    const anchor=$('operatorChatError');
-    if(!anchor)return;
-    if(!warning){
-      warning=document.createElement('p');
-      warning.id='operatorHistoryRefreshError';
-      warning.className='operator-error';
-      warning.setAttribute('role','status');
-      anchor.before(warning);
-    }
-    warning.textContent=message;
-  }
-  async function refreshAudioEvidence(route,sourceIds){
-    const page=currentPage,chat=$('chatRows'),version=epoch,serial=++historyUpdateSerial;
-    try{const latest=await api('dialogs/history?'+(historyMergeId(page)?timelineHistoryQuery(route):dialogueHistoryQuery(route)));if(serial!==historyUpdateSerial||version!==epoch||page!==currentPage||!chat?.isConnected||!sameDialog(route,currentDialog)||!sameDialog(latest.dialog,route))return;if(applyHistoryMergeChange(route,latest))return;updateGroupParticipantPhones(page,latest,chat,route);updateDeliveryEvidence(latest,route);updateAudioEvidence(latest,route,sourceIds);updateVisualEvidence(latest,route,sourceIds);historyRefreshError();}
-    catch(error){if(serial===historyUpdateSerial&&version===epoch&&page===currentPage&&sameDialog(route,currentDialog))historyRefreshError(error.message);}
-  }
-  function reconcileGroupCopies(current, latest, chat, route) {
-    const sourceKey=source=>JSON.stringify([source.channel_id,String(source.lead_id),source.external_id]);
-    const canonicalBySource=new Map();
-    for(const message of latest.messages||[]){
-      if(message.sources?.length>1)for(const source of message.sources){
-        if(source.channel_id&&source.lead_id&&source.external_id)canonicalBySource.set(sourceKey(source),message);
-      }
-    }
-    if(!canonicalBySource.size)return;
-    const messages=current.messages||[], ids=new Set(messages.map(message=>String(message.id)));
-    const articles=new Map([...chat.querySelectorAll('.operator-message[data-message-id]')].map(node=>[node.dataset.messageId,node]));
-    current.messages=messages.flatMap(message=>{
-      const source={channel_id:message.source_channel_id,lead_id:message.source_lead_id,external_id:message.external_id};
-      const canonical=canonicalBySource.get(sourceKey(source));
-      if(!canonical||String(canonical.id)===String(message.id))return [message];
-      const article=articles.get(String(message.id));
-      if(ids.has(String(canonical.id))){article?.remove();return [];}
-      article?.insertAdjacentHTML('beforebegin',dialogMessageMarkup([canonical],route));
-      article?.remove();
-      ids.add(String(canonical.id));
-      return [canonical];
-    });
-  }
-  function updateGroupParticipantPhones(current, latest, chat, route){
-    if(!isGroupMessageRoute(route))return;
-    const freshById=new Map((latest.messages||[]).map(message=>[String(message.id),message]));
-    const changed=new Map();
-    for(const message of current.messages||[]){
-      const id=String(message.id),fresh=freshById.get(id);
-      if(!fresh||message.participant_phone===fresh.participant_phone||message.external_id!==fresh.external_id||
-          quoteChannel(message,route)!==quoteChannel(fresh,route)||quoteConversation(message,route)!==quoteConversation(fresh,route))continue;
-      message.participant_phone=fresh.participant_phone;
-      message.author_name=fresh.author_name;
-      changed.set(id,message);
-    }
-    if(!changed.size)return;
-    for(const article of chat.querySelectorAll('article[data-message-id]')){
-      const message=changed.get(article.dataset.messageId),origin=article.querySelector('.operator-message-origin');
-      if(!message||!origin)continue;
-      const author=origin.firstElementChild,name=compactMessageAuthor(message);
-      if(author&&author.textContent!==name)author.textContent=name;
-      origin.querySelector('.operator-message-participant-phone')?.remove();
-      origin.insertAdjacentHTML('beforeend',groupParticipantPhoneMarkup(message,route));
-    }
-    for(const quote of chat.querySelectorAll('.operator-quote[data-quote-row]')){
-      const message=changed.get(quote.dataset.quoteRow),author=quote.querySelector('.operator-quote-author');
-      if(message&&author)author.textContent=quotedAuthor(message,route);
-    }
-  }
-  // Queue rows and lightweight access grants are not AI action authority.
-  // Compare only the exact full-history projection that drives the control.
-  function resumeActionScope(route){
-    const canResume=route?.lifecycle_enabled?route.can_resume_dialog_ai===true:route?.available_actions?.includes('resume');
-    return canResume&&route.agent_mode!=='manual'
-      ?JSON.stringify([route.agent_mode,route.agent_status==='restricted',!!route.lifecycle_enabled,!!route.controls_allowed])
-      :'';
-  }
-  async function appendNewMessages(route,suppressRead=false,namesOnly=false){
-    if(route?.colleague_read_only)return openColleagueDialog(route,true);
-    const chat=$('chatRows'),page=currentPage,version=epoch,revision=openRevision,readSerial=dialogReadSerial,serial=++historyUpdateSerial;if(!chat||!page||!sameDialog(route,currentDialog))return;
-    try{
-      const latest=await readDialogHistory(route,page);
-      if(serial!==historyUpdateSerial||version!==epoch||revision!==openRevision||readSerial!==dialogReadSerial||page!==currentPage||!sameDialog(route,currentDialog)||!sameDialog(latest.dialog,route)||!chat.isConnected)return;
-      const access=separateFor(route);
-      if(access){
-        if(!latest.independent_read_scope){
-          return openDialog(route,true,'',{legacyAccess:true,suppressRead:true});
-        }
-        if(!access.allows(latest.independent_read_scope))return false;
-        saveSeparatePreview(access,latest);
-        if(patchDialogPage(latest,{suppressRead}))return true;
-      }
-      if(grantedPages.has(latest)){
-        const receipt=grantedPages.get(latest);
-        armReadWindow(route,receipt);
-        if(!window.tenantDialogOnlineCache.remaining(receipt))return;
-      }
-      if(applyHistoryMergeChange(route,latest))return true;
-      // A transcript-only patch otherwise replaces page.dialog but leaves the
-      // previous Resume control (and handlers) mounted indefinitely.
-      if(route.provider==='connect'&&resumeActionScope(currentDialog)!==resumeActionScope(latest.dialog)){
-        verifiedHistoryPages.add(latest);
-        return openDialog(currentDialog,true,'',{suppressRead,keepGroupSource:true,verifiedHistoryPage:latest});
-      }
-      if(resetHistoryWindows.has(latest)){
-        currentPage=latest;currentDialog=latest.dialog;
-        renderDialog(latest,{suppressRead,replaceMergedHistory:true});return true;
-      }
-      historyRefreshError();
-      if(route.provider==='operator_widget'){
-        for(const snapshot of new Set([currentDialog,page.dialog])){
-        Object.assign(snapshot,{operator_account:latest.dialog.operator_account,crm_company_id:latest.dialog.crm_company_id,
-          dialog_company_name:latest.dialog.dialog_company_name,company_status:latest.dialog.company_status,company_details:latest.dialog.company_details});
-        }
-        mountDialogCompany(latest.dialog);
-      }else if(route.archive_read_only&&member?.role!=='owner'){
-        paintArchiveCompany(latest.dialog);
-        // Restore must use the same freshly authorized label, not the old list card.
-        for(const snapshot of new Set([currentDialog,page.dialog])){
-          if(latest.dialog.dialog_company_name) snapshot.dialog_company_name=latest.dialog.dialog_company_name;
-          else delete snapshot.dialog_company_name;
-        }
-      }
-      if(namesOnly){
-        const follow=atBottom(chat),top=chat.scrollTop,anchor=follow?null:timelineViewportAnchor(chat);
-        updateGroupParticipantPhones(page,latest,chat,route);
-        patchDirectDialogNames(latest,page,chat);
-        let placed=false;
-        const activityChanged=retainAiActivity(page,latest);
-        if(retainMoizvonki(page,latest)||activityChanged||Array.isArray(latest.shared_reminder_events)||Array.isArray(latest.internal_comments)||Array.isArray(latest.case_created_events)){
-          retainInternalComments(page,latest);
-          retainSharedReminderEvents(page,latest);
-          retainCaseCreatedEvents(page,latest);
-          placed=placeOperatorEvents(chat,page);
-        }
-        setTimelineScroll(chat,follow?(placed?chat.scrollHeight:top):timelineScrollTop(top,anchor),true);
-        rememberDialogPage(route,page);
-        return true;
-      }
-      reconcileGroupCopies(page,latest,chat,route);
-      updateGroupParticipantPhones(page,latest,chat,route);
-      patchDirectDialogNames(latest,page,chat);
-      updateDeliveryEvidence(latest,route);
-      updateAudioEvidence(latest,route);
-      updateVisualEvidence(latest,route);
-      const messageKeys=m=>[m.id,m.external_id].filter(Boolean).map(String),seen=new Set((currentPage.messages||[]).flatMap(messageKeys));
-      const added=(latest.messages||[]).filter(m=>{const keys=messageKeys(m);if(!keys.length||keys.some(key=>seen.has(key)))return false;keys.forEach(key=>seen.add(key));return true;});
-      const activityChanged=retainAiActivity(currentPage,latest);
-      retainOperatorEvents(currentPage,latest);
-      window.tenantChatSend?.reconcilePreview(chat,latest.messages||[]);
-      if(Array.isArray(latest.group_read_targets))currentPage.group_read_targets=latest.group_read_targets;
-      else delete currentPage.group_read_targets;
-      if(!added.length){const follow=atBottom(chat),top=chat.scrollTop;if(Array.isArray(latest.moizvonki_calls)||Array.isArray(latest.operator_events)||Array.isArray(latest.shared_reminder_events)||Array.isArray(latest.internal_comments)||Array.isArray(latest.case_created_events)||activityChanged){const anchor=follow?null:timelineViewportAnchor(chat),placed=placeOperatorEvents(chat,currentPage);setTimelineScroll(chat,follow?chat.scrollHeight:timelineScrollTop(top,anchor),placed);}if(Object.prototype.hasOwnProperty.call(latest,'read_through_message_id'))currentPage.read_through_message_id=latest.read_through_message_id;else delete currentPage.read_through_message_id;currentPage.dialog=latest.dialog||currentPage.dialog;rememberDialogPage(route,currentPage);if(!suppressRead&&atBottom(chat))void markDialogReadIfVisible(currentPage);return true;}
-      const follow=atBottom(chat),oldTop=chat.scrollTop,anchor=follow?null:timelineViewportAnchor(chat);
-      const empty=chat.textContent.trim()===t('emptyHistory');if(empty)chat.replaceChildren();
-      chat.insertAdjacentHTML('beforeend',dialogMessageMarkup(added,route));
-      currentPage.messages=(currentPage.messages||[]).concat(added);const timelinePlaced=placeOperatorEvents(chat,currentPage);currentPage.dialog=latest.dialog||currentPage.dialog;if(Object.prototype.hasOwnProperty.call(latest,'read_through_message_id'))currentPage.read_through_message_id=latest.read_through_message_id;else delete currentPage.read_through_message_id;rememberDialogPage(route,currentPage);
-      document.dispatchEvent(new CustomEvent('tenant-chat-attachments-ready'));
-      if(added.some(message=>message.direction==='incoming'))scheduleExistingDraftReview(currentPage);
-      const newArticles=[...chat.querySelectorAll('[data-message-id]')].filter(node=>added.some(message=>String(message.id)===node.dataset.messageId));
-      newArticles.forEach(node=>{node.classList.add('operator-message-enter');setTimeout(()=>node.classList.remove('operator-message-enter'),180);});
-      if(follow){setTimelineScroll(chat,chat.scrollHeight,timelinePlaced);if(!suppressRead)void markDialogReadIfVisible(currentPage);}
-      else {setTimelineScroll(chat,timelineScrollTop(oldTop,anchor),timelinePlaced);const button=$('operatorNewMessages');if(button)button.hidden=false;}
-      return true;
-    }catch(error){
-      if(error.name==='AbortError'||serial!==historyUpdateSerial||version!==epoch||revision!==openRevision||readSerial!==dialogReadSerial||page!==currentPage||!sameDialog(route,currentDialog))return;
-      if(lifecycleUnavailable(error,route))return;
-      historyRefreshError(error.message);
-    }
-  }
-  async function refreshSentMessage(messageId){
-    if(typeof messageId!=='string'||!messageId)return false;
-    const route=currentDialog,version=epoch,revision=openRevision,external='connect:'+messageId;
-    const selected=()=>version===epoch&&revision===openRevision&&currentPage&&!pendingDialogRoute&&inDialogsView()&&sameDialog(route,currentDialog);
-    // Another incremental request may supersede the first read. Try once more
-    // while the same dialog remains open and the accepted message is missing.
-    for(let attempt=0;attempt<2&&selected()&&!(currentPage.messages||[]).some(message=>message.external_id===external);attempt++){
-      await appendNewMessages(route,true);
-    }
-    return Boolean(selected()&&currentPage.messages?.some(message=>message.external_id===external));
-  }
-  const usableDialogName=(value,route)=>{
-    const name=typeof value==='string'?value.trim():'';
-    const lid=route?.provider==='connect'&&String(route.conversation_id).match(/^([1-9][0-9]{5,21})@lid$/);
-    if(lid&&/^[+0-9(). -]+$/.test(name)&&name.replace(/\D/g,'')===lid[1])return '';
-    return name&&name.length<=256&&!/@(?:s\.whatsapp\.net|c\.us|g\.us|lid)$/i.test(name)?name:'';
-  };
-  const safeName=row=>usableDialogName(row.customer_name,row);
-  const verifiedDialogPhone=row=>{const phone=String(row?.phone||'').trim(),digits=phone.replace(/\D/g,'');return /^\+?[0-9 ()-]+$/.test(phone)&&digits.length>=7&&digits.length<=15?phone:'';};
-  // Device contact details are presentation only and never change the route.
-  const contactPhoneLookups=new Map();
-  const contactPhoneKey=route=>`${epoch}:${contextKey('contact-phone',route)}:${route.lead_id}:${route.contact_source_revision||''}`;
-  const contactDetails=route=>{if(route.archive_read_only||route.owner_overview_read_only||route.case_attachment||route.contact_identity_conflict)return null;const cached=contactPhoneLookups.get(contactPhoneKey(route));return cached&&(!cached.done||Date.now()<cached.retryAt)?cached:null;};
-  const deviceDisplayPhone=route=>verifiedDialogPhone({phone:route.device_display_phone});
-  const displayDialogPhone=route=>verifiedDialogPhone(route)||verifiedDialogPhone({phone:route.verified_split_phone})||deviceDisplayPhone(route)||contactDetails(route)?.phone||(!route.contact_identity_conflict&&!route.identity_conflict?verifiedDialogPhone({phone:route.manual_display_phone}):'');
-  const phoneHiddenLabel=()=>({ru:'–°–∫—Ä—ã—Ç',az:'Gizlidir',en:'Hidden'}[i18n.language]||'Hidden');
-  const dialogPhoneLabel=route=>displayDialogPhone(route)||(contactDetails(route)?.phoneHidden?phoneHiddenLabel():'');
-  const phoneUnavailable=()=>dialogPhoneLabel(currentDialog);
-  const isDialogGroup=route=>route.customer_kind==='group'||route.conversation_kind==='group';
-  const hasContactName=route=>{
-    const name=safeName(route);
-    return Boolean(usableDialogName(route.manual_display_name,route)||(name&&!['whatsapp contact','–∫–æ–Ω—Ç–∞–∫—Ç whatsapp','whatsapp kontaktƒ±'].includes(name.toLowerCase())&&!/^[+0-9(). -]+$/.test(name)));
-  };
-  const canLookupContact=route=>route?.provider==='connect'&&!isDialogGroup(route)
-    &&!route.archive_read_only&&!route.owner_overview_read_only&&!route.case_attachment&&!route.contact_identity_conflict
-    &&!((verifiedDialogPhone(route)||deviceDisplayPhone(route))&&hasContactName(route))
-    &&/^[1-9][0-9]{5,21}@lid$/.test(route.conversation_id||'');
-  const canLookupRowContact=route=>canLookupContact(route)&&/^[a-f0-9]{64}$/.test(route.contact_source_revision||'');
-  const inDialogsView=()=>hasRight('dialogs')&&(embeddedConversation
-    ?embeddedConversation.host.getClientRects().length>0
-    :$('view-dialogs')?.classList.contains('active'));
-  function lookupContactDetails(route,fromList=false){
-    let entry=contactDetails(route);
-    if(entry){if(!fromList)entry.fromList=false;return entry.flight;}
-    const key=contactPhoneKey(route),owner=identity(member);
-    entry={retryAt:0,done:false,phone:'',name:'',fromList,controller:new AbortController()};
-    contactPhoneLookups.delete(key);
-    if(contactPhoneLookups.size>=64){
-      for(const [old,cached] of contactPhoneLookups)if(cached.done){contactPhoneLookups.delete(old);break;}
-    }
-    contactPhoneLookups.set(key,entry);
-    const query=historyQuery(route);
-    if(route.contact_source_revision)query.set('contact_source_revision',route.contact_source_revision);
-    entry.flight=rawApi(endpoint+'dialogs/contact-phone?'+query,{signal:entry.controller.signal}, {optionalScopedRead:true}).then(({result})=>{
-      if(entry.controller.signal.aborted||key!==contactPhoneKey(route)||owner!==identity(member)||!hasRight('dialogs')||result?.display_only!==true||!['available','hidden'].includes(result.status)||result.provider!=='connect'||!sameDialog(result,route))return;
-      if(route.contact_source_revision&&result.contact_source_revision!==route.contact_source_revision)return;
-      if(/^\+[1-9][0-9]{6,14}$/.test(result.phone||''))entry.phone=result.phone;
-      entry.phoneHidden=result.status==='hidden'&&!entry.phone;
-      entry.name=usableDialogName(result.display_name,route);
-    }).catch(()=>{}).finally(()=>{
-      entry.retryAt=Date.now()+(fromList&&!entry.phone&&!entry.name?120000:30000);
-      entry.done=true;
-    });
-    return entry.flight;
-  }
-  function abortContactLookup(key,entry){
-    if(entry?.done||!entry)return;
-    if(contactPhoneLookups.get(key)===entry)contactPhoneLookups.delete(key);
-    entry.controller.abort();
-  }
-  function clearContactLookups(){
-    stopRowContacts();
-    for(const [key,entry] of contactPhoneLookups)abortContactLookup(key,entry);
-    contactPhoneLookups.clear();
-  }
-  function updateRowContact(route){
-    if(!inDialogsView())return;
-    const index=rows.findIndex(row=>sameDialog(row,route)&&canLookupContact(row)&&contactPhoneKey(row)===contactPhoneKey(route));
-    if(index<0)return;
-    const card=$('operatorRows')?.querySelector(`[data-open-operator="${index}"]`);
-    const title=card?.querySelector('.operator-row-title'),subtitle=card?.querySelector('.operator-row-sub');
-    if(title)title.textContent=visualDialogTitle(rows[index]);
-    if(subtitle)subtitle.textContent=dialogRowSubtitle(rows[index]);
-  }
-  let contactRowObserver;
-  const contactRowQueue=new Map(),contactRowActive=new Map(),contactRowStarts=[];
-  const rowContactView=()=>!document.hidden&&inDialogsView()
-    &&!(window.matchMedia?.('(max-width:900px)')?.matches&&$('operatorDialogs')?.dataset.conversationOpen==='true');
-  const rowContactVisible=button=>{
-    if(!button.isConnected||!rowContactView()||!button.getClientRects().length)return false;
-    const rect=button.getBoundingClientRect();
-    if(!(rect.bottom>0&&rect.right>0&&rect.top<window.innerHeight&&rect.left<window.innerWidth))return false;
-    // The desktop list scrolls internally; the mobile wrapper can use display:contents.
-    // Fall back to the rows container when the wrapper has no own box.
-    const scroller=operatorListScroller(),clip=(scroller?.getClientRects().length?scroller:$('operatorRows'))?.getBoundingClientRect();
-    return !clip||rect.bottom>clip.top&&rect.right>clip.left&&rect.top<clip.bottom&&rect.left<clip.right;
-  };
-  function cancelRowContact(button){
-    const active=contactRowActive.get(button);
-    if(active?.entry?.fromList)abortContactLookup(active.key,active.entry);
-  }
-  function stopRowContacts(){
-    contactRowObserver?.disconnect();
-    contactRowObserver=null;
-    contactRowQueue.clear();
-    for(const button of contactRowActive.keys())cancelRowContact(button);
-  }
-  function pumpRowContacts(){
-    const now=Date.now();
-    while(contactRowStarts.length&&now-contactRowStarts[0]>=15000)contactRowStarts.shift();
-    while(contactRowActive.size<2&&contactRowQueue.size&&contactRowStarts.length<8){
-      const [button,route]=contactRowQueue.entries().next().value;
-      contactRowQueue.delete(button);
-      if(!rowContactVisible(button)||!sameDialog(rows[Number(button.dataset.openOperator)],route)||contactPhoneKey(rows[Number(button.dataset.openOperator)])!==contactPhoneKey(route)||contactDetails(route))continue;
-      const key=contactPhoneKey(route);
-      contactRowStarts.push(now);
-      const flight=lookupContactDetails(route,true),entry=contactDetails(route);
-      contactRowActive.set(button,{key,entry});
-      flight.then(()=>{
-        if(!entry.controller.signal.aborted&&key===contactPhoneKey(route)&&rowContactVisible(button))updateRowContact(route);
-      }).finally(()=>{
-        contactRowActive.delete(button);
-        pumpRowContacts();
-      });
-    }
-  }
-  function hydrateRowContacts(){
-    // Preserve an already-started exact-route lookup when opening that conversation.
-    const selected=currentDialog&&contactDetails(currentDialog);
-    if(selected&&!selected.done)selected.fromList=false;
-    stopRowContacts();
-    if(!rowContactView()||!('IntersectionObserver' in window))return;
-    const observer=new IntersectionObserver(entries=>{
-      if(contactRowObserver!==observer)return;
-      for(const entry of entries){
-        const button=entry.target,row=rows[Number(button.dataset.openOperator)];
-        if(entry.isIntersecting&&rowContactVisible(button)&&canLookupRowContact(row)&&!contactDetails(row))contactRowQueue.set(button,row);
-        else if(!entry.isIntersecting){contactRowQueue.delete(button);cancelRowContact(button);}
-      }
-      pumpRowContacts();
-    });
-    contactRowObserver=observer;
-    for(const button of $('operatorRows').querySelectorAll('[data-open-operator]')){
-      const row=rows[Number(button.dataset.openOperator)];
-      if(canLookupRowContact(row)&&!contactDetails(row))observer.observe(button);
-    }
-  }
-  function hydrateContactDetails(route,head){
-    if(!canLookupContact(route))return;
-    const key=contactPhoneKey(route),revision=openRevision;
-    lookupContactDetails(route).then(()=>{
-      if(key!==contactPhoneKey(route)||revision!==openRevision||!inDialogsView()||!sameDialog(route,currentDialog)||!head.isConnected||head!==$('operatorConversationHeader'))return;
-      const phone=visualDialogPhone(currentDialog);
-      for(const label of [head.querySelector('[data-header-phone]'),$('operatorClientCard')?.querySelector('[data-panel-phone]')])if(label)label.textContent=phone;
-      const title=$('operatorDialogTitleText');if(title)title.textContent=conversationHeaderName(currentDialog);
-      const manualForm=$('operatorManualDisplayPhone');if(manualForm)manualForm.hidden=!canEditManualPhone(currentDialog);
-      const panelName=$('operatorClientCard')?.querySelector('[data-panel-name]');if(panelName)panelName.textContent=visualDialogTitle(currentDialog);
-      updateRowContact(route);
-    });
-  }
-  const dialogTitle=row=>{
-    const known=safeName(row);
-    if(isDialogGroup(row))return known||t('whatsappGroup');
-    if(row.provider!=='connect')return known||row.phone||t('whatsappContact');
-    return usableDialogName(row.manual_display_name,row)||(hasContactName(row)?known:'')||contactDetails(row)?.name||displayDialogPhone(row)||t('whatsappContact');
-  };
-  // A combined-card label is presentation only; physical identities and their editors stay exact.
-  const hasMergeDisplay=row=>member?.role==='owner'&&row?.provider==='connect'&&!!row.history_merge_id&&!isDialogGroup(row)&&!row.case_attachment;
-  const mergeDisplayName=row=>hasMergeDisplay(row)?usableDialogName(row.history_merge_display_name,row):'';
-  const mergeDisplayPhone=row=>hasMergeDisplay(row)?verifiedDialogPhone({phone:row.history_merge_display_phone}):'';
-  const visualDialogTitle=row=>mergeDisplayName(row)||dialogTitle(row);
-  const conversationHeaderName=row=>{
-    const name=visualDialogTitle(row),session=embeddedConversation;
-    return session?.headerName&&sameDialog(session.route,row)?session.headerName(row,name)||name:name;
-  };
-  const visualDialogPhone=row=>mergeDisplayPhone(row)||dialogPhoneLabel(row);
-  const dialogIdentity=row=>isDialogGroup(row)?(row.group_participant_count?`${row.group_participant_count} ¬∑ ${t('participants')}`:''):dialogPhoneLabel(row);
-  const dialogRowSubtitle=row=>{const identity=mergeDisplayPhone(row)||dialogIdentity(row);return !isDialogGroup(row)&&identity===visualDialogTitle(row)?'':identity;};
-  const avatarUrl=row=>'/api/platform/ai/dialogs/avatar?'+new URLSearchParams({provider:row.provider||'connect',lead_id:String(row.lead_id||''),channel_id:String(row.channel_id||''),conversation_id:String(row.conversation_id||'')});
-  const avatarAttempts=new Set(),avatarReady=new Map(),avatarRetryAfter=new Map(),avatarQueue=[];let avatarActive=0,avatarObserver;
-  const avatarMarkup=row=>{
-    if(row.archive_read_only||row.provider!=='connect'||!['','available'].includes(row.avatar_status||''))return '';
-    const url=avatarUrl(row),key=identity(member)+':'+url;
-    return `<img class="operator-row-avatar-image" ${(avatarReady.get(key)||0)>Date.now()?`src="${esc(url)}"`:`data-avatar-src="${esc(url)}"`} alt="" loading="lazy" decoding="async" referrerpolicy="no-referrer" onerror="this.remove()">`;
-  };
-  function hydrateAvatars(){
-    const currentImages=url=>[...document.querySelectorAll('[data-avatar-src]')].filter(node=>node.dataset.avatarSrc===url);
-    const pump=()=>{
-      while(avatarActive<2&&avatarQueue.length){
-        const {image,key,url,version}=avatarQueue.shift();
-        if(version!==epoch)continue;
-        if(!image.isConnected&&!currentImages(url).length){avatarAttempts.delete(key);continue;}
-        avatarActive++;
-        const probe=new Image(),done=()=>{avatarActive--;pump();};
-        probe.onload=()=>{
-          if(version===epoch){
-            avatarAttempts.delete(key);
-            avatarRetryAfter.delete(key);
-            avatarReady.set(key,Date.now()+55*60*1000);
-            for(const node of currentImages(url)){node.src=url;delete node.dataset.avatarSrc;}
-          }
-          done();
-        };
-        probe.onerror=()=>{
-          if(version===epoch){
-            avatarAttempts.delete(key);
-            // Retry on the next list refresh after a brief cooldown. The
-            // server keeps its longer cache for confirmed missing photos.
-            avatarRetryAfter.set(key,Date.now()+30000);
-            for(const node of currentImages(url))node.remove();
-          }
-          done();
-        };
-        probe.src=url;
-      }
-    };
-    const enqueue=image=>{
-      const url=image.dataset.avatarSrc,key=identity(member)+':'+url;
-      if(!url||avatarAttempts.has(key)||(avatarRetryAfter.get(key)||0)>Date.now())return;
-      avatarAttempts.add(key);avatarQueue.push({image,key,url,version:epoch});pump();
-    };
-    const images=[...document.querySelectorAll('[data-avatar-src]')];avatarObserver?.disconnect();
-    if(!('IntersectionObserver' in window)){images.slice(0,8).forEach(enqueue);return;}
-    avatarObserver=new IntersectionObserver(entries=>{for(const entry of entries)if(entry.isIntersecting){avatarObserver.unobserve(entry.target);const image=entry.target.querySelector('[data-avatar-src]');if(image)enqueue(image);}}, {rootMargin:'40px'});
-    images.forEach(image=>avatarObserver.observe(image.parentElement));
-  }
 
-  function dialogueHeaderIdentity(route,{name=conversationHeaderName(route),phone=visualDialogPhone(route),interactive=false,showAvatar=false}={}){
-    const group=isDialogGroup(route),session=embeddedConversation;
-    const channel=session?.headerSource&&sameDialog(session.route,route)?session.headerSource(route):(route.channel_name||'');
-    const avatar=`<span class="operator-row-avatar operator-header-avatar" aria-hidden="true">${group?'‚óâ':esc(name.slice(0,1).toLocaleUpperCase())}${showAvatar?avatarMarkup(route):''}</span>`;
-    const label=esc(clientCardText('title'));
-    const avatarControl=interactive?`<button type="button" id="operatorClientCardOpen" title="${label}" aria-label="${label}" aria-controls="operatorClientCard" aria-expanded="false">${avatar}</button>`:avatar;
-    const title=interactive?`<button type="button" id="operatorDialogTitleText" class="operator-dialog-title-text" aria-controls="operatorClientCard" aria-expanded="false" data-user-content>${esc(name)}</button>`:`<span class="operator-dialog-title-text" data-user-content>${esc(name)}</span>`+(window.tenantCompanyPriorityBadge?.(route.new_companies)||'');
-    return `<div class="operator-dialog-head-row"><div class="operator-dialog-head-main">
-      ${avatarControl}<div class="operator-dialog-head-identity">
-        <div ${interactive?'id="operatorDialogTitleSlot"':''} class="operator-dialog-title operator-dialog-title-slot" role="heading" aria-level="2">${title}</div>
-        <div class="operator-header-meta" data-header-meta>
-          ${!group&&(phone||interactive)?`<span class="operator-client-phone" data-header-phone data-user-content>${esc(phone)}</span>`:''}
-          ${!group&&channel&&(phone||interactive)?'<span aria-hidden="true">¬∑</span>':''}
-          ${channel?`<span class="operator-client-source" title="${esc(channel)}" data-user-content>${esc(channel)}</span>`:''}
-          <span ${interactive?'id="operatorDialogCompanyName"':''} class="operator-dialog-company-name" data-header-company data-user-content hidden></span>
-        </div>
-      </div>
-    </div></div>`;
-  }
-  function renderHistoryHeader(host,route,identityOptions){
-    host.innerHTML=`<div class="operator-conversation-head-copy">${dialogueHeaderIdentity(route,identityOptions)}</div>`;
-    hydrateAvatars();
-  }
+OOûﬂJKôö[ò[J
 
-  const sharedMessageCopy=()=>({
-    ru:{contact:'–ö–æ–Ω—Ç–∞–∫—Ç',location:'–ì–µ–æ–ª–æ–∫–∞—Ü–∏—è',map:'–û—Ç–∫—Ä—ã—Ç—å –Ω–∞ –∫–∞—Ä—Ç–µ'},
-    az:{contact:'Kontakt',location:'M…ôkan',map:'X…ôrit…ôd…ô a√ß'},
-    en:{contact:'Contact',location:'Location',map:'Open in Maps'}
-  })[i18n.language]||{contact:'Contact',location:'Location',map:'Open in Maps'};
-  const dialogPreview=row=>{const kind=String(row.last_message_type||'').toLowerCase();if(kind&&kind!=='text'){if(kind==='contact'||kind==='location')return sharedMessageCopy()[kind];if(kind==='call_missed')return missedCallLabel(false);if(kind==='call_rejected')return rejectedCallLabel(false);if(kind==='call_invalidated')return invalidatedCallLabel(false);if(kind==='call_observed')return observedCallLabel(false);if(kind==='image')return t('photo');if(['audio','voice','ptt','voice_message'].includes(kind))return t('voiceMessage');if(kind==='video')return t('video');return t('file');}return String(row.last_message_preview||row.last_message_text||row.last_message||'').replace(/\s+/g,' ').trim().slice(0,160);};
-  function lifecycleBadge(route){
-    if(!route?.lifecycle_enabled||(route.lifecycle?.state==='waiting'&&route.lifecycle.has_inbound===false))return '';
-    const state=route.lifecycle?.state,labels={waiting:{ru:'–ù–æ–≤—ã–π',az:'Yeni',en:'New'},accepted:{ru:'–ü—Ä–∏–Ω—è—Ç',az:'Q…ôbul edilib',en:'Accepted'},closed:{ru:'–ó–∞–≤–µ—Ä—à—ë–Ω',az:'Tamamlanƒ±b',en:'Completed'},dismissed:{ru:'–ù–µ —Ç—Ä–µ–±—É–µ—Ç –æ—Ç–≤–µ—Ç–∞',az:'Cavab t…ôl…ôb etmir',en:'No reply needed'}};
-    const label=labels[state]?.[i18n.language]||labels[state]?.en;
-    return label?`<span class="operator-lifecycle-badge" data-lifecycle-state="${esc(state)}">${esc(label)}</span>`:'';
-  }
-  // Presentation only: retain all authorized history routes, but never offer a
-  // disabled channel as a reply source. Lifecycle actions stay route-scoped.
-  const activeGroupSources=row=>(row?.group_sources||[]).filter(source=>source.channel_active!==false);
-  function groupOpeningSource(route){
-    const source=route?.group_reply_source;
-    return route?.provider==='connect'&&source?.provider==='connect'
-      &&source.conversation_id===route.conversation_id&&source.channel_id&&source.lead_id
-      &&!sameDialog(source,route)?source:null;
-  }
-  function cardLifecycleBadge(row){
-    if(queueMode()!=='all')return '';
-    if(row.lifecycle?.group_work?.left)return lifecycleBadge(row);
-    if(row.group_active_operators?.length)return lifecycleBadge({lifecycle_enabled:true,lifecycle:{state:'accepted'}});
-    if(!row.group_sources?.length)return lifecycleBadge(row);
-    const sources=activeGroupSources(row);
-    if(row.lifecycle?.group_work?.role)return lifecycleBadge(row);
-    const route=['waiting','accepted','closed','dismissed'].map(state=>sources.find(source=>source.lifecycle_enabled&&source.lifecycle?.state===state&&!(state==='waiting'&&source.lifecycle.has_inbound===false))).find(Boolean);
-    return lifecycleBadge(route);
-  }
-  function formatDialogListTime(value,context=messageDayContext()){
-    return messageDayLabel(messageDay(value),context);
-  }
-  function isSelectedMergeCard(row){
-    if(!row?.history_merge_id||!currentDialog?.history_merge_id)return false;
-    const readRoutes=historyMergeReadRoutes(currentDialog);
-    if(readRoutes.length)return ((!!row.history_merge_certificate&&row.history_merge_certificate===currentDialog.history_merge_certificate)||
-      row.history_merge_id===historyMergeId(currentPage))&&readRoutes.some(source=>sameDialog(source,row));
-    return row.history_merge_id===historyMergeId(currentPage)&&historyMergeActionRoutes(currentDialog).some(source=>sameDialog(source,row));
-  }
-  function widgetCompany(route){
-    if(route?.provider!=='operator_widget'||!route.operator_account)return '';
-    return route.crm_company_id ? route.dialog_company_name : clientCardText('company')+' (Operator) ¬∑ '+route.operator_account;
-  }
-  function companyLabelMarkup(name){
-    return name?`<span class="operator-row-context"><span class="operator-state operator-row-company" title="${esc(name)}" data-user-content>${esc(name)}</span></span>`:'';
-  }
-  function updateOpenCompanyLabel({route,name}){
-    if(!sameDialog(route,currentDialog)||pendingDialogRoute||searchValue($('operatorSearch')).trim())return;
-    const owner=member?.role==='owner';
-    if(!owner&&capabilities.dialog_company_binding!==true)return;
-    const index=rows.findIndex(row=>{
-      const sources=row.group_sources||[row];
-      // The full list resolves multi-source cards and read-only rows on the server.
-      return sources.length===1&&sameDialog(route,sources[0])&&!row.colleague_read_only&&
-        (owner||[row,sources[0]].every(source=>!source.archive_read_only&&!source.owner_overview_read_only&&!source.search_overview_read_only));
-    });
-    if(index<0)return;
-    const body=$('operatorRows').querySelector(`[data-open-operator="${index}"] .operator-row-body`);
-    if(!body)return;
-    rows[index].dialog_company_name=name;
-    const existing=body.querySelector('.operator-row-company');
-    if(existing){
-      if(name){existing.textContent=name;existing.title=name;}
-      else existing.parentElement.remove();
-    }else if(name)body.querySelector('.operator-row-meta')?.insertAdjacentHTML('afterend',companyLabelMarkup(name));
-  }
-  const rowPaints=new WeakMap(),rowKeys=new WeakMap();
-  const invalidateRowPaints=records=>{
-    for(const {target} of records){
-      const element=target.nodeType===1?target:target.parentElement;
-      const row=element?.closest?.('[data-open-operator]');
-      if(row)rowPaints.delete(row);
-    }
-  };
-  const rowPaintObserver=window.MutationObserver?.prototype?.takeRecords?new MutationObserver(invalidateRowPaints):null;
-  const dialogSourceIcons={
-    connect:'<path d="M20 11a8 8 0 0 1-12 7l-4 1 1-4a8 8 0 1 1 15-4Z"/><path d="m9 8-1 1c0 3 3 6 6 6l1-1-2-2-1 1-2-2 1-1Z"/>',
-    tiktok:'<path d="M14 4v12a4 4 0 1 1-4-4m4-8a5 5 0 0 0 6 5"/>',
-    instagram:'<rect x="3" y="3" width="18" height="18" rx="5"/><circle cx="12" cy="12" r="4"/><path d="M17 7h.01"/>',
-    operator_widget:'<path d="M4 5h16v11H9l-5 4Z"/><path d="M8 10h8"/>',
-    kommo:'<path d="M4 6h16v12H4Z"/><circle cx="9" cy="11" r="2"/><path d="M7 15h4m3-5h3m-3 4h3"/>'
-  };
-  function dialogSourceIcon(source){
-    if(!dialogueSources.includes(source))return '';
-    const label=esc({connect:'WhatsApp',tiktok:'TikTok',instagram:'Instagram',operator_widget:sourceFilterCopy()[2],kommo:'Kommo'}[source]);
-    return `<svg class="operator-row-source-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="${label}"><title>${label}</title>${dialogSourceIcons[source]}</svg>`;
-  }
-  function dialogRowContent({name,source,identityText,timeText,avatar,lifecycle,unread,companyName,sourceLabel,preview,pendingMissedCall,needsEmployee=false,extraStatus=''}) {
-    const previewMarkup=preview?`<span class="operator-row-preview${pendingMissedCall?' operator-row-preview-missed-pending':''}" data-user-content>${esc(preview)}</span>`:'';
-    return `<span class="operator-row-avatar" aria-hidden="true">${avatar}</span>
-        <span class="operator-row-body">
-          <span class="operator-row-copy"><span class="operator-row-heading">${dialogSourceIcon(source)}<span class="operator-row-title" data-user-content>${esc(name)}</span></span><span class="operator-row-sub" data-user-content>${esc(identityText)}</span></span>
-          <span class="operator-row-meta"><span class="operator-row-indicators">${lifecycle}${unread?`<span class="operator-unread-count" aria-label="${unread} ${esc(({ru:'–Ω–µ–ø—Ä–æ—á–∏—Ç–∞–Ω–Ω—ã—Ö',az:'oxunmamƒ±≈ü',en:'unread'})[i18n.language]||'unread')}" title="${unread}">${unread>99?'99+':unread}</span>`:''}</span>${timeText?`<time class="operator-row-time">${esc(timeText)}</time>`:''}</span>
-          ${companyLabelMarkup(companyName)}
-          ${sourceLabel?`<span class="operator-row-preview">${esc(sourceLabel)}</span>`:''}
-          ${previewMarkup}
-          ${needsEmployee===true?`<span class="operator-needs-employee" data-needs-employee>${esc(({ru:'–ù—É–∂–µ–Ω —Å–æ—Ç—Ä—É–¥–Ω–∏–∫',az:'∆èm…ôkda≈ü t…ôl…ôb olunur',en:'Employee needed'})[i18n.language]||'Employee needed')}</span>`:''}
-          ${extraStatus}
-        </span>`;
-  }
+OOû⁄Yä€€XY›YP⁄⁄XŸ\—õY⁄OOYõY⁄
+X€€XY›YP⁄⁄XŸ\—õY⁄[ù[ﬂJN¬à€€XY›YP⁄⁄XŸ\—õY⁄YõY⁄¬àBà€€ú›ö[\íYœV…€‹\ò]‹ê⁄[õô[	À	€‹\ò]‹êYŸ[ù	À	€‹\ò]‹î›]IÀ	€‹\ò]‹ìYôXﬁX€I◊Kö[\íŸ^\œV…ÿ⁄[õô[	À	ÿYŸ[ù	À	‹›]IÀ	€YôXﬁX€I◊N¬à€€ú›ö[\ê€‹OZŸ^OOä‹ÿ€‹Nû‹ùNâÙ%4.4,4.Ù/¥,Ù.	À^éâ—X[‹[\âÀ[éâ–€€ùô\úÿ][€ú…ﬂKÿYòZ[Yû‹ùNâÙ't-H4`Ù-4,4.Ù/¥`tc4-Ù,4,Ù`4`Ù-Ù.4`¥c4`t/¥at`4,4/tdt/t/tbÙ-H4a4.4.Ùc4`¥`4bÀâÀ^éâ‘ÿ^[õq,qg»ö[õ2f\àpÔ€2f[õrfYKâÀ[éâ‘ÿ]ôYö[\ú»€›[õ›ôHÿYYâﬂKÿ]ö[ôŒû‹ùNâÙ(t/¥at`4,4/tcÙ-t/8†)âÀ^éâ‘ÿ^[±,[1,\∏†)âÀ[éâ‘ÿ]ö[ô¯†)âﬂKÿ]ôYû‹ùNâÙ(t/¥at`4,4/t-t/t/âÀ^éâ‘ÿ^[±,[1,IÀ[éâ‘ÿ]ôY	ﬂKÿ]ôQòZ[Yû‹ùNâÙ't-H4`Ù-4,4.Ù/¥`tc4`t/¥at`4,4/t.4`¥c4a4.4.Ùc4`¥`4bÀà4$¥bÙ,t/¥`4-4-t.t`t`¥,¥`Ù-t`à4`¥/¥.Ùc4.¥/à4`t-t.taÙ,4`KâÀ^éâ—ö[õ2f\àÿ^[õXY1,KàŸpÈ⁄[HX[±,^à[ôH2f]ö\H€[ù\ãâÀ[éâ—ö[\ú»€›[õ›ôHÿ]ôYà\»Ÿ[X›[€à\Y\»€õHõ›Àâﬂ_V⁄Ÿ^WOÀñ⁄LNãõ[ô›XYŸW_	… N¬à€€ú›X[Ÿ›YT€›\òŸ\œV…ÿ€€õôX›	À	›Z›⁄…À	⁄[ú›Y‹ò[IÀ	€‹\ò]‹ó›⁄YŸ]	À	⁄€€[[…◊N¬à]Ÿ[X›Y€›\òŸ\œV◊K\›YX[Ÿ›YT€›\òŸ\œ[ô]»Ÿ]
 
-  function syncNativeDialogSources(){
-    const channel=$('operatorChannel')?.value;
-    const workScope=ownerWorkFilter();
-    const instagram=capabilities.instagram_inbox;
-    window.tenantInstagramDialogs?.mount(member,instagram && sourceAllows('instagram') && !embeddedConversation && !colleagueId() && (!workScope || workScope==='own-work')
-      && !channel
-      && !$('operatorAgent')?.value && !$('operatorState')?.value ? instagram : null,
-      searchValue($('operatorSearch')).trim(),queueMode(),workScope==='own-work',!embeddedConversation&&!colleagueId()&&instagram);
-    const zernio=capabilities.tiktok_zernio_read;
-    window.tenantZernioTrial?.mount(member,zernio?.dialogs&&sourceAllows('tiktok')&&!embeddedConversation&&!colleagueId()&&!workScope
-      && !channel
-      && !$('operatorAgent')?.value&&!$('operatorState')?.value?zernio.source_id:null,
-      searchValue($('operatorSearch')).trim(),{staff:zernio?.staff_read===true,queue:queueMode()});
-  }
+N¬à€€ú›\—X[Ÿ›YP⁄[õô[]ò[YOOã◊ò€€õôX›ñ◊éäóJ…Àù\›
+ò[YJN¬à€€ú›õ›öY\ìŸè]ò[YOOî›ö[ô ò[YJKú‹]
+	Œâ VÃN¬à€€ú›€›\òŸP[›‹œ\€›\òŸOOà\Ÿ[X›Y€›\òŸ\Àõ[ô›Ÿ[X›Y€›\òŸ\Àö[ò€Y\ €›\òŸJN¬à€€ú›€›\òŸQö[\î]Y\ûOJ
+OOúŸ[X›Y€›\òŸ\Àõ[ô›ﬁ‹€›\òŸ\ŒúŸ[X›Y€›\òŸ\Àöõ⁄[ä	À	 _NûﬂN¬à€€ú›ö[\î€ò\⁄›J
+OOäÀããìÿöôX›ôúõ€Q[ùöY\ ö[\íYÀõX\
 
-  function renderRows(groupsPending=false,incremental=false){
-    syncListVisibility();
-    const dayContext=messageDayContext();
-    const host=$('operatorRows'),markup=rows.map((row,index)=>{
-      const companyName=row.provider==='operator_widget'?widgetCompany(row):
-        (member?.role==='owner'||capabilities.dialog_company_binding===true)?row.dialog_company_name:'';
-      const name=visualDialogTitle(row),preview=dialogPreview(row);
-      const selected=isSelectedMergeCard(row)||sameDialog(currentDialog,row.group_reply_source)
-        ||row.verified_split_routes?.some(source=>sameDialog(currentDialog,source))
-        ||(row.group_sources||[row]).some(source=>sameDialog(currentDialog,source))
-        ||(!window.tenantZernioTrial?.hasActiveChat()&&selectedDialogOwner===identity(member)&&sameDialog(selectedDialog,row));
-      const unread=(row.verified_split_routes||[row]).reduce((sum,source)=>sum+Math.max(0,Number(source.unread_count)||0),0);
-      const identityText=dialogRowSubtitle(row),timeText=formatDialogListTime(row.last_message_at,dayContext);
-      const pendingMissedCall=String(row.last_message_type||'').toLowerCase()==='call_missed'&&(
-        row.provider==='connect'&&row.lifecycle_enabled
-          ?row.lifecycle?.state!=='accepted'&&row.missed_call_pending===true
-          :unread>0);
-      const lifecycle=cardLifecycleBadge(row);
-      const needsEmployee=row.state==='human'&&
-        ['trigger_reply_sent_then_handoff','customer_requested_manager','customer_dissatisfied'].includes(row.reason)&&
-        !['closed','dismissed'].includes(row.lifecycle?.state);
-      const avatar=(row.customer_kind==='group'?'‚óâ':esc(name.slice(0,1).toLocaleUpperCase()))+(row.colleague_read_only?'':avatarMarkup(row));
-      const extraStatus=capabilities.dialog_company_binding===true?'':`<span class="operator-state operator-row-status" data-state="${esc(row.agent_status||row.display_state)}">${esc(agentModeLabel(row))}</span>`;
+YJOOñŸö[\íŸ^\÷⁄WK	
+Y
+OÀùò[Y_
+OOOLœ…ÿ[	Œâ… WJJK€›\òŸ\ŒñÀããúŸ[X›Y€›\òŸ\◊_JN¬à€€ú›€›\òŸQö[\ê€‹OJ
+OOä¬àùNñ…Ù&4`t`¥/¥aÙ/t.4.¥.	À	Ù$¥`t-H4.4`t`¥/¥aÙ/t.4.¥.	À	Ù)Ù,4`à4/t,4`t,4.t`¥-IÀ	Ù$¥bÙ,t`4,4/t/tbÙ.H4.¥,4/t,4.»4`t`Ù-¥,4-t`à4`t/Ù.4`t/¥.ãà4)Ù`¥/¥,tb»4`Ù,¥.4-4-t`¥c4ct`¥.4.4`t`¥/¥aÙ/t.4.¥.4,¥/4-t`t`¥-K4,¥bÙ,t-t`4.4`¥-H0™Ù$¥`t-H4.¥,4/t,4.ÙbÆÀâ◊Kà^éñ…”rf[ò≤f[2f\âÀ	–∞Ô0Ôàrf[ò≤f[2f\âÀ	‘ÿ^]0Èÿ]1,IÀ	‘ŸpÈ⁄[Zqg»ÿ[ò[⁄^XZ1,[±,HrfZYqgŸ1,\±,\ãàrf[ò≤f[2f\öHö\õZŸ2fHÌúõrfZ»0Ô0ÈÔà0™–∞Ô0Ôàÿ[ò[\∞ÆÒ,HŸpÈ⁄[ãâ◊Kà[éñ…‘€›\òŸ\…À	–[€›\òŸ\…À	’ŸXú⁄]H⁄]	À	’HŸ[X›Y⁄[õô[[Z]»H\›à⁄€‹ŸH[⁄[õô[»»ŸYH\ŸH€›\òŸ\»ŸŸ]\ãâ◊BàV⁄LNãõ[ô›XYŸW_…‘€›\òŸ\…À	–[€›\òŸ\…À	’ŸXú⁄]H⁄]	◊JN¬àù[ò›[€àZ[ù€›\òŸQö[\ä
+^¬à€€ú›‹õ›\I
+	€‹\ò]‹î€›\òŸQö[\â N¬àYäY‹õ›\
+\ô]\õé¬à€€ú›€YŸ[ô[ŸXú⁄]Kÿ€‹R[ùO\€›\òŸQö[\ê€‹J
+Kò[Y\œ^ÿ€€õôX›â’⁄]–\	ÀZ›⁄Œâ’Z’⁄…À[ú›Y‹ò[Nâ“[ú›Y‹ò[IÀ‹\ò]‹ó›⁄YŸ]ùŸXú⁄]K€€[[Œâ“€€[[…ﬂN¬à	
+	€‹\ò]‹î€›\òŸSXô[	 Kù^€€ù[ù[YŸ[ô¬à	
+	€‹\ò]‹î€›\òŸTŸ[X›[€â Kù^€€ù[ù\Ÿ[X›Y€›\òŸ\Àõ[ô›‹Ÿ[X›Y€›\òŸ\ÀõX\
+€›\òŸOOõò[Y\÷‹€›\òŸWJKöõ⁄[ä	À	 Nò[¬à	
+	€‹\ò]‹î€›\òŸUöYŸŸ\â Kô\ÿXõYHHYö[\îôYô\ô[òŸ\—õY⁄¬à‹õ›\ú]Y\ûTŸ[X›‹ä	÷Ÿ]K\€›\òŸKYö[\èHàóJ‹‹[â Kù^€€ù[ùX[¬à€€ú›⁄[õô[I
+	€‹\ò]‹ê⁄[õô[	 N¬à€€ú›€õ›€è[ô]»Ÿ]
+\›YX[Ÿ›YT€›\òŸ\ N¬àYäÿ\Xö[]Y\ÀùZ›⁄◊ﬁô\õö[◊‹ôXYÀôX[Ÿ‹…âòÿ\Xö[]Y\ÀùZ›⁄◊ﬁô\õö[◊‹ôXYú€›\òŸW⁄Y
+Z€õ›€ãòY
+	›Z›⁄… N¬àYäÿ\Xö[]Y\Àö[ú›Y‹ò[W⁄[òõﬁ
+Z€õ›€ãòY
+	⁄[ú›Y‹ò[I N¬à	
+	€‹\ò]‹îõ›‹… OÀùŸŸ€P]öXù]J	Ÿ]K[][\K\€›\òŸ\…ÀX[Ÿ›YT€›\òŸ\Àôö[\ä€›\òŸOOö€õ›€ãö\ €›\òŸJJKõ[ô›åJN¬àõ‹ä€€ú›€›\òŸHŸàX[Ÿ›YT€›\òŸ\ ^¬à€€ú›€€ùõ€Y‹õ›\ú]Y\ûTŸ[X›‹ä	÷Ÿ]K\€›\òŸKYö[\èHâ ‹€›\òŸJ…»óI N¬à€€ùõ€õô^[[Y[ù⁄Xõ[ôÀù^€€ù[ù[ò[Y\÷‹€›\òŸWN¬à€€ùõ€ò⁄X⁄ŸY\Ÿ[X›Y€›\òŸ\Àö[ò€Y\ €›\òŸJN¬à€€ùõ€ú\ô[ù[[Y[ùöY[èHZ€õ›€ãö\ €›\òŸJIâàX€€ùõ€ò⁄X⁄ŸY¬àBà‹õ›\ú]Y\ûTŸ[X›‹ä	÷Ÿ]K\€›\òŸKYö[\èHàóI Kò⁄X⁄ŸY\Ÿ[X›Y€›\òŸ\Àõ[ô›OOL¬à€€ú›[ùI
+	€‹\ò]‹î€›\òŸTÿ€‹R[ù	 N¬à[ùöY[èHX⁄[õô[ùò[Y_\Ÿ[X›Y€›\òŸ\Àú€€YJõ›öY\èOúõ›öY\àOOX⁄[õô[ùò[YKú‹]
+	Œâ VÃJN¬à[ùù^€€ù[ùZ[ùöY[è……Œúÿ€‹R[ù¬à‹õ›\ô\ÿXõYHHYö[\îôYô\ô[òŸ\—õY⁄¬àBàù[ò›[€àŸ[X›X[Ÿ›YT€›\òŸJ]ô[ù
+^¬à€€ú›[ú]Y]ô[ùù\ôŸ]ò€‹Ÿ\›
+	⁄[ú]Ÿ]K\€›\òŸKYö[\óI N¬àYäZ[ú]ö[\îôYô\ô[òŸ\—õY⁄
+\ô]\õé¬à€€ú›€›\òŸOZ[ú]ô]\Ÿ]ú€›\òŸQö[\é¬àYä€›\òŸOOOI… \Ÿ[X›Y€›\òŸ\œV◊N¬à[ŸHYäX[Ÿ›YT€›\òŸ\Àö[ò€Y\ €›\òŸJJ^¬à€€ú›ô^[ô]»Ÿ]
+Ÿ[X›Y€›\òŸ\ N¬àYä[ú]ò⁄X⁄ŸY
+[ô^òY
+€›\òŸJNŸ[ŸHô^ô[]J€›\òŸJN¬àŸ[X›Y€›\òŸ\œYX[Ÿ›YT€›\òŸ\Àôö[\ä][OOõô^ö\ ][JJN¬àBàZ[ù€›\òŸQö[\ä
+N¬àYäX€€XY›YRY
 
-      return `<button type="button" role="option" class="operator-row" data-list-message-at="${esc(row.last_message_at||'')}" aria-selected="${selected?'true':'false'}" data-open-operator="${index}">
-        ${dialogRowContent({name,source:row.provider,identityText,timeText,avatar,lifecycle,unread,companyName,preview,pendingMissedCall,needsEmployee,
-          sourceLabel:row.provider==='operator_widget'?row.channel_name:'',extraStatus})}
-        ${window.tenantCompanyPriorityBadge?.(row.new_companies)||''}
-      </button>`;
-    });
-    if(rowPaintObserver){invalidateRowPaints(rowPaintObserver.takeRecords());rowPaintObserver.disconnect();}
-    const previous=incremental&&rowPaintObserver?[...host.querySelectorAll(':scope > [data-open-operator]')]:[];
-    if(markup.length&&previous.length){
-      const byKey=new Map(previous.map(node=>[rowKeys.get(node),node])),kept=new Set();
-      let cursor=host.firstChild;
-      markup.forEach((html,i)=>{
-        const key=dialogListKey(rows[i]);
-        let node=byKey.get(key);
-        const paint=node&&rowPaints.get(node);
-        if(!node||paint?.html!==html){
-          const template=document.createElement('template');template.innerHTML=html;
-          const fresh=template.content.firstElementChild;
-          if(node){
-            for(const attr of [...node.attributes])if(attr.name!=='style'&&!fresh.hasAttribute(attr.name))node.removeAttribute(attr.name);
-            for(const attr of fresh.attributes)if(node.getAttribute(attr.name)!==attr.value)node.setAttribute(attr.name,attr.value);
-            node.replaceChildren(...fresh.childNodes);
-          }else node=fresh;
-          rowPaints.set(node,{key,html});
-        }
-        kept.add(node);
-        if(node===cursor)cursor=cursor.nextSibling;
-        else host.insertBefore(node,cursor);
-      });
-      for(const node of previous)if(!kept.has(node))node.remove();
-      for(const node of host.querySelectorAll(':scope > .operator-conversation-placeholder'))node.remove();
-    }else{
-      const nativeMarkup=markup.join('')||`<p class="operator-conversation-placeholder" ${groupsPending?'':'data-empty-dialog-list'}>${t(groupsPending?'dialogGroupsPending':'empty')}</p>`;
-      const externalRows=[...host.querySelectorAll(':scope > :is([data-zernio-trial-rows],[data-instagram-dialog-rows])')];
-      if(externalRows.length){
-        // Preserve live adapter rows; detaching even the same nodes loses an in-flight click.
-        for(const node of [...host.childNodes])if(!externalRows.includes(node))node.remove();
-        externalRows[0].insertAdjacentHTML('beforebegin',nativeMarkup);
-      }else host.innerHTML=nativeMarkup;
-    }
-    for(const node of host.querySelectorAll(':scope > [data-open-operator]')){
-      const i=Number(node.dataset.openOperator);
-      rowKeys.set(node,dialogListKey(rows[i]));
-      if(!rowPaints.has(node))rowPaints.set(node,{key:dialogListKey(rows[i]),html:markup[i]});
-    }
-    rowPaintObserver?.observe(host,{subtree:true,childList:true,attributes:true,characterData:true});
-    if(inDialogsView()&&!document.hidden)syncNativeDialogSources();
-    syncListVisibility();
-    if(!colleagueId()){
-      hydrateAvatars();
-      hydrateRowContacts();
-      window.tenantSharedReminders?.markRows(rows.map(row=>row.group_sources?.length?activeGroupSources(row):[row]));
-    }
-    renderComposerSourcePicker();$('operatorMore').hidden=listConcealed||nextOffset===null;$('operatorMore').textContent=t('more');operatorListScroller().scrollTop=listScrollTop;
-    $('operatorRows').querySelectorAll('[data-open-operator]').forEach(button=>button.onclick=()=>{
-      const row=rows[Number(button.dataset.openOperator)];if(!row)return;
-      const selectedSplit=row.verified_split_routes?.find(source=>sameDialog(source,currentDialog));
-      if(selectedSplit)return void openDialog(selectedSplit,false,'',{userOpened:true});
-      const sources=activeGroupSources(row);
-      if(isSelectedMergeCard(row))return void openDialog(currentDialog,true,'',{suppressRead:true,revalidateAccess:true});
-      const preferCard=ownerOverviewMode()||row.search_overview_read_only||sources.some(source=>source.archive_read_only);
-      const ownSource=sources.find(source=>sameDialog(source,row.group_reply_source));
-      openDialog(ownSource||(row.lifecycle?.group_work?.role?row:null)||sources.find(source=>sameDialog(source,currentDialog))
-        ||(preferCard&&sources.find(source=>sameDialog(source,row)))||sources[0]||row,false,'',{userOpened:true,preferGroupSource:true});
-    });
-    if(currentDialog)renderHistoryMergeReadPicker();
-  }
-  function updateSelectedDialogRows(){
-    const host=$('operatorRows');if(!host)return;
-    host.querySelector('[aria-selected="true"]')?.setAttribute('aria-selected','false');
-    const index=rows.findIndex(row=>isSelectedMergeCard(row)||sameDialog(currentDialog,row.group_reply_source)
-      ||row.verified_split_routes?.some(source=>sameDialog(currentDialog,source))
-      ||(row.group_sources||[row]).some(source=>sameDialog(currentDialog,source))
-      ||(!window.tenantZernioTrial?.hasActiveChat()&&selectedDialogOwner===identity(member)&&sameDialog(selectedDialog,row)));
-    if(index>=0)host.querySelector(`[data-open-operator="${index}"]`)?.setAttribute('aria-selected','true');
-  }
-  const historyQuery=route=>new URLSearchParams({provider:route.provider||'connect',lead_id:route.lead_id,channel_id:route.channel_id||'',conversation_id:route.conversation_id||'',...(route.source_message_id?{anchor:route.source_message_id}:{})});
-  function dialogueHistoryQuery(route){
-    const query=historyQuery(route);
-    if(route.search_overview_read_only===true&&!route.case_attachment&&route.provider==='connect'&&member?.tenant_id&&member?.telegram_id){
-      query.set('search_overview','1');query.set('search',String(route.search_overview_query||searchValue($('operatorSearch'))).trim());
-      query.set('expected_tenant_id',member.tenant_id);query.set('expected_user_id',member.telegram_id);
-    }
-    if(ownerOverviewMode()&&!(embeddedConversation?.supportCase&&route.search_overview_read_only)&&!route.case_attachment&&route.provider==='connect'&&route.channel_id&&route.conversation_id&&member?.tenant_id&&member?.telegram_id){
-      query.set('owner_overview','1');query.set('expected_tenant_id',member.tenant_id);query.set('expected_user_id',member.telegram_id);
-    }
-    return query;
-  }
-  function timelineHistoryQuery(route,knownPage=null,groupWorkRefresh=false){
-    const query=dialogueHistoryQuery(route);
-    if(!route.case_attachment&&!route.source_message_id){query.set('compact_history','1');query.set('defer_delivery_status','1');}
-    if(groupWorkRefresh)query.set('group_work_refresh','1');
-    if(!route.case_attachment&&!route.source_message_id&&member?.tenant_id&&member?.telegram_id){
-      query.set('internal_comments','1');
-      query.set('expected_tenant_id',member.tenant_id);query.set('expected_user_id',member.telegram_id);
-    }
-    if(route.provider==='connect'&&route.channel_id&&route.conversation_id&&!route.source_message_id&&member?.tenant_id&&member?.telegram_id){
-      if(!route.case_attachment){
-        query.set('paired_history','1');query.set('paired_history_redirect','1');
-      }
-      if(!route.case_attachment)query.set('shared_reminder_events','1');
-      if(!(knownPage?.operatorEventsRetryAt>Date.now())){
-        query.set('operator_events','1');
-        if(Number.isSafeInteger(knownPage?.operator_events_revision))query.set('operator_events_revision',knownPage.operator_events_revision);
-      }
-      if(query.has('operator_events')||query.has('shared_reminder_events')){
-        query.set('expected_tenant_id',member.tenant_id);query.set('expected_user_id',member.telegram_id);
-      }
-    }
-    return query;
-  }
-  const timelineStamp=value=>Date.parse(value||'');
-  const validOperatorEvent=event=>typeof event?.id==='string'&&!!event.id&&['accept','start','reopen','transfer','takeover','no_reply','close','join_group','leave_group','transfer_group','case_created'].includes(event.kind)&&typeof event.at==='string'&&Number.isFinite(timelineStamp(event.at));
-  const operatorEventOrder=(a,b)=>timelineStamp(a.at)-timelineStamp(b.at)||a.at.localeCompare(b.at)||a.id.localeCompare(b.id);
-  const OPERATOR_TIMELINE_LIMIT=180;
-  function noteOperatorEventOmission(page,at){
-    if(typeof at==='string'&&Number.isFinite(timelineStamp(at))&&
-       (!page.operator_events_omitted_at||timelineStamp(at)>timelineStamp(page.operator_events_omitted_at)))page.operator_events_omitted_at=at;
-  }
-  function boundedOperatorEvents(page,items){
-    const ordered=[...new Map(items.filter(validOperatorEvent).map(event=>[event.id,event])).values()].sort(operatorEventOrder);
-    if(ordered.length>OPERATOR_TIMELINE_LIMIT)noteOperatorEventOmission(page,ordered[ordered.length-OPERATOR_TIMELINE_LIMIT].at);
-    return ordered.slice(-OPERATOR_TIMELINE_LIMIT);
-  }
-  const SHARED_REMINDER_TIMELINE_LIMIT=100;
-  function retainSharedReminderEvents(page,fresh){
-    if(!Array.isArray(fresh.shared_reminder_events))return;
-    const events=fresh.shared_reminder_events.filter(event=>typeof event?.id==='string'&&!!event.id&&
-      typeof event.at==='string'&&Number.isFinite(timelineStamp(event.at))&&typeof event.note==='string'&&!!event.note.trim())
-      .map(({id,at,note})=>({id:'shared-reminder:'+id,at,note,kind:'shared_reminder'}));
-    const ordered=[...new Map([...(page.sharedReminderTimeline||[]),...events].map(event=>[event.id,event])).values()].sort(operatorEventOrder);
-    for(const at of [fresh.shared_reminder_events_omitted_at,ordered.length>SHARED_REMINDER_TIMELINE_LIMIT?ordered[ordered.length-SHARED_REMINDER_TIMELINE_LIMIT].at:null]){
-      if(Number.isFinite(timelineStamp(at))&&(!page.sharedReminderOmission||timelineStamp(at)>timelineStamp(page.sharedReminderOmission)))page.sharedReminderOmission=at;
-    }
-    page.sharedReminderTimeline=ordered.slice(-SHARED_REMINDER_TIMELINE_LIMIT);
-  }
-  const operatorEventRetry=delay=>Number.isSafeInteger(delay)&&delay>=250&&delay<=30000;
-  function retainOperatorEventRetry(page,fresh){
-    const delay=fresh.operator_events_retry_after_ms;
-    if(operatorEventRetry(delay))page.operatorEventsRetryAt=Math.max(page.operatorEventsRetryAt||0,Date.now()+delay);
-  }
-  function retainInternalComments(page,fresh){
-    if(!Array.isArray(fresh.internal_comments))return;
-    noteOperatorEventOmission(page,fresh.internal_comments_omitted_at);
-    const updates=fresh.internal_comments.filter(item=>typeof item?.id==='string'&&typeof item.note==='string'&&
-      item.note.length>0&&item.note.length<=4000&&typeof item.at==='string'&&Number.isFinite(timelineStamp(item.at)));
-    const ordered=[...new Map([...(page.internalCommentTimeline||[]),...updates].map(item=>[item.id,item])).values()].sort(operatorEventOrder);
-    if(ordered.length>OPERATOR_TIMELINE_LIMIT)noteOperatorEventOmission(page,ordered[ordered.length-OPERATOR_TIMELINE_LIMIT].at);
-    page.internalCommentTimeline=ordered.slice(-OPERATOR_TIMELINE_LIMIT);
-  }
-  const aiActivityLabels={
-    ai_task_created:["–ò–ò —Å–æ–∑–¥–∞–ª –∑–∞–¥–∞—á—É", "S√ºni intellekt tap≈üƒ±rƒ±q yaratdƒ±", "AI created a task"],
-    ai_task_assigned:["–ò–ò –Ω–∞–∑–Ω–∞—á–∏–ª –∑–∞–¥–∞—á—É", "S√ºni intellekt tap≈üƒ±rƒ±ƒüƒ± t…ôyin etdi", "AI assigned a task"],
-    ai_task_status_changed:["–ò–ò –∏–∑–º–µ–Ω–∏–ª —Å—Ç–∞—Ç—É—Å –∑–∞–¥–∞—á–∏", "S√ºni intellekt tap≈üƒ±rƒ±ƒüƒ±n statusunu d…ôyi≈üdi", "AI changed a task status"],
-    ai_case_created:["–ò–ò —Å–æ–∑–¥–∞–ª –æ–±—Ä–∞—â–µ–Ω–∏–µ", "S√ºni intellekt m√ºraci…ôt yaratdƒ±", "AI created a support case"],
-    ai_case_assigned:["–ò–ò –Ω–∞–∑–Ω–∞—á–∏–ª –æ–±—Ä–∞—â–µ–Ω–∏–µ", "S√ºni intellekt m√ºraci…ôti t…ôyin etdi", "AI assigned a support case"],
-    ai_deal_created:["–ò–ò —Å–æ–∑–¥–∞–ª —Å–¥–µ–ª–∫—É", "S√ºni intellekt s√∂vd…ôl…ô≈üm…ô yaratdƒ±", "AI created a deal"],
-    ai_deal_assigned:["–ò–ò –Ω–∞–∑–Ω–∞—á–∏–ª —Å–¥–µ–ª–∫—É", "S√ºni intellekt s√∂vd…ôl…ô≈üm…ôni t…ôyin etdi", "AI assigned a deal"],
-    ai_deal_moved:["–ò–ò –∏–∑–º–µ–Ω–∏–ª —ç—Ç–∞–ø —Å–¥–µ–ª–∫–∏", "S√ºni intellekt s√∂vd…ôl…ô≈üm…ônin m…ôrh…ôl…ôsini d…ôyi≈üdi", "AI moved a deal"],
-    ai_contact_created:["–ò–ò —Å–æ–∑–¥–∞–ª –∫–æ–Ω—Ç–∞–∫—Ç", "S√ºni intellekt kontakt yaratdƒ±", "AI created a contact"],
-    ai_company_created:["–ò–ò —Å–æ–∑–¥–∞–ª –∫–æ–º–ø–∞–Ω–∏—é", "S√ºni intellekt ≈üirk…ôt yaratdƒ±", "AI created a company"],
-    ai_comment_added:["–ò–ò –¥–æ–±–∞–≤–∏–ª –∫–æ–º–º–µ–Ω—Ç–∞—Ä–∏–π", "S√ºni intellekt ≈ü…ôrh …ôlav…ô etdi", "AI added a comment"],
-    ai_phone_saved:["–ò–ò —Å–æ—Ö—Ä–∞–Ω–∏–ª –Ω–æ–º–µ—Ä —Ç–µ–ª–µ—Ñ–æ–Ω–∞", "S√ºni intellekt telefon n√∂mr…ôsini saxladƒ±", "AI saved a phone number"],
-    ai_dialog_transferred:["–ò–ò –ø–µ—Ä–µ–¥–∞–ª –¥–∏–∞–ª–æ–≥", "S√ºni intellekt dialoqu √∂t√ºrd√º", "AI transferred the dialog"],
-    ai_agent_paused:["–ò–ò –ø—Ä–∏–æ—Å—Ç–∞–Ω–æ–≤–ª–µ–Ω –≤ —ç—Ç–æ–º –¥–∏–∞–ª–æ–≥–µ", "Bu dialoqda s√ºni intellekt dayandƒ±rƒ±ldƒ±", "AI paused in this dialog"],
-    ai_agent_handoff:["–ò–ò –æ—Å—Ç–∞–Ω–æ–≤–∏–ª—Å—è: –Ω—É–∂–µ–Ω —Å–æ—Ç—Ä—É–¥–Ω–∏–∫", "S√ºni intellekt dayandƒ±: …ôm…ôkda≈ü t…ôl…ôb olunur", "AI stopped: employee attention needed"],
-    ai_agent_resumed:["–ò–ò —Å–Ω–æ–≤–∞ –∞–∫—Ç–∏–≤–µ–Ω –≤ —ç—Ç–æ–º –¥–∏–∞–ª–æ–≥–µ", "S√ºni intellekt bu dialoqda yenid…ôn aktivdir", "AI resumed in this dialog"],
-  };
-  function retainAiActivity(page,fresh){
-    if(!Array.isArray(fresh.ai_activity_events))return;
-    const valid=fresh.ai_activity_events.filter(item=>typeof item?.id==='string'&&
-      /^(?:ai-tool|ai-transition):[0-9a-f-]{36}$/.test(item.id)&&Object.hasOwn(aiActivityLabels,item.kind)&&
-      typeof item.at==='string'&&Number.isFinite(timelineStamp(item.at)));
-    const next=[...new Map(valid.map(item=>[item.id,{id:item.id,kind:item.kind,at:item.at}])).values()]
-      .sort(operatorEventOrder).slice(-40);
-    const prior=page.ai_activity_events||[];
-    if(prior.length===next.length&&next.every((event,i)=>event.id===prior[i].id&&event.kind===prior[i].kind&&event.at===prior[i].at))return false;
-    page.ai_activity_events=next;
-    return true;
-  }
-  function retainMoizvonki(page,fresh,older=false){
-    if(!Array.isArray(fresh.moizvonki_calls))return false;
-    const rows=fresh.moizvonki_calls.filter(item=>/^[0-9a-f-]{36}$/i.test(item?.id||'')&&
-      Number.isFinite(timelineStamp(item.happened_at))&&['incoming','outgoing'].includes(item.moizvonki_call?.direction))
-      .map(item=>({id:'moizvonki:'+item.id,callId:item.id,kind:'moizvonki_call',at:item.happened_at,...item.moizvonki_call}));
-    const upperPageOldest=timelineStamp(fresh.messages?.[0]?.happened_at||fresh.messages?.[0]?.created_at);
-    const prior=page.moizvonkiTimeline||[];
-    const keep=older?prior:(rows.length?prior.filter(event=>fresh.next_before&&timelineStamp(event.at)<upperPageOldest):[]);
-    page.moizvonkiTimeline=[...new Map([...keep,...rows].map(event=>[event.id,event])).values()]
-      .sort(operatorEventOrder).slice(-500);
-    return Boolean(prior.length||rows.length);
-  }
-  function renderMoizvonkiCall(node,event,route){
-    const copies={ru:['–í—Ö–æ–¥—è—â–∏–π –∑–≤–æ–Ω–æ–∫','–ò—Å—Ö–æ–¥—è—â–∏–π –∑–≤–æ–Ω–æ–∫','–ü—Ä–æ–ø—É—â–µ–Ω–Ω—ã–π –∑–≤–æ–Ω–æ–∫','–ó–∞–ø–∏—Å—å','–ó–∞–ø–∏—Å—å –Ω–µ–¥–æ—Å—Ç—É–ø–Ω–∞'],
-      az:['Daxil olan z…ông','Ged…ôn z…ông','Cavabsƒ±z z…ông','S…ôs yazƒ±sƒ±','S…ôs yazƒ±sƒ± …ôl√ßatan deyil'],
-      en:['Incoming call','Outgoing call','Missed call','Recording','Recording unavailable']};
-    const copy=copies[i18n.language]||copies.en;
-    const seconds=Number.isInteger(event.duration_seconds)?event.duration_seconds:null;
-    node.firstElementChild.textContent=(event.status==='missed'&&event.direction==='incoming'?copy[2]:
-      (copy[event.direction==='outgoing'?1:0]+(event.status==='missed'?' ¬∑ '+({ru:'–±–µ–∑ –æ—Ç–≤–µ—Ç–∞',az:'cavab verilm…ôdi',en:'unanswered'}[i18n.language]||'unanswered'):'')))+
-      (seconds>0?' ¬∑ '+Math.floor(seconds/60)+':'+String(seconds%60).padStart(2,'0'):'')+' ¬∑ –ú–æ–∏ –ó–≤–æ–Ω–∫–∏';
-    if(!event.recording_available){node.querySelector('[data-moiz-audio]')?.remove();return;}
-    if(node.querySelector('[data-moiz-audio]'))return;
-    const box=document.createElement('div'),button=document.createElement('button');
-    box.dataset.moizAudio='';button.type='button';button.textContent=copy[3];
-    box.append(button);node.insertBefore(box,node.lastElementChild);
-    button.addEventListener('click',()=>{
-      const q=new URLSearchParams({expected_tenant_id:String(member?.tenant_id||''),
-        expected_user_id:String(member?.telegram_id||''),channel_id:route.channel_id,
-        lead_id:route.lead_id,conversation_id:route.conversation_id});
-      const audio=document.createElement('audio');audio.controls=true;audio.preload='none';
-      audio.src='/api/platform/moizvonki/calls/'+encodeURIComponent(event.callId)+'/audio?'+q;
-      audio.addEventListener('error',()=>{box.textContent=copy[4];},{once:true});
-      box.replaceChildren(audio);void audio.play().catch(()=>{});
-    },{once:true});
-  }
-  function retainOperatorEvents(page,fresh,{older=false}={}){
-    retainMoizvonki(page,fresh,older);
-    retainAiActivity(page,fresh);
-    retainInternalComments(page,fresh);
-    retainSharedReminderEvents(page,fresh);
-    retainCaseCreatedEvents(page,fresh);
-    retainOperatorEventRetry(page,fresh);
-    if(Number.isSafeInteger(fresh.operatorEventsRetryAt))page.operatorEventsRetryAt=Math.max(page.operatorEventsRetryAt||0,fresh.operatorEventsRetryAt);
-    if(!Array.isArray(fresh.operator_events))return;
-    noteOperatorEventOmission(page,fresh.operator_events_omitted_at);
-    const updates=fresh.operator_events.filter(validOperatorEvent).map(event=>({id:event.id,kind:event.kind,at:event.at,
-      employee_name:typeof event.employee_name==='string'?event.employee_name:''}));
-    page.operator_events=boundedOperatorEvents(page,[...(page.operator_events||[]),...updates]);
-    // An older response must not suppress a new lifecycle revision in polling.
-    if(!older&&Number.isSafeInteger(fresh.operator_events_revision))page.operator_events_revision=fresh.operator_events_revision;
-  }
-  function retainCaseCreatedEvents(page,fresh){
-    if(!Array.isArray(fresh.case_created_events))return;
-    noteOperatorEventOmission(page,fresh.case_created_events_omitted_at);
-    const cases=fresh.case_created_events.filter(event=>event?.kind==='case_created'&&validOperatorEvent(event));
-    page.caseCreatedTimeline=boundedOperatorEvents(page,[...(page.caseCreatedTimeline||[]),...cases]);
-  }
-  function restoreOperatorEventsWindow(page,known){
-    retainOperatorEventRetry(page,page);
-    if(!known||Array.isArray(page.operator_events)||!page.dialog?.lifecycle_enabled||page.anchor_message_id)return;
-    const oldest=page.next_before?timelineStamp(page.messages?.[0]?.happened_at||page.messages?.[0]?.created_at):-Infinity;
-    // Preserve only events that belong to the newly rendered window on a
-    // full redraw. The incremental path retains already paged history.
-    retainOperatorEvents(page,{operator_events:(known.operator_events||[]).filter(event=>timelineStamp(event.at)>=oldest),
-      operator_events_omitted_at:timelineStamp(known.operator_events_omitted_at)>=oldest?known.operator_events_omitted_at:null,
-      operator_events_revision:known.operator_events_revision});
-    page.operatorEventsRetryAt=Math.max(page.operatorEventsRetryAt||0,known.operatorEventsRetryAt||0);
-  }
-  function timelineViewportAnchor(chat){
-    const top=chat.getBoundingClientRect().top;
-    const node=[...chat.children].find(item=>item.dataset.messageId&&item.getBoundingClientRect().bottom>top+1);
-    return node?{node,top:node.getBoundingClientRect().top}:null;
-  }
-  function dialogReadingPosition(chat,page){
-    if(!chat||!page?.messages?.length)return null;
-    const following=atBottom(chat),anchor=following?null:timelineViewportAnchor(chat);
-    if(!anchor&&page.messages.length<=10)return null;
-    return {id:anchor?.node.dataset.messageId,offset:anchor?anchor.top-chat.getBoundingClientRect().top:0,
-      oldestId:String(page.messages[0].id),loadedCount:page.messages.length,atBottom:following};
-  }
-  const timelineScrollTop=(saved,anchor)=>saved+(anchor?.node.isConnected?anchor.node.getBoundingClientRect().top-anchor.top:0);
-  const timelineScrollMarks=new WeakMap();
-  function setTimelineScroll(chat,top,suppressRead){
-    chat.scrollTop=top;
-    if(!suppressRead)return;
-    const mark={top:chat.scrollTop};timelineScrollMarks.set(chat,mark);
-    afterLayout(()=>{if(timelineScrollMarks.get(chat)===mark)timelineScrollMarks.delete(chat);});
-  }
-  function timelineOnlyScroll(chat){
-    const mark=timelineScrollMarks.get(chat);
-    if(!mark)return false;
-    // A single DOM update can queue several scroll events at the same
-    // position. Keep suppressing them until layout advances, but allow a
-    // user move to another position to clear the guard immediately.
-    if(Math.abs(chat.scrollTop-mark.top)<1)return true;
-    timelineScrollMarks.delete(chat);
-    return false;
-  }
+J\ÿ]ôQö[\îôYô\ô[òŸ\ 
+NŸ[ŸH\]Qö[\í[ôXÿ]‹ä
+N¬àÀ»H›\úô[ùYŸHÿ[õõ›ôHô]\ŸYõ‹àHô]»€›\òŸHôYXÿ]KÇàõ›‹œV◊N€ô^ŸôúŸ][ù[€ò]]ôS\›€›[ùL€\›\›Ÿ^OI…Œ¬àZ[ùX[Ÿ›YS\›€›[ù
 
-  function placeOperatorEvents(chat,page){
-    retainAiActivity(page,page);
-    retainMoizvonki(page,page);delete page.moizvonki_calls;
-    page.operator_events=boundedOperatorEvents(page,page.operator_events||[]);
-    retainCaseCreatedEvents(page,page);
-    delete page.case_created_events;delete page.case_created_events_omitted_at;
-    if(Array.isArray(page.shared_reminder_events)){
-      retainSharedReminderEvents(page,page);
-      delete page.shared_reminder_events;
-      delete page.shared_reminder_events_omitted_at;
-    }
-    if(Array.isArray(page.internal_comments)){
-      retainInternalComments(page,page);
-      delete page.internal_comments;delete page.internal_comments_omitted_at;
-    }
-    const comments=(page.internalCommentTimeline||[]).map(item=>({...item,id:'internal-comment:'+item.id,kind:'internal_comment'}));
-    const events=[...page.operator_events,...(page.ai_activity_events||[]),...(page.caseCreatedTimeline||[]),...(page.sharedReminderTimeline||[]),...(page.moizvonkiTimeline||[]),...comments].sort(operatorEventOrder);
-    const omissions=[page.operator_events_omitted_at,page.sharedReminderOmission].map(timelineStamp).filter(Number.isFinite);
-    const omission=omissions.length?Math.max(...omissions):NaN;
-    if(!events.length&&!Number.isFinite(omission)&&!chat.querySelector('[data-operator-timeline-event]')){syncMessageDays(chat);return false;}
-    const messageTimes=new Map((page.messages||[]).map(m=>[String(m.id),timelineStamp(m.happened_at||m.created_at)]));
-    const labels={
-      ru:{accept:'–î–∏–∞–ª–æ–≥ –ø—Ä–∏–Ω—è—Ç',start:'–î–∏–∞–ª–æ–≥ –Ω–∞—á–∞—Ç',transfer:'–î–∏–∞–ª–æ–≥ –ø–µ—Ä–µ–¥–∞–Ω',takeover:'–î–∏–∞–ª–æ–≥ –≤–∑—è—Ç –≤ —Ä–∞–±–æ—Ç—É',
-        acceptUnknown:'–î–∏–∞–ª–æ–≥ –ø—Ä–∏–Ω—è—Ç —Å–æ—Ç—Ä—É–¥–Ω–∏–∫–æ–º',startUnknown:'–î–∏–∞–ª–æ–≥ –Ω–∞—á–∞—Ç —Å–æ—Ç—Ä—É–¥–Ω–∏–∫–æ–º',transferUnknown:'–î–∏–∞–ª–æ–≥ –ø–µ—Ä–µ–¥–∞–Ω —Å–æ—Ç—Ä—É–¥–Ω–∏–∫—É',takeoverUnknown:'–î–∏–∞–ª–æ–≥ –≤–∑—è—Ç –≤ —Ä–∞–±–æ—Ç—É —Å–æ—Ç—Ä—É–¥–Ω–∏–∫–æ–º'},
-      az:{accept:'Dialoq q…ôbul edildi',start:'Dialoq ba≈üladƒ±ldƒ±',transfer:'Dialoq √∂t√ºr√ºld√º',takeover:'Dialoq icraya g√∂t√ºr√ºld√º',
-        acceptUnknown:'Dialoq …ôm…ôkda≈ü t…ôr…ôfind…ôn q…ôbul edildi',startUnknown:'Dialoq …ôm…ôkda≈ü t…ôr…ôfind…ôn ba≈üladƒ±ldƒ±',transferUnknown:'Dialoq …ôm…ôkda≈üa √∂t√ºr√ºld√º',takeoverUnknown:'Dialoq …ôm…ôkda≈ü t…ôr…ôfind…ôn icraya g√∂t√ºr√ºld√º'},
-      en:{accept:'Dialog accepted',start:'Dialog started',transfer:'Dialog transferred',takeover:'Dialog taken over',
-        acceptUnknown:'Dialog accepted by an employee',startUnknown:'Dialog started by an employee',transferUnknown:'Dialog transferred to an employee',takeoverUnknown:'Dialog taken over by an employee'}
-    };
-    const text=labels[i18n.language]||labels.en;
-    const existing=new Map([...chat.children].filter(node=>node.dataset.operatorTimelineEvent).map(node=>[node.dataset.operatorTimelineEvent,node]));
-    const kept=new Set(events.map(event=>event.id));for(const [id,node] of existing)if(!kept.has(id))node.remove();
-    let omitted=chat.querySelector('[data-operator-timeline-omissions]');
-    if(!Number.isFinite(omission))omitted?.remove();
-    const messages=[...chat.children].filter(node=>node.dataset.messageId);
-    const pending=chat.querySelector('[data-pending-text-send],[data-tiktok-pending]');
-    if(!messages.length)for(const child of [...chat.childNodes])if(child.nodeType===3&&child.textContent.trim()===t('emptyHistory'))child.remove();
-    for(const event of events){
-      const at=timelineStamp(event.at);
-      const node=existing.get(event.id)||document.createElement('div');
-      if(!node.isConnected){node.className='operator-timeline-event';node.dataset.operatorTimelineEvent=event.id;node.setAttribute('role','note');node.append(document.createElement('span'),document.createElement('time'));}
-      const name=typeof event.employee_name==='string'?event.employee_name.trim():'';
-      const reminderLabel=({ru:'–ù–∞–ø–æ–º–∏–Ω–∞–Ω–∏–µ',az:'Xatƒ±rlatma',en:'Reminder'})[i18n.language]||'Reminder';
-      const statusLabel={
-        reopen:{ru:'–î–∏–∞–ª–æ–≥ –æ—Ç–∫—Ä—ã—Ç –ø–æ–≤—Ç–æ—Ä–Ω–æ',az:'Dialoq yenid…ôn a√ßƒ±ldƒ±',en:'Dialog reopened'},
-        no_reply:{ru:'–û—Ç–≤–µ—Ç —Ä–∏—Ç–æ—Ä–∏—á–µ—Å–∫–∏–π',az:'Cavab ritorikdir',en:'Rhetorical reply'},
-        close:{ru:'–î–∏–∞–ª–æ–≥ –∑–∞–≤–µ—Ä—à—ë–Ω',az:'Dialoq tamamlandƒ±',en:'Dialog completed'},
-        case_created:{ru:'–°–æ–∑–¥–∞–Ω–æ –æ–±—Ä–∞—â–µ–Ω–∏–µ',az:'M√ºraci…ôt yaradƒ±ldƒ±',en:'Support case created'}
-      }[event.kind];
-      if(event.kind==='moizvonki_call'){
-        renderMoizvonkiCall(node,event,page.dialog);
-      }else if(Object.hasOwn(aiActivityLabels,event.kind)){
-        node.firstElementChild.textContent=aiActivityLabels[event.kind][({ru:0,az:1,en:2})[i18n.language]??2];
-      }else if(event.kind==='internal_comment'){
-        node.classList.add('operator-internal-comment');
-        node.firstElementChild.textContent=internalCommentLabel()+' ¬∑ '+(name||clientCardText('staff'));
-        let body=node.querySelector('[data-internal-comment-body]');
-        if(!body){body=document.createElement('p');body.dataset.internalCommentBody='';node.insertBefore(body,node.lastElementChild);}
-        body.textContent=event.note;
-      }else node.firstElementChild.textContent=event.kind==='shared_reminder'?reminderLabel+': '+event.note:
-        event.kind==='transfer'&&event.target_name?[name,text.transfer,event.target_name].filter(Boolean).join(' ¬∑ '):
-        statusLabel?(statusLabel[i18n.language]||statusLabel.en)+(event.kind==='case_created'&&/^support-case:[0-9a-f-]{36}$/i.test(event.id)?' #'+event.id.slice(13,21).toUpperCase():'')+(page.showOperatorEventActors&&name?' ¬∑ '+name:''):
-        event.kind.endsWith('_group')?[groupWorkText(event.kind),name].filter(Boolean).join(' ¬∑ '):
-        name?[name,text[event.kind]].join(' ¬∑ '):text[event.kind+'Unknown'];
-      node.lastElementChild.dateTime=event.at;node.lastElementChild.title=i18n.date(event.at);node.lastElementChild.textContent=messageClock(event.at);existing.set(event.id,node);
-      const next=messages.find(message=>messageTimes.get(message.dataset.messageId)>at);
-      if(next||pending)(next||pending).before(node);else chat.append(node);
-    }
-    if(Number.isFinite(omission)){
-      if(!omitted){omitted=document.createElement('div');omitted.className='operator-timeline-event';omitted.dataset.operatorTimelineOmissions='true';omitted.setAttribute('role','note');}
-      omitted.textContent=({ru:'–ß–∞—Å—Ç—å —Å–∏—Å—Ç–µ–º–Ω—ã—Ö —Å–æ–±—ã—Ç–∏–π –Ω–µ –ø–æ–∫–∞–∑–∞–Ω–∞',az:'Sistem hadis…ôl…ôrinin bir hiss…ôsi g√∂st…ôrilmir',en:'Some system events are not shown'})[i18n.language]||'Some system events are not shown';
-      const nextEvent=events.find(event=>timelineStamp(event.at)>=omission);
-      const nextMessage=messages.find(message=>messageTimes.get(message.dataset.messageId)>=omission);
-      const next=nextEvent&&(!nextMessage||timelineStamp(nextEvent.at)<messageTimes.get(nextMessage.dataset.messageId))?existing.get(nextEvent.id):nextMessage;
-      if(next)next.before(omitted);else chat.append(omitted);
-    }
-    syncMessageDays(chat);
-    return true;
-  }
+N¬àô[ô\îõ›‹ 
+N¬àõ⁄YôYúô\⁄
 
-  const pageCacheKey=route=>identity(member)+'|'+dialogKey(route);
-  const historyMergeId=page=>page?.dialog?.history_merge_id||null;
-  const historyMergeChanged=(prior,page)=>!!prior&&sameDialog(prior.dialog,page?.dialog)&&historyMergeId(prior)!==historyMergeId(page);
-  function discardHistoryMergeWindow(route,{wipe=false}={}){
-    dialogPageCache.delete(pageCacheKey(route));
-    forgetDialogPreview(route);
-    helperDrafts.delete(contextKey('helper',route));
-    copilotDeferredPage=null;
-    document.dispatchEvent(new CustomEvent('tenant-chat-history-reset',{detail:{dropCache:true}}));
-    historyUpdateSerial++;
-    const quote=$('operatorReplyQuote');
-    if(quote){quote.hidden=true;quote.replaceChildren();delete quote.dataset.quoteMessageId;delete quote.dataset.quoteChannelId;delete quote.dataset.quoteConversationId;delete quote.dataset.replyPending;}
-    if(wipe){displayedPage=null;currentPage=null;dialogRenderSerial++;renderDialogSkeleton(route);}
-  }
-  function applyHistoryMergeChange(route,page){
-    if(!historyMergeChanged(currentPage,page))return false;
-    discardHistoryMergeWindow(route);
-    currentDialog=page.dialog;selectedDialog=page.dialog;currentPage=page;
-    renderDialog(page,{suppressRead:true,replaceMergedHistory:true});
-    return true;
-  }
-  function cloneDialogPage(page){try{const {moizvonki_calls,moizvonkiTimeline,operator_events,operator_events_revision,operator_events_omitted_at,operator_events_retry_after_ms,operatorEventsRetryAt,shared_reminder_events,shared_reminder_events_omitted_at,sharedReminderTimeline,sharedReminderOmission,case_created_events,case_created_events_omitted_at,caseCreatedTimeline,...cacheable}=page;return JSON.parse(JSON.stringify(cacheable));}catch{return null;}}
-  function forgetDialogPreviewKey(key){const entry=dialogPreviewCache.get(key);if(!entry)return;dialogPreviewCacheBytes=Math.max(0,dialogPreviewCacheBytes-entry.bytes);dialogPreviewCache.delete(key);}
-  function forgetDialogPreview(route){if(route)forgetDialogPreviewKey(pageCacheKey(route));}
-  function clearDialogPreviewCache(){dialogPreviewCache.clear();dialogPreviewCacheBytes=0;}
-  function rememberDialogPreview(route,page){
-    if(!route)return;
-    const key=pageCacheKey(route);
-    if(historyMergeId(page)||embeddedConversation||route.case_attachment||route.source_message_id||route.history_merge_id||route.archive_read_only||route.owner_overview_read_only||route.search_overview_read_only||route.colleague_read_only||route.channel_active===false||!sameDialog(page?.dialog,route)||Boolean(page?.dialog?.lifecycle_enabled)!==(route.lifecycle_enabled===true)){forgetDialogPreview(route);return;}
-    const dialog={provider:page.dialog.provider||route.provider||'connect',channel_id:page.dialog.channel_id||route.channel_id,conversation_id:page.dialog.conversation_id||route.conversation_id,lead_id:page.dialog.lead_id||route.lead_id,lifecycle_enabled:page.dialog.lifecycle_enabled===true};
-    if(dialog.lifecycle_enabled&&Number.isSafeInteger(page.dialog.lifecycle?.revision))dialog.lifecycle={revision:page.dialog.lifecycle.revision};
-    if(window.tenantDialogOnlineCache){
-      // The only remaining consumer of the old preview on this path is scroll restoration.
-      forgetDialogPreviewKey(key);
-      dialogPreviewCache.set(key,{page:{dialog},storedAt:Date.now(),bytes:0});
-      if(dialogPreviewCache.size>DIALOG_PREVIEW_CACHE_LIMIT)forgetDialogPreviewKey(dialogPreviewCache.keys().next().value);
-      return;
-    }
-    const messages=(Array.isArray(page.messages)?page.messages:[]).slice(-DIALOG_PREVIEW_MESSAGES_LIMIT),preview={dialog,messages:[]};
-    const omittedPreviewField=/(?:thumbnail|base64|binary|blob|media_bytes|attachment_bytes|analysis_diagnostic|analysis_receipt_diagnostic)/i;
-    const sanitizePreviewValue=(value,depth=0)=>{
-      if(depth>6)return null;
-      if(typeof value==='string')return value.length>16_000?value.slice(0,16_000)+'‚Ä¶':value;
-      if(Array.isArray(value))return value.slice(-40).map(item=>sanitizePreviewValue(item,depth+1));
-      if(value&&typeof value==='object'){const result={};for(const [name,item] of Object.entries(value)){if(omittedPreviewField.test(name)||Object.keys(result).length>=80)continue;result[name]=sanitizePreviewValue(item,depth+1);}return result;}
-      return value;
-    };
-    for(const message of messages){
-      let copy;try{copy=sanitizePreviewValue(JSON.parse(JSON.stringify(message)));}catch{continue;}
-      preview.messages.push(copy);
-    }
-    while(preview.messages.length&&JSON.stringify(preview).length*2>DIALOG_PREVIEW_ENTRY_LIMIT)preview.messages.shift();
-    if(!preview.messages.length){forgetDialogPreview(route);return;}
-    const bytes=JSON.stringify(preview).length*2;
-    if(bytes>DIALOG_PREVIEW_ENTRY_LIMIT){forgetDialogPreview(route);return;}
-    forgetDialogPreview(route);dialogPreviewCache.set(key,{page:preview,storedAt:Date.now(),bytes});dialogPreviewCacheBytes+=bytes;
-    while(dialogPreviewCache.size>DIALOG_PREVIEW_CACHE_LIMIT||dialogPreviewCacheBytes>DIALOG_PREVIEW_CACHE_BYTES_LIMIT)forgetDialogPreviewKey(dialogPreviewCache.keys().next().value);
-  }
-  function rememberDialogPage(route,page){if(historyMergeId(page)){dialogPageCache.delete(pageCacheKey(route));forgetDialogPreview(route);return;}rememberDialogPreview(route,page);if(window.tenantDialogOnlineCache)return;const copy=cloneDialogPage(page);if(!copy)return;delete copy.scroll_to_latest;if(copy.dialog)delete copy.dialog.compose_draft;const key=pageCacheKey(route);dialogPageCache.delete(key);dialogPageCache.set(key,{page:copy,storedAt:Date.now()});while(dialogPageCache.size>DIALOG_PAGE_CACHE_LIMIT)dialogPageCache.delete(dialogPageCache.keys().next().value);}
-  function cachedDialogPage(route){const key=pageCacheKey(route),entry=dialogPageCache.get(key),page=entry?.page;if(!page||page.dialog?.lifecycle_enabled||!sameDialog(page.dialog,route)){dialogPageCache.delete(key);return null;}dialogPageCache.delete(key);dialogPageCache.set(key,entry);return cloneDialogPage(page);}
-  function cachedDialogPreview(route){
-    if(!route||embeddedConversation||route.case_attachment||route.source_message_id||route.history_merge_id||route.archive_read_only||route.owner_overview_read_only||route.search_overview_read_only||route.colleague_read_only||route.channel_active===false)return null;
-    const key=pageCacheKey(route),entry=dialogPreviewCache.get(key),page=entry?.page,age=Date.now()-Number(entry?.storedAt);
-    if(!page||!sameDialog(page.dialog,route)||Boolean(page.dialog.lifecycle_enabled)!==(route.lifecycle_enabled===true)||!Number.isFinite(age)||age<0||age>DIALOG_PREVIEW_CACHE_TTL){forgetDialogPreview(route);return null;}
-    if(route.lifecycle_enabled){const rowRevision=route.lifecycle?.revision,pageRevision=page.dialog.lifecycle?.revision;if(!Number.isSafeInteger(rowRevision)||!Number.isSafeInteger(pageRevision)||rowRevision!==pageRevision){forgetDialogPreview(route);return null;}}
-    dialogPreviewCache.delete(key);dialogPreviewCache.set(key,entry);
-    return page;
-  }
-  function historyMergeRoutes(route,read=false){
-    const offered=route?.[read?'history_merge_read_routes':'history_merge_action_routes'];
-    if(member?.active!==true||!hasRight('dialogs')||!route?.history_merge_id||route.provider!=='connect'||route.case_attachment||
-      !Array.isArray(offered)||offered.length!==2)return [];
-    if(read){
-      if(!/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i.test(route.history_merge_certificate||'')||
-        route.search_overview_read_only||offered.some(item=>!['waiting','accepted','closed','dismissed'].includes(item?.state)||typeof item.read_only!=='boolean'))return [];
-    }else if((member.role!=='owner'&&route.lifecycle?.state!=='accepted')||route.owner_overview_read_only||route.search_overview_read_only||route.archive_read_only)return [];
-    const sources=offered.map(item=>({
-      provider:item?.provider,channel_id:item?.channel_id,conversation_id:item?.conversation_id,lead_id:item?.lead_id,
-      ...(read?{state:item.state,read_only:item.read_only}:{}),
-    }));
-    if(sources.some(item=>item.provider!=='connect'||!route.channel_id||item.channel_id!==route.channel_id||
-      typeof item.conversation_id!=='string'||!item.conversation_id||!Number.isSafeInteger(item.lead_id)||item.lead_id<1)||
-      sources[0].lead_id===sources[1].lead_id||sources[0].conversation_id===sources[1].conversation_id||
-      !sources.some(item=>sameDialog(item,route)))return [];
-    return sources;
-  }
-  const historyMergeActionRoutes=route=>historyMergeRoutes(route);
-  const historyMergeReadRoutes=route=>historyMergeRoutes(route,true);
-  const mergeRouteCopy=()=>{const copy={
-    ru:{label:'–î–∏–∞–ª–æ–≥ –¥–ª—è –æ—Ç–≤–µ—Ç–∞ –∏ –¥–µ–π—Å—Ç–≤–∏–π',read:'–û—Ç–∫—Ä—ã—Ç—å –¥–∏–∞–ª–æ–≥',route:'–î–∏–∞–ª–æ–≥',waiting:'–û–∂–∏–¥–∞–µ—Ç',accepted:'–í —Ä–∞–±–æ—Ç–µ',closed:'–ê—Ä—Ö–∏–≤',dismissed:'–ê—Ä—Ö–∏–≤',readOnly:'–¢–æ–ª—å–∫–æ –ø—Ä–æ—Å–º–æ—Ç—Ä',unavailable:'–í—ã–±—Ä–∞–Ω–Ω—ã–π –¥–∏–∞–ª–æ–≥ –Ω–µ–¥–æ—Å—Ç—É–ø–µ–Ω.'},
-    az:{label:'Cavab v…ô …ôm…ôliyyat √º√ß√ºn dialoq',read:'Dialoqu a√ß',route:'Dialoq',waiting:'G√∂zl…ôyir',accepted:'ƒ∞≈ül…ônir',closed:'Arxiv',dismissed:'Arxiv',readOnly:'Yalnƒ±z baxƒ±≈ü',unavailable:'Se√ßilmi≈ü dialoq …ôl√ßatan deyil.'},
-    en:{label:'Dialogue for replies and actions',read:'Open dialogue',route:'Dialogue',waiting:'Waiting',accepted:'In progress',closed:'Archive',dismissed:'Archive',readOnly:'Read only',unavailable:'The selected dialogue is unavailable.'},
-  };return copy[i18n.language]||copy.en;};
-  const verifiedHistoryPages=new WeakSet();
-  function renderHistoryMergePicker(slot,route,sources,{read=false}={}){
-    const scope=read?'mergeReadScope':'mergeActionScope',field=read?'mergeReadRoute':'mergeActionRoute';
-    const projection=read?item=>item?.history_merge_certificate:item=>item?.history_merge_id;
-    const authorizedRoutes=read?historyMergeReadRoutes:historyMergeActionRoutes;
-    const signature=JSON.stringify([historyMergeId(currentPage),projection(route),dialogKey(route),sources,i18n.language]);
-    if(slot.dataset[scope]===signature&&slot.querySelector('select'))return;
-    slot.dataset[scope]=signature;
-    const copy=mergeRouteCopy(),label=document.createElement('label'),select=document.createElement('select'),status=document.createElement('small');
-    label.textContent=read?copy.read:copy.label;
-    select.dataset[field]='true';
-    status.setAttribute('role','status');
-    const selected=sources.findIndex(item=>sameDialog(item,route));
-    sources.forEach((item,index)=>{
-      const context=read?' ¬∑ '+copy[item.state]+(item.read_only?' ¬∑ '+copy.readOnly:''):'';
-      const option=new Option(copy.route+' '+(index+1)+context,String(index));option.selected=index===selected;select.add(option);
-    });
-    select.onchange=async()=>{
-      const choice=sources[Number(select.value)],version=epoch,revision=openRevision,readSerial=dialogReadSerial,identityAtStart=identity(member),certificate=projection(route);
-      const stillCurrent=()=>version===epoch&&revision===openRevision&&readSerial===dialogReadSerial&&identityAtStart===identity(member)&&
-        !pendingDialogRoute&&select.isConnected&&sameDialog(route,currentDialog)&&projection(currentDialog)===certificate&&
-        authorizedRoutes(currentDialog).some(item=>sameDialog(item,choice));
-      if(!choice||sameDialog(route,choice)||!stillCurrent()){select.value=String(selected);return;}
-      select.disabled=true;status.textContent='';
-      try{
-        const page=await api('dialogs/history?'+timelineHistoryQuery(choice));
-        if(!stillCurrent())return;
-        const authorized=authorizedRoutes(page?.dialog);
-        const floor=lifecycleListStates.get(contextKey('lifecycle-list',choice));
-        const freshRevision=page?.dialog?.lifecycle?.revision;
-        if(page.combined_dialog||!sameDialog(page.dialog,choice)||projection(page.dialog)!==certificate||
-          !authorized.some(item=>sameDialog(item,route))||!authorized.some(item=>sameDialog(item,choice))||
-          (floor&&Number.isSafeInteger(freshRevision)&&freshRevision<floor.revision)){
-          status.textContent=copy.unavailable;
-          void openDialog(route,true,'',{suppressRead:true,revalidateAccess:true,keepExactMergeRoute:read});
-          return;
-        }
-        verifiedHistoryPages.add(page);
-        const switched=await openDialog(choice,false,'',{suppressRead:true,verifiedHistoryPage:page,keepExactMergeRoute:read});
-        if(switched&&read&&sameDialog(choice,currentDialog)&&projection(currentDialog)===certificate)
-          $('operatorMergedReadRoutes')?.querySelector('select')?.focus({preventScroll:true});
-      }catch(error){if(stillCurrent()){
-        status.textContent=copy.unavailable;
-        if([401,403,404,409].includes(error.status))void openDialog(route,true,'',{suppressRead:true,revalidateAccess:true,keepExactMergeRoute:read});
-      }}
-      finally{if(select.isConnected){select.disabled=false;select.value=String(selected);}}
-    };
-    label.append(select);slot.replaceChildren(label,status);slot.hidden=false;
-  }
-  function renderHistoryMergeReadPicker(){
-    const slot=$('operatorMergedReadRoutes');if(!slot)return;
-    const routes=historyMergeReadRoutes(currentDialog);
-    if(routes.length)renderHistoryMergePicker(slot,currentDialog,routes,{read:true});
-    else if(renderVerifiedSplitPicker(slot))return;
-    else if(!slot.hidden){slot.replaceChildren();slot.hidden=true;delete slot.dataset.mergeReadScope;}
-  }
-  function renderVerifiedSplitPicker(slot){
-    if(!currentDialog||embeddedConversation||currentDialog.case_attachment)return false;
-    const card=rows.find(row=>row.verified_split_routes?.some(route=>sameDialog(route,currentDialog)));
-    if(!card)return false;
-    const copy=mergeRouteCopy(),label=document.createElement('label'),select=document.createElement('select');
-    label.textContent=copy.read;
-    for(const route of card.verified_split_routes){
-      const state=route.lifecycle?.state;
-      const description=copy[state]?(' ¬∑ '+copy[state]):'';
-      const option=new Option(copy.route+' '+(select.length+1)+description,String(route.lead_id));
-      option.selected=sameDialog(route,currentDialog);
-      select.add(option);
-    }
-    select.onchange=()=>{
-      if(!select.isConnected||!rows.includes(card))return;
-      const route=card.verified_split_routes.find(item=>String(item.lead_id)===select.value);
-      if(route&&!sameDialog(route,currentDialog))void openDialog(route,false,'',{userOpened:true,revalidateAccess:true});
-    };
-    delete slot.dataset.mergeReadScope;
-    label.append(select);slot.replaceChildren(label);slot.hidden=false;
-    return true;
-  }
-  async function switchGroupReplySource(route,target){
-    const work=route.lifecycle?.group_work;
-    if(!work?.role||!sameDialog(route,currentDialog)||groupReplySwitch?.epoch===epoch)return;
-    const pending={epoch,conversation:route.conversation_id};
-    groupReplySwitch=pending;
-    const key=contextKey('switch-group-source',route)+'.'+target.channel_id+'.'+target.revision+'.'+target.number+'.'+work.id;
-    let payload=lifecycleRequests.get(key);
-    if(!payload){
-      payload={action:'switch_group_source',provider:target.provider,channel_id:target.channel_id,
-        conversation_id:route.conversation_id,lead_id:target.lead_id,expected_revision:target.revision,
-        expected_group_episode_id:work.id,expected_group_source:route.channel_id,
-        expected_group_number:target.number,request_id:crypto.randomUUID()};
-      lifecycleRequests.set(key,payload);
-    }
-    renderComposerSourcePicker();
-    try{
-      await api('dialogs_lifecycle','POST',payload);
-      lifecycleRequests.delete(key);
-      if(pending.epoch!==epoch||!sameDialog(route,currentDialog))return;
-      dialogPageCache.delete(pageCacheKey(route));forgetDialogPreview(route);
-      await openDialog(target,false,'',{userOpened:true,keepGroupSource:true,suppressRead:true});
-      listFlight=null;lastListAt=0;void refresh(false,false,{suppressRead:true});
-    }catch(error){
-      if([400,403,404,409,422].includes(error.status))lifecycleRequests.delete(key);
-      if(pending.epoch===epoch&&sameDialog(route,currentDialog)){
-        await openDialog(route,true,'',{suppressRead:true,preferGroupSource:true});
-        const status=$('operatorChatError');
-        if(sameDialog(route,currentDialog)&&status)status.textContent=error.message;
-      }
-    }finally{
-      if(groupReplySwitch===pending){
-        groupReplySwitch=null;
-        renderComposerSourcePicker();
-      }
-    }
-  }
-  function renderComposerSourcePicker(){
-    const slot=$('operatorComposerSource');if(!slot)return;
-    const entryActions=$('operatorAcceptAction'),activeActions=$('operatorActiveLifecycleActions');
-    entryActions.querySelector('[data-group-return]')?.remove();
-    activeActions.querySelector('[data-operator-lifecycle="leave_group"]')?.remove();
-    const composer=slot.closest('.operator-composer');
-    const switching=groupReplySwitch?.epoch===epoch&&groupReplySwitch.conversation===currentDialog?.conversation_id;
-    if(composer){
-      composer.inert=switching;
-      if(switching)composer.setAttribute('aria-busy','true');
-      else composer.removeAttribute('aria-busy');
-    }
-    const mergeRoutes=historyMergeReadRoutes(currentDialog).length?[]:historyMergeActionRoutes(currentDialog);
-    if(mergeRoutes.length){renderHistoryMergePicker(slot,currentDialog,mergeRoutes);return;}
-    delete slot.dataset.mergeActionScope;
-    const group=rows.find(row=>row.group_sources?.some(source=>sameDialog(source,currentDialog)));
-    const work=currentDialog?.lifecycle?.group_work;
-    const joinHost=work?.left?entryActions:slot;
-    const alternatives=member?.role==='owner'&&work?.role
-      ?(work.reply_sources||[]).filter(source=>!sameDialog(source,currentDialog)):[];
-    slot.classList.toggle('operator-group-composer-source',!!work);
-    let sources=activeGroupSources(group);
-    if(alternatives.length)sources=[currentDialog,...alternatives];
-    else if(work){
-      sources=work.sources?[...work.sources]:sources.filter(source=>source.lifecycle?.group_work?.id===work.id&&source.lifecycle.group_work.can_join);
-      if(work.can_join&&!sources.some(source=>sameDialog(source,currentDialog)))sources.push(currentDialog);
-    }
-    const currentAvailable=sources.some(source=>sameDialog(source,currentDialog));
-    slot.replaceChildren();slot.hidden=!sources.length||(sources.length<2&&currentAvailable);
-    if(work?.role||work?.can_join){
-      slot.hidden=false;
-      const actions=work.can_join?['join_group']:[];
-      if(work.can_leave)actions.push('leave_group');
-      if(work.role==='leader'&&work.colleagues?.length)actions.push('transfer_group');
-      for(const action of actions){
-        const button=document.createElement('button');button.type='button';button.className=work.can_join?'primary':'outline';
-        button.textContent=groupWorkText(action==='join_group'&&work.left?'return':action.replace('_group',''));button.dataset.operatorLifecycle=action;
-        button.onclick=()=>action==='transfer_group'?openGroupWorkModal(currentDialog):void lifecycleAction(currentDialog,action,button);
-        if(action==='join_group'){
-          button.toggleAttribute('data-group-return',Boolean(work.left));
-          joinHost.append(button);
-        }else if(action==='leave_group')activeActions.append(button);
-        else slot.append(button);
-      }
-      if((work.role&&!alternatives.length)||(sources.length<2&&currentAvailable)){
-        slot.hidden=!slot.childElementCount;
-        return;
-      }
-    }
-    if(work&&!work.role&&!currentAvailable&&sources.length===1){
-      const original=currentDialog, source=sources[0];
-      const button=document.createElement('button');button.type='button';button.className='primary';
-      button.textContent=[groupWorkText(work.left?'return':'join'),source.number].filter(Boolean).join(' ¬∑ ');
-      button.dataset.groupJoinSource='true';
-      button.toggleAttribute('data-group-return',Boolean(work.left));
-      button.onclick=async()=>{
-        if(!sameDialog(original,currentDialog)||button.disabled)return;
-        button.disabled=true;
-        if(!await openDialog(source,false,'',{keepGroupSource:true}))return;
-        const action=$('operatorConversationContent')?.querySelector('[data-operator-lifecycle="join_group"]');
-        if(action&&sameDialog(source,currentDialog)&&currentDialog.lifecycle?.group_work?.can_join)
-          await lifecycleAction(currentDialog,'join_group',action);
-      };
-      joinHost.append(button);
-      slot.hidden=!slot.childElementCount;
-      return;
-    }
-    if(slot.hidden)return;
-    const label=document.createElement('label');
-    if(alternatives.length)label.dataset.groupReplySource='true';
-    const select=document.createElement('select');select.id='operatorComposerSourceSelect';
-    select.setAttribute('aria-label',({ru:'–û—Ç–≤–µ—Ç–∏—Ç—å —á–µ—Ä–µ–∑',az:'Cavab m…ônb…ôyi',en:'Reply via'})[i18n.language]||'Reply via');
-    select.disabled=switching;
-    if(!currentAvailable){const option=document.createElement('option');option.value='';option.textContent=({ru:'–í—ã–±–µ—Ä–∏—Ç–µ –∏—Å—Ç–æ—á–Ω–∏–∫',az:'M…ônb…ô se√ßin',en:'Choose source'})[i18n.language]||'Choose source';option.disabled=true;option.selected=true;select.append(option);}
-    sources.forEach((source,index)=>{const option=document.createElement('option');option.value=String(index);option.textContent=[source.channel_name,source.number||source.lifecycle?.group_work?.number].filter(Boolean).join(' ¬∑ ');option.selected=sameDialog(source,currentDialog);select.append(option);});
-    const original=currentDialog;
-    select.onchange=()=>{
-      if(!sameDialog(original,currentDialog))return;
-      const candidate=sources[Number(select.value)];
-      if(alternatives.length){
-        const target=currentDialog.lifecycle?.group_work?.reply_sources?.find(source=>sameDialog(source,candidate));
-        if(target&&!sameDialog(target,currentDialog))void switchGroupReplySource(currentDialog,target);
-        else renderComposerSourcePicker();
-        return;
-      }
-      const available=work&&currentDialog.lifecycle?.group_work?.sources;
-      const fresh=(available||rows.flatMap(row=>row.group_sources||[row])).find(source=>candidate&&sameDialog(source,candidate));
-      if(!fresh||fresh.channel_active===false){renderComposerSourcePicker();return;}
-      if(sameDialog(fresh,currentDialog))return;
-      select.disabled=true;
-      void openDialog(fresh,false,'',{userOpened:true,keepGroupSource:true});
-    };
-    label.append(select);slot.append(label);
-  }
-  function dialogLoadingComposerMarkup(){
-    const message=esc(t('message'));
-    return `<div class="operator-composer operator-dialog-loading-composer"><div class="operator-dialog-loading-compose-row"><textarea id="chatText" data-operator-composer rows="1" aria-label="${message}" placeholder="${message}"></textarea><button type="button" id="sendChat" aria-label="${esc(t('send'))}" disabled>‚Üë</button></div></div>`;
-  }
-  function renderLoadingActions(route,content){
-    const composer=content.querySelector('.operator-dialog-loading-composer');
-    if(!composer||!route.lifecycle_enabled)return;
-    const primary=document.createElement('div'),active=document.createElement('div');
-    primary.id='operatorAcceptAction';primary.className='operator-accept-action';
-    active.id='operatorActiveLifecycleActions';active.className='operator-active-lifecycle-actions';
-    composer.before(primary);
-    composer.querySelector('.operator-dialog-loading-compose-row').append(active);
-    renderLifecycleActions(route,active,new Set(['accept','start','takeover','close','dismiss']));
-    content.querySelectorAll('[data-operator-lifecycle]').forEach(button=>{button.disabled=true;});
-  }
-  function bindDialogLoadingComposer(route){
-    const composer=$('chatText');if(!composer)return;
-    const key=contextKey('draft',route);
-    try{composer.value=route.compose_draft??sessionStorage.getItem(key)??'';}catch{}
-    const autosize=()=>{composer.style.height='auto';composer.style.height=Math.min(100,Math.max(54,composer.scrollHeight||54))+'px';composer.style.overflowY=composer.scrollHeight>composer.clientHeight?'auto':'hidden';};
-    composer.addEventListener('input',()=>{try{sessionStorage.setItem(key,composer.value);}catch{}autosize();});autosize();
-    if(route.provider==='connect'&&route.can_send===true&&hasRight('dialogs')&&!route.archive_read_only&&!route.owner_overview_read_only&&!route.search_overview_read_only&&!route.case_attachment)
-      window.tenantDialogQuickReplies?.attach(composer,route,()=>sameDialog(route,currentDialog)&&currentDialog?.can_send===true,()=>{});
-  }
-  function renderDialogSkeleton(route,receipt=null){
-    const header=$('operatorConversationHeader'),content=$('operatorConversationContent');
-    const existing=content?.querySelector('[data-operator-dialog]');
-    if(existing?.dataset.dialogKey===dialogKey(route)&&existing.dataset.cacheProvisional==='true'&&!existing.classList.contains('operator-dialog-cache-preview')){existing.setAttribute('aria-busy','true');return;}
-    const company=route.provider==='operator_widget'?widgetCompany(route):capabilities.dialog_company_binding===true
-      && !(route.archive_read_only&&member?.role!=='owner')
-      ? (route.company_binding?.company_name||route.dialog_company_name||''):'';
-    if(header)header.innerHTML=`<button type="button" class="operator-back-to-list" data-operator-back aria-label="${esc(t('backToList'))}" title="${esc(t('backToList'))}">‚Äπ</button><div class="operator-conversation-head-copy"><div class="operator-dialog-head"><div class="operator-dialog-title" role="heading" aria-level="2"><span class="operator-dialog-title-text" data-user-content>${esc(dialogTitle(route))}</span></div>${route.channel_name?`<span class="operator-channel-label" data-user-content>${esc(route.channel_name)}</span>`:''}${company?`<span id="operatorDialogCompanyName" title="${esc(company)}" data-user-content>${esc(company)}</span>`:''}<div class="operator-dialog-head-row"><span class="operator-agent-label" data-user-content>${esc(assignmentLabel(route))}</span></div></div></div><span class="sub" role="status">${esc(t('loading'))}</span>`;
-    if(receipt?.transcript&&window.tenantDialogOnlineCache?.remaining(receipt)>0&&content){
-      const shell=document.createElement('section');
-      shell.className='operator-dialog-shell operator-dialog-loading-with-composer';
-      shell.style.contain='layout style';
-      shell.dataset.operatorDialog='';shell.dataset.dialogKey=dialogKey(route);shell.dataset.cacheProvisional='true';
-      shell.setAttribute('aria-busy','true');
-      shell.innerHTML=`<p id="operatorChatError" class="operator-error" role="status"></p>${dialogLoadingComposerMarkup()}`;
-      shell.firstElementChild.after(receipt.transcript);
-      content.replaceChildren(shell);
-      renderLoadingActions(receipt.dialog,content);
-      bindDialogCachedComposer(route);
-      return;
-    }
-    if(existing?.classList.contains('operator-dialog-loading')&&existing.querySelector('.operator-dialog-loading-history')){
-      existing.dataset.dialogKey=dialogKey(route);
-      existing.setAttribute('aria-busy','true');
-      const error=existing.querySelector('#operatorChatError');if(error)error.textContent='';
-      existing.querySelector('#chatText')?._dialogCacheDraftController?.abort();
-      bindDialogCachedComposer(route);
-      return;
-    }
-    if(content){content.innerHTML=`<section data-operator-dialog data-dialog-key="${esc(dialogKey(route))}" data-cache-provisional="true" class="operator-dialog-shell operator-dialog-loading operator-dialog-loading-with-composer" aria-busy="true"><p id="operatorChatError" class="operator-error" role="status" aria-live="polite"></p><div class="operator-dialog-loading-history" aria-hidden="true"><span class="operator-dialog-skeleton-line"></span><span class="operator-dialog-skeleton-line"></span><span class="operator-dialog-skeleton-line"></span><span class="operator-dialog-skeleton-line"></span><span class="operator-dialog-skeleton-line"></span></div><p class="operator-dialog-skeleton-label" role="status" aria-live="polite">${esc(t('loading'))}</p>${dialogLoadingComposerMarkup()}</section>`;bindDialogCachedComposer(route);}
-  }
-  function cachedDialogMessageMarkup(route,page){
-    const messages=(Array.isArray(page?.messages)?page.messages:[]).slice(-DIALOG_PREVIEW_MESSAGES_LIMIT);
-    if(!messages.length)return esc(t('emptyHistory'));
-    const template=document.createElement('template');
-    template.innerHTML=messageMarkup(messages,route,{readOnly:true,canReply:()=>false,quoteItems:messages});
-    passiveDialogPreview(template.content);
-    return template.innerHTML;
-  }
-  function passiveDialogPreview(host){
-    // A read proof authorizes this transcript, not actions or media requests.
-    // Attachment hydration also explicitly skips provisional shells.
-    // Standalone read-only views expose downloads inline; a cached dialog
-    // keeps them in the same collapsed slot as its eventual live view.
-    for(const actions of host.querySelectorAll('[data-media-actions]'))actions.hidden=true;
-    for(const media of host.querySelectorAll('audio,video,source,img')){
-      if(media.tagName==='IMG'&&/^data:image\//.test(media.getAttribute('src')||''))continue;
-      media.removeAttribute('src');media.removeAttribute('srcset');media.removeAttribute('autoplay');
-    }
-    for(const button of host.querySelectorAll('button,input,select'))button.disabled=true;
-  }
-  function bindDialogCachedComposer(route){
-    const composer=$('chatText');if(!composer)return;
-    const key=contextKey('draft',route),controller=new AbortController();
-    composer._dialogCacheDraftController=controller;
-    composer.dataset.draftStorageKey=key;
-    try{composer.value=route.compose_draft??sessionStorage.getItem(key)??'';}catch{}
-    const autosize=()=>{composer.style.height='auto';composer.style.height=Math.min(180,Math.max(40,composer.scrollHeight||40))+'px';composer.style.overflowY=composer.scrollHeight>composer.clientHeight?'auto':'hidden';};
-    const primary=()=>window.tenantDialogComposer?.paintPreviewPrimary?.(composer.closest('.operator-composer')?.querySelector('[data-dialog-preview-primary]'),Boolean(composer.value.trim()));
-    composer.addEventListener('input',()=>{try{sessionStorage.setItem(composer.dataset.draftStorageKey||key,composer.value);}catch{}autosize();primary();},{signal:controller.signal});composer.style.height='40px';restoreCaseDraft(route,composer);if(composer.value)autosize();primary();
-  }
-  // Only fresh previews can be promoted: they have no live controls or
-  // listeners to rebind other than the provisional draft and scroll handlers.
-  const promotableDialogPreviews=new WeakSet();
-  function patchDialogPreviewNode(node,fresh){
-    if(node.id==='chatText')return; // Do not detach or rewrite the live editor.
-    if(node.nodeType!==1){if(node.nodeValue!==fresh.nodeValue)node.nodeValue=fresh.nodeValue;return;}
-    if(node.isEqualNode(fresh))return;
-    const refreshAttributes=(node,fresh)=>{
-      for(const {name} of [...node.attributes])if(!fresh.hasAttribute(name))node.removeAttribute(name);
-      for(const {name,value} of fresh.attributes)if(node.getAttribute(name)!==value)node.setAttribute(name,value);
-    };
-    const key=child=>{
-      if(child.nodeType!==1)return '';
-      if(child.id)return '#'+child.id;
-      if(child.matches('article[data-message-id]'))return 'message:'+child.dataset.messageId;
-      if(child.hasAttribute('data-message-day'))return 'day:'+child.getAttribute('aria-label');
-      const className=[...child.classList].find(name=>name.startsWith('operator-'));
-      return className?child.tagName+':'+className:'';
-    };
-    refreshAttributes(node,fresh);
-    const old=[...node.childNodes],byKey=new Map();
-    for(const child of old){const id=key(child);if(id){const candidates=byKey.get(id)||[];candidates.push(child);byKey.set(id,candidates);}}
-    const selected=new Set(),ordered=[];
-    for(const [index,child] of [...fresh.childNodes].entries()){
-      const id=key(child),candidate=id?byKey.get(id)?.find(item=>!selected.has(item)):old[index];
-      const before=candidate&&!selected.has(candidate)&&candidate.nodeType===child.nodeType&&candidate.nodeName===child.nodeName&&(!id?!key(candidate):true)?candidate:null;
-      if(before){patchDialogPreviewNode(before,child);ordered.push(before);selected.add(before);}
-      else ordered.push(child);
-    }
-    for(const child of old)if(!selected.has(child))child.remove();
-    let cursor=node.firstChild;
-    for(const child of ordered){
-      if(child===cursor)cursor=cursor.nextSibling;
-      else node.insertBefore(child,cursor);
-    }
-  }
-  function promoteDialogPreview(shell,markup){
-    const template=document.createElement('template');template.innerHTML=markup;
-    const chat=shell.querySelector('#chatRows');chat._dialogCacheScrollController?.abort();
-    delete chat._dialogCacheScrollController;
-    promotableDialogPreviews.delete(shell);
-    patchDialogPreviewNode(shell,template.content.firstElementChild);
-  }
-  const hasDialogSourceTabs=route=>!route.case_attachment&&(route.provider==='operator_widget'||route.provider==='connect'&&(
-    route.can_add_internal_comment===true||capabilities.operator_widget===true&&(route.wecall||/@(s\.whatsapp\.net|g\.us|lid)$/i.test(route.conversation_id||''))));
-  function renderDialogPreviewControls(route,shell){
-    // This route comes from the current authorized list. State selects a
-    // decorative label only; cached permissions, revisions and handlers are
-    // never restored. The full response owns all executable actions.
-    const composer=shell.querySelector('.operator-composer');
-    shell.querySelector('[data-dialog-preview-tabs]')?.remove();
-    if(composer&&hasDialogSourceTabs(route))composer.insertAdjacentHTML('beforebegin',
-      window.tenantDialogSourceTabs?.previewMarkup?.({source:route.provider==='operator_widget'?'widget':'whatsapp'})||'');
-    for(const id of ['operatorAcceptAction','operatorActiveLifecycleActions'])shell.querySelector('#'+id)?.replaceChildren();
-    const state=route.lifecycle_enabled&&route.lifecycle?.state;
-    const action=['closed','dismissed'].includes(state)?'start':state==='waiting'?'accept':state==='accepted'?'close':'';
-    if(action){
-      const button=document.createElement('button');button.type='button';button.disabled=true;
-      button.className=action==='close'?'outline':'primary';button.dataset.dialogPreviewLifecycle=action;button.dataset.operatorLifecycle=action;
-      button.textContent=lifecycleText(action);decorateLifecycleAction(button,action);
-      shell.querySelector(action==='close'?'#operatorActiveLifecycleActions':'#operatorAcceptAction')?.append(button);
-    }
-    for(const button of shell.querySelectorAll('button,input,select'))button.disabled=true;
-  }
-  function renderDialogCachedPreview(route,page,{newShell=false,receiptTranscript=null}={}){
-    const content=$('operatorConversationContent'),header=$('operatorConversationHeader');
-    if(!content)return;
-    const key=dialogKey(route),existing=content.querySelector('[data-operator-dialog]');
-    if(existing?.dataset.dialogKey===key&&existing.dataset.cacheProvisional==='true'&&existing.classList.contains('operator-dialog-cache-preview')){
-      existing.setAttribute('aria-busy','true');historyRefreshError('');
-      return;
-    }
-    if(header){
-      header.className='operator-conversation-header';header.dataset.dialogPreviewHeader='true';header.innerHTML=dialogHeadMarkup(route);
-      const identity=header.querySelector('.operator-conversation-head-copy');if(identity)identity.inert=true;
-      for(const button of header.querySelectorAll('button:not([data-operator-back])'))button.disabled=true;
-      hydrateAvatars();
-    }
-    const cachedHistory=receiptTranscript?'':cachedDialogMessageMarkup(route,page);
-    if(!newShell&&existing?.querySelector('#chatRows')){
-      existing.dataset.dialogKey=key;existing.dataset.cacheProvisional='true';existing.classList.add('operator-dialog-cache-preview');existing.classList.remove('operator-dialog-loading');existing.setAttribute('aria-busy','true');
-      const chat=existing.querySelector('#chatRows');chat.dataset.dialogScrollRestoring='true';chat.innerHTML=cachedHistory;chat.dataset.scrollStorageKey=contextKey('scroll',route);
-      if(chat.dataset.dialogScrollBound!=='true'){chat.dataset.dialogScrollBound='true';chat.addEventListener('scroll',()=>{if(chat.dataset.dialogScrollRestoring==='true')return;try{sessionStorage.setItem(chat.dataset.scrollStorageKey||contextKey('scroll',currentDialog),String(chat.scrollTop));}catch{}});}
-      const error=existing.querySelector('#operatorChatError');error?.replaceChildren();
-      for(const id of ['operatorEarlier','operatorLatestIncoming','operatorNewMessages']){const button=existing.querySelector('#'+id);if(button){button.hidden=true;button.disabled=true;}}
-      for(const id of ['operatorAIReplyStatus','operatorSendReason']){const status=existing.querySelector('#'+id);if(status)status.textContent='';}
-      existing.querySelector('#operatorAIContextUsage')?.setAttribute('hidden','');existing.querySelector('#operatorAcceptAction')?.replaceChildren();
-      const source=existing.querySelector('#operatorComposerSource');if(source){source.hidden=true;source.replaceChildren();}
-      const quote=existing.querySelector('#operatorReplyQuote');if(quote){quote.hidden=true;quote.replaceChildren();}
-      const composer=existing.querySelector('#chatText');composer?._dialogCacheDraftController?.abort();
-      if(composer){const draftKey=contextKey('draft',route);composer.dataset.draftStorageKey=draftKey;try{composer.value=route.compose_draft??sessionStorage.getItem(draftKey)??'';}catch{composer.value=route.compose_draft||'';}composer.style.height='40px';}
-      const send=existing.querySelector('#sendChat');if(send){send.disabled=true;send.textContent='‚Üë';}
-      existing.querySelector('#operatorActiveLifecycleActions')?.replaceChildren();
-      const copilot=existing.querySelector('#operatorCopilot');if(copilot)copilot.hidden=true;
-      const backdrop=existing.querySelector('#operatorCopilotBackdrop');if(backdrop)backdrop.hidden=true;
-      if(composer?._dialogAutosize){restoreCaseDraft(route,composer);afterLayout(()=>setTimeout(()=>{if(composer.isConnected)composer._dialogAutosize();},0));}else bindDialogCachedComposer(route);
-    }else{
-      content.innerHTML=dialogShellMarkup({...page,dialog:route},{firstMarkup:cachedHistory,preview:true});
-      promotableDialogPreviews.add(content.firstElementChild);
-      bindDialogCachedComposer(route);
-    }
-    const chat=$('chatRows');if(chat){
-      if(receiptTranscript){
-        // The receipt owns its detached read-only snapshot; the mounted view
-        // may gain live controls only after the server confirms this route.
-        const snapshot=receiptTranscript.firstElementChild.cloneNode(true);
-        passiveDialogPreview(snapshot);
-        chat.replaceChildren(...snapshot.childNodes);
-      }
-      const shell=content.querySelector('[data-operator-dialog]'),scrollKey=contextKey('scroll',route);
-      chat.inert=true;passiveDialogPreview(chat);syncMessageDays(chat);
-      renderDialogPreviewControls(route,shell);
-      chat.dataset.dialogScrollRestoring='true';
-      chat.dataset.scrollStorageKey=scrollKey;
-      if(promotableDialogPreviews.has(shell)){
-        const controller=new AbortController();chat._dialogCacheScrollController=controller;
-        chat.addEventListener('scroll',()=>{
-          if(chat.dataset.dialogScrollRestoring==='true')return;
-          try{sessionStorage.setItem(scrollKey,String(chat.scrollTop));}catch{}
-        },{signal:controller.signal});
-      }
-      try{sessionStorage.removeItem(scrollKey);}catch{}
-      chat.scrollTop=chat.scrollHeight;
-      const initialTop=chat.scrollTop;
-      afterLayout(()=>{
-        if(!chat.isConnected||!sameDialog(route,currentDialog)||shell.dataset.cacheProvisional!=='true')return;
-        if(Math.abs(chat.scrollTop-initialTop)<1)chat.scrollTop=chat.scrollHeight;
-        chat.dataset.dialogScrollRestoring='false';
-      });
-    }
-  }
-  function showCachedDialogRefreshError(route,error){
-    const content=$('operatorConversationContent'),shell=content?.querySelector('[data-cache-provisional="true"]');
-    if(!shell||!sameDialog(route,currentDialog))return;
-    const status=Number(error?.status),denied=status===401||status===403||status===404||status===409||status===410||(status>=400&&status<500&&!([408,425,429].includes(status)));
-    if(denied){
-      dialogPageCache.delete(pageCacheKey(route));forgetDialogPreview(route);
-      const message=error?.message||t('noAccess');$('chatText')?._dialogCacheDraftController?.abort();
-      content.innerHTML=`<section class="operator-dialog-shell" data-dialog-key="${esc(dialogKey(route))}" role="status"><p class="operator-error">${esc(message)}</p></section>`;
-      return;
-    }
-    let warning=$('operatorHistoryRefreshError');
-    if(!warning){warning=document.createElement('div');warning.id='operatorHistoryRefreshError';warning.className='operator-error';warning.setAttribute('role','status');warning.setAttribute('aria-live','polite');shell.querySelector('#operatorChatError')?.before(warning);}
-    warning.replaceChildren(document.createTextNode(({ru:'–ù–µ —É–¥–∞–ª–æ—Å—å –æ–±–Ω–æ–≤–∏—Ç—å –¥–∏–∞–ª–æ–≥. –ß–µ—Ä–Ω–æ–≤–∏–∫ —Å–æ—Ö—Ä–∞–Ω—ë–Ω. ',az:'Dialoqu yenil…ôm…ôk m√ºmk√ºn olmadƒ±. Qaralama saxlanƒ±ldƒ±. ',en:'Could not refresh the conversation. Your draft is saved. '})[i18n.language]||'Could not refresh the conversation. Your draft is saved. '));
-    const retry=document.createElement('button');retry.type='button';retry.className='outline';retry.textContent=({ru:'–ü–æ–≤—Ç–æ—Ä–∏—Ç—å',az:'Yenid…ôn yoxla',en:'Retry'})[i18n.language]||'Retry';
-    const owner=identity(member);retry.onclick=()=>{if(owner!==identity(member)||!sameDialog(route,currentDialog)||!retry.isConnected)return;void openDialog({...currentDialog},true,'',{keepGroupSource:true});};warning.append(retry);
-  }
-  function applyReadToDialogRows(targets){
-    const key=route=>[route?.provider||'connect',String(route?.channel_id||''),String(route?.conversation_id||''),String(route?.lead_id||'')].join('\u0000');
-    const selected=new Set((targets||[]).map(key));let removed=0,changed=false;
-    rows=rows.map(row=>{
-      if(row.group_sources?.length){
-        const unreadSources=row.group_sources.filter(source=>Number(source.unread_count)>0);
-        if(!unreadSources.length||unreadSources.some(source=>!selected.has(key(source))))return row;
-        removed+=Number(row.unread_count)||0;changed=true;
-        return {...row,unread_count:0,group_sources:row.group_sources.map(source=>({...source,unread_count:0}))};
-      }
-      if(!selected.has(key(row)))return row;
-      removed+=Number(row.unread_count)||0;changed=true;
-      return {...row,unread_count:0};
-    });
-    if(changed){if(lastUnreadCount!==null)badge(Math.max(0,lastUnreadCount-removed));renderRows(false,true);}
-    return changed;
-  }
-  async function markDialogReadIfVisible(page=currentPage){
-    const route=page?.dialog,chat=$('chatRows'),messages=page?.messages||[],last=messages[messages.length-1],readId=Object.prototype.hasOwnProperty.call(page||{},'read_through_message_id')?page.read_through_message_id:last?.id;
-    const groupTargets=page?.group_read_targets;
-    if(!route||route.archive_read_only||(embeddedConversation?.supportCase&&route.search_overview_read_only)||!last?.id||!(readId||groupTargets?.length)||displayedPage!==page||!chat?.isConnected||document.hidden||!inDialogsView()||!sameDialog(route,currentDialog))return;
-    if(!atBottom(chat))return;
-    if(page.anchor_message_id&&String(page.anchor_message_id)!==String(last.id))return;
-    const owner=identity(member),generation=epoch,key=owner+':'+generation+':'+dialogKey(route);
-    const signature=groupTargets?.length?JSON.stringify(groupTargets.map(item=>item.message_id)):readId;
-    if(readMarkers.get(key)===signature||readInFlight.has(key))return;
-    readInFlight.add(key);
-    try{
-      const targets=groupTargets?.length?groupTargets:[{provider:route.provider||'connect',lead_id:route.lead_id,channel_id:route.channel_id||'',conversation_id:route.conversation_id||'',message_id:readId,...(route.search_overview_read_only===true?{search_overview:true,search:route.search_overview_query}:{})}];
-      for(const target of targets){
-        if(owner!==identity(member)||generation!==epoch||!sameDialog(route,currentDialog))return;
-        await api('dialogs/read','POST',target);
-      }
-      readMarkers.set(key,signature);
-      if(owner===identity(member)){const refreshForStaleList=readRefreshAfterListFlight;readRefreshAfterListFlight=false;try{localStorage.setItem(readSyncKey(),String(Date.now())+':'+crypto.randomUUID());}catch{}listRevision++;listFlight=null;lastListAt=0;applyReadToDialogRows(targets);if(refreshForStaleList&&$('view-dialogs')?.classList.contains('active'))void refresh();}
-    }
-    catch(error){const status=$('operatorChatError');if(status&&owner===identity(member)&&sameDialog(route,currentDialog))status.textContent=error.message;}
-    finally{readInFlight.delete(key);if(readMarkers.get(key)===signature&&owner===identity(member)&&sameDialog(route,currentDialog)&&currentPage!==page)void markDialogReadIfVisible(currentPage);}
-  }
-  function messageAuthor(m){
-    // Older display snapshots omitted the type and sometimes the name.
-    // Missing metadata does not prove a sender role or a system event.
-    if(!m.author_type)return m.author_name||({ru:'–û—Ç–ø—Ä–∞–≤–∏—Ç–µ–ª—å',az:'G√∂nd…ôr…ôn',en:'Sender'})[i18n.language]||'Sender';
-    if(m.author_type==='linked_phone')return 'WhatsApp';
-    if(m.author_type==='ai')return t('aiAgent');
-    if(m.sending_number)return `${m.author_name||t('operator')} ¬∑ ${m.sending_number}`;
-    if(m.author_type==='operator'){
-      if(m.author_name==='Unknown sender')return m.author_name;
-      if((m.crm_employee_author||m.participant_jid)&&m.author_name&&!['Operator','WhatsApp operator'].includes(m.author_name))return m.author_name;
-      return t('operator');
-    }
-    if(m.author_type==='employee')return `${m.author_name||t('groupParticipant')} ¬∑ ${t('employee')}`;
-    if(m.author_type==='participant')return m.author_name||t('groupParticipant');
-    if(m.author_type==='customer')return m.author_name||t('customer');
-    return t('system');
-  }
-  function mediaLabel(m){return m.message_type==='image'?t('photo'):['audio','voice'].includes(m.message_type)?t('voiceMessage'):m.message_type==='video'?t('video'):m.message_type==='document'?t('file'):t('attachment');}
-  const attachmentName=m=>String(m.media_filename||m.file_name||'').trim();
-  const attachmentStem=name=>name.replace(/\.[a-z0-9]{1,12}$/i,'');
-  function technicalAttachmentName(name,id){
-    return /^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i.test(attachmentStem(name))||
-      !!id&&(name===id||attachmentStem(name)===id);
-  }
-  const isAttachmentMessage=m=>m?.source==='connect'&&m.external_id&&!['text','call_recording','call_missed','call_rejected','call_invalidated','call_observed'].includes(m.message_type);
-  function attachmentCaption(m){
-    const body=String(m.body||''),text=body.trim();
-    return text===attachmentName(m)||technicalAttachmentName(text,m.external_id)?'':body;
-  }
-  function attachmentLabel(m,servedName='',mime=''){
-    const stored=attachmentName(m),name=stored||servedName;
-    const declared=attachmentStem(servedName).toLowerCase()==='attachment'?'':servedName;
-    const original=[stored,declared].find(value=>value&&!technicalAttachmentName(value,m.external_id));
-    if(original)return original;
-    const type=String(mime||m.media_mime_type||m.media_content_type||'').toLowerCase();
-    const extension=(name||attachmentCaption(m)||String(m.body||'')).match(/\.([a-z0-9]+)$/i)?.[1]?.toLowerCase();
-    const key=type==='application/pdf'||extension==='pdf'?'pdf':
-      m.message_type==='image'||type.startsWith('image/')?'image':
-      m.message_type==='video'||type.startsWith('video/')?'video':
-      ['audio','voice','voice_message','ptt'].includes(m.message_type)||type.startsWith('audio/')?'audio':'attachment';
-    return ({
-      ru:{pdf:'–î–æ–∫—É–º–µ–Ω—Ç PDF',image:'–ò–∑–æ–±—Ä–∞–∂–µ–Ω–∏–µ',video:'–í–∏–¥–µ–æ',audio:'–ì–æ–ª–æ—Å–æ–≤–æ–µ',attachment:'–í–ª–æ–∂–µ–Ω–∏–µ'},
-      az:{pdf:'PDF s…ôn…ôdi',image:'≈û…ôkil',video:'Video',audio:'S…ôsli mesaj',attachment:'Qo≈üma'},
-      en:{pdf:'PDF document',image:'Image',video:'Video',audio:'Voice message',attachment:'Attachment'}
-    }[i18n.language]||{})[key]||mediaLabel(m);
-  }
-  const quotedMessagePreview=m=>['contact','location'].includes(m.message_type)?sharedMessageCopy()[m.message_type]:isAttachmentMessage(m)?attachmentCaption(m)||attachmentLabel(m):m.body||mediaLabel(m);
+N¬àBàù[ò›[€à\]Qö[\í[ôXÿ]‹ä
+^ÿ€€ú›ò[Y\œYö[\î€ò\⁄›
 
-  function sharedMessageMarkup(message){
-    const copy=sharedMessageCopy(),kind=message.message_type;
-    let content='';
-    if(kind==='contact'&&Array.isArray(message.contacts)){
-      content=message.contacts.filter(contact=>contact&&typeof contact==='object').map(contact=>{
-        const phones=Array.isArray(contact.phones)?contact.phones.filter(phone=>typeof phone==='string'&&/^\+?\d{3,20}$/.test(phone)):[];
-        return `<div>${contact.name?`<div data-user-content>${esc(contact.name)}</div>`:''}${phones.map(phone=>`<div><a href="tel:${esc(phone)}">${esc(phone)}</a></div>`).join('')}</div>`;
-      }).join('');
-    }else if(kind==='location'&&message.location){
-      const {latitude,longitude,name,address}=message.location;
-      if(Number.isFinite(latitude)&&Number.isFinite(longitude)&&Math.abs(latitude)<=90&&Math.abs(longitude)<=180){
-        const point=`${latitude}, ${longitude}`;
-        const link='https://www.google.com/maps/search/?api=1&query='+encodeURIComponent(point);
-        content=`${name?`<div data-user-content>${esc(name)}</div>`:''}<div data-user-content>${esc(address||point)}</div><a href="${esc(link)}" target="_blank" rel="noopener noreferrer">${esc(copy.map)}</a>`;
-      }
-    }
-    return `<div class="operator-media-card" data-shared-message="${kind}"><strong>${esc(copy[kind])}</strong>${content}</div>`;
-  }
-  function mediaAnalysisLabel(message){
-    const audio=['audio','voice','voice_message','ptt'].includes(String(message.message_type||'').toLowerCase());
-    const state=message.has_transcription?'completed':audio&&(!message.analysis_state||['completed','not_requested'].includes(message.analysis_state))?'no_transcript':message.analysis_state||'not_requested';
-    const labels={no_transcript:{ru:'–ù–µ—Ç —Å–æ—Ö—Ä–∞–Ω—ë–Ω–Ω–æ–π —Ç—Ä–∞–Ω—Å–∫—Ä–∏–ø—Ü–∏–∏',az:'Saxlanmƒ±≈ü transkripsiya yoxdur',en:'No saved transcript'},file_unavailable:{ru:'–§–∞–π–ª –Ω–µ –∑–∞–≥—Ä—É–∂–µ–Ω',az:'Fayl y√ºkl…ônm…ôyib',en:'File could not be loaded'},unsupported:{ru:'–§–æ—Ä–º–∞—Ç –Ω–µ –ø–æ–¥–¥–µ—Ä–∂–∏–≤–∞–µ—Ç—Å—è',az:'Format d…ôst…ôkl…ônmir',en:'Unsupported format'},transcription_unavailable:{ru:'–¢—Ä–∞–Ω—Å–∫—Ä–∏–ø—Ü–∏—è –Ω–µ–¥–æ—Å—Ç—É–ø–Ω–∞',az:'Transkripsiya …ôl√ßatan deyil',en:'Transcription unavailable'},completed:{ru:'–¢—Ä–∞–Ω—Å–∫—Ä–∏–ø—Ü–∏—è —Å–æ—Ö—Ä–∞–Ω–µ–Ω–∞',az:'Transkripsiya saxlanƒ±lƒ±b',en:'Transcript saved'},pending:{ru:'–û–∂–∏–¥–∞–µ—Ç AI-–∞–Ω–∞–ª–∏–∑–∞',az:'AI t…ôhlilini g√∂zl…ôyir',en:'Awaiting AI analysis'},processing:{ru:'AI-–∞–Ω–∞–ª–∏–∑ –≤—ã–ø–æ–ª–Ω—è–µ—Ç—Å—è',az:'AI t…ôhlili aparƒ±lƒ±r',en:'AI analysis in progress'},failed:{ru:'–û—à–∏–±–∫–∞ AI-–∞–Ω–∞–ª–∏–∑–∞',az:'AI t…ôhlili x…ôtasƒ±',en:'AI analysis failed'},disabled:{ru:'AI-–∞–Ω–∞–ª–∏–∑ –æ—Ç–∫–ª—é—á—ë–Ω',az:'AI t…ôhlili s√∂nd√ºr√ºl√ºb',en:'AI analysis disabled'},not_required:{ru:'AI-–∞–Ω–∞–ª–∏–∑ –Ω–µ —Ç—Ä–µ–±—É–µ—Ç—Å—è',az:'AI t…ôhlili t…ôl…ôb olunmur',en:'AI analysis not required'},not_requested:{ru:'AI-–∞–Ω–∞–ª–∏–∑ –Ω–µ –∑–∞–ø—É—Å–∫–∞–ª—Å—è',az:'AI t…ôhlili ba≈üladƒ±lmayƒ±b',en:'AI analysis has not been requested'}};
-    labels.visual_completed={ru:'–ê–Ω–∞–ª–∏–∑ –≤–ª–æ–∂–µ–Ω–∏—è —Å–æ—Ö—Ä–∞–Ω—ë–Ω',az:'∆èlav…ônin t…ôhlili saxlanƒ±lƒ±b',en:'Attachment analysis saved'};
-    labels.visual_partial={ru:'–°–æ—Ö—Ä–∞–Ω—ë–Ω —á–∞—Å—Ç–∏—á–Ω—ã–π –∞–Ω–∞–ª–∏–∑ –≤–ª–æ–∂–µ–Ω–∏—è',az:'∆èlav…ônin qism…ôn t…ôhlili saxlanƒ±lƒ±b',en:'Partial attachment analysis saved'};
-    return (labels[state]||labels.not_requested)[i18n.language];
-  }
-  function mediaAction(m){return m.message_type==='image'?t('openPhoto'):['audio','voice'].includes(m.message_type)?t('openAudio'):m.message_type==='video'?t('openVideo'):t('viewAttachment');}
-  function duration(value){const seconds=Number(value);if(!Number.isFinite(seconds)||seconds<0)return '';const whole=Math.round(seconds);return String(Math.floor(whole/60)).padStart(1,'0')+':'+String(whole%60).padStart(2,'0');}
-  function mediaSize(value){const bytes=Number(value);if(!Number.isSafeInteger(bytes)||bytes<=0)return t('mediaSizeUnknown');if(bytes<1024)return `${bytes} B`;if(bytes<1024*1024)return `${Math.round(bytes/1024)} KB`;return `${(bytes/(1024*1024)).toFixed(1)} MB`;}
-  function audioDiagnostics(message){
-    if(message.source!=='connect'||!['audio','voice','voice_message','ptt'].includes(String(message.message_type||'').toLowerCase()))return '';
-    const copy={ru:{title:'–î–∏–∞–≥–Ω–æ—Å—Ç–∏–∫–∞ –∞—É–¥–∏–æ',empty:'–ù–µ—Ç —Å–æ—Ö—Ä–∞–Ω—ë–Ω–Ω–æ–π –ø—Ä–∏—á–∏–Ω—ã –∞–Ω–∞–ª–∏–∑–∞',status:'–°—Ç–∞—Ç—É—Å',code:'–ö–æ–¥',stage:'–≠—Ç–∞–ø',at:'–ó–∞–ø–∏—Å—å',receipt:'–°–æ—Ö—Ä–∞–Ω—ë–Ω–Ω—ã–π –∞–Ω–∞–ª–∏–∑',missingReceipt:'–ò—Å—Ö–æ–¥–Ω–∞—è –∑–∞–ø–∏—Å—å –∞–Ω–∞–ª–∏–∑–∞ –Ω–µ —Å–æ—Ö—Ä–∞–Ω–µ–Ω–∞',proof:'–°–±–æ–π –¥–æ AI –≤ —ç—Ç–æ–π –∑–∞–ø–∏—Å–∏ –ø–æ–¥—Ç–≤–µ—Ä–∂–¥—ë–Ω',yes:'–î–∞',no:'–ù–µ –ø–æ–¥—Ç–≤–µ—Ä–∂–¥—ë–Ω'},az:{title:'S…ôs diaqnostikasƒ±',empty:'T…ôhlilin s…ôb…ôbi saxlanmayƒ±b',status:'Status',code:'Kod',stage:'M…ôrh…ôl…ô',at:'Qeyd',receipt:'Saxlanmƒ±≈ü t…ôhlil',missingReceipt:'ƒ∞lkin t…ôhlil qeydi saxlanmayƒ±b',proof:'Bu qeydd…ô AI-d…ôn …ôvv…ôl x…ôta t…ôsdiql…ônib',yes:'B…ôli',no:'T…ôsdiql…ônm…ôyib'},en:{title:'Audio diagnostics',empty:'No saved analysis reason',status:'Status',code:'Code',stage:'Stage',at:'Record',receipt:'Saved analysis receipt',missingReceipt:'No original analysis receipt saved',proof:'Pre-AI failure of this receipt is proven',yes:'Yes',no:'Not proven'}}[i18n.language]||{title:'Audio diagnostics',empty:'No saved analysis reason',status:'Status',code:'Code',stage:'Stage',at:'Record',receipt:'Saved analysis receipt',missingReceipt:'No original analysis receipt saved',proof:'Pre-AI failure of this receipt is proven',yes:'Yes',no:'Not proven'};
-    const diagnostic=message.analysis_diagnostic,receipt=message.analysis_receipt_diagnostic;
-    const saved=receipt?`<hr><strong>${esc(copy.receipt)}</strong><div>${esc(copy.status)}: ${esc(receipt.status)}</div><div>${esc(copy.code)}: ${esc(receipt.code)}</div><div>${esc(copy.stage)}: ${esc(receipt.stage)}</div><div>${esc(copy.at)}: ${esc(i18n.date(receipt.at))}</div><div>${esc(copy.proof)}: ${esc(receipt.pre_dispatch_proven===true?copy.yes:copy.no)}</div>`:`<div>${esc(copy.missingReceipt)}</div>`;
-    return `<details data-audio-diagnostic data-audio-message-id="${esc(message.id||message.external_id||'')}"><summary>${esc(copy.title)} ¬∑ ${esc(i18n.date(message.happened_at||message.created_at))}</summary><div>ID: <code>${esc(message.external_id||'')}</code></div>${diagnostic?`<div>${esc(copy.status)}: ${esc(diagnostic.status||'unknown')}</div><div>${esc(copy.code)}: ${esc(diagnostic.code||'unknown')}</div>${mediaAdmissionReason(diagnostic.code)?`<div>${esc(mediaAdmissionReason(diagnostic.code))}</div>`:''}<div>${esc(copy.stage)}: ${esc(diagnostic.stage||'unknown')}</div>${diagnostic.at?`<div>${esc(copy.at)}: ${esc(i18n.date(diagnostic.at))}</div>`:''}`:`<div>${esc(copy.empty)}</div>`}${saved}</details>`;
-  }
-  function attachmentUrl(item,route,download=false){const leadId=item.source_lead_id||route?.lead_id;if(!leadId||!item.external_id)return '';const guard=route?.case_attachment;const query=new URLSearchParams({lead_id:String(leadId),message_id:String(item.external_id),channel_id:String(item.source_channel_id||route?.channel_id||''),conversation_id:String(item.source_conversation_id||route?.conversation_id||''),expected_tenant_id:String(member?.tenant_id||''),expected_user_id:String(member?.telegram_id||''),...(route?.owner_overview_read_only===true?{owner_overview:'1'}:{}),...(route?.observed_operator_id?{observed_operator_id:route.observed_operator_id}:{}),...(route?.search_overview_read_only===true?{search_overview:'1',search:String(route.search_overview_query||searchValue($('operatorSearch'))).trim()}:{}),...(download?{download:'1'}:{}),...(download&&guard&&String(item.id)===guard.message_id?{case_id:guard.case_id,case_message_id:guard.message_id,case_version:String(guard.version)}:{})});return '/api/platform/crm/chat/attachment?'+query;}
-  const photoLoadLabel=()=>({ru:'–ù–∞–∂–º–∏—Ç–µ, —á—Ç–æ–±—ã –∑–∞–≥—Ä—É–∑–∏—Ç—å —Ñ–æ—Ç–æ',az:'≈û…ôkli y√ºkl…ôm…ôk √º√ß√ºn toxunun',en:'Tap to load photo'}[i18n.language]||'Tap to load photo');
-  function photoPreviewMarkup(message){const thumbnail=String(message.media_thumbnail||''),safe=thumbnail.length<=24023&&/^data:image\/(?:jpeg|png|webp);base64,[A-Za-z0-9+/]+=*$/.test(thumbnail);return `${safe?`<img data-media-thumbnail src="${esc(thumbnail)}" alt="">`:`<svg data-photo-placeholder aria-hidden="true" width="48" height="48" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.3"><rect x="3" y="3" width="18" height="18" rx="3"/><circle cx="8" cy="8" r="2"/><path d="m3 17 6-6 4 4 3-3 5 5"/></svg>`}<span>${esc(t('photo'))}</span><small>${esc(photoLoadLabel())}</small>`;}
-  function missedCallLabel(video){return ({ru:video?'–ü—Ä–æ–ø—É—â–µ–Ω–Ω—ã–π –≤–∏–¥–µ–æ–∑–≤–æ–Ω–æ–∫':'–ü—Ä–æ–ø—É—â–µ–Ω–Ω—ã–π –∑–≤–æ–Ω–æ–∫',az:video?'Buraxƒ±lmƒ±≈ü videoz…ông':'Buraxƒ±lmƒ±≈ü z…ông',en:video?'Missed video call':'Missed call'}[i18n.language]||'Missed call');}
-  function rejectedCallLabel(video){return ({ru:video?'–û—Ç–∫–ª–æ–Ω—ë–Ω–Ω—ã–π –≤—Ö–æ–¥—è—â–∏–π –≤–∏–¥–µ–æ–∑–≤–æ–Ω–æ–∫':'–û—Ç–∫–ª–æ–Ω—ë–Ω–Ω—ã–π –≤—Ö–æ–¥—è—â–∏–π –∑–≤–æ–Ω–æ–∫',az:video?'R…ôdd edilmi≈ü daxil olan videoz…ông':'R…ôdd edilmi≈ü daxil olan z…ông',en:video?'Rejected incoming video call':'Rejected incoming call'}[i18n.language]||'Rejected incoming call');}
-  function observedCallLabel(video){return ({ru:video?'–í—Ö–æ–¥—è—â–∏–π –≤–∏–¥–µ–æ–∑–≤–æ–Ω–æ–∫ ¬∑ —Ä–µ–∑—É–ª—å—Ç–∞—Ç –Ω–µ–∏–∑–≤–µ—Å—Ç–µ–Ω':'–í—Ö–æ–¥—è—â–∏–π –∑–≤–æ–Ω–æ–∫ ¬∑ —Ä–µ–∑—É–ª—å—Ç–∞—Ç –Ω–µ–∏–∑–≤–µ—Å—Ç–µ–Ω',az:video?'Daxil olan videoz…ông ¬∑ n…ôtic…ô m…ôlum deyil':'Daxil olan z…ông ¬∑ n…ôtic…ô m…ôlum deyil',en:video?'Incoming video call ¬∑ outcome unknown':'Incoming call ¬∑ outcome unknown'}[i18n.language]||'Incoming call ¬∑ outcome unknown');}
-  function invalidatedCallLabel(video){return ({ru:video?'–°—Ç–∞—Ç—É—Å –≤–∏–¥–µ–æ–∑–≤–æ–Ω–∫–∞ —É—Ç–æ—á–Ω—ë–Ω':'–°—Ç–∞—Ç—É—Å –∑–≤–æ–Ω–∫–∞ —É—Ç–æ—á–Ω—ë–Ω',az:video?'Videoz…ôngin statusu d…ôqiql…ô≈üdirildi':'Z…ôngin statusu d…ôqiql…ô≈üdirildi',en:video?'Video call status corrected':'Call status corrected'}[i18n.language]||'Call status corrected');}
-  function callRecordingCopy(){const labels={
-    ru:{inbound:'–í—Ö–æ–¥—è—â–∏–π –∑–≤–æ–Ω–æ–∫ WhatsApp',outbound:'–ò—Å—Ö–æ–¥—è—â–∏–π –∑–≤–æ–Ω–æ–∫ WhatsApp',unknown:'–ó–≤–æ–Ω–æ–∫ WhatsApp',gaps:'–í–æ–∑–º–æ–∂–Ω—ã –ø—Ä–æ–ø—É—Å–∫–∏ –∞—É–¥–∏–æ',expired:'–°—Ä–æ–∫ —Ö—Ä–∞–Ω–µ–Ω–∏—è –∑–∞–ø–∏—Å–∏ –∏—Å—Ç—ë–∫',archived:'–ü—Ä–∏–≤—è–∑–∞–Ω–æ –≤–ª–∞–¥–µ–ª—å—Ü–µ–º –∫ –∞—Ä—Ö–∏–≤–Ω–æ–º—É –¥–∏–∞–ª–æ–≥—É',source:'–ò—Å—Ç–æ—á–Ω–∏–∫'},
-    az:{inbound:'Daxil olan WhatsApp z…ôngi',outbound:'Ged…ôn WhatsApp z…ôngi',unknown:'WhatsApp z…ôngi',gaps:'S…ôsd…ô bo≈üluqlar ola bil…ôr',expired:'Yazƒ±nƒ±n saxlanma m√ºdd…ôti bitib',archived:'Sahib t…ôr…ôfind…ôn arxiv dialoquna baƒülanƒ±b',source:'M…ônb…ô'},
-    en:{inbound:'Incoming WhatsApp call',outbound:'Outgoing WhatsApp call',unknown:'WhatsApp call',gaps:'Audio may contain gaps',expired:'Recording has expired',archived:'Linked to an archived conversation by the owner',source:'Source'}
-  };return labels[i18n.language]||labels.en;}
-  const isDirectConnectDialog=route=>route?.provider==='connect'&&route.customer_kind==='contact'&&route.conversation_kind!=='group'&&!/@g[.]us$/i.test(route.conversation_id||'');
-  const reactionEmoji=['üëç','‚ù§Ô∏è','üòÇ','üòÆ','üò¢','üôè'];
-  const reactionEndpoint='/api/platform/crm/chat/reaction';
-  const reactionCopy=key=>({
-    ru:{action:'–†–µ–∞–∫—Ü–∏—è',peers:'–†–µ–∞–∫—Ü–∏–∏ —Å–æ–±–µ—Å–µ–¥–Ω–∏–∫–æ–≤',remove:'–°–Ω—è—Ç—å —Ä–µ–∞–∫—Ü–∏—é',check:'–ü—Ä–æ–≤–µ—Ä–∏—Ç—å —Ä–µ–∞–∫—Ü–∏—é',unknown:'–†–µ–∑—É–ª—å—Ç–∞—Ç –æ—Ç–ø—Ä–∞–≤–∫–∏ —Ä–µ–∞–∫—Ü–∏–∏ –ø–æ–∫–∞ –Ω–µ–∏–∑–≤–µ—Å—Ç–µ–Ω.',failed:'–†–µ–∞–∫—Ü–∏—è –Ω–µ–¥–æ—Å—Ç—É–ø–Ω–∞ –¥–ª—è —ç—Ç–æ–≥–æ —Å–æ–æ–±—â–µ–Ω–∏—è.'},
-    az:{action:'Reaksiya',peers:'Dig…ôr i≈ütirak√ßƒ±larƒ±n reaksiyalarƒ±',remove:'Reaksiyanƒ± sil',check:'Reaksiyanƒ± yoxla',unknown:'Reaksiyanƒ±n g√∂nd…ôrilm…ô n…ôtic…ôsi h…ôl…ô m…ôlum deyil.',failed:'Bu mesaj √º√ß√ºn reaksiya …ôl√ßatan deyil.'},
-    en:{action:'Reaction',peers:'Reactions from others',remove:'Remove reaction',check:'Check reaction',unknown:'The reaction is not confirmed yet.',failed:'Reactions are unavailable for this message.'}
-  }[i18n.language]||{})[key]||key;
-  function reactionMarkup(message){
-    const own=message.wa_reaction||message.own_reaction;
-    const peers=message.wa_peer_reactions||message.peer_reactions||[];
-    if(!message.wa_reaction_available&&!own&&!peers.length)return '';
-    return `<span class="operator-reaction-row" data-whatsapp-reactions ${own||peers.length?'':'hidden'}><span data-whatsapp-reaction aria-label="${esc(reactionCopy('action'))}" ${own?'':'hidden'}>${esc(own||'')}</span>${peers.map(({emoji,count})=>`<span class="operator-peer-reaction" title="${esc(reactionCopy('peers'))}">${esc(emoji)}${count>1?` <small>${esc(count)}</small>`:''}</span>`).join('')}</span>`;
-  }
-  function paintReactions(article,message){
-    if(!article)return;
-    const row=article.querySelector('[data-whatsapp-reactions]');
-    const markup=reactionMarkup(message);
-    if(row){row.insertAdjacentHTML('beforebegin',markup);row.remove();}
-    else if(markup)article.querySelector('footer > .operator-message-actions')?.insertAdjacentHTML('afterbegin',markup);
-  }
-  function dialogMessageMarkup(items,route=currentDialog){
-    return messageMarkup(items,route,{offerPhoneLookup:Boolean(embeddedConversation?.onPhoneLookup)});
-  }
-  function groupSourceAttribution(sources){
-    if(!Array.isArray(sources)||!sources.length)return '';
-    const labels=({ru:{outgoing:'–û—Ç–ø—Ä–∞–≤–ª–µ–Ω–æ —á–µ—Ä–µ–∑',incoming:'–ü–æ–ª—É—á–µ–Ω–æ –≤'},az:{outgoing:'G√∂nd…ôril…ôn m…ônb…ô',incoming:'Q…ôbul ed…ôn m…ônb…ôl…ôr'},en:{outgoing:'Sent via',incoming:'Received on'}})[i18n.language]||{outgoing:'Sent via',incoming:'Received on'};
-    const line=direction=>{
-      const names=[...new Set(sources.filter(s=>s?.direction===direction&&typeof s.channel_name==='string'&&s.channel_name.trim()).map(s=>s.channel_name.trim()))];
-      return names.length?`<span class="operator-message-source-line" data-group-source="${direction}"><span>${esc(labels[direction])}:</span> <span data-user-content>${esc(names.join(', '))}</span></span>`:'';
-    };
-    const lines=line('outgoing')+line('incoming');
-    return lines?`<span class="operator-message-sources">${lines}</span>`:'';
-  }
-  const messageLocale=()=>({ru:'ru-RU',az:'az-AZ',en:'en-GB'})[i18n.language]||'en-GB';
-  const messageClockFormatters=new Map();
-  function formatMessageStamp(value,options,cache){
-    if(!value||!Number.isFinite(Date.parse(value)))return '';
-    const locale=messageLocale();
-    if(!cache.has(locale))cache.set(locale,new Intl.DateTimeFormat(locale,options));
-    return cache.get(locale).format(new Date(value));
-  }
-  const messageClock=value=>formatMessageStamp(value,{hour:'2-digit',minute:'2-digit',hourCycle:'h23'},messageClockFormatters);
-  function messageDay(value){
-    if(!value)return '';
-    const date=value instanceof Date?value:new Date(value);
-    if(!Number.isFinite(date.getTime()))return '';
-    const pad=number=>String(number).padStart(2,'0');
-    return [pad(date.getDate()),pad(date.getMonth()+1),String(date.getFullYear()).padStart(4,'0')].join('.');
-  }
-  function messageDayContext(now=new Date()){
-    const yesterday=new Date(now.getFullYear(),now.getMonth(),now.getDate()-1);
-    const [todayLabel,yesterdayLabel]=({ru:['–°–µ–≥–æ–¥–Ω—è','–í—á–µ—Ä–∞'],az:['Bu g√ºn','D√ºn…ôn'],en:['Today','Yesterday']})[i18n.language]||['Today','Yesterday'];
-    return {today:messageDay(now),priorDay:messageDay(yesterday),todayLabel,yesterdayLabel};
-  }
-  const messageDayLabel=(day,context)=>!day?'':day===context.today?context.todayLabel:day===context.priorDay?context.yesterdayLabel:day;
-  const visibleHistoryDays=new WeakMap();
-  function updateVisibleHistoryDay(history,tools,scroller=history){
-    if(!history||!tools||!scroller||!history.isConnected)return;
-    let state=visibleHistoryDays.get(history);
-    if(!state){
-      const label=document.createElement('span');
-      label.className='operator-history-date';label.hidden=true;
-      const refresh=()=>{
-        state.frame=0;
-        if(!history.isConnected||!state.label.isConnected)return;
-        const rows=state.rows;
-        if(!rows.length){state.label.hidden=true;state.label.textContent='';return;}
-        const atEnd=state.scroller.scrollHeight-state.scroller.clientHeight-state.scroller.scrollTop<=3;
-        let row=rows[rows.length-1];
-        if(!state.starting&&!atEnd&&state.scroller.clientHeight){
-          const top=state.scroller.getBoundingClientRect().top+state.scroller.clientTop;
-          let lo=0,hi=rows.length-1;
-          while(lo<hi){
-            const mid=(lo+hi)>>1;
-            if(rows[mid].getBoundingClientRect().bottom<=top+1)lo=mid+1;else hi=mid;
-          }
-          row=rows[lo];
-        }
-        const day=messageDay(row.dataset.messageAt||row.querySelector('.operator-message-meta time[datetime],:scope > time[datetime]')?.dateTime);
-        const next=messageDayLabel(day,messageDayContext());
-        if(state.label.textContent!==next)state.label.textContent=next;
-        if(state.label.title!==day)state.label.title=day;
-        state.label.hidden=!day;
-        if(state.scroller.clientHeight)state.starting=false;
-      };
-      state={label,rows:[],frame:0,starting:true,scroller,queue:()=>{if(!state.frame)state.frame=(window.requestAnimationFrame||window.setTimeout)(refresh);}};
-      visibleHistoryDays.set(history,state);
-      scroller.addEventListener('scroll',state.queue,{passive:true});
-    }
-    if(state.label.parentElement!==tools)tools.append(state.label);
-    state.rows=Array.from(history.children).filter(row=>row.dataset.messageAt||
-      row.querySelector('.operator-message-meta time[datetime],:scope > time[datetime]'));
-    if(!state.rows.length)state.starting=true;
-    state.queue();
-  }
-  function syncMessageDays(chat){
-    let previous='';
-    const context=messageDayContext();
-    for(const row of [...chat.children]){
-      if(row.hasAttribute('data-message-day'))continue;
-      const stamp=row.dataset.messageAt||row.querySelector('.operator-message-meta time[datetime],:scope > time[datetime]')?.dateTime;
-      const day=messageDay(stamp);
-      const prior=row.previousElementSibling;
-      const divider=prior?.hasAttribute('data-message-day')?prior:null;
-      if(day&&previous!==day){
-        const node=divider||document.createElement('div');
-        if(!divider){node.className='operator-message-day';node.dataset.messageDay='';node.setAttribute('role','separator');row.before(node);}
-        const label=messageDayLabel(day,context);
-        if(node.textContent!==label||node.title!==day){node.textContent=label;node.title=day;node.setAttribute('aria-label',day);}
-      }else divider?.remove();
-      if(day)previous=day;
-    }
-    // No orphan divider after a removed last message.
-    while(chat.lastElementChild?.hasAttribute('data-message-day'))chat.lastElementChild.remove();
-    const tools=chat.previousElementSibling;
-    if(tools?.matches('.operator-history-tools'))updateVisibleHistoryDay(chat,tools);
-  }
-  const compactMessageAuthor=m=>m.author_type&&m.sending_number&&!['ai','linked_phone'].includes(m.author_type)?m.author_name||t('operator'):messageAuthor(m);
-  const isGroupMessageRoute=route=>route?.customer_kind==='group'||route?.conversation_kind==='group'||/@g[.]us$/i.test(route?.conversation_id||'');
-  function groupCustomerPhone(m,route){
-    if((m.author_type!=='participant'&&m.author_type!=='customer')||m.direction!=='incoming')return '';
-    if(!isGroupMessageRoute(route))return '';
-    const phone=m.participant_phone;
-    if(typeof phone!=='string'||!/^\+[1-9][0-9]{7,14}$/.test(phone))return '';
-    const name=String(m.author_name||'').trim();
-    return /^\+?[0-9 ().-]+$/.test(name)&&name.replace(/\D/g,'')===phone.slice(1)?'':phone;
-  }
-  function groupParticipantPhoneMarkup(m,route){
-    const phone=groupCustomerPhone(m,route);
-    return phone?`<span class="operator-message-participant-phone" data-user-content>¬∑ ${esc(phone)}</span>`:'';
-  }
-  function quotedAuthor(m,route){
-    const phone=groupCustomerPhone(m,route);
-    return compactMessageAuthor(m)+(phone?' ¬∑ '+phone:'');
-  }
-  function messageFooter(m,route,author,actions=''){
-    const stamp=m.happened_at||m.created_at, clock=messageClock(stamp);
-    const copy=({ru:{details:'–î–µ—Ç–∞–ª–∏ —Å–æ–æ–±—â–µ–Ω–∏—è',date:'–î–∞—Ç–∞ –∏ –≤—Ä–µ–º—è',sender:'–ù–æ–º–µ—Ä –æ—Ç–ø—Ä–∞–≤–∫–∏',recipient:'–ö–æ–º—É'},
-      az:{details:'Mesajƒ±n detallarƒ±',date:'Tarix v…ô vaxt',sender:'G√∂nd…ôr…ôn n√∂mr…ô',recipient:'Kim…ô'},
-      en:{details:'Message details',date:'Date and time',sender:'Sending number',recipient:'To'}})[i18n.language]||{details:'Message details',date:'Date and time',sender:'Sending number',recipient:'To'};
-    const sources=groupSourceAttribution(m.sources);
-    const details=clock||sources||m.sending_number||m.recipient_name?`<details class="operator-message-details"><summary aria-label="${esc(copy.details)}" title="${esc(copy.details)}">‚ãØ</summary><div class="operator-message-detail-panel"><strong>${esc(copy.details)}</strong>${clock?`<span>${esc(copy.date)}: ${esc(i18n.date(stamp))}</span>`:''}${m.sending_number?`<span>${esc(copy.sender)}: ${esc(m.sending_number)}</span>`:''}${m.recipient_name?`<span>${esc(copy.recipient)}: ${esc(m.recipient_name)}</span>`:''}${sources}</div></details>`:'';
-    return `<footer class="operator-message-meta"><div class="operator-message-origin">${author}${groupParticipantPhoneMarkup(m,route)}</div><div class="operator-message-actions">${reactionMarkup(m)}${clock?`<time datetime="${esc(new Date(stamp).toISOString())}">${esc(clock)}</time>`:''}${details}<span class="operator-message-actions" data-message-footer-actions>${actions}</span></div></footer>`;
-  }
-  const quoteChannel=(m,route)=>String(m.source_channel_id||route?.channel_id||'');
-  const quoteConversation=(m,route)=>String(m.source_conversation_id||route?.conversation_id||'');
-  const quoteRowId=m=>String(m?.id||m?.external_id||'');
-  const quoteRowAttributes=(m,route)=>`data-provider-message-id="${esc(m.provider_message_id||'')}" data-quote-source="${esc(quoteChannel(m,route))}" data-quote-conversation="${esc(quoteConversation(m,route))}"`;
-  function jumpQuotedMessage(host,jump,options={block:'center'}){
-    const {quoteJump,quoteSource,quoteConversation,quoteRow}=jump.dataset;
-    if(!quoteJump)return false;
-    const targets=[...host.querySelectorAll('[data-provider-message-id]')].filter(node=>
-      node.dataset.providerMessageId===quoteJump&&node.dataset.quoteSource===quoteSource
-      &&node.dataset.quoteConversation===quoteConversation&&(!quoteRow||node.dataset.messageId===quoteRow));
-    if(targets.length!==1)return false;
-    targets[0].scrollIntoView?.(options);
-    return true;
-  }
-  function messageMarkup(items,route=currentDialog,{readOnly=false,offerPhoneLookup=false,quoteItems=null,canReply=null}={}){const restricted=route?.owner_overview_read_only===true||route?.search_overview_read_only===true;readOnly=readOnly||restricted;return items.map((m,index)=>{
-    if(m.message_type==='call_recording'&&m.call_recording){
-      const recording=m.call_recording,query=new URLSearchParams({expected_tenant_id:String(member?.tenant_id||''),expected_user_id:String(member?.telegram_id||'')}),expired=Date.parse(recording.expires_at)<=Date.now();
-      const copy=callRecordingCopy(),title=['inbound','outbound'].includes(recording.direction)?copy[recording.direction]:copy.unknown;
-      const callTime=messageFooter(m,route,'');
-      return `<article class="operator-message operator-message-system" data-message-id="${esc(m.id)}"><strong>${esc(title)}</strong>${expired?`<p>${esc(copy.expired)}</p>`:`<audio data-test-call-audio style="display:block;max-width:100%;margin-top:8px" controls preload="none" src="/api/platform/test-call-recordings/${encodeURIComponent(recording.id)}?${esc(query)}"></audio>${recording.complete?'':`<p>${esc(copy.gaps)}</p>`}`}${recording.archived_owner_binding?`<small>${esc(copy.archived)}${recording.account_number?` ¬∑ ${esc(copy.source)} +${esc(recording.account_number)}`:''}</small>`:''}${callTime}</article>`;
-    }
-    const rejected=m.message_type==='call_rejected',invalidated=m.message_type==='call_invalidated',observed=m.message_type==='call_observed';
-    const missed=m.message_type==='call_missed'||rejected||invalidated||observed;
-    const deleted=m.message_deleted===true;
-    const shared=!deleted&&m.source==='connect'&&['contact','location'].includes(m.message_type);
-    const media=!deleted&&!shared&&m.source==='connect'&&!missed&&m.message_type!=='text'&&m.external_id;
-    const transcript=!deleted&&m.has_transcription&&(m.audio_transcript||m.body)?`<details data-audio-transcript><summary>${t('showTranscript')}</summary><div data-user-content>${esc(m.audio_transcript||m.body)}</div></details>`:'';
-    const participantMenu=!readOnly&&!deleted&&m.author_type==='participant'&&m.participant_jid;
-    const author=participantMenu?`<span class="operator-participant-name" data-participant-menu="${esc(m.id)}" data-participant-jid="${esc(m.participant_jid)}" role="button" tabindex="0" aria-label="${esc(t('editParticipantName'))}" data-user-content>${esc(compactMessageAuthor(m))}</span>`:`<span data-user-content${isDirectConnectDialog(route)&&m.source==='connect'&&m.direction==='incoming'&&m.author_type==='customer'?' data-direct-message-author':''}>${esc(compactMessageAuthor(m))}</span>`;const reply=!deleted&&!missed&&!restricted&&(!readOnly||canReply?.(m))&&route?.provider==='connect'&&!route.wecall&&m.id&&['incoming','outgoing'].includes(m.direction)?`<button type="button" class="operator-reply-action" data-reply-message="${esc(m.id)}" aria-label="${esc(replyText('action'))}" title="${esc(m.provider_message_id?replyText('action'):replyText('unavailable'))}"><span aria-hidden="true">${m.direction==='outgoing'?'‚Üí':'‚Üê'}</span></button>`:'';
-    const directAudio=media&&['audio','voice','voice_message','ptt'].includes(String(m.message_type||'').toLowerCase());
-    const video=media&&m.message_type==='video';
-    const fileActuators=media&&!video?`${readOnly?'':`<button type="button" data-media-menu-load>${esc(t('loadAttachment'))}</button>`}<button type="button" data-media-download="${esc(attachmentUrl(m,route,true))}">${esc(t('downloadAttachment'))}</button>`:'';
-    const audioActions=directAudio?`<div data-media-actions ${readOnly?'':'hidden'}>${fileActuators}${m.id&&!readOnly?`<div data-audio-transcription-menu data-message-row-id="${esc(m.id)}" data-message-id="${esc(m.external_id)}" hidden><span data-audio-transcription-status role="status" aria-live="polite"></span><div data-audio-transcription-actions></div></div>`:''}</div>`:'';
-    const mediaActions=media&&!directAudio&&!video?`<div data-media-actions ${readOnly?'':'hidden'}>${fileActuators}</div>`:'';
-    const knownSize=m.media_size_bytes!==undefined&&m.media_size_bytes!==null&&m.media_size_bytes!==''&&Number.isSafeInteger(Number(m.media_size_bytes))&&Number(m.media_size_bytes)>0;
-    const mediaMeta=!knownSize?'':mediaSize(m.media_size_bytes);
-    const widgetAttachment=route?.provider==='operator_widget'&&m.widget_attachment===true;
-    const caption=widgetAttachment?[m.body,({ru:'–í–ª–æ–∂–µ–Ω–∏–µ',az:'Qo≈üma',en:'Attachment'})[i18n.language]].filter(Boolean).join(' ¬∑ '):media?attachmentCaption(m):m.body;
-    const label=media?attachmentLabel(m):'';
-    const quoteMatches=!deleted&&m.quoted_provider_message_id?(quoteItems||(readOnly?items:currentPage?.messages||items)).filter(item=>
-      item.provider_message_id===m.quoted_provider_message_id&&quoteChannel(item,route)===quoteChannel(m,route)
-      &&quoteConversation(item,route)===quoteConversation(m,route)):[];
-    const original=quoteMatches.length===1?quoteMatches[0]:null;
-    const quote=!deleted&&m.quoted_provider_message_id?`<button type="button" class="operator-quote" data-quote-jump="${esc(m.quoted_provider_message_id)}" data-quote-source="${esc(quoteChannel(m,route))}" data-quote-conversation="${esc(quoteConversation(m,route))}" data-quote-row="${esc(quoteRowId(original))}">${original?`<span class="operator-quote-author" data-user-content>${esc(quotedAuthor(original,route))}</span><span class="operator-quote-preview" data-user-content>${esc(String(quotedMessagePreview(original)).slice(0,160))}</span>`:esc(({ru:'–ò—Å—Ö–æ–¥–Ω–æ–µ —Å–æ–æ–±—â–µ–Ω–∏–µ –Ω–µ –∑–∞–≥—Ä—É–∂–µ–Ω–æ',az:'Orijinal mesaj y√ºkl…ônm…ôyib',en:'Original message is not loaded'}[i18n.language]||'Original message is not loaded'))}</button>`:'';
-    const deletedLabel=deleted&&(globalThis.window?.tenantWhatsAppMessageActions?.t('messageDeleted')||({ru:'–°–æ–æ–±—â–µ–Ω–∏–µ —É–¥–∞–ª–µ–Ω–æ',az:'Mesaj silinib',en:'Message deleted'}[i18n.language]||'Message deleted'));
-    const content=deleted?`<div class="operator-message-deleted" data-message-deleted>${esc(deletedLabel)}</div>`:missed?`<div ${observed?'data-observed-call':invalidated?'data-invalidated-call':rejected?'data-rejected-call':'data-missed-call'}>${esc(observed?observedCallLabel(m.call_is_video===true):invalidated?invalidatedCallLabel(m.call_is_video===true):rejected?rejectedCallLabel(m.call_is_video===true):missedCallLabel(m.call_is_video===true))}</div>`:shared?sharedMessageMarkup(m):media?`${caption&&!m.has_transcription?`<div class="operator-message-caption" data-user-content>${esc(caption)}</div>`:''}<div class="operator-media-card" ${directAudio?'data-native-audio="true" data-chat-attachment="'+esc(m.external_id)+'" data-connect-media="true" data-attachment-lead-id="'+esc(m.source_lead_id||'')+'" data-channel-id="'+esc(m.source_channel_id||route.channel_id)+'" data-conversation-id="'+esc(m.source_conversation_id||route.conversation_id)+'" data-media-kind="'+esc(m.message_type)+'"':'data-chat-attachment="'+esc(m.external_id)+'" data-connect-media="true" data-attachment-lead-id="'+esc(m.source_lead_id||'')+'" data-channel-id="'+esc(m.source_channel_id||route.channel_id)+'" data-conversation-id="'+esc(m.source_conversation_id||route.conversation_id)+'" data-media-kind="'+esc(m.message_type)+'"'} data-message-row-id="${esc(m.id||'')}" data-media-filename="${esc(m.media_filename||m.file_name||'')}" data-media-version="${esc(m.media_version||'')}" data-media-duration="${esc(m.duration_seconds||'')}">${directAudio?`<div class="operator-audio-heading"><span data-media-title>${esc(label)}${Number.isFinite(Number(m.duration_seconds))&&Number(m.duration_seconds)>0?` <span class="operator-audio-duration">¬∑ ${esc(duration(m.duration_seconds))}</span>`:``}</span><span class="operator-media-file-meta" data-media-meta>${esc(mediaMeta)}</span></div><div class="operator-audio-controls" aria-disabled="true" inert><audio class="operator-native-audio" controls preload="none" tabindex="-1" aria-label="${esc(label)}"></audio></div><button type="button" data-media-open hidden>${esc(t('loadAttachment'))}</button>${audioActions}`:`<span data-media-title>${esc(label)}</span><button type="button" class="outline" data-media-open ${video?'hidden':m.message_type==='image'?`data-photo-preview aria-label="${esc(photoLoadLabel())}"`:``}>${m.message_type==='image'?photoPreviewMarkup(m):esc(mediaAction(m))}</button>${mediaActions}`}<span data-media-load-status role="status" aria-live="polite"></span>${directAudio||m.message_type==='image'?`<details class="${directAudio?'operator-audio-analysis':'operator-photo-analysis'}"><summary>${esc(({ru:'AI-–∞–Ω–∞–ª–∏–∑',az:'AI t…ôhlili',en:'AI analysis'})[i18n.language]||'AI analysis')}</summary><span class="operator-media-analysis sub">${esc(mediaAnalysisLabel(m))}</span></details>`:`<span class="operator-media-analysis sub">${esc(mediaAnalysisLabel(m))}</span>`}${directAudio?'':`<span class="operator-media-file-meta" data-media-meta>${esc(mediaMeta)}</span>`}</div>`:`<div data-user-content>${esc(m.body||t('attachment'))}</div>`;
-    const actionLabels=globalThis.window?.tenantWhatsAppMessageActions;
-    const actionStatus=deleted?`<span class="operator-message-deleted-status">${esc(actionLabels?.t('messageDeleted')||deletedLabel)}</span>`:(m.wa_edited||m.message_edited)?`<span class="operator-message-edited-status">${esc(actionLabels?.t('edited')||'Edited')}</span>`:'';
-    const number=String(m.body||'').trim();
-    const phoneLookup=offerPhoneLookup&&!readOnly&&route?.provider==='kommo'
-      &&['tiktok','tiktok_kommo'].includes(String(m.channel||'').toLowerCase())
-      &&m.direction==='incoming'&&m.message_type==='text'&&!deleted&&m.id
-      &&number.length<=80&&/^\+?[0-9 ()-]+$/.test(number)&&number.replace(/\D/g,'').length>=9;
-    const lookupLabel=({ru:'–ù–∞–π—Ç–∏ WhatsApp',az:'WhatsApp s√∂hb…ôtini tap',en:'Find WhatsApp chat'})[i18n.language];
-    const phoneAction=phoneLookup?`<button type="button" class="outline" data-deal-phone-message="${esc(m.id)}">${esc(lookupLabel)}</button>`:'';
-    return `<article class="operator-message" ${readOnly?'':'tabindex="0" aria-haspopup="menu"'} data-direction="${esc(m.direction)}" data-message-index="${index}" data-message-id="${esc(quoteRowId(m))}" ${quoteRowAttributes(m,route)} ${m.customer_voice_status===true?`data-customer-voice-status="true" data-customer-voice-lead="${esc(m.source_lead_id||route?.lead_id||'')}"`:''}>${quote}${content}${phoneAction}${transcript}${messageFooter(m,route,author,actionStatus+deliveryMarkup(m)+copyControlMarkup(m)+(canReply?reply:''))}${canReply?'':reply}</article>`;
-  }).join('');}
+N…
+	€‹\ò]‹ëö[\ú’ŸŸ€I OÀúŸ]]öXù]J	Ÿ]KXX›]ôIÀ›ö[ô HJò[Y\Àò⁄[õô[ò[Y\ÀòYŸ[ùò[Y\Àú›]_ò[Y\Àú€›\òŸ\Àõ[ô›ò[Y\ÀõYôXﬁX€HOOIÿ[	ﬂ€€XY›YRY
 
-  // The case history uses the same presentation without activating a composer or dialogue side effects.
-  function bindHistoryMessages(host,messages,isCurrent){
-    host.onclick=async event=>{
-      if(!isCurrent())return;
-      const jump=event.target.closest('[data-quote-jump]');if(jump){jumpQuotedMessage(host,jump);return;}
-      const button=event.target.closest('[data-copy-message]');if(!button)return;
-      const message=messages.find(row=>String(row.id||row.external_id)===button.dataset.copyMessage),text=messageCopyText(message),status=button.parentElement.querySelector('[data-copy-status]');if(!text)return;
-      let copied=false;try{if(navigator.clipboard?.writeText){await navigator.clipboard.writeText(text);copied=true;}else if(document.execCommand){const input=document.createElement('textarea');input.value=text;input.style.cssText='position:fixed;opacity:0;pointer-events:none';document.body.append(input);input.select();copied=document.execCommand('copy');input.remove();}}catch{}
-      if(isCurrent()&&button.isConnected)status.textContent=replyText(copied?'copied':'copyFailed');
-    };
-  }
-  let navigationSerial=0,dialogLayer=null,dialogLayerSerial=0;
-  function registerDialogLayer(close){
-    if(!window.matchMedia?.('(max-width:900px)').matches||!history.state?.operatorDialog||dialogLayer)return ()=>{};
-    const token=++dialogLayerSerial,layer={token,close};
-    dialogLayer=layer;history.pushState({...history.state,operatorNativeLayer:token},'');
-    return ()=>{
-      if(dialogLayer!==layer)return;
-      dialogLayer=null;
-      if(history.state?.operatorNativeLayer===token)history.back();
-    };
-  }
-  function dismissDialogLayer(state){
-    if(!dialogLayer||state?.operatorNativeLayer===dialogLayer.token)return false;
-    const layer=dialogLayer;dialogLayer=null;layer.close();
-    const target=state?.operatorDialogOwner===identity(member)?state.operatorDialog:null;
-    return state?.view==='dialogs'&&sameDialog(nativeDialog()||currentDialog,target);
-  }
-  const nativeDialog=()=>window.tenantZernioTrial?.activeRoute?.()||window.tenantInstagramDialogs?.activeRoute?.();
-  function rememberDialogHistory(route,{replaceEntry=false}={}){
-    navigationSerial++;
-    if(!$('view-dialogs')?.classList.contains('active'))return;
-    const mobile=!!window.matchMedia?.('(max-width: 900px)').matches;
-    const dialog={provider:route.provider||'connect',lead_id:route.lead_id,channel_id:route.channel_id,conversation_id:route.conversation_id};
-    if((route.zernio===true||route.nativeInstagram===true)&&!/^[a-f0-9]{64}$/.test(route.source_revision||''))return;
-    if(route.zernio===true)dialog.zernio=true;
-    if(route.nativeInstagram===true)dialog.nativeInstagram=true;
-    if(/^[a-f0-9]{64}$/.test(route.source_revision||''))dialog.source_revision=route.source_revision;
-    const previous=history.state;
-    const state={...previous,view:'dialogs',operatorDialog:dialog,operatorDialogOwner:identity(member),operatorDialogHistoryEntry:previous?.operatorDialog?previous.operatorDialogHistoryEntry!==false:mobile||replaceEntry};
-    if(state.operatorHelper!==contextKey('helper',route))delete state.operatorHelper;
-    delete state.operatorPublication;delete state.operatorPublicationOwner;delete state.operatorNativeLayer;dialogLayer=null;
-    if(!mobile||replaceEntry||previous?.operatorDialog||previous?.operatorPublication)history.replaceState(state,'');else history.pushState(state,'');
-  }
-  async function openColleagueDialog(route,revalidate=false){
-    const target=colleagueId();
-    if(!target||!route.colleague_read_only||route.observed_operator_id!==target)return false;
-    const version=epoch,revision=++openRevision,serial=++dialogReadSerial;
-    const valid=()=>version===epoch&&revision===openRevision&&serial===dialogReadSerial&&colleagueId()===target&&sameDialog(currentDialog,route);
-    if(!revalidate){
-      currentPage=null;displayedPage=null;pendingDialogRoute=route;currentDialog=route;
-      $('operatorWorkspace').dataset.selected='true';$('operatorDialogs').dataset.conversationOpen='true';
-      renderDialogSkeleton(route);renderRows();
-    }
-    const query=historyQuery(route);
-    query.set('observed_operator_id',target);query.set('expected_tenant_id',member.tenant_id);query.set('expected_user_id',member.telegram_id);
-    try{
-      const fresh=await api('dialogs/history?'+query);
-      if(!valid())return false;
-      if(!sameDialog(fresh.dialog,route)||fresh.dialog.colleague_read_only!==true)throw Error(t('error'));
-      pendingDialogRoute=null;
-      const old=currentPage;
-      fresh.dialog={...fresh.dialog,colleague_read_only:true,observed_operator_id:target};
-      currentDialog=fresh.dialog;
-      if(revalidate&&old&&JSON.stringify(fresh.messages||[])===JSON.stringify(old.colleagueLatest||old.messages||[]))return true;
-      currentPage={...fresh,colleagueLatest:(fresh.messages||[]).slice()};displayedPage=currentPage;
-      renderColleagueHistory(currentPage,query);
-      return true;
-    }catch(error){
-      if(valid()){closeDialog(false,true);notice(error.message||t('error'));}
-      return false;
-    }
-  }
-  function colleagueMediaMarkup(item,route){
-    const url=attachmentUrl(item,route),download=attachmentUrl(item,route,true);
-    if(!url)return '';
-    const kind=String(item.message_type||'').toLowerCase(),label=mediaLabel(item);
-    const main=['audio','voice','ptt','voice_message'].includes(kind)?`<audio controls preload="none" src="${esc(url)}" aria-label="${esc(label)}"></audio>`:
-      kind==='video'?`<video controls playsinline preload="none" src="${esc(url)}" aria-label="${esc(label)}"></video>`:
-      `<a href="${esc(url)}" target="_blank" rel="noopener noreferrer">${esc(label)}</a>`;
-    return `<div class="operator-media-card">${main} <a href="${esc(download)}">${esc(t('downloadAttachment'))}</a></div>`;
-  }
-  function renderColleagueHistory(page,query){
-    const route=page.dialog,host=$('operatorConversationContent'),header=$('operatorConversationHeader');
-    const current=()=>currentPage===page&&sameDialog(currentDialog,route)&&colleagueId()===route.observed_operator_id;
-    header.innerHTML=`<button type="button" class="operator-back-to-list" data-operator-back aria-label="${esc(t('backToList'))}">‚Äπ</button><div class="operator-conversation-head-copy"><strong data-user-content>${esc(dialogTitle(route))}</strong><div class="sub">${esc(colleagueText('read'))}${route.lifecycle?.state==='accepted'&&route.lifecycle.current_operator_name?' ¬∑ '+esc(route.lifecycle.current_operator_name):''}</div></div>`;
-    header.querySelector('[data-operator-back]').onclick=()=>closeDialog(false,true);
-    host.innerHTML=`<section class="operator-dialog-shell" data-colleague-read-only><div class="operator-dialog-body"><section class="operator-chat-main"><div class="operator-chat-scrollarea"><div class="operator-history-tools"><button type="button" id="operatorColleagueEarlier" class="outline" ${page.next_before?'':'hidden'}>${esc(t('earlier'))}</button></div><div id="chatRows" class="operator-chat-history"></div></div></section></div><p id="operatorChatError" role="status"></p></section>`;
-    const chat=$('chatRows'),older=$('operatorColleagueEarlier');
-    const markup=items=>(items||[]).map(item=>{
-      const attachment=item.source==='connect'&&['image','video','audio','voice','ptt','voice_message','document'].includes(String(item.message_type||'').toLowerCase());
-      if(!attachment)return messageMarkup([item],route,{readOnly:true,quoteItems:page.messages});
-      const caption=attachmentCaption(item);
-      return `<article class="operator-message" data-direction="${esc(item.direction)}" data-message-id="${esc(quoteRowId(item))}" ${quoteRowAttributes(item,route)}>${caption?`<div data-user-content>${esc(caption)}</div>`:''}${colleagueMediaMarkup(item,route)}${messageFooter(item,route,`<span data-user-content>${esc(compactMessageAuthor(item))}</span>`)}</article>`;
-    }).join('');
-    chat.innerHTML=markup(page.messages)||esc(t('emptyHistory'));syncMessageDays(chat);chat.scrollTop=chat.scrollHeight;
-    bindHistoryMessages(chat,page.messages,current);
-    older.onclick=async()=>{
-      if(!current()||!page.next_before)return;
-      older.disabled=true;
-      try{
-        const params=new URLSearchParams(query);params.set('before',page.next_before);
-        const previous=await api('dialogs/history?'+params);
-        if(!current())return;
-        if(!sameDialog(previous.dialog,route)||previous.dialog.colleague_read_only!==true)throw Error(t('error'));
-        const fresh=(previous.messages||[]).filter(item=>!page.messages.some(m=>m.id===item.id));
-        const height=chat.scrollHeight;page.messages.unshift(...fresh);
-        chat.insertAdjacentHTML('afterbegin',markup(fresh));syncMessageDays(chat);chat.scrollTop+=chat.scrollHeight-height;
-        page.next_before=previous.next_before;older.hidden=!page.next_before;
-      }catch(error){if(current()){closeDialog(false,true);notice(error.message||t('error'));}}
-      finally{if(current())older.disabled=false;}
-    };
-  }
-  function refreshEmbeddedConversation(){
-    const session=embeddedConversation;
-    if(!session||!inDialogsView()||!currentDialog)return Promise.resolve();
-    if(!session.refreshing){
-      session.refreshing=openDialog(currentDialog,true,'',{revalidateAccess:true})
-        .finally(()=>{session.refreshing=null;});
-    }
-    return session.refreshing;
-  }
-  function parkConversation(){
-    if(currentDialog||pendingDialogRoute||$('operatorTransferConfirmation'))closeDialog(false,true);
-  }
-  function mountConversation(host,route,{snapshot=null,onAccessLost=()=>{},onPhoneLookup=null,supportCase=false,headerName=null,headerSource=null}={}){
-    if(embeddedConversation||!hasRight('dialogs'))return null;
-    install();
-    const pane=$('operatorConversationPane'),origin=pane?.parentElement;
-    if(!origin)return null;
-    const previousSelection=selectedDialog,previousOwner=selectedDialogOwner;
-    parkConversation();
-    const session={host,route,headerName,headerSource,controller:new AbortController(),snapshot,onAccessLost,onPhoneLookup,supportCase,refreshing:null};
-    embeddedConversation=session;
-    host.append(pane);
-    return {
-      open:()=>openDialog(route,true,'',{userOpened:true}),
-      release(){
-        if(embeddedConversation!==session)return null;
-        const page=displayedPage&&sameDialog(currentDialog,displayedPage.dialog)?displayedPage:null;
-        session.controller.abort();
-        parkConversation();
-        embeddedConversation=null;
-        origin.append(pane);
-        selectedDialog=previousSelection;
-        selectedDialogOwner=previousOwner;
-        stopGroupWorkRefresh();
-        return page;
-      }
-    };
-  }
-  function cancelDeferredChatCleanup(){
-    const pending=pendingChatCleanup;if(!pending)return;
-    if(typeof pending.frame==='number'){window.cancelAnimationFrame?.(pending.frame);clearTimeout(pending.frame);}
-    if(pending.timer)clearTimeout(pending.timer);
-    pendingChatCleanup=null;
-  }
-  function flushDeferredChatCleanup(route,revision){
-    const pending=pendingChatCleanup;if(!pending||pending.revision!==revision||!sameDialog(pending.route,route))return false;
-    cancelDeferredChatCleanup();
-    if(pending.hadPrevious){announcedChatRouteKey='';document.dispatchEvent(new CustomEvent('tenant-chat-close'));}
-    return true;
-  }
-  function deferChatCleanup(route,revision,hadPrevious){
-    cancelDeferredChatCleanup();if(!hadPrevious)return;
-    const pending={route,revision,hadPrevious,frame:0,timer:0};pendingChatCleanup=pending;
-    pending.frame=afterLayout(()=>{if(pendingChatCleanup!==pending)return;pending.timer=setTimeout(()=>{
-      if(pendingChatCleanup!==pending)return;
-      pendingChatCleanup=null;
-      if(revision!==openRevision||!sameDialog(route,currentDialog)||(currentPage&&sameDialog(currentPage.dialog,route)))return;
-      announcedChatRouteKey='';document.dispatchEvent(new CustomEvent('tenant-chat-close'));
-    },0);});
-  }
-  function announceDialogOpen(route){
-    const key=dialogKey(route);if(announcedChatRouteKey===key)return;
-    announcedChatRouteKey=key;document.dispatchEvent(new CustomEvent('tenant-chat-open',{detail:{lead_id:route.lead_id,surface:'operator'}}));
-  }
-  const separatePreviewMessageFields=['id','external_id','provider_message_id','quoted_provider_message_id',
-    'source','channel','source_channel_id','source_conversation_id','source_lead_id',
-    'direction','body','message_type','happened_at','created_at','author_type','author_name','crm_employee_author',
-    'participant_jid','participant_alt','participant_phone','sending_number','recipient_name',
-    'delivery_state','message_deleted','message_deleted_at','message_delete_source','wa_edited','message_edited',
-    'call_is_video','media_filename','file_name','media_mime_type','media_size_bytes','media_version','duration_seconds',
-    'has_transcription','audio_transcript','analysis_state','wa_reaction','own_reaction'];
-  const separatePreviewDialogFields=['provider','channel_id','conversation_id','lead_id','customer_name','customer_kind',
-    'conversation_kind','channel_name','manual_display_name','avatar_status'];
-  function previewScalars(value,fields){
-    const result={};
-    for(const name of fields){const item=value?.[name];if(item===null||['string','number','boolean'].includes(typeof item))result[name]=item;}
-    return result;
-  }
-  function separatePreviewMessage(message){
-    const result=previewScalars(message,separatePreviewMessageFields);
-    for(const name of ['wa_peer_reactions','peer_reactions'])if(Array.isArray(message?.[name]))
-      result[name]=message[name].map(item=>previewScalars(item,['emoji','count']));
-    if(Array.isArray(message?.contacts))result.contacts=message.contacts.map(item=>({
-      ...previewScalars(item,['name']),phones:Array.isArray(item?.phones)?item.phones.filter(phone=>typeof phone==='string'):[]}));
-    if(message?.location&&typeof message.location==='object')result.location=previewScalars(message.location,['latitude','longitude','name','address']);
-    if(Array.isArray(message?.sources))result.sources=message.sources.map(item=>previewScalars(item,['direction','channel_name']));
-    if(message?.call_recording&&typeof message.call_recording==='object')result.call_recording=previewScalars(message.call_recording,
-      ['id','direction','duration_ms','complete','expires_at','test_recording','account_number','archived_owner_binding']);
-    const thumbnail=message?.media_thumbnail;
-    if(typeof thumbnail==='string'&&thumbnail.length<=24023&&/^data:image\/(?:jpeg|png|webp);base64,[A-Za-z0-9+/]+=*$/.test(thumbnail))result.media_thumbnail=thumbnail;
-    return result;
-  }
-  // The independent proof authorizes this transcript, not CRM timelines or actions.
-  // Apply the same display allowlist on reads, including old IndexedDB records.
-  function separatePreviewPage(page){
-    if(!page?.dialog||!Array.isArray(page.messages))return null;
-    const dialog=previewScalars(page.dialog,separatePreviewDialogFields);
-    for(const name of ['phone','manual_display_phone']){
-      const phone=!page.dialog.contact_identity_conflict&&!page.dialog.identity_conflict&&verifiedDialogPhone({phone:page.dialog[name]});
-      if(phone)dialog[name]=phone;
-    }
-    return {presentation_version:2,independent_read_scope:page.independent_read_scope,
-      messages:page.messages.slice(-DIALOG_PREVIEW_MESSAGES_LIMIT).map(separatePreviewMessage),dialog,
-      has_earlier:page.has_earlier===true||!!page.next_before||page.messages.length>DIALOG_PREVIEW_MESSAGES_LIMIT};
-  }
-  function separatePreviewRoute(route,display){
-    // A newer authorized list row wins over an older presentation snapshot.
-    return {...display,...route};
-  }
-  function saveSeparatePreview(access,page){
-    if(!access?.allows(page.independent_read_scope)||!page.independent_read_scope)return;
-    const preview=separatePreviewPage(page);if(!preview)return;
-    // Drop thumbnails before they push an otherwise small preview out of warm memory.
-    // Larger text snapshots keep the existing bounded IndexedDB fallback.
-    const fits=()=>JSON.stringify(preview).length<=65536;
-    if(JSON.stringify(preview).length*2+256>65536)for(const message of preview.messages)delete message.media_thumbnail;
-    while(!fits()&&preview.messages.length>1){preview.messages.shift();preview.has_earlier=true;}
-    if(fits())void access.save(preview);
-  }
-  async function openDialog(route,fromHistory=false,caseLocationKey='',options={}){
-    if(route?.provider==='instagram'&&(route.nativeInstagram===true||options.replaceHistoryEntry&&route.channel_id===capabilities.instagram_inbox&&route.source_revision)){
-      if(!hasRight('dialogs')||colleagueId()||embeddedConversation||route.channel_id!==capabilities.instagram_inbox)return false;
-      cancelDialogHistoryRead();closeComments();
-      const serial=++navigationSerial,owner=identity(member);
-      renderRows();
-      return await window.tenantInstagramDialogs?.openRoute(route,{fromHistory,replaceEntry:options.replaceHistoryEntry===true,
-        stillCurrent:()=>serial===navigationSerial&&owner===identity(member)&&inDialogsView()});
-    }
-    if(route?.provider==='tiktok'&&route.zernio===true){
-      const source=capabilities.tiktok_zernio_read;
-      if(!hasRight('dialogs')||colleagueId()||embeddedConversation||!source?.dialogs
-          ||source.source_id!==route.channel_id)return false;
-      cancelDialogHistoryRead();closeComments();
-      return window.tenantZernioTrial?.openRoute(member,source.source_id,route,{staff:source.staff_read===true,fromHistory,replaceEntry:options.replaceHistoryEntry===true})===true;
-    }
-    if(window.tenantZernioTrial?.hasActiveChat())closeDialog(false,true,true);
-    if(colleagueId()||route.colleague_read_only){cancelDialogHistoryRead();return openColleagueDialog(route,fromHistory);}
-    if(!hasRight('dialogs')){notice(t('noAccess'));return false;}
-    if(typeof route.compose_draft==='string'&&route.compose_draft.trim()){try{sessionStorage.setItem(contextKey('incoming-case-draft',route),route.compose_draft);}catch{notice(manualCaseCopy('storage'));return false;}}
-    route={...route};delete route.compose_draft;
-    const preferGroupSource=(options.preferGroupSource||(!currentDialog&&!pendingDialogRoute))
-      &&!options.keepGroupSource&&!options.keepExactMergeRoute&&!embeddedConversation
-      &&!route.case_attachment&&!route.source_message_id&&!historyMergeReadRoutes(route).length;
-    if(route.search_overview_read_only===true&&!route.search_overview_query)route.search_overview_query=String(searchValue($('operatorSearch'))).trim();
-    // An owner can work in an ordinary authorized route from the All queue.
-    // The effective read-only flags and the server's exact history scope,
-    // rather than that queue's overview query flag, determine eligibility.
-    const separateMode=!options.legacyAccess&&!embeddedConversation&&!caseLocationKey
-      &&!route.case_attachment&&!route.source_message_id&&!route.search_overview_read_only&&!route.owner_overview_read_only
-      &&!route.archive_read_only&&!historyMergeId(route)&&!route.history_pair_id
-      &&(!isDialogGroup(route)||window.tenantProfileSnapshot?.capabilities?.dialog_read_access_groups===true)
-      &&route.provider==='connect'&&window.tenantDialogReadAccess?.eligible(member,route);
-    if(!separateMode&&separateRead){separateRead.close();separateRead=null;}
-    const previousRoute=currentDialog,routeChanged=!sameDialog(currentDialog,route),hadPrevious=!!currentDialog;
-    const historySignal=selectDialogHistoryRead(route);
-    if(routeChanged){stopReadWindow();suspendedRoute=null;}
-    const verifiedPage=verifiedHistoryPages.delete(options.verifiedHistoryPage)?options.verifiedHistoryPage:null;
-    const receipt=!separateMode&&!embeddedConversation&&!options.revalidateAccess&&!options.readingPosition&&!route.case_attachment&&!route.source_message_id&&
-      !route.colleague_read_only&&!(preferGroupSource&&isDialogGroup(route))&&
-      window.tenantDialogOnlineCache?.permission(historyPermissionKey(timelineHistoryQuery(route)));
-    const prepared=receipt&&receipt.intentPage&&!options.groupWorkRefresh&&sameDialog(receipt.intentPage.dialog,route)&&
-      window.tenantDialogOnlineCache.remaining(receipt)>14000?receipt.intentPage:null;
-    if(receipt)delete receipt.intentPage;
-    const earlyRead=prepared?Promise.resolve(prepared):!separateMode&&!receipt?.transcript&&routeChanged&&!embeddedConversation&&!verifiedPage&&window.tenantDialogOnlineCache
-      ?readDialogHistory(route,null,options.groupWorkRefresh):null;
-    earlyRead?.catch(()=>{});
-    if(routeChanged){cancelDeferredChatCleanup();if(previousRoute)closeDialog(false,false,true,true);}
-    const retained=!!displayedPage&&sameDialog(currentDialog,route)&&!!$('chatRows'),revision=retained?openRevision:++openRevision,readSerial=++dialogReadSerial,version=epoch;
-    const knownTimeline=retained&&!route.source_message_id&&sameDialog(displayedPage?.dialog,route)?displayedPage:null;
-    const renewal=options.renewReadWindow&&retained&&!pendingDialogRoute?activeReadWindow:null;
-    const verifyingDisplayed=(options.revalidateAccess||renewal)&&retained&&!pendingDialogRoute;
-    if(!verifyingDisplayed){
-      cancelCaseLink();
-      if(!retained)closeDialogDiagnostics(false);
-      pendingDialogRoute=route;
-    }
-    const workspace=$('operatorWorkspace'),operatorHost=$('operatorDialogs'),content=$('operatorConversationContent');
-    currentDialog={...route};selectedDialog=currentDialog;selectedDialogOwner=identity(member);
-    if(!fromHistory&&!embeddedConversation)rememberDialogHistory(route,{replaceEntry:options.replaceHistoryEntry===true});
-    if(!embeddedConversation)try{sessionStorage.setItem(contextKey('route',route),JSON.stringify({provider:route.provider||'connect',lead_id:route.lead_id,channel_id:route.channel_id,conversation_id:route.conversation_id}));}catch{}
-    if(workspace&&workspace.dataset.selected!=='true')workspace.dataset.selected='true';
-    if(operatorHost&&operatorHost.dataset.conversationOpen!=='true')operatorHost.dataset.conversationOpen='true';
-    const cached=embeddedConversation
-      ?(!retained&&sameDialog(embeddedConversation.snapshot?.dialog,route)?embeddedConversation.snapshot:null)
-      :retained||route.lifecycle_enabled?null:cachedDialogPage(route);
-    const cachedPreview=!retained&&!embeddedConversation?cachedDialogPreview(route):null;if(!retained&&routeChanged){const scrollKey=contextKey('scroll',route);try{const saved=sessionStorage.getItem(scrollKey);if(cachedPreview||saved!==null&&Number(saved)===0)sessionStorage.removeItem(scrollKey);}catch{}}
-    if(cached&&embeddedConversation){cached.dialog={...cached.dialog,dialog_company_name:route.dialog_company_name??cached.dialog.dialog_company_name,...(route.case_attachment?{case_attachment:route.case_attachment}:{})};delete cached.dialog.company_binding;currentDialog=cached.dialog;selectedDialog=cached.dialog;currentPage=cached;renderRows();renderDialog(cached,{suppressRead:true});}
-    
-    let splitHistory=null,access=null;
-    if(separateMode){
-      serverWindows=true;
-      access=separateFor(route)||window.tenantDialogReadAccess.start(member,route,{
-        onLost(reason){
-          if(separateRead!==access)return;
-          if(reason==='expired'){
-            if(sameDialog(route,currentDialog))hideReadWindow('expired',true);
-          }else{
-            separateRead=null;
-            if(reason==='legacy'&&sameDialog(route,currentDialog)){
-              closeDialog(false,true,true);
-              void openDialog(route,true,caseLocationKey,{...options,legacyAccess:true});
-            }else if(sameDialog(route,currentDialog))hideReadWindow('revoked');
-          }
-        },
-        onGrant(){if(separateRead===access&&access.allows()&&suspendedRoute)resumeSuspended();}
-      });
-      separateRead=access;
-    }
-    if(!retained&&!(cached&&embeddedConversation)){
-      currentPage=null;
-      updateSelectedDialogRows();
-      const warm=options.readingPosition?null:separatePreviewPage(access?.cachedNow?.());
-      const warmReceipt=route.provider==='connect'&&receipt?.transcript?.firstElementChild&&
-        window.tenantDialogOnlineCache.remaining(receipt)>0&&sameDialog(receipt.dialog,route);
-      if(warm&&sameDialog(warm.dialog,route))renderDialogCachedPreview(separatePreviewRoute(route,warm.dialog),warm,{newShell:true});
-      else if(warmReceipt)renderDialogCachedPreview({...route,...receipt.dialog},null,{newShell:true,receiptTranscript:receipt.transcript});
-      else if(options.widgetResume)showMobileSuspendedRoute(route);
-      else renderDialogSkeleton(route,receipt);
-      if(receipt)armReadWindow(route,receipt);
-    }
-    if(routeChanged&&hadPrevious)deferChatCleanup(currentDialog,revision,true);
-    if(!renewal){content?.setAttribute('aria-busy','true');notice('');}
-    if(access){
-        splitHistory=verifiedPage?null:readDialogHistory(route,knownTimeline,options.groupWorkRefresh);
-        splitHistory?.catch(()=>{});
-        const state=await access.ready();
-        if(access!==separateRead||version!==epoch||revision!==openRevision||readSerial!==dialogReadSerial)return false;
-        if(state!=='allowed'||!access.allows()){hideReadWindow('expired',true);return false;}
-        if(!retained&&(!options.readingPosition||options.workState)){
-          const warm=separatePreviewPage(await access.cached());
-          if(access!==separateRead||version!==epoch||revision!==openRevision||readSerial!==dialogReadSerial||!access.allows())return false;
-          if(warm&&sameDialog(warm.dialog,route))renderDialogCachedPreview(separatePreviewRoute(route,warm.dialog),warm);
-        }
-    }
-    if(receipt?.transcript&&!retained){
-      await new Promise(resolve=>afterLayout(()=>setTimeout(resolve,0)));
-      if(version!==epoch||revision!==openRevision||readSerial!==dialogReadSerial||!window.tenantDialogOnlineCache.remaining(receipt))return false;
-      flushDeferredChatCleanup(route,revision);
-      announceDialogOpen(route);
-      document.dispatchEvent(new CustomEvent('tenant-chat-attachments-ready'));
-    }
-    try{let page=verifiedPage||await (splitHistory||earlyRead||readDialogHistory(route,options.renewReadWindow?null:knownTimeline||(embeddedConversation?cached:null),options.groupWorkRefresh));
-    if(version!==epoch||revision!==openRevision)return false;
-    if(readSerial!==dialogReadSerial){
-      // A group refresh can supersede a renewal and then fail. Its newer UI
-      // request must not discard an already confirmed, identical read window.
-      // Do not publish stale data or use this for a different projection.
-      const renewed=options.renewReadWindow&&grantedPages.get(page),active=activeReadWindow;
-      if(renewed&&active&&active===renewal&&sameDialog(route,currentDialog)&&sameDialog(page.dialog,route)&&
-          renewed.key===active.key&&renewed.version===active.version&&window.tenantDialogOnlineCache?.remaining(renewed)>0)
-        armReadWindow(route,renewed);
-      return false;
-    }
-    if(page.combined_dialog){
-      const combined=page.combined_dialog;
-      if(options.keepExactMergeRoute||historyMergeReadRoutes(route).length||options.followedCombinedDialog||route.case_attachment||route.source_message_id||combined.provider!=='connect'||combined.channel_id!==route.channel_id||sameDialog(combined,route))throw new Error(t('error'));
-      return openDialog(combined,false,'',{...options,followedCombinedDialog:true});
-    }
-    if(!sameDialog(page.dialog,route))throw new Error(t('error'));
-    if(options.widgetResume&&!widgetFullHistory(page.dialog,options.widgetResume)){
-      closeDialog(false,true,true);return false;
-    }
-    if(access){
-      if(separateRead!==access||!access.allows())return false;
-      if(!page.independent_read_scope){
-        window.tenantDialogReadAccess.preferLegacy(member,route);
-        closeDialog(false,true,true);
-        return openDialog(route,true,caseLocationKey,{...options,legacyAccess:true});
-      }
-      if(!access.allows(page.independent_read_scope))return false;
-      saveSeparatePreview(access,page);
-    }
-    const checkedReceipt=grantedPages.get(page);
-    if(checkedReceipt){
-      armReadWindow(route,checkedReceipt);
-      if(!window.tenantDialogOnlineCache.remaining(checkedReceipt))return false;
-      if(renewal&&renewal.key===checkedReceipt.key&&renewal.version===checkedReceipt.version)return true;
-      if(!retained&&!embeddedConversation&&!options.readingPosition&&checkedReceipt.transcript&&!page.anchor_message_id&&
-          !(preferGroupSource&&isDialogGroup(page.dialog))){
-        const placeholder=content?.querySelector('.operator-dialog-loading-history');
-        if(placeholder){
-          // After a reload history.state contains identifiers only. Publish the
-          // authorized name in the same frame as its matching ten messages.
-          const title=$('operatorConversationHeader')?.querySelector('.operator-dialog-title-text');
-          if(title)title.textContent=dialogTitle(page.dialog);
-          renderLoadingActions(page.dialog,content);
-          placeholder.replaceWith(checkedReceipt.transcript);
-          content.querySelector('.operator-dialog-skeleton-label')?.remove();
-          await new Promise(resolve=>afterLayout(()=>setTimeout(resolve,0)));
-          if(version!==epoch||revision!==openRevision||readSerial!==dialogReadSerial||
-              !window.tenantDialogOnlineCache.remaining(checkedReceipt))return false;
-          // renderDialog initializes chat integrations and visible attachments.
-          // Doing that on the transient shell also delays its first paint.
-        }
-      }
-    }
-    const preferred=preferGroupSource&&!page.anchor_message_id&&groupOpeningSource(page.dialog);
-    if(preferred){
-      const choice=await readDialogHistory(preferred,null,false,true).catch(()=>null);
-      if(version!==epoch||revision!==openRevision||readSerial!==dialogReadSerial)return false;
-      if(sameDialog(choice?.dialog,preferred)&&sameDialog(choice.dialog.group_reply_source,preferred)){
-        route={...preferred,unread_count:route.unread_count};
-        page=choice;
-        if(!fromHistory)rememberDialogHistory(route,{replaceEntry:options.replaceHistoryEntry===true});
-      }
-    }
-    const retainedHistory=retained&&!options.userOpened&&sameDialog(displayedPage?.dialog,page.dialog)
-      &&!historyMergeChanged(displayedPage,page)?$('chatRows'):null;
-    const readingPosition=options.readingPosition||(retainedHistory&&(resetHistoryWindows.has(page)||
-        displayedRouteScope!==dialogRenderScope(page.dialog))?dialogReadingPosition(retainedHistory,displayedPage):null);
-    if(readingPosition&&sameDialog(route,page.dialog)){
-      const stillCurrent=()=>version===epoch&&revision===openRevision&&readSerial===dialogReadSerial;
-      let projectionChanged=false;
-      if(await restoreReadingWindow(route,page,readingPosition,stillCurrent,older=>{
-        if(options.widgetResume&&!widgetFullHistory(older?.dialog,options.widgetResume))projectionChanged=true;
-        return !projectionChanged;
-      }))resetHistoryWindows.delete(page);
-      if(!stillCurrent())return false;
-      if(projectionChanged){closeDialog(false,true,true);return false;}
-    }
-    if(access&&!access.allows(page.independent_read_scope))return false;
-    flushDeferredChatCleanup(route,revision);pendingDialogRoute=null;const replaceMergedHistory=resetHistoryWindows.has(page)||historyMergeChanged(displayedPage,page);if(replaceMergedHistory)discardHistoryMergeWindow(route);const lifecycleFloor=lifecycleListStates.get(contextKey('lifecycle-list',route)),incomingRevision=page.dialog.lifecycle?.revision,validRevision=Number.isSafeInteger(incomingRevision)&&incomingRevision>=0;if(lifecycleFloor&&validRevision&&incomingRevision<lifecycleFloor.revision){if(replaceMergedHistory)discardHistoryMergeWindow(route,{wipe:true});const staleMessage=({ru:'–°–æ—Å—Ç–æ—è–Ω–∏–µ –¥–∏–∞–ª–æ–≥–∞ –∏–∑–º–µ–Ω–∏–ª–æ—Å—å. –û–±–Ω–æ–≤–∏—Ç–µ —Å–ø–∏—Å–æ–∫ –∏ –æ—Ç–∫—Ä–æ–π—Ç–µ –µ–≥–æ —Å–Ω–æ–≤–∞.',az:'Dialoqun v…ôziyy…ôti d…ôyi≈üib. Siyahƒ±nƒ± yenil…ôyib yenid…ôn a√ßƒ±n.',en:'Conversation state changed. Refresh the list and open it again.'})[i18n.language]||'Conversation state changed.';const staleStatus=$('operatorChatError');if(staleStatus)staleStatus.textContent=staleMessage;else notice(staleMessage);return false;}if(page.dialog.lifecycle_enabled&&!validRevision){const state=page.dialog.lifecycle?.state;page.dialog={...page.dialog,can_send:false,lifecycle:{state}};}if(!Object.prototype.hasOwnProperty.call(page.dialog,'phone')&&sameDialog(currentDialog,page.dialog)&&page.dialog.customer_kind!=='group'&&page.dialog.conversation_kind!=='group'&&verifiedDialogPhone(currentDialog))page.dialog.phone=currentDialog.phone;if(route.search_overview_read_only===true)page.dialog.search_overview_query=route.search_overview_query;currentDialog={...page.dialog,...(route.case_attachment?{case_attachment:route.case_attachment}:{})};page.dialog=currentDialog;updateLifecycleList(currentDialog,currentDialog.lifecycle,true);if(caseLocationKey)consumeCaseLocation(caseLocationKey);selectedDialog=page.dialog;selectedDialogOwner=identity(member);if(!replaceMergedHistory)restoreOperatorEventsWindow(page,knownTimeline);else currentPage=null;retainDeliveryEvidence(currentPage,page);currentPage=page;page.scroll_to_latest=Number(route.unread_count)>0&&!page.anchor_message_id;let firstMarkup;
-    if(options.readingPosition)page.scroll_to_latest=options.readingPosition.atBottom;
-    else if(retained&&!options.userOpened)page.scroll_to_latest=false;
-    if(!retained&&!embeddedConversation&&!readingPosition&&restoredTranscripts.has(page)&&!page.anchor_message_id&&!replaceMergedHistory){
-      const placeholder=content?.querySelector('.operator-dialog-loading-history');
-      if(placeholder){
-        firstMarkup=dialogMessageMarkup(page.messages,page.dialog)||t('emptyHistory');
-        const transcript=document.createElement('div');
-        transcript.className='operator-chat-history';transcript.id='chatRows';
-        transcript.inert=true;transcript.innerHTML=firstMarkup;
-        placeholder.replaceWith(transcript);transcript.scrollTop=transcript.scrollHeight;
-        // Let the authorized transcript paint before constructing the controls and side panel.
-        if(!document.hidden)await new Promise(resolve=>afterLayout(()=>setTimeout(resolve,0)));
-        if(version!==epoch||revision!==openRevision||readSerial!==dialogReadSerial||currentPage!==page)return false;
-      }
-    }
-    const finalReceipt=grantedPages.get(page);
-    if(finalReceipt){
-      if(!window.tenantDialogOnlineCache.remaining(finalReceipt)){hideReadWindow('expired');return false;}
-      armReadWindow(route,finalReceipt);
-    }
-    rememberDialogPage(route,page);renderDialog(page,{suppressRead:options.suppressRead===true,replaceMergedHistory,firstMarkup,readingPosition:options.readingPosition,workState:options.workState,widgetResume:options.widgetResume});notice('');if(options.userOpened&&!currentDialog.archive_read_only)window.tenantSharedReminders?.dialogOpened(currentDialog);const markRead=()=>{if(!options.suppressRead&&version===epoch&&revision===openRevision&&readSerial===dialogReadSerial&&currentPage===displayedPage&&sameDialog(route,currentDialog))void markDialogReadIfVisible(currentPage);};if(window.matchMedia?.('(max-width: 900px)').matches)afterLayout(markRead);else markRead();return true;}
-    catch(error){if(historySignal?.aborted&&error.name==='AbortError')return false;if(version===epoch&&revision===openRevision&&readSerial===dialogReadSerial){
-      if(embeddedConversation&&[401,403,404,409].includes(error.status)){
-        closeDialog(false,true);
-        embeddedConversation.onAccessLost(error);
-        return false;
-      }
-      if(!receipt?.transcript&&content?.querySelector('.operator-dialog-cache-preview[data-cache-provisional="true"]')){pendingDialogRoute=null;showCachedDialogRefreshError(route,error);if(lifecycleUnavailable(error,route))return false;return false;}
-      if(lifecycleUnavailable(error,route))return false;
-      if(historyMergeId(displayedPage)&&sameDialog(displayedPage.dialog,route))discardHistoryMergeWindow(route,{wipe:true});
-      if(options.revalidateAccess&&error.status===404){removeLifecycleDialog(route);notice(error.message);return false;}
-      if(error.message!=='Request scope changed')pendingDialogRoute=null;
-      const status=$('operatorChatError');
-      if(status&&retained&&sameDialog(route,currentDialog)&&error.status>=500)historyRefreshError(error.message);
-      else {
-        notice(error.message);
-        if(status)status.textContent=error.message;
-        else if(content)content.innerHTML=`<section class="operator-dialog-shell" role="status"><p class="operator-error">${esc(error.message)}</p></section>`;
-      }
-      document.dispatchEvent(new CustomEvent('tenant-operator-error',{detail:{message:error.message}}));}return false;}
-    finally{if(version===epoch&&revision===openRevision&&readSerial===dialogReadSerial){const host=$('operatorConversationContent');host?.setAttribute('aria-busy','false');host?.querySelector('[data-operator-dialog]')?.setAttribute('aria-busy','false');}}
-  }
-  const clientCardText=key=>({
-    ru:{companyPanel:'–î–∞–Ω–Ω—ã–µ –∫–æ–º–ø–∞–Ω–∏–∏',sourceDisabled:'–ò—Å—Ç–æ—á–Ω–∏–∫ –æ—Ç–∫–ª—é—á—ë–Ω',phone:'–ù–æ–º–µ—Ä –∫–ª–∏–µ–Ω—Ç–∞',company:'–ö–æ–º–ø–∞–Ω–∏—è',title:'–î–∞–Ω–Ω—ã–µ –∫–ª–∏–µ–Ω—Ç–∞',group:'–ì—Ä—É–ø–ø–∞',dialog:'–î–∏–∞–ª–æ–≥',acceptedBy:'–î–∏–∞–ª–æ–≥ –ø—Ä–∏–Ω—è–ª',currentOperator:'–î–∏–∞–ª–æ–≥ –≤–µ–¥—ë—Ç',source:'–ò—Å—Ç–æ—á–Ω–∏–∫',transfer:'–ü–µ—Ä–µ–¥–∞—á–∞',delegated:'–ü–µ—Ä–µ–¥–∞–Ω–æ —Å–æ—Ç—Ä—É–¥–Ω–∏–∫—É',staff:'–°–æ—Ç—Ä—É–¥–Ω–∏–∫',saved:'–ò–º—è —Å–æ—Ö—Ä–∞–Ω–µ–Ω–æ',close:'–ó–∞–∫—Ä—ã—Ç—å',resize:'–ò–∑–º–µ–Ω–∏—Ç—å —à–∏—Ä–∏–Ω—É –ø–∞–Ω–µ–ª–∏'},
-    az:{companyPanel:'≈ûirk…ôt m…ôlumatlarƒ±',sourceDisabled:'M…ônb…ô deaktivdir',phone:'M√º≈üt…ôrinin n√∂mr…ôsi',company:'≈ûirk…ôt',title:'M√º≈üt…ôri m…ôlumatlarƒ±',group:'Qrup',dialog:'Dialoq',acceptedBy:'Dialoqu q…ôbul ed…ôn',currentOperator:'Dialoqu aparan',source:'M…ônb…ô',transfer:'√ñt√ºr√ºlm…ô',delegated:'∆èm…ôkda≈üa √∂t√ºr√ºl√ºb',staff:'∆èm…ôkda≈ü',saved:'Ad yadda saxlanƒ±ldƒ±',close:'Baƒüla',resize:'Panelin enini d…ôyi≈ü'},
-    en:{companyPanel:'Company details',sourceDisabled:'Source disabled',phone:'Customer phone',company:'Company',title:'Customer details',group:'Group',dialog:'Conversation',acceptedBy:'Accepted by',currentOperator:'Handled by',source:'Source',transfer:'Transfer',delegated:'Handed off to staff',staff:'Employee',saved:'Name saved',close:'Close',resize:'Resize panel'}
-  }[i18n.language]||{})[key]||'';
-  let clientCardDispose=()=>{},refreshClientSupportCase=()=>{};
-  const pendingClientNames=new Set();
-  const clientCardStyle=document.createElement('style');clientCardStyle.textContent=`
-    #operatorWorkspace .operator-list-pane #operatorSearch{
-      border-radius:999px;background:color-mix(in srgb,var(--muted) 9%,var(--card));border-color:transparent
-    }
-    #operatorWorkspace .operator-list-pane #operatorSearch:focus-visible{border-color:var(--brand)}
-    #operatorWorkspace .operator-list-pane #operatorFiltersToggle{border-radius:50%;box-shadow:none}
-    #operatorWorkspace #operatorInboxModes button[data-inbox-tab]:focus-visible,
-    #operatorWorkspace #operatorFiltersToggle:focus-visible{outline:2px solid var(--brand);outline-offset:1px}
-    :is(.operator-history-tools,.deal-linked-dialog-tools,.task-chat-tools):has(>.operator-history-date:not([hidden])){
-      position:relative;min-height:32px
-    }
-    .operator-history-date:not([hidden]){
-      position:absolute;inset-inline-start:50%;top:50%;transform:translate(-50%,-50%);
-      white-space:nowrap;pointer-events:none;border:1px solid var(--line);border-radius:999px;
-      padding:2px 8px;background:var(--card);color:var(--ink);font-size:12px;line-height:1.3;font-weight:400
-    }
-    .operator-history-date[hidden]{display:none}
-    @media(max-width:550px){
-      :is(.operator-history-tools,.deal-linked-dialog-tools) :is(#operatorEarlier,#operatorColleagueEarlier,.deal-history-earlier){font-size:12px}
-    }
-    #operatorConversationLayout{position:relative;display:flex;flex:1;min-width:0;min-height:0;overflow:hidden}
-    #operatorConversationLayout>.operator-conversation-content{min-width:0}
-    #operatorConversationHeader:has(#operatorMoreActions[open]){position:relative;z-index:11}
-    @media(min-width:901px){.operator-conversation-pane:has(#operatorConversationLayout > #operatorCompanyPanel[open]){display:grid;grid-template-columns:minmax(0,1fr) 8px var(--operator-company-panel-width,clamp(260px,30%,460px));grid-template-rows:auto minmax(0,1fr)}.operator-conversation-pane:has(#operatorConversationLayout > #operatorCompanyPanel[open])>#operatorConversationHeader{grid-column:1;grid-row:1}.operator-conversation-pane:has(#operatorConversationLayout > #operatorCompanyPanel[open])>#operatorConversationLayout{display:contents}.operator-conversation-pane:has(#operatorConversationLayout > #operatorCompanyPanel[open]) #operatorConversationContent{grid-column:1;grid-row:2;min-width:0;min-height:0}.operator-conversation-pane:has(#operatorConversationLayout > #operatorCompanyPanel[open]) #operatorCompanyPanelResize{grid-column:2;grid-row:1/3}.operator-conversation-pane:has(#operatorConversationLayout > #operatorCompanyPanel[open]) #operatorCompanyPanel{grid-column:3;grid-row:1/3;width:100%;height:100%;max-height:none;align-self:stretch}}
-    #operatorCompanyPanelResize{display:none;box-sizing:border-box;position:relative;flex:0 0 8px;width:8px;min-width:8px;min-height:0;padding:0;border:0;border-radius:0;background:transparent;touch-action:none;cursor:col-resize;z-index:2}
-    #operatorCompanyPanelResize::before{content:'';position:absolute;inset:0 auto 0 3px;width:2px;background:var(--line);transition:background-color .12s ease}
-    #operatorCompanyPanelResize:hover::before,#operatorCompanyPanelResize:focus-visible::before,#operatorCompanyPanelResize[data-dragging="true"]::before{background:var(--brand)}
-    #operatorCompanyPanelResize:focus-visible{outline:0}
-    #operatorConversationLayout:has(> #operatorCompanyPanel[open])>#operatorCompanyPanelResize{display:block}
-    .operator-conversation-header .operator-dialog-head-main{display:flex;align-items:center;flex-wrap:nowrap;min-width:0;gap:8px}
-    .operator-conversation-header .operator-dialog-head-identity{display:flex;flex-direction:column;justify-content:center;gap:2px;flex:1;min-width:0}
-    .operator-conversation-header .operator-dialog-title-slot{min-width:0;max-width:none;min-height:22px}
-    .operator-conversation-header .operator-header-meta{display:flex;align-items:center;gap:4px;min-width:0;min-height:14px;color:var(--muted);font-size:12px;line-height:14px}
-    .operator-conversation-header .operator-header-meta:empty{display:none}
-    .operator-conversation-header .operator-client-phone,.operator-conversation-header .operator-client-source{display:block;min-width:0;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-    .operator-conversation-header .operator-client-source{flex:0 1 auto}
-    .operator-dialog-company-name{display:block;align-self:center;flex:0 1 auto;width:max-content;min-width:0;max-width:min(180px,38%);box-sizing:border-box;padding-inline:5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;border-radius:5px;font-size:10px;font-weight:600;line-height:11px;color:#1d4ed8;background:#e8f1ff}
-    .operator-dialog-company-name[hidden]{display:none!important}
-    [data-theme="dark"] .operator-dialog-company-name{color:#bfdbfe;background:#1e3a5f}
-    #operatorDialogPartnerName{min-width:0;max-width:min(180px,18vw);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-    #operatorDialogPartnerName[hidden],#operatorConversationHeader .operator-dialog-head-secondary:has(> #operatorDialogPartnerName:not([hidden]))>.operator-agent-label{display:none}
-    #operatorClientCardOpen,#operatorDialogTitleText{box-sizing:border-box;border:0;background:transparent;color:inherit;cursor:pointer;padding:0}
-    #operatorClientCardOpen{display:grid;place-items:center;flex:none;width:44px;min-width:44px;height:44px;min-height:44px;margin:0;border-radius:8px}
-    .operator-conversation-header .operator-header-avatar{margin:0;width:40px;height:40px;font-size:17px}
-    #operatorClientCardOpen:focus-visible,#operatorDialogTitleText:focus-visible{outline:2px solid var(--brand);outline-offset:-2px}
-    #operatorDialogTitleText{font:inherit;text-align:start;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;border-radius:5px;margin:0}
-    .operator-history-tools{display:flex;align-items:center;gap:4px;flex:none;padding-inline-end:12px}
-    .operator-history-tools button[hidden]{display:none}
-    .operator-history-tools #operatorEarlier{margin:1px 8px;padding:2px 5px;min-height:32px}
-    .operator-history-tools #operatorCompanyPanelOpen{display:grid;flex:none;place-items:center;margin:4px 0 4px auto;width:34px;height:34px;min-height:34px;padding:0;color:var(--muted)}
-    .operator-history-tools #operatorCompanyPanelOpen[hidden]{display:none!important}
-    .operator-history-tools #operatorCompanyPanelOpen:hover,.operator-history-tools #operatorCompanyPanelOpen[aria-expanded="true"]{color:var(--brand);background:var(--paper)}
-    :is(#operatorClientCard,#operatorCompanyPanel){box-sizing:border-box;min-height:0;padding:0;background:var(--card);color:var(--ink);overflow:hidden;text-align:start}
-    :is(#operatorClientCard,#operatorCompanyPanel):not([open]){display:none!important}
-    :is(#operatorClientCard,#operatorCompanyPanel)[open]{display:flex;flex-direction:column}
-    #operatorClientCard{position:fixed;inset:auto;inset-inline-start:50%;top:var(--operator-client-center,50%);transform:translate(-50%,-50%);width:min(420px,calc(100% - 24px));max-height:min(640px,calc(var(--operator-client-viewport-height,100dvh) - 24px));margin:0;border:1px solid var(--line);border-radius:15px;box-shadow:0 14px 52px #0003}
-    #operatorClientCard::backdrop{background:#13223455}
-    #operatorCompanyPanel{position:static;inset:auto;margin:0;width:var(--operator-company-panel-width,clamp(260px,30%,460px));max-width:none;max-height:var(--operator-client-available-height,100dvh);flex:0 0 var(--operator-company-panel-width,clamp(260px,30%,460px));align-self:stretch;border:0;border-bottom-left-radius:0;border-bottom-right-radius:0}
-    /* The desktop pane clips its children to its own radius. Keep the other three corners unchanged. */
-    .operator-conversation-pane:has(#operatorConversationLayout > #operatorCompanyPanel[open]){border-bottom-right-radius:0}
-    :is(#operatorClientCard,#operatorCompanyPanel) .operator-client-panel-header{flex:none;display:flex;align-items:center;justify-content:space-between;gap:12px;padding:8px 14px;border-bottom:1px solid var(--line);background:var(--card)}
-    :is(#operatorClientCard,#operatorCompanyPanel) h2{margin:0;font-size:1.05rem;line-height:1.3}
-    #operatorCompanyPanel h2{font-size:.94rem}
-    #operatorCompanyPanel #operatorCompanyPanelClose{display:grid;place-items:center;flex:none;margin-inline-start:auto;width:34px;height:34px;min-height:34px;padding:0;font-size:20px}
-    #operatorCompanyPanel .operator-client-panel-content:has(#operatorCompanyView-main[hidden]) :is(#operatorSidebarDialogInfo,#operatorSidebarTransfer,#operatorSidebarDealCreate),
-    #operatorClientCompanyHost:empty,#operatorSidebarTransfer [data-transfer-retry][hidden],#operatorSidebarTransfer [role=status]:empty{display:none!important}
-    #operatorSidebarTransfer{display:grid;gap:6px;border-block-start:1px solid var(--line);padding-block-start:8px;font-size:.8rem}
-    #operatorSidebarTransfer summary{min-height:36px;cursor:pointer;padding:8px;color:var(--brand);border:1px solid var(--line);border-radius:8px}
-    #operatorSidebarTransfer [data-transfer-targets]{display:grid;gap:4px;max-height:190px;overflow:auto}
-    #operatorSidebarTransfer [data-transfer-targets] button{margin-top:4px;width:100%;min-height:40px;text-align:start}
-    #operatorSidebarTransfer p{margin:5px 0;color:var(--muted)}
-    #operatorCancelConversationName{border:0;background:transparent;font-size:23px;min-width:40px;min-height:40px;padding:0}
-    :is(#operatorClientCard,#operatorCompanyPanel) .operator-client-panel-content{min-height:0;flex:1 1 auto;display:grid;grid-auto-rows:max-content;align-content:start;gap:10px;padding:12px;overflow:auto;overscroll-behavior:contain;scrollbar-gutter:stable}
-    #operatorClientCard .operator-client-panel-block{min-width:0;border:1px solid var(--line);border-radius:10px;overflow:hidden}
-    #operatorClientCard .operator-client-panel-block>summary{display:flex;align-items:center;gap:8px;padding:9px 11px;font-weight:650;cursor:pointer;background:var(--paper);list-style:none}
-    #operatorClientCard .operator-client-panel-block>summary::-webkit-details-marker{display:none}
-    #operatorClientCard .operator-client-panel-block>summary::before{content:'';width:7px;height:7px;border-right:1.5px solid currentColor;border-bottom:1.5px solid currentColor;transform:rotate(-45deg);margin-inline-end:2px}
-    #operatorClientCard .operator-client-panel-block[open]>summary::before{transform:rotate(45deg)}
-    :is(#operatorClientCard,#operatorCompanyPanel) .operator-client-panel-row{display:grid;gap:3px;min-width:0;padding:6px 11px;border-top:1px solid var(--line);overflow-wrap:anywhere;font-size:13px;line-height:1.35}
-    :is(#operatorClientCard,#operatorCompanyPanel) .operator-client-panel-row small{color:var(--muted);font-size:11px}
-    :is(#operatorClientCard,#operatorCompanyPanel) .operator-client-panel-row:empty{display:none}
-    :is(#operatorClientCard,#operatorCompanyPanel) .operator-client-panel-row[hidden]{display:none!important}
-    #operatorClientCard form{display:grid;gap:8px;margin:0}
-    :is(#operatorClientCard,#operatorCompanyPanel) label{display:grid;gap:5px;min-width:0}
-    :is(#operatorClientCard,#operatorCompanyPanel) input,:is(#operatorClientCard,#operatorCompanyPanel) select{box-sizing:border-box;width:100%;min-width:0;height:34px;min-height:34px;margin:0;padding:4px 9px;border:1px solid var(--line);border-radius:8px;background:var(--paper);color:var(--ink);font:inherit;font-size:16px}
-    #operatorClientCard .operator-display-name-field{position:relative;display:block;min-width:0}
-    #operatorClientCard #operatorConversationNameInput{padding-inline-end:27px}
-    #operatorClientCard [data-client-name-saved]{position:absolute;inset-inline-end:8px;top:50%;transform:translateY(-50%);color:var(--brand,#168456);font-weight:700;pointer-events:none}
-    :is(#operatorClientCard,#operatorCompanyPanel) button{box-sizing:border-box;min-height:36px;padding:6px 9px;font:inherit;white-space:normal;overflow-wrap:anywhere;border:1px solid var(--line);border-radius:8px;background:var(--card);color:var(--ink);cursor:pointer}
-    #operatorClientCard button.primary{background:var(--brand-deep,#14523c);color:white}
-    :is(#operatorClientCard,#operatorCompanyPanel) button:disabled,:is(#operatorClientCard,#operatorCompanyPanel) input:disabled{opacity:.6;cursor:default}
-    :is(#operatorClientCard,#operatorCompanyPanel) button:focus-visible,:is(#operatorClientCard,#operatorCompanyPanel) input:focus-visible{outline:2px solid var(--brand);outline-offset:-2px}
-    #operatorClientCard .operator-dialog-agent-status{justify-self:start;width:auto}
-    #operatorClientCard .operator-agent-label{display:block!important;max-width:none!important;white-space:normal;overflow-wrap:anywhere}
-    #operatorClientDeveloperHost{display:grid;gap:6px}
-    #operatorClientDeveloperHost:not(:empty){margin-top:4px}
-    #operatorClientDeveloperHost:empty,#operatorClientDeveloperStatus:empty,#operatorClientCard [data-client-card-error]:empty{display:none}
-    #operatorClientDeveloperStatus{font-size:12px;color:var(--muted)}
-    #operatorClientCard [data-client-card-error]{margin:0;white-space:pre-wrap;overflow-wrap:anywhere;color:var(--danger,#ad2831)}
-    @media(max-width:900px){
-      #operatorCompanyPanelResize{display:none!important}
-      .operator-history-tools #operatorCompanyPanelOpen{width:44px;min-width:44px;height:44px;min-height:44px;margin-block:0}
-      #operatorCompanyPanel{position:fixed;z-index:30;inset:var(--operator-company-mobile-top,0px) auto auto var(--operator-company-mobile-left,0px);width:var(--operator-company-mobile-width,100%);height:var(--operator-company-mobile-height,100dvh);max-height:none;border:0;border-radius:0;padding:env(safe-area-inset-top) 0 env(safe-area-inset-bottom)}
-      #operatorCompanyPanel #operatorCompanyPanelClose{display:grid;place-items:center;flex:none;order:1;margin-inline-start:auto;width:44px;height:44px;min-height:44px;padding:0;font-size:22px}
-      #operatorCompanyPanel .operator-client-panel-content{scrollbar-gutter:auto}
-      #operatorConversationHeader .operator-conversation-head-copy{flex-direction:row;align-items:center;min-width:0}
-      #operatorConversationHeader .operator-dialog-head-row{flex:1;min-width:0}
-      .operator-conversation-header .operator-dialog-head-main{flex:1;min-width:0}
-      #operatorConversationHeader .operator-dialog-head-secondary{position:static;flex:none;gap:3px}
-      #operatorDialogPartnerName{display:none}
-    }
-    #operatorClientCard .operator-roster-heading{display:flex;align-items:center;gap:8px;justify-content:space-between}#operatorClientCard .operator-roster-heading h3{margin:0;font-size:14px;font-weight:600;line-height:1.35}#operatorClientCard .operator-roster-search-button{display:grid;place-items:center;width:32px;height:32px;min-height:32px;padding:0;flex:none;border:0;background:transparent;color:var(--muted)}#operatorClientCard .operator-roster-search-button svg{width:18px;height:18px}#operatorClientCard .operator-roster-count{margin:1px 0 3px;font-size:12px;color:var(--muted)}#operatorClientCard .operator-roster-list{list-style:none;margin:0;padding:0}#operatorClientCard .operator-roster-row{display:flex;align-items:center;gap:8px;min-height:34px;padding:3px 0;box-sizing:border-box}#operatorClientCard .operator-roster-avatar{display:grid;place-items:center;width:28px;height:28px;flex:none;border-radius:50%;background:var(--paper);color:var(--muted)}#operatorClientCard .operator-roster-avatar svg{width:17px;height:17px}#operatorClientCard .operator-roster-phone{font-size:13px;line-height:1.35;overflow-wrap:anywhere;min-width:0}#operatorClientCard .operator-roster-meta{margin-top:4px;font-size:12px;line-height:1.35;color:var(--muted)}#operatorClientCard .operator-roster-meta summary{cursor:pointer;min-height:28px;display:flex;align-items:center}#operatorClientCard .operator-roster-meta p{margin:4px 0}#operatorClientCard .operator-roster-unknown{margin:3px 0;font-size:12px;color:var(--muted)}#operatorClientCard .operator-roster-search{margin:0 0 3px}#operatorClientCard .operator-roster-search[hidden],#operatorClientCard .operator-roster-row[hidden]{display:none!important}
-  `;document.head.append(clientCardStyle);
-  function groupParticipantsText(key){return ({ru:{title:'–£—á–∞—Å—Ç–Ω–∏–∫–∏ –≥—Ä—É–ø–ø—ã',count:'–£—á–∞—Å—Ç–Ω–∏–∫–æ–≤',search:'–ü–æ–∏—Å–∫ —É—á–∞—Å—Ç–Ω–∏–∫–æ–≤',noMatch:'–£—á–∞—Å—Ç–Ω–∏–∫–∏ –Ω–µ –Ω–∞–π–¥–µ–Ω—ã',loading:'–ó–∞–≥—Ä—É–∑–∫–∞‚Ä¶',unavailable:'–ö–æ–Ω–Ω–µ–∫—Ç–æ—Ä –ø–æ–∫–∞ –Ω–µ –ø–µ—Ä–µ–¥–∞–ª —Å–æ—Å—Ç–∞–≤ –≥—Ä—É–ø–ø—ã.',snapshot:'–°–Ω–∏–º–æ–∫ —Å–æ—Å—Ç–∞–≤–∞',note:'–°–æ—Å—Ç–∞–≤ –º–æ–≥ –∏–∑–º–µ–Ω–∏—Ç—å—Å—è. –ü–æ–∫–∞–∑–∞–Ω—ã —Ç–æ–ª—å–∫–æ –Ω–æ–º–µ—Ä–∞, –ø–µ—Ä–µ–¥–∞–Ω–Ω—ã–µ WhatsApp.',unknown:'–£—á–∞—Å—Ç–Ω–∏–∫–æ–≤ –±–µ–∑ –¥–æ—Å—Ç—É–ø–Ω–æ–≥–æ –Ω–æ–º–µ—Ä–∞',empty:'–í —Å–Ω–∏–º–∫–µ –Ω–µ—Ç –¥–æ—Å—Ç—É–ø–Ω—ã—Ö –Ω–æ–º–µ—Ä–æ–≤.'},az:{title:'Qrup i≈ütirak√ßƒ±larƒ±',count:'ƒ∞≈ütirak√ßƒ±lar',search:'ƒ∞≈ütirak√ßƒ± axtarƒ±≈üƒ±',noMatch:'ƒ∞≈ütirak√ßƒ± tapƒ±lmadƒ±',loading:'Y√ºkl…ônir‚Ä¶',unavailable:'Konnektor qrupun t…ôrkibini h…ôl…ô √∂t√ºrm…ôyib.',snapshot:'T…ôrkibin qeyd…ô alƒ±ndƒ±ƒüƒ± vaxt',note:'T…ôrkib d…ôyi≈ümi≈ü ola bil…ôr. Yalnƒ±z WhatsApp t…ôr…ôfind…ôn veril…ôn n√∂mr…ôl…ôr g√∂st…ôrilir.',unknown:'N√∂mr…ôsi …ôl√ßatan olmayan i≈ütirak√ßƒ±lar',empty:'Qeydd…ô …ôl√ßatan n√∂mr…ô yoxdur.'},en:{title:'Group participants',count:'Participants',search:'Search participants',noMatch:'No participants found',loading:'Loading‚Ä¶',unavailable:'The connector has not provided the group roster yet.',snapshot:'Roster snapshot',note:'Membership may have changed. Only numbers provided by WhatsApp are shown.',unknown:'Participants without an available number',empty:'No available numbers in this snapshot.'}})[i18n.language]?.[key]||key;}
-  async function renderGroupParticipants(route,card,current){
-    const host=card.querySelector('[data-group-participants]');if(!host||host.dataset.loading==='true')return;
-    host.dataset.loading='true';host.replaceChildren();
-    const heading=document.createElement('h3'),status=document.createElement('p');heading.textContent=groupParticipantsText('title');status.textContent=groupParticipantsText('loading');host.append(heading,status);
-    try{
-      const result=await api('dialogs/group-participants?'+new URLSearchParams({provider:'connect',lead_id:route.lead_id,channel_id:route.channel_id,conversation_id:route.conversation_id}));
-      if(!current()||!card.open)return;
-      if(result.status!=='available'){status.textContent=groupParticipantsText('unavailable');return;}
-      const phones=(result.phones||[]).filter(phone=>typeof phone==='string'&&/^\+[1-9]\d{6,14}$/.test(phone));
-      const toolbar=document.createElement('div');toolbar.className='operator-roster-heading';host.prepend(toolbar);toolbar.append(heading);
-      const searchButton=document.createElement('button');searchButton.type='button';searchButton.className='operator-roster-search-button';searchButton.setAttribute('aria-label',groupParticipantsText('search'));searchButton.title=groupParticipantsText('search');searchButton.setAttribute('aria-expanded','false');searchButton.setAttribute('aria-controls','operatorRosterSearch');searchButton.innerHTML='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 5 5"/></svg>';toolbar.append(searchButton);
-      status.className='operator-roster-count';status.textContent=groupParticipantsText('count')+': '+(Number.isInteger(result.total)&&result.total>=phones.length?result.total:phones.length);
-      const search=document.createElement('input');search.type='search';search.id='operatorRosterSearch';search.className='operator-roster-search';search.hidden=true;search.placeholder=groupParticipantsText('search');search.setAttribute('aria-label',groupParticipantsText('search'));host.append(search);
-      const list=document.createElement('ul');list.className='operator-roster-list';list.setAttribute('aria-label',groupParticipantsText('title'));
-      for(const phone of phones){const item=document.createElement('li');item.className='operator-roster-row';const avatar=document.createElement('span');avatar.className='operator-roster-avatar';avatar.setAttribute('aria-hidden','true');avatar.innerHTML='<svg viewBox="0 0 24 24" fill="currentColor"><circle cx="12" cy="8" r="4"/><path d="M4 21v-2a8 8 0 0 1 16 0v2Z"/></svg>';const label=document.createElement('span');label.className='operator-roster-phone';label.textContent=phone;label.dir='ltr';item.append(avatar,label);list.append(item);}host.append(list);
-      const empty=document.createElement('p');empty.textContent=groupParticipantsText('empty');empty.hidden=phones.length>0;host.append(empty);
-      const filter=()=>{const query=search.value.replace(/\s/g,'');let visible=0;for(const item of list.children){item.hidden=!item.textContent.includes(query);if(!item.hidden)visible++;}empty.hidden=visible>0;empty.textContent=groupParticipantsText(query?'noMatch':'empty');};
-      search.addEventListener('input',filter);search.addEventListener('keydown',event=>{if(event.key==='Enter')event.preventDefault();});searchButton.addEventListener('click',()=>{search.hidden=!search.hidden;searchButton.setAttribute('aria-expanded',String(!search.hidden));if(search.hidden){search.value='';filter();}else search.focus();});
-      if(result.unresolved){const unknown=document.createElement('p');unknown.className='operator-roster-unknown';unknown.textContent=groupParticipantsText('unknown')+': '+result.unresolved;host.append(unknown);}
-      const details=document.createElement('details');details.className='operator-roster-meta';const summary=document.createElement('summary');summary.textContent=groupParticipantsText('snapshot');const timestamp=document.createElement('p');timestamp.textContent=new Date(result.observed_at).toLocaleString();const note=document.createElement('p');note.textContent=groupParticipantsText('note');details.append(summary,timestamp,note);host.append(details);
-    }catch{if(current()&&card.open)status.textContent=groupParticipantsText('unavailable');}finally{host.dataset.loading='false';}
-  }
-  function paintArchiveCompany(route){
-    const nameHost=$('operatorDialogCompanyName');
-    if(!nameHost)return;
-    const label=route?.provider==='operator_widget'?widgetCompany(route):capabilities.dialog_company_binding===true&&route?.archive_read_only
-      &&inDialogsView()&&$('operatorDialogs')?.style.visibility!=='hidden'
-      &&!route.owner_overview_read_only&&!route.search_overview_read_only
-      &&typeof route.dialog_company_name==='string'?route.dialog_company_name:'';
-    const companyRow=$('operatorWidgetCompanyRow');
-    if(companyRow){
-      companyRow.hidden=!label;
-      companyRow.querySelector('span').textContent=route?.dialog_company_name||'';
-      companyRow.querySelector('small').textContent=clientCardText('company')+(route?.crm_company_id?'':' (Operator)');
-    }
-    nameHost.textContent=label;
-    nameHost.hidden=!label;
-    if(label)nameHost.title=label;else nameHost.removeAttribute('title');
-  }
-  function paintDialogCompanySnapshot(route){
-    if(route.provider==='operator_widget'||route.archive_read_only){
-      paintArchiveCompany(route);
-      return;
-    }
-    const nameHost=$('operatorDialogCompanyName');
-    if(!nameHost)return;
-    const label=capabilities.dialog_company_binding===true&&!route.owner_overview_read_only&&!route.search_overview_read_only
-      ?route.company_binding?.company_name||route.dialog_company_name||'':'';
-    nameHost.textContent=label;nameHost.hidden=!label;
-    if(label)nameHost.title=label;else nameHost.removeAttribute('title');
-  }
-  const canCreateFromDialog=route=>!!route&&!embeddedConversation&&!route.archive_read_only&&!route.owner_overview_read_only
-    &&!route.search_overview_read_only&&!route.case_attachment;
-  const canCreateDialogDeal=route=>canCreateFromDialog(route)&&window.tenantDealCreate?.canCreate()===true;
-  const canCreateDialogTask=route=>canCreateFromDialog(route)&&window.tenantTaskBridge?.canCreate?.()===true
-    &&typeof window.tenantTaskFlow?.createFromDialog==='function';
-  const hasDialogCrm=route=>['connect','kommo'].includes(route.provider)
-    &&(!embeddedConversation||embeddedConversation.supportCase)&&!route.archive_read_only&&!route.owner_overview_read_only&&!route.search_overview_read_only
-    &&(capabilities.dialog_company_binding===true||hasRight('customers')||hasRight('deals')||hasRight('tasks')
-      ||canCreateDialogDeal(route)||canCreateDialogTask(route)||Boolean(window.tenantTaskFlow));
-  const hasDialogCases=route=>route?.provider==='connect'&&!embeddedConversation&&!route.case_attachment
-    &&!route.colleague_read_only&&(capabilities.support?.view??capabilities.modules?.support)===true;
-  function openDialogDealCreate(route,onDialogSaved){
-    const phone=isDialogGroup(route)?'':verifiedDialogPhone({phone:visualDialogPhone(route)});
-    return window.tenantDealCreate.open({title:visualDialogTitle(route),dialogPhone:phone,onDialogSaved});
-  }
-  function mountDialogCompany(route,useSnapshot=true){
-    if(!$('operatorCompanyPanel')?.open){
-      paintDialogCompanySnapshot(route);
-      return;
-    }
-    if(route.provider==='operator_widget'){
-      window.tenantDialogueCompany?.clear();
-      paintArchiveCompany(route);
-      const host=$('operatorClientCompanyHost');
-      if(!host)return;
-      host.replaceChildren();
-      const row=(label,value)=>{
-        const item=document.createElement('div');item.className='operator-client-panel-row';
-        const title=document.createElement('small');title.textContent=label;
-        const data=document.createElement('span');data.textContent=value;item.append(title,data);
-        host.append(item);
-      };
-      if(route.crm_company_id){
-        row(clientCardText('company'),route.dialog_company_name);
-        for(const field of ['phone','email','description']){
-          const value=route.company_details?.[field];
-          if(value)row(t('widget_company_'+field),value);
-        }
-      }else row(clientCardText('company'),t(route.company_status==='denied'?'widget_company_denied':'widget_company_unlinked'));
-      if(route.operator_account)row('Operator',route.operator_account);
-      return;
-    }
-    const casesEnabled=hasDialogCases(route);
-    const companyRestricted=(route.archive_read_only||route.owner_overview_read_only||route.search_overview_read_only)
-      &&member?.role!=='owner';
-    if(companyRestricted&&!casesEnabled){
-      window.tenantDialogueCompany?.clear();
-      paintArchiveCompany(route);
-      return;
-    }
-    const host=$('operatorClientCompanyHost'),owner=identity(member);
-    const bindingEnabled=!companyRestricted&&capabilities.dialog_company_binding===true;
-    const crmEnabled=hasDialogCrm(route);
-    if(!bindingEnabled&&!crmEnabled&&!casesEnabled){window.tenantDialogueCompany?.clear();return;}
-    const current=()=>inDialogsView()&&
-      owner===identity(member)&&host?.isConnected&&sameDialog(route,currentDialog);
-    let crmMount=null;
-    window.tenantDialogueCompany?.mount({host,nameHost:companyRestricted?null:$('operatorDialogCompanyName'),partnerHost:companyRestricted?null:$('operatorDialogPartnerName'),route:useSnapshot?route:{...route,company_binding:undefined},member,isCurrent:current,crmEnabled,bindingEnabled,
-      casesEnabled,multiCompany:capabilities.dialog_company_set===true,
-      onCrmOpen:crmHost=>{
-        if(!crmEnabled||!crmHost?.isConnected||!current())return;
-        const crmApi=async(path,method='GET',data)=>{
-          const options={method,...(data?{body:JSON.stringify({...data,expected_tenant_id:member?.tenant_id,expected_user_id:member?.telegram_id})}:{})};
-          return (await rawApi(endpoint+path,options,{optionalScopedRead:true})).result;
-        };
-        const actionCurrent=()=>current()&&$('operatorCompanyPanel')?.open&&!crmHost.closest('[hidden]');
-        const actions=[
-          {id:'operatorCreateDeal',section:'deals',label:()=>window.tenantDealCreate?.label(),allowed:()=>canCreateDialogDeal(currentDialog),
-            open:(_isCurrent,reload)=>openDialogDealCreate(currentDialog,reload)},
-          {id:'operatorCreateTask',section:'tasks',label:()=>window.tenantTaskBridge?.label?.(),allowed:()=>canCreateDialogTask(currentDialog),
-            open:(isCurrent,reload)=>window.tenantTaskFlow.createFromDialog(isCurrent,{
-              kind:'dialog',provider:route.provider,lead_id:route.lead_id,channel_id:route.channel_id||'',conversation_id:route.conversation_id||''
-            },reload)}
-        ];
-        crmMount=window.tenantDialogCrm?.mount({host:crmHost,route,member,api:crmApi,actions,actionCurrent,
-          isCurrent:()=>current()&&crmHost.isConnected});
-        crmMount?.load();
-      },
-      onCrmClear:()=>{crmMount?.dispose?.();crmMount=null;window.tenantDialogCrm?.clear?.();},
-      onCompanySetChanged:name=>{
-        if(owner!==identity(member)||embeddedConversation||!inDialogsView()||colleagueId())return;
-        let changed=false;
-        for(const row of rows){
-          const sources=row.group_sources||[row];
-          if(sources.length===1&&sameDialog(sources[0],route)){
-            row.dialog_company_name=name;
-            changed=true;
-          }
-        }
-        if(changed)renderRows();
-        listFlight=null;lastListAt=0;
-        void refresh(false,false,{keepPages:true,listOnly:true,suppressRead:true});
-      },
-      onChanged:async binding=>{
-        if(current()){currentDialog.company_binding=binding;if(displayedPage?.dialog)displayedPage.dialog.company_binding=binding;}
-        if(current())window.tenantDialogCrm?.companyChanged?.(binding);
-        if(listFlight)await listFlight.promise;
-        if(current())await refresh(false,false,{revalidateSelected:true,suppressRead:true});
-      }});
-    if(companyRestricted)paintArchiveCompany(route);
-  }
-  function restoreDialogCompany(){
-    if(currentDialog&&sameDialog(displayedPage?.dialog,currentDialog)&&
-       ($('view-dialogs')?.classList.contains('active')||embeddedConversation?.supportCase&&inDialogsView())){
-      if(currentDialog.provider==='operator_widget'){
-        $('operatorClientCompanyHost')?.replaceChildren();
-        paintArchiveCompany(null);
-        void openDialog(currentDialog,true,'',{revalidateAccess:true,suppressRead:true});
-        return;
-      }
-      if(currentDialog.archive_read_only&&member?.role!=='owner'){
-        paintArchiveCompany(null);
-        void openDialog(currentDialog,true,'',{revalidateAccess:true,suppressRead:true});
-      }else mountDialogCompany(currentDialog,false);
-    }
-  }
-  function supportCaseBlock(route,block){
-    const item=route.support_case;
-    const labels={
-      ru:{title:'–û–±—Ä–∞—â–µ–Ω–∏–µ',heading:'–ó–∞–≥–æ–ª–æ–≤–æ–∫'},
-      az:{title:'M√ºraci…ôt',heading:'Ba≈ülƒ±q'},
-      en:{title:'Support case',heading:'Title'},
-    };
-    if(route.provider!=='connect'||!item||!['new','waiting','in_progress','resolved'].includes(item.status))return '';
-    const copy=labels[i18n.language]||labels.en;
-    const row=(label,value,field)=>`<div class="operator-client-panel-row" data-client-case-field="${field}"><small>${esc(label)}</small><span data-user-content>${esc(value)}</span></div>`;
-    const title=String(item.title||item.description||'').replace(/\s+/g,' ').trim().slice(0,160);
-    return block(copy.title,title?row(copy.heading,title,'title'):'');
-  }
-  async function showClientTransfer(route,card,current){
-    const host=card.querySelector('[data-client-transfer]');
-    if(host.dataset.requested||!route.lifecycle?.id||Number(route.lifecycle.revision)<2)return;
-    host.dataset.requested='true';
-    try{
-      const {transfer}=await api('dialogs/transfer-details?'+historyQuery(route));
-      if(!current()||!transfer)return;
-      const text=document.createElement('span');
-      text.textContent=[transfer.from_name||clientCardText('staff'),transfer.to_name||clientCardText('staff')].join(' ‚Üí ');
-      if(transfer.at)text.textContent+=' ¬∑ '+i18n.date(transfer.at);
-      host.querySelector('[data-client-transfer-value]').replaceChildren(text);
-      host.hidden=false;
-    }catch{delete host.dataset.requested;}
-  }
-  function patchDirectDialogNames(latest,page,chat){
-    const route=latest.dialog,previous=page.dialog;
-    if(page!==displayedPage||!chat.isConnected||pendingDialogRoute||
-       !$('view-dialogs')?.classList.contains('active')||!isDirectConnectDialog(route)||!isDirectConnectDialog(previous)||
-       !sameDialog(route,previous)||!sameDialog(route,currentDialog))return;
-    const name=conversationHeaderName(route);
-    const title=$('operatorDialogTitleText');
-    if(title&&title.textContent!==name){
-      title.textContent=name;
-      const initial=$('operatorClientCardOpen')?.querySelector('.operator-header-avatar')?.firstChild;
-      if(initial?.nodeType===Node.TEXT_NODE)initial.nodeValue=name.slice(0,1).toLocaleUpperCase();
-    }
-    // Only patch rendered direct incoming authors backed by this history page.
-    // Do not infer names for older messages outside it or reset their media.
-    const existing=new Map((page.messages||[]).map(message=>[String(message.id),message]));
-    const articles=new Map([...chat.querySelectorAll('article[data-message-id]')].map(node=>[node.dataset.messageId,node]));
-    const direct=message=>message?.source==='connect'&&message.author_type==='customer'&&message.direction==='incoming';
-    for(const fresh of latest.messages||[]){
-      const prior=existing.get(String(fresh.id));
-      if(!fresh.id||!fresh.external_id||!direct(prior)||!direct(fresh)||
-         prior.external_id!==fresh.external_id||
-         String(prior.source_channel_id||route.channel_id)!==String(fresh.source_channel_id||route.channel_id)||
-         String(prior.source_conversation_id||route.conversation_id)!==String(fresh.source_conversation_id||route.conversation_id))continue;
-      prior.author_name=fresh.author_name;
-      const label=articles.get(String(fresh.id))?.querySelector('[data-direct-message-author]');
-      if(label){const author=messageAuthor(prior);if(label.textContent!==author)label.textContent=author;}
-    }
-    previous.customer_name=route.customer_name;
-    currentDialog.customer_name=route.customer_name;
-  }
-  const pendingManualPhones=new Set();
-  const canEditManualPhone=route=>canUseDuplicateSearch()&&route?.provider==='connect'&&!isDialogGroup(route)
-    &&!completedDuplicateRoute(route)&&!route.owner_overview_read_only&&!route.search_overview_read_only&&!route.case_attachment
-    &&(!route.lifecycle_enabled||route.lifecycle?.state==='waiting'||route.lifecycle?.state==='accepted'&&String(route.lifecycle.operator_id)===String(member?.telegram_id))
-    &&!route.contact_identity_conflict&&!route.identity_conflict&&!verifiedDialogPhone(route)&&!contactDetails(route)?.phone;
-  function headerActionMenu(items){
-    return `<details id="operatorMoreActions" class="operator-more-actions"><summary class="operator-icon-button" aria-label="${esc(t('moreActions'))}" title="${esc(t('moreActions'))}">‚ãØ</summary><div class="operator-action-menu" role="menu">${items}</div></details>`;
-  }
-  function composerContents({messageLabel=t('message'),sendLabel=t('send'),nativeTools=true,assistantReason='',preview=false}={}){
-    const message=esc(messageLabel),send=esc(sendLabel);
-    const assistant=esc(assistantReason||copilotText('title'));
-    const extraActions=nativeTools?`<button type="button" class="outline operator-icon-action" id="operatorAIReply" aria-label="${esc(t('aiReply'))}" title="${esc(t('aiReply'))}"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 3.5 13.8 9l5.7 1.8-5.7 1.8L12 18.3l-1.8-5.7-5.7-1.8L10.2 9 12 3.5Zm7.2 11.8.9 2.6 2.4.8-2.4.8-.9 2.5-.8-2.5-2.5-.8 2.5-.8.8-2.6ZM5 15l.8 2.2 2.2.8-2.2.8L5 21l-.8-2.2-2.2-.8 2.2-.8L5 15Z"/></svg></button><button type="button" class="outline operator-icon-action operator-voice-launcher" id="operatorCopilotVoiceToggle" aria-label="${esc(copilotText('voice'))}" title="${esc(copilotText('voice'))}" data-voice-state="idle"><span class="operator-voice-wave" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span></button><button type="button" class="outline" id="operatorTraining">${esc(trainingText('button'))}</button>`:'';
-    const previewControls=preview&&nativeTools&&window.tenantDialogComposer?.previewMarkup?.();
-    if(previewControls)return `<div id="operatorComposerSource" hidden></div><div id="operatorReplyQuote" hidden></div>
-      <textarea id="chatText" data-operator-composer rows="1" aria-label="${message}" placeholder="${message}"></textarea>
-      <div class="operator-composer-actions"><div id="operatorActiveLifecycleActions" class="operator-active-lifecycle-actions"></div>${previewControls}<button type="button" id="sendChat" disabled hidden>${send}</button></div>`;
-    return `${nativeTools?'<div id="operatorComposerSource" hidden></div><div id="operatorReplyQuote" hidden></div>':''}
-      <textarea ${nativeTools?'id="chatText" data-operator-composer':'maxlength="6000"'} rows="1" aria-label="${message}" placeholder="${message}"></textarea>
-      <div class="operator-composer-actions">
-        <button type="button" class="outline operator-icon-action" ${nativeTools?'id="operatorCopilotToggle"':'data-external-draft disabled'} aria-label="${assistant}" title="${assistant}"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="m12 3 1.5 6.5L20 11l-6.5 1.5L12 19l-1.5-6.5L4 11l6.5-1.5L12 3Zm7 11 .8 3.2L23 18l-3.2.8L19 22l-.8-3.2L15 18l3.2-.8L19 14Z"/></svg></button>
-        <div ${nativeTools?'id="operatorActiveLifecycleActions"':''} class="operator-active-lifecycle-actions"></div>
-        ${extraActions}
-        <button type="${nativeTools?'button':'submit'}" class="primary" ${nativeTools?'id="sendChat"':''} aria-label="${send}" title="${send}">‚Üë</button>
-      </div>`;
-  }
+_›€ô\ï€‹ö—ö[\ä
+JJJNﬂBà\ﬁ[ò»ù[ò›[€àÿYö[\îôYô\ô[òŸ\ 
+^¬àYäö[\îôYô\ô[òŸ\”ÿYY
+\ô]\õé⁄Yäö[\îôYô\ô[òŸ\—õY⁄
+\ô]\õàö[\îôYô\ô[òŸ\—õY⁄¬à€€ú›ô\ú⁄[€èY\ÿ⁄€€ùõ€\è[ô]»Xõ‹ù€€ùõ€\ä
+K[Y[›]\Ÿ][Y[›]
 
-  function companyPanelButton(panelTitle){
-    return `<button type="button" class="operator-icon-button" id="operatorCompanyPanelOpen" aria-controls="operatorCompanyPanel" aria-expanded="false" aria-label="${esc(panelTitle)}" title="${esc(panelTitle)}"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><rect x="3.5" y="4.5" width="17" height="15" rx="2"/><path d="M14.5 4.5v15m2.5-10.5h1m-1 3h1"/></svg></button>`;
-  }
-  function companyPanelFrame(title,extra=''){
-    return `<header class="operator-client-panel-header">${title?`<h2>${esc(title)}</h2>`:''}<button type="button" id="operatorCompanyPanelClose" aria-label="${esc(clientCardText('close'))}">√ó</button></header><div class="operator-client-panel-content"><div id="operatorClientCompanyHost"></div>${extra}</div>`;
-  }
-  function dialogHeadMarkup(route){
-    const editable=route.provider==='connect'&&!route.archive_read_only,phone=visualDialogPhone(route);
-    return `<button type="button" class="operator-back-to-list" data-operator-back aria-label="${esc(t('backToList'))}" title="${esc(t('backToList'))}">‚Äπ</button><div class="operator-conversation-head-copy">${dialogueHeaderIdentity(route,{name:conversationHeaderName(route),phone:phone||phoneUnavailable(),interactive:true,showAvatar:true})}<div class="operator-dialog-head-secondary">${!editable?`<span class="operator-agent-label" data-user-content>${esc(assignmentLabel(route))}</span>`:''}<span id="operatorCreateTicketHost"></span><span id="operatorBrowserCallHost"></span><span id="operatorDialogPartnerName" data-user-content hidden></span>${headerActionMenu(`${!editable?`<div class="operator-menu-agent"><small>${esc(t('agent'))}</small><span data-user-content>${esc(assignmentLabel(route))}</span></div>`:''}<div id="operatorPrimaryAction" class="operator-primary-action"></div><div id="operatorMenuExtra"></div>`)}</div></div><p id="operatorActionReason" class="operator-status-explanation" role="status" hidden></p>`;
-  }
-  function configureDialogHead(route,saveDisplayName){
-    const head=$('operatorConversationHeader'),layout=$('operatorConversationLayout');
-    if(!head||!layout)return;
-    const hasCompany=()=>route.provider==='operator_widget'||capabilities.dialog_company_binding===true&&(member?.role==='owner'||(!route.archive_read_only&&!route.owner_overview_read_only));
-    const hasGroupOperators=()=>Boolean(currentDialog?.group_active_operators?.some(Boolean));
-    const hasCrm=()=>hasDialogCrm(route);
-    const dealCreate=window.tenantDealCreate;
-    const canCreateDeal=()=>!hasCrm()&&canCreateDialogDeal(route);
-    const hasTransfer=canSidebarTransfer(route);
-    const hasHandler=route.provider==='connect'&&route.lifecycle?.state==='accepted'&&Boolean(route.lifecycle?.current_operator_name);
-    const handlerRow=`<div class="operator-client-panel-row" data-client-current-operator hidden><small>${esc(clientCardText('currentOperator'))}</small><span data-user-content></span></div>`;
-    const panelTitle=hasCrm()&&!hasCompany()?'CRM':hasCompany()?clientCardText('companyPanel'):clientCardText('dialog');
-    const editable=route.provider==='connect'&&!route.archive_read_only,group=route.customer_kind==='group'||route.conversation_kind==='group';
-    const name=visualDialogTitle(route),phone=visualDialogPhone(route),channel=route.channel_name||'',scope=contextKey('client-card',route),owner=identity(member),oldCard=$('operatorClientCard');
-    const menuWasOpen=oldCard?.dataset.scope===scope&&$('operatorMoreActions')?.open===true;
-    const oldCompany=$('operatorCompanyPanel');
-    const sameCard=oldCard?.dataset.scope===scope;
-    const companySnapshot=sameCard&&oldCompany?.open?{
-      focus:oldCompany.contains(document.activeElement)?document.activeElement.id:'',
-      scroll:oldCompany.querySelector('.operator-client-panel-content').scrollTop
-    }:null;
-    const snapshot=sameCard&&oldCard.open?{value:$('operatorConversationNameInput')?.value,start:$('operatorConversationNameInput')?.selectionStart,end:$('operatorConversationNameInput')?.selectionEnd,focus:oldCard.contains(document.activeElement)?document.activeElement.id:'',scroll:oldCard.querySelector('.operator-client-panel-content').scrollTop,error:oldCard.querySelector('[data-client-card-error]')?.textContent,saved:oldCard.querySelector('[data-client-name-saved]')?.hidden===false,blocks:[...oldCard.querySelectorAll('.operator-client-panel-block')].map(block=>block.open)}:null;
-    const developerNodes=sameCard?[...($('operatorClientDeveloperHost')?.childNodes||[])]:[],developerStatus=sameCard?[...($('operatorClientDeveloperStatus')?.childNodes||[])]:[];
-    clientCardDispose(Boolean(companySnapshot));
-    oldCard?.remove();oldCompany?.remove();
-    head.className='operator-conversation-header';
-    const headMarkup=dialogHeadMarkup(route);
-    if(head.dataset.dialogPreviewHeader==='true'){
-      const fresh=head.cloneNode(false);delete fresh.dataset.dialogPreviewHeader;fresh.innerHTML=headMarkup;
-      patchDialogPreviewNode(head,fresh);
-    }else head.innerHTML=headMarkup;
-    if(menuWasOpen)$('operatorMoreActions').open=true;
-    head.parentElement.querySelector('[data-identity-warning]')?.remove();if(route.identity_conflict){const warning=document.createElement('p');warning.dataset.identityWarning='true';warning.className='operator-ai-context';warning.setAttribute('role','status');warning.textContent=({ru:'–ò—Å—Ç–æ—Ä–∏—è WhatsApp —Ä–∞–∑–¥–µ–ª–µ–Ω–∞ –º–µ–∂–¥—É JID/LID. AI –æ—Å—Ç–∞–Ω–æ–≤–ª–µ–Ω –¥–æ –ø—Ä–æ–≤–µ—Ä–∫–∏ —Å–≤—è–∑–∏ –¥–∏–∞–ª–æ–≥–æ–≤.',az:'WhatsApp tarix√ß…ôsi JID/LID arasƒ±nda b√∂l√ºn√ºb. ∆èlaq…ô yoxlanana q…ôd…ôr AI dayandƒ±rƒ±lƒ±b.',en:'WhatsApp history is split between JID/LID. AI is blocked pending identity review.'})[i18n.language];head.after(warning);}
-    const trigger=$('operatorClientCardOpen'),title=$('operatorDialogTitleText');
-    hydrateAvatars();
-    const card=document.createElement('dialog');
-    card.id='operatorClientCard';card.dataset.scope=scope;card.setAttribute('aria-labelledby','operatorClientCardTitle');
-    const block=(label,content,expanded=true)=>`<details${expanded?' open':''} class="operator-client-panel-block"><summary>${esc(label)}</summary>${content}</details>`;
-    const roster=group&&!route.archive_read_only?block(clientCardText('group'),'<section class="operator-client-panel-row" data-group-participants aria-live="polite"></section>',false):'';
-    const display=editable&&!mergeDisplayName(route)?'':`<div class="operator-client-panel-row"><small>${esc(mergeDisplayName(route)?mergeDisplayCopy().name:t('displayName'))}</small><span data-panel-name data-user-content>${esc(name)}</span></div>`;
-    const phoneRow=group?'':`<div class="operator-client-panel-row"><small>${esc(clientCardText('phone'))}</small><span data-panel-phone data-user-content>${esc(phone||phoneUnavailable())}</span></div>
-      ${canEditManualPhone(route)?`<form id="operatorManualDisplayPhone" class="operator-client-panel-row"><label for="operatorManualDisplayPhoneInput">${esc(duplicateCopy('manual'))}</label><input id="operatorManualDisplayPhoneInput" type="tel" maxlength="32" autocomplete="off" value="${esc(verifiedDialogPhone({phone:route.manual_display_phone}))}" required><button type="submit" class="outline">${esc(duplicateCopy('save'))}</button><p data-manual-phone-status role="status"></p></form>`:''}`;
-    const nameForm=editable?`<form id="operatorConversationName" class="operator-client-panel-row"><label for="operatorConversationNameInput">${esc(t('displayName'))}<span class="operator-display-name-field"><input id="operatorConversationNameInput" maxlength="180" autocomplete="off"><span data-client-name-saved role="status" aria-label="${esc(clientCardText('saved'))}" title="${esc(clientCardText('saved'))}" hidden>‚úì</span></span></label><p data-client-card-error role="alert"></p></form>`:'';
-    const handoff=route.handoff_active?[route.handoff_source==='ai_handoff'?'AI':'',route.handoff_assignee_name||''].filter(Boolean).join(' ‚Üí '):'';
-    const conversation=block(clientCardText('dialog'),`<div class="operator-client-panel-row"${channel?'':' hidden'}><small>${esc(clientCardText('source'))}</small><span data-user-content>${esc(channel)}</span></div>
-      ${handlerRow}
-      <div class="operator-client-panel-row" data-client-accepted-by hidden><small>${esc(clientCardText('acceptedBy'))}</small><span data-user-content></span></div>
-      <div class="operator-client-panel-row" data-client-transfer ${route.handoff_active?'':'hidden'}><small>${esc(clientCardText('transfer'))}</small><span data-client-transfer-value>${esc(handoff||clientCardText('delegated'))}</span></div>
-      <div class="operator-client-panel-row"><small>${esc(t('agent'))}</small><span class="operator-agent-label" data-user-content>${esc(assignmentLabel(route))}</span><span class="operator-state operator-dialog-agent-status" data-panel-agent-status data-state="${esc(route.agent_status||route.display_state)}">${esc(agentModeLabel(route))}</span><div id="operatorClientDeveloperStatus"></div><div id="operatorClientDeveloperHost"></div></div>`);
-    const widgetCompanyRow=route.provider==='operator_widget'?'<div id="operatorWidgetCompanyRow" class="operator-client-panel-row" hidden><small></small><span data-user-content></span></div>':'';
-    card.innerHTML=`<header class="operator-client-panel-header"><h2 id="operatorClientCardTitle">${esc(clientCardText('title'))}</h2><button type="button" id="operatorCancelConversationName" aria-label="${esc(clientCardText('close'))}" autofocus>√ó</button></header><div class="operator-client-panel-content"><div class="operator-client-panel-block">${display}${nameForm}${phoneRow}${widgetCompanyRow}</div>${conversation}<div data-client-support-case hidden></div>${roster}</div>`;
-    layout.append(card);
-    const supportCase=embeddedConversation?.supportCase;
-    const companyAction=supportCase?$('operatorMoreActions'):$('operatorConversationContent')?.querySelector('.operator-history-tools');
-    if(hasCompany()||hasTransfer||hasHandler||canCreateDeal()||hasGroupOperators()||hasCrm()||hasDialogCases(route))companyAction?.insertAdjacentHTML(supportCase?'beforebegin':'beforeend',`${companyPanelButton(panelTitle)}`);
-    const companyTrigger=$('operatorCompanyPanelOpen');
-    const companyPanel=companyTrigger?document.createElement('dialog'):null;
-    const companyPanelResize=companyPanel?document.createElement('button'):null;
-    if(companyPanel){
-      companyPanel.id='operatorCompanyPanel';companyPanel.setAttribute('aria-label',panelTitle);
-      const createDealRow=dealCreate&&!hasCrm()?`<div id="operatorSidebarDealCreate" class="operator-client-panel-row"${canCreateDeal()?'':' hidden'}><button type="button" class="outline" id="operatorCreateDeal">${esc(dealCreate.label())}</button></div>`:'';
-      companyPanel.innerHTML=companyPanelFrame(hasCompany()&&route.provider!=='operator_widget'?'':panelTitle,`${createDealRow}${hasTransfer?`<section id="operatorSidebarTransfer"><strong>${esc(clientCardText('dialog'))}</strong>${handlerRow}<details><summary data-operator-lifecycle="transfer">${esc(lifecycleText('transfer'))}</summary><div data-transfer-targets></div><p role="status"></p><button type="button" data-transfer-retry hidden>${esc(transferSidebarText('retry'))}</button></details></section>`:`<section id="operatorSidebarDialogInfo" hidden><strong>${esc(clientCardText('dialog'))}</strong>${handlerRow}</section>`}`);
+
+OOò€€ùõ€\ãòXõ‹ù
+
+K
+NŸö[\íYÀôõ‹ëXX⁄
+YOû⁄Yä	
+Y
+JI
+Y
+Kô\ÿXõY]ùYNﬂJN¬àYä	
+	€‹\ò]‹î€›\òŸQö[\â JI
+	€‹\ò]‹î€›\òŸQö[\â Kô\ÿXõY]ùYN¬àYä	
+	€‹\ò]‹î€›\òŸUöYŸŸ\â JI
+	€‹\ò]‹î€›\òŸUöYŸŸ\â Kô\ÿXõY]ùYN¬à€€ú›õY⁄J\ﬁ[ò 
+OOû›û^ÿ€€ú›ÿ]ôYJ]ÿZ]ò]–\J[ô⁄[ù
+…ŸX[Ÿ‹À‹ôYô\ô[òŸ\…À‹⁄Y€ò[ò€€ùõ€\ãú⁄Y€ò[JJKúô\›[⁄Yäô\ú⁄[€àOOY\ÿ⁄
+\ô]\õé¬à€€ú›ÿ]ôY⁄[õô[\ÿ]ôYÀò⁄[õô[	…ÀYÿXﬁT€›\òŸOHZ\—X[Ÿ›YP⁄[õô[
+ÿ]ôY⁄[õô[
+Iâúÿ]ôY⁄[õô[ö[ò€Y\ 	Œâ O‹õ›öY\ìŸäÿ]ôY⁄[õô[
+Nâ…Œ¬àŸ[X›Y€›\òŸ\œP\úò^Kö\–\úò^Jÿ]ôYÀú€›\òŸ\ OŸX[Ÿ›YT€›\òŸ\Àôö[\ä€›\òŸOOúÿ]ôYú€›\òŸ\Àö[ò€Y\ €›\òŸJJNñ◊N¬àÀ»€ô\Ÿ]»\ŸYH⁄[õô[öY[õ‹à€›\òŸK[€õH⁄⁄XŸ\ÀÇàYä\Ÿ[X›Y€›\òŸ\Àõ[ô›	âôX[Ÿ›YT€›\òŸ\Àö[ò€Y\ YÿXﬁT€›\òŸJJ\Ÿ[X›Y€›\òŸ\œV€YÿXﬁT€›\òŸWN¬àö[\íYÀôõ‹ëXX⁄
+
+YJOOûÿ€€ú›õŸOI
+Y
+Kò[YOZOOOL \—X[Ÿ›YP⁄[õô[
+ÿ]ôY⁄[õô[
+O‹ÿ]ôY⁄[õô[â… Núÿ]ôYÀñŸö[\íŸ^\÷⁄WW_
+OOOLœ…ÿ[	Œâ… N⁄Yä[õŸJ\ô]\õé⁄Yäò[YIâàVÀããõõŸKõ‹[€ú◊Kú€€YJ‹[€èOõ‹[€ãùò[YOOO]ò[YJIâöOä[õŸKòY
+ô]»‹[€äò[YKò[YJJN€õŸKùò[YO]ò[YNﬂJN¬àö[\îôYô\ô[òŸ\”ÿYY]ùYN‹ô[Y[Xô\ì›€ô\ì›ô\ùöY]”[ŸJ
+N›\]Qö[\í[ôXÿ]‹ä
+N‹ô[ô\î€›\òŸPò\ä
+N¬àXÿ]⁄
+\úõ‹ä^⁄Yäô\ú⁄[€èOOY\ÿ⁄
+^Ÿö[\îôYô\ô[òŸ\”ÿYY]ùYN⁄Yä	
+	€‹\ò]‹ëö[\îÿ]ôT›]\… JI
+	€‹\ò]‹ëö[\îÿ]ôT›]\… Kù^€€ù[ùYö[\ê€‹J	€ÿYòZ[Y	 Nﬂ_Bàö[ò[^ÿ€X\ï[Y[›]
+[Y[›]
+N⁄Yäô\ú⁄[€èOOY\ÿ⁄
+^Ÿö[\îôYô\ô[òŸ\—õY⁄[ù[Ÿö[\íYÀôõ‹ëXX⁄
+YOû⁄Yä	
+Y
+JI
+Y
+Kô\ÿXõYYò[ŸNﬂJN‹ô[ô\î€›\òŸPò\ä
+Nﬂ__JJ
+NŸö[\îôYô\ô[òŸ\—õY⁄YõY⁄‹ô]\õàõY⁄¬àBàù[ò›[€àÿ]ôQö[\îôYô\ô[òŸ\ 
+^¬à€€ú›ô\ú⁄[€èY\ÿ⁄ò[Y\œYö[\î€ò\⁄›
+
+N›\]Qö[\í[ôXÿ]‹ä
+N…
+	€‹\ò]‹ëö[\îÿ]ôT›]\… Kù^€€ù[ùYö[\ê€‹J	‹ÿ]ö[ô… N¬àö[\îÿ]ôT]Y]YOYö[\îÿ]ôT]Y]YKòÿ]⁄
+
+
+OOûﬂJKù[ä\ﬁ[ò 
+OOû⁄Yäô\ú⁄[€àOOY\ÿ⁄
+\ô]\õé›û^ÿ]ÿZ]\J	ŸX[Ÿ‹À‹ôYô\ô[òŸ\…À	‘‘’	Àò[Y\ N⁄Yäô\ú⁄[€èOOY\ÿ⁄	âíî””ãú›ö[ô⁄YûJò[Y\ OOORî””ãú›ö[ô⁄YûJö[\î€ò\⁄›
+
+JJI
+	€‹\ò]‹ëö[\îÿ]ôT›]\… Kù^€€ù[ùYö[\ê€‹J	‹ÿ]ôY	 NﬂXÿ]⁄
+\úõ‹ä^⁄Yäô\ú⁄[€èOOY\ÿ⁄
+I
+	€‹\ò]‹ëö[\îÿ]ôT›]\… Kù^€€ù[ùYö[\ê€‹J	‹ÿ]ôQòZ[Y	 Nﬂ_JN¬àBàù[ò›[€àö[ôö[\î‹›ô\ä
+^¬àö[\î‹›ô\ê€X[ù\
+
+Nÿ€€ú›öYŸŸ\èI
+	€‹\ò]‹ëö[\ú’ŸŸ€I K[ô[I
+	€‹\ò]‹êYò[òŸY	 K\›[ô\úœV◊N¬à€€ú›\›[èJõŸK]ô[ùõã‹[€ú OOû€õŸOÀòY]ô[ù\›[ô\ä]ô[ùõã‹[€ú N€\›[ô\úÀú\⁄
+
+
+OOõõŸOÀúô[[›ôQ]ô[ù\›[ô\ä]ô[ùõã‹[€ú JNﬂN¬à€€ú›X⁄Ÿ\èI
+	€‹\ò]‹î€›\òŸTX⁄Ÿ\â K€›\òŸUöYŸŸ\èI
+	€‹\ò]‹î€›\òŸUöYŸŸ\â K€›\òŸS‹[€úœI
+	€‹\ò]‹î€›\òŸQö[\â N¬à€€ú›Ÿ]€›\òŸ\”‹[èJ‹[ãô\›‹ôOYò[ŸJOOû¬àYä€›\òŸS‹[€úÀöY[èOOH[‹[ä\ô]\õé¬à€›\òŸS‹[€úÀöY[èH[‹[é¬à€›\òŸUöYŸŸ\ãúŸ]]öXù]J	ÿ\öXKY^[ôY	À›ö[ô ‹[äJN¬àYäô\›‹ôJ\€›\òŸUöYŸŸ\ãôõÿ›\ ‹ô]ô[ùÿ‹õ€ùùY_JN¬à‹⁄][€ä
+N¬àN¬à€€ú›€‹ŸOJô\›‹ôOYò[ŸJOOû‹[ô[ô]\Ÿ]õ‹[èIŸò[ŸIŒ›öYŸŸ\ãúŸ]]öXù]J	ÿ\öXKY^[ôY	À	Ÿò[ŸI N‹Ÿ]€›\òŸ\”‹[äò[ŸJN⁄Yäô\›‹ôJ]öYŸŸ\ãôõÿ›\ ‹ô]ô[ùÿ‹õ€ùùY_JNﬂN¬à€€ú›‹⁄][€èJ
+OOû¬àYä[ô[ô]\Ÿ]õ‹[àOOI›ùYI \ô]\õé¬à€€ú›è]⁄[ô›Àùö\›X[öY]‹‹ùYù]èÀõŸôúŸ]Yù‹]èÀõŸôúŸ]‹œ]èÀù⁄Y[õô\ï⁄Y]èÀöZY⁄[õô\íZY⁄ôX›]öYŸŸ\ãôŸ]õ›[ô[ô–€Y[ùôX›
+
+N¬à€€ú››\ù]‹
+Œ[ô]‹
+⁄Nô[›œSX]õX^
+[ôSX]õX^
+›\ùôX›òõ›€JÕäJKXõ›ôOSX]õX^
+X]õZ[ä[ôôX›ù‹MäK\›\ù
+N¬à[ô[ú›[Kù⁄YSX]õX^
+KX]õZ[äÃåÀLMäJJ…‹	Œ¬à€€ú›‹[êXõ›ôOXô[›œ[ô[úÿ‹õ€ZY⁄
+ÃââòXõ›ôOòô[›Œ¬à[ô[ú›[KõX^ZY⁄SX]õX^
+K‹[êXõ›ôOÿXõ›ôNòô[› J…‹	Œ¬à€€ú›õﬁ\[ô[ôŸ]õ›[ô[ô–€Y[ùôX›
+
+N¬à[ô[ú›[KõYùSX]õX^
+Yù
+ŒX]õZ[äôX›úöY⁄Xõﬁù⁄YYù
+›ÀXõﬁù⁄YN
+JJ…‹	Œ¬à[ô[ú›[Kù‹J‹[êXõ›ôO”X]õZ[ä[ôôX›ù‹MäKXõﬁöZY⁄ìX]õX^
+›\ùôX›òõ›€JÕäJJ…‹	Œ¬àN¬à\›[äöYŸŸ\ã	ÿ€X⁄…À
+
+OOû⁄Yä[ô[ô]\Ÿ]õ‹[èOOI›ùYI \ô]\õà€‹ŸJ
+N‹[ô[ô]\Ÿ]õ‹[èI›ùYIŒ›öYŸŸ\ãúŸ]]öXù]J	ÿ\öXKY^[ôY	À	›ùYI N‹‹⁄][€ä
+N€ÿY€€XY›YS‹[€ú 
+NﬂJN¬à\›[äöYŸŸ\ã	⁄Ÿ^Y›€âÀ]ô[ùOû⁄Yä]ô[ùöŸ^OOOI–\úõ›—›€â ^Ÿ]ô[ùúô]ô[ùYò][
+
+N‹[ô[ô]\Ÿ]õ‹[èI›ùYIŒ›öYŸŸ\ãúŸ]]öXù]J	ÿ\öXKY^[ôY	À	›ùYI N‹‹⁄][€ä
+N€ÿY€€XY›YS‹[€ú 
+N 	
+	€‹\ò]‹ê⁄[õô[	 Kô\ÿXõY…
+	€‹\ò]‹êYŸ[ù	 Nâ
+	€‹\ò]‹ê⁄[õô[	 JKôõÿ›\ 
+Nﬂ_JN¬à\›[ä€›\òŸUöYŸŸ\ã	ÿ€X⁄…À
+
+OOúŸ]€›\òŸ\”‹[ä€›\òŸS‹[€úÀöY[äJN¬à\›[ä€›\òŸUöYŸŸ\ã	⁄Ÿ^Y›€âÀ]ô[ùOû⁄Yä]ô[ùöŸ^OOOI–\úõ›—›€â ^Ÿ]ô[ùúô]ô[ùYò][
+
+N‹Ÿ]€›\òŸ\”‹[äùYJN‹€›\òŸS‹[€úÀú]Y\ûTŸ[X›‹ä	⁄[ú]õõ›
+ô\ÿXõY
+I OÀôõÿ›\ 
+Nﬂ_JN¬à\›[äÿ›[Y[ù	⁄Ÿ^Y›€âÀ]ô[ùOû⁄Yä[ô[ô]\Ÿ]õ‹[èOOI›ùYI…âô]ô[ùöŸ^OOOI—\ÿÿ\I ^Ÿ]ô[ùúô]ô[ùYò][
+
+NŸ]ô[ùú›‹[[YYX]Tõ‹Yÿ][€ä
+N⁄Yä\€›\òŸS‹[€úÀöY[ä\Ÿ]€›\òŸ\”‹[äò[ŸKùYJNŸ[ŸH€‹ŸJùYJNﬂ_KùYJN¬à€€ú›€‹ŸS›]⁄YOY]ô[ùOû¬àYä\[ô[ò€€ùZ[ú ]ô[ùù\ôŸ]
+Iâà]öYŸŸ\ãò€€ùZ[ú ]ô[ùù\ôŸ]
+JX€‹ŸJ
+N¬à[ŸHYä\X⁄Ÿ\ãò€€ùZ[ú ]ô[ùù\ôŸ]
+J\Ÿ]€›\òŸ\”‹[äò[ŸJN¬àN¬à\›[äÿ›[Y[ù	‹⁄[ù\ô›€âÀ€‹ŸS›]⁄YKùYJN¬à\›[äÿ›[Y[ù	Ÿõÿ›\⁄[âÀ€‹ŸS›]⁄YJN¬àõ‹ä€€ú›]ô[ùŸà…›[ò[ù]öY]…À	›[ò[ù\õŸö[IÀ	›[ò[ùX]]Z[ùò[Y	À	›[ò[ùX]]\[ô[ô…◊J[\›[äÿ›[Y[ù]ô[ù
+
+OOò€‹ŸJ
+JN¬à\›[äÿ›[Y[ù	›[ò[ù[[ô›XYŸIÀ
+
+OOû›öYŸŸ\ãù]O]
+	Ÿö[\ú… N›öYŸŸ\ãúŸ]]öXù]J	ÿ\öXK[Xô[	À
+	Ÿö[\ú… JN…
+	€‹\ò]‹ëö[\îÿ€‹SXô[	 Kù^€€ù[ùYö[\ê€‹J	‹ÿ€‹I N⁄Yä	
+	€‹\ò]‹ê€€XY›YI J^…
+	€‹\ò]‹ê€€XY›YSXô[	 Kôö\ú›[[Y[ù⁄[ù^€€ù[ùX€€XY›YU^
+	€Xô[	 N…
+	€‹\ò]‹ê€€XY›YI Kõ‹[€ú÷ÃKù^€€ù[ù[Y[Xô\èÀúõ€OOOI€›€ô\âœ€›€ô\ï€‹ö”Xô[
+
+Nò€€XY›YU^
+	‹Ÿ[â Nﬂ\Z[ù€›\òŸQö[\ä
+N‹‹⁄][€ä
+NﬂJN¬àõ‹ä€€ú›]ô[ùŸà…‹ô\⁄^ôIÀ	‹ÿ‹õ€	◊J^€\›[ä⁄[ô›À]ô[ù‹⁄][€äN€\›[ä⁄[ô›Àùö\›X[öY]‹‹ù]ô[ù‹⁄][€äNﬂYö[\î‹›ô\ê€X[ù\J
+OOõ\›[ô\úÀôõ‹ëXX⁄
+ô[[›ôOOúô[[›ôJ
+JN¬àBÇà€€ú›€›\òŸPò\î›[OYÿ›[Y[ùò‹ôX]Q[[Y[ù
+	‹›[I N¬à€›\òŸPò\î›[Kù^€€ù[ùXà€‹\ò]‹îõ›‹Œö\ ö\ Ÿ]K^ô\õö[À]öX[\õ›‹◊KŸ]KZ[ú›Y‹ò[KYX[ŸÀ\õ›‹◊JHõ‹\ò]‹ã\õ› ^Ÿ\‹^Nôõ^Ÿõ^Y\ôX›[€éò€€[[üBà€‹\ò]‹îõ›‹Œö\ ö\ Ÿ]K^ô\õö[À]öX[\õ›‹◊KŸ]KZ[ú›Y‹ò[KYX[ŸÀ\õ›‹◊JHõ‹\ò]‹ã\õ› Oãõ‹\ò]‹ãX€€ùô\úÿ][€ã\XŸZ€\ûŸ\‹^Nõõ€ô_Bà€‹\ò]‹îõ›‹Œö\ ö\ Ÿ]K^ô\õö[À]öX[\õ›‹◊KŸ]KZ[ú›Y‹ò[KYX[ŸÀ\õ›‹◊JHõ‹\ò]‹ã\õ› Oãõ‹\ò]‹ã\õ›Àö\ Ÿ]K^ô\õö[À]öX[\õ›‹◊KŸ]KZ[ú›Y‹ò[KYX[ŸÀ\õ›‹◊JOãõ‹\ò]‹ã\õ›ﬁŸõ^õõ€ô_BàŸ]K^ô\õö[À]öX[\õ›‹◊^Ÿ\‹^Nò€€ù[ùﬂBàõ‹\ò]‹ã\€›\òŸKXò\û‹‹⁄][€éúô[]]ôNŸ\‹^Nôõ^Ÿõ^õõ€ôNÿ[Y€ãZ][\ŒòŸ[ù\éŸÿ\çú€Z[ã]⁄Yå€X\ô⁄[éåBàõ‹\ò]‹ã\€›\òŸKZ][\ﬁŸ\‹^Nôõ^Ÿõ^åN€Z[ã]⁄YåŸÿ\çú€›ô\ôõ›ŒöY[üBàõ‹\ò]‹ã\€›\òŸKZ][\»ù]€û€Z[ã]⁄Yå‹Y[ôÀZ[õ[ôNçúŸõ€ù\⁄^ôNåLúBàõ‹\ò]‹ã\€›\òŸKZ][\»ù]€ñÿ\öXK\ô\‹ŸY]ùYW^ÿòX⁄Ÿ‹õ›[ôùò\äK\\\äNŸõ€ù]ŸZY⁄çåBàŸÿ›[Y[ùöXYò\[ô
+€›\òŸPò\î›[JN¬à€€ú›X[Ÿ”ÿY[ô‘›[OYÿ›[Y[ùò‹ôX]Q[[Y[ù
+	‹›[I NŸX[Ÿ”ÿY[ô‘›[Kù^€€ù[ùIÀõ‹\ò]‹ãYX[ŸÀ[ÿY[ôÀ\ô]öY]ﬁ€X\ô⁄[éåL‹Y[ôŒåLLúÿõ‹ô\éå\€€Yò\äK[[ôJNÿõ‹ô\ã\òY]\Œé\ÿòX⁄Ÿ‹õ›[ôùò\äK\\\äNÿ[ö[X][€éõ‹\ò]‹ãYX[ŸÀ\ô]öY]ÀZ[àM\»X\ŸK[›]õ›Kõ‹\ò]‹ãYX[ŸÀ[ÿY[ôÀ\ô]öY]»€X[ÿ€€‹éùò\äK[]]Y
+_Kõ‹\ò]‹ãYX[ŸÀ[ÿY[ôÀ\ô]öY]»€X\ô⁄[éç€›ô\ôõ›À]‹ò\ò[û]⁄\ôNÿ€€‹éùò\äKZ[ö _Kõ‹\ò]‹ãYX[ŸÀ[ÿY[ô»õ‹\ò]‹ãX⁄]Z\›‹û^ÿ[ö[X][€éõ‹\ò]‹ãYX[ŸÀ\ô]öY]ÀZ[àM\»X\ŸK[›]õ›Kõ‹\ò]‹ãYX[ŸÀ\⁄Ÿ[]€ã[[ô^‹‹⁄][€éúô[]]ôN€›ô\ôõ›ŒöY[üKõ‹\ò]‹ãYX[ŸÀ\⁄Ÿ[]€ã[[ôNéòYù\ûÿ€€ù[ùààé‹‹⁄][€éòXú€€]N⁄[úŸ]åÿòX⁄Ÿ‹õ›[ôõ[ôX\ãY‹òYY[ù
+LYÀò[ú‹\ô[ùå	K€€‹ã[Z^
+[à‹ôÿãò\äKZ[ö HIKò[ú‹\ô[ù
+H	Kò[ú‹\ô[ùÕâJN›ò[úŸõ‹õNùò[ú€]V
+LL	JNÿ[ö[X][€éõ‹\ò]‹ãYX[ŸÀ\⁄[[Y\àKåÕ\»X\ŸKZ[ã[›][ôö[ö]_Kõ‹\ò]‹ãYX[ŸÀ\⁄Ÿ[]€ã[[ôNõù[Ÿã]\JäNéòYù\ûÿ[ö[X][€ãY[^NåLå\ﬂKõ‹\ò]‹ãYX[ŸÀ\⁄Ÿ[]€ã[[ôNõù[Ÿã]\J NéòYù\ûÿ[ö[X][€ãY[^Nåç\ﬂKõ‹\ò]‹ãYX[ŸÀ\ôYúô\⁄\⁄[[Y\û⁄ZY⁄å‹Ÿõ^õõ€ôNÿõ‹ô\ã\òY]\Œå‹ÿòX⁄Ÿ‹õ›[ôõ[ôX\ãY‹òYY[ù
+LYÀò[ú‹\ô[ù€€‹ã[Z^
+[à‹ôÿãò\äKZ[ö Hç	Kò[ú‹\ô[ù
+Kò[ú‹\ô[ù
+NÿòX⁄Ÿ‹õ›[ô\⁄^ôNåå	HL	Nÿ[ö[X][€éõ‹\ò]‹ãYX[ŸÀ\ôYúô\⁄\›ŸY\ML\»[ôX\à[ôö[ö]_PŸ^Yúò[Y\»‹\ò]‹ãYX[ŸÀ\⁄[[Y\û›ﬁ›ò[úŸõ‹õNùò[ú€]V
+L	J__PŸ^Yúò[Y\»‹\ò]‹ãYX[ŸÀ\ôYúô\⁄\›ŸY\›ﬁÿòX⁄Ÿ‹õ›[ô\‹⁄][€éãLå	H_PŸ^Yúò[Y\»‹\ò]‹ãYX[ŸÀ\ô]öY]ÀZ[ûŸúõ€^€‹X⁄]NãçŒ›ò[úŸõ‹õNùò[ú€]VJ‹
+_]ﬁ€‹X⁄]NåN›ò[úŸõ‹õNùò[ú€]VJ
+__PYYXJôYô\úÀ\ôYXŸY[[›[€éúôYXŸJ^Àõ‹\ò]‹ãYX[ŸÀ[ÿY[ôÀ\ô]öY]Àõ‹\ò]‹ãYX[ŸÀ[ÿY[ô»õ‹\ò]‹ãX⁄]Z\›‹ûKõ‹\ò]‹ãYX[ŸÀ\⁄Ÿ[]€ã[[ôNéòYù\ãõ‹\ò]‹ãYX[ŸÀ\ôYúô\⁄\⁄[[Y\ûÿ[ö[X][€éõõ€ôHZ[\‹ù[ù_IŒŸÿ›[Y[ùöXYò\[ô
+X[Ÿ”ÿY[ô‘›[JN¬à€€ú›X[Ÿ”ÿY[ô”^[›]›[OYÿ›[Y[ùò‹ôX]Q[[Y[ù
+	‹›[I NŸX[Ÿ”ÿY[ô”^[›]›[Kù^€€ù[ùIÀõ‹\ò]‹ãYX[ŸÀ\⁄[õ‹\ò]‹ãYX[ŸÀ[ÿY[ôÀõ‹\ò]‹ãYX[ŸÀ[ÿY[ôÀ]⁄]X€€\‹Ÿ\û⁄ù\›YûKX€€ù[ùôõ^\›\ùKõ‹\ò]‹ãYX[ŸÀ[ÿY[ôÀZ\›‹û^Ÿ\‹^Nôõ^Ÿõ^åN€Z[ãZZY⁄åŸõ^Y\ôX›[€éò€€[[é⁄ù\›YûKX€€ù[ùôõ^Y[ôŸÿ\åLú€›ô\ôõ›ŒöY[üKõ‹\ò]‹ãYX[ŸÀ[ÿY[ôÀZ\›‹ûHõ‹\ò]‹ãYX[ŸÀ\⁄Ÿ[]€ã[[ô^Ÿõ^õõ€ô_Kõ‹\ò]‹ãYX[ŸÀ[ÿY[ô»õ‹\ò]‹ãX⁄]\ÿ‹õ€\ôX^Ÿõ^åN€Z[ãZZY⁄åKõ‹\ò]‹ãYX[ŸÀ[ÿY[ôÀX€€\‹Ÿ\ûŸ\‹^Nôõ^Ÿõ^õõ€ôNŸõ^Y\ôX›[€éò€€[[éÿ[Y€ãZ][\Œú›ô]⁄Ÿÿ\çú€X\ô⁄[ã]‹ò]]Œ‹Y[ôŒåLLúÿõ‹ô\éå\€€Yò\äK[[ôJNÿõ‹ô\ã\òY]\ŒåMÿòX⁄Ÿ‹õ›[ôùò\äKXÿ\ô
+_Kõ‹\ò]‹ãYX[ŸÀ[ÿY[ôÀX€€\‹ŸK\õ›ﬁŸ\‹^Nôõ^ÿ[Y€ãZ][\Œôõ^Y[ôŸÿ\åL›⁄YåL	_Kõ‹\ò]‹ãYX[ŸÀ[ÿY[ôÀX€€\‹Ÿ\à^\ôX^Ÿ\‹^Nòõÿ⁄ŒŸõ^åN€Z[ã]⁄Yå€Z[ãZZY⁄çM€X^ZZY⁄åL‹ô\⁄^ôNõõ€ôNÿõﬁ\⁄^ö[ôŒòõ‹ô\ãXõﬁ‹Y[ôŒéÿõ‹ô\éåÿòX⁄Ÿ‹õ›[ôùò[ú‹\ô[ùÿ€€‹éùò\äKZ[ö NŸõ€ùö[ö\ö]€‹X⁄]Nå_Kõ‹\ò]‹ãYX[ŸÀ[ÿY[ôÀX€€\‹Ÿ\à^\ôXNéúXŸZ€\ûÿ€€‹éùò\äK[]]Y
+N€‹X⁄]Nå_Kõ‹\ò]‹ãYX[ŸÀ[ÿY[ôÀX€€\‹Ÿ\àù]€û›⁄Yç⁄ZY⁄çŸõ^õõ€ôNÿõ‹ô\éåÿõ‹ô\ã\òY]\ŒçL	NÿòX⁄Ÿ‹õ›[ôùò\äKXúò[ô
+Nÿ€€‹éàŸôôéŸõ€ù\⁄^ôNååú€‹X⁄]NãçM_IŒŸÿ›[Y[ùöXYò\[ô
+X[Ÿ”ÿY[ô”^[›]›[JN¬à€€ú›X[Ÿ”ÿY[ô–€€\‹Ÿ\îö[‹ö]T›[OYÿ›[Y[ùò‹ôX]Q[[Y[ù
+	‹›[I NŸX[Ÿ”ÿY[ô–€€\‹Ÿ\îö[‹ö]T›[Kù^€€ù[ùIÀõ‹\ò]‹ãYX[ŸÀ\⁄[õ‹\ò]‹ãYX[ŸÀ[ÿY[ôÀõ‹\ò]‹ãYX[ŸÀ[ÿY[ôÀ]⁄]X€€\‹Ÿ\àõ‹\ò]‹ãYX[ŸÀ[ÿY[ôÀX€€\‹Ÿ\ãõ‹\ò]‹ãX€€\‹Ÿ\ûŸ\‹^Nôõ^Ÿõ^õõ€ôNŸõ^Y\ôX›[€éò€€[[éÿ[Y€ãZ][\Œú›ô]⁄Ÿÿ\çú€X\ô⁄[éå‹Y[ôŒåLLúÿõ‹ô\éå\€€Yò\äK[[ôJNÿõ‹ô\ã\òY]\ŒåMÿòX⁄Ÿ‹õ›[ôùò\äKXÿ\ô
+_Kõ‹\ò]‹ãYX[ŸÀ\⁄[õ‹\ò]‹ãYX[ŸÀ[ÿY[ô»õ‹\ò]‹ãYX[ŸÀ[ÿY[ôÀX€€\‹Ÿ\ãõ‹\ò]‹ãX€€\‹Ÿ\à^\ôX^Ÿ\‹^Nòõÿ⁄ŒŸõ^åN›⁄YåL	N€Z[ã]⁄Yå€Z[ãZZY⁄çM€X^ZZY⁄åL‹ô\⁄^ôNõõ€ôNÿõﬁ\⁄^ö[ôŒòõ‹ô\ãXõﬁ‹Y[ôŒéÿõ‹ô\éåÿòX⁄Ÿ‹õ›[ôùò[ú‹\ô[ùÿ€€‹éùò\äKZ[ö NŸõ€ùö[ö\ö]€‹X⁄]Nå_Kõ‹\ò]‹ãYX[ŸÀ\⁄[õ‹\ò]‹ãYX[ŸÀ[ÿY[ô»õ‹\ò]‹ãYX[ŸÀ[ÿY[ôÀX€€\‹ŸK\õ›ﬁŸ\‹^Nôõ^ÿ[Y€ãZ][\Œôõ^Y[ôŸÿ\åL›⁄YåL	_IŒŸÿ›[Y[ùöXYò\[ô
+X[Ÿ”ÿY[ô–€€\‹Ÿ\îö[‹ö]T›[JN¬à€€ú›[ô⁄[ù]⁄[ô›ÀïSêSï–RW–Q—Sï◊–””ëíQœÀô[ô⁄[ù	Àÿ\K‹]õ‹õKÿZK…Œ¬à€€ú›[ôYúô\⁄Xô[J
+OOä‹ùNâÙ'¥,t/t/¥,¥.ÙcÙ-t/4`t/Ù.4`t/¥.∏†)âÀ^éâ‘⁄^XZ1,HY[ö[2f[ö\∏†)âÀ[éâ‘ôYúô\⁄[ô»€€ùô\úÿ][€ú¯†)âﬂV⁄LNãõ[ô›XYŸW_	‘ôYúô\⁄[ô»€€ùô\úÿ][€ú¯†)â N¬à€€ú›€€\‹Ÿ\î›[OYÿ›[Y[ùò‹ôX]Q[[Y[ù
+	‹›[I Nÿ€€\‹Ÿ\î›[Kù^€€ù[ùIÀõ‹\ò]‹ã\ô\KXX›[€ûŸ\‹^Nö[õ[ôKYõ^Z[\‹ù[ùÿ[Y€ãZ][\ŒòŸ[ù\é⁄ù\›YûKX€€ù[ùòŸ[ù\éŸõ^õõ€ôN€Z[ã]⁄YåÕú€Z[ãZZY⁄åÕúÿõ‹ô\éåÿõ‹ô\ã\òY]\ŒéÿòX⁄Ÿ‹õ›[ôùò\äKXÿ\ô
+Nÿ€€‹éùò\äKZ[ö NŸõ€ù\⁄^ôNåå€[ôKZZY⁄åNÿ›\ú€‹éú⁄[ù\üKõ‹\ò]‹ã\ô\KXX›[€éôõÿ›\À]ö\⁄Xõ^€›][ôNåú€€Yò\äKXúò[ô
+N€›][ôK[ŸôúŸ]åúH€‹\ò]‹ïòZ[ö[ô”Y[ùPX›[€ûŸ\‹^Nõõ€ôHZ[\‹ù[ùPYYXJX^]⁄YéL
+^Àõ‹\ò]‹ã\ô\KXX›[€û€Z[ã]⁄Yç€Z[ãZZY⁄çH€‹\ò]‹ïòZ[ö[ôﬁŸ\‹^Nõõ€ôHZ[\‹ù[ùH€‹\ò]‹ïòZ[ö[ô”Y[ùPX›[€ûŸ\‹^Nô‹öYZ[\‹ù[ù_Kõ‹\ò]‹ã\][›K€‹\ò]‹îô\T][›^Ÿ\‹^Nôõ^ÿ[Y€ãZ][\ŒòŸ[ù\éŸÿ\é‹Y[ôŒçú\ÿõ‹ô\ã[Yùå‹€€Yò\äKXúò[ô
+NÿòX⁄Ÿ‹õ›[ôùò\äK\\\äNŸõ€ù\⁄^ôNåLú€›ô\ôõ›À]‹ò\ò[û]⁄\ô_Kõ‹\ò]‹ã\][›^›⁄YåL	N›^X[Y€éõYùÿ›\ú€‹éú⁄[ù\üKõ‹\ò]‹ã\][›V⁄Y[óK€‹\ò]‹îô\T][›V⁄Y[ó^Ÿ\‹^Nõõ€ô_Kõ‹\ò]‹ãX€€\‹Ÿ\éôõÿ›\À]⁄][ûÿõ‹ô\ãX€€‹éùò\äKXúò[ô
+_Kõ‹\ò]‹ãX€€\‹Ÿ\à^\ôX^€Z[ãZZY⁄åŒZ[\‹ù[ùÿòX⁄Ÿ‹õ›[ôùò[ú‹\ô[ùZ[\‹ù[ùÿõ‹ô\éåZ[\‹ù[ùÿõﬁ\⁄Y›Œõõ€ôHZ[\‹ù[ù‹Y[ôŒç\‹Z[\‹ù[ùKõ‹\ò]‹ã[ò]]ôKX]Y[ﬁŸ\‹^Nòõÿ⁄Œ›⁄YõZ[äÃåL	JN€X^]⁄YåL	_Kõ‹\ò]‹ã[YYXKXÿ\ôŸ]K[ò]]ôKX]Y[œ]ùYW^Ÿ\‹^Nô‹öYŸ‹öY][\]KX€€[[úŒõZ[õX^
+YúäNŸÿ\ç\Kõ‹\ò]‹ã\õ›ÀX]ò]\û‹‹⁄][€éúô[]]ôN€›ô\ôõ›ŒöY[üKõ‹\ò]‹ã\õ›ÀX]ò]\ãZ[XYŸ^‹‹⁄][€éòXú€€]N⁄[úŸ]å›⁄YåL	N⁄ZY⁄åL	Nÿõ‹ô\ã\òY]\Œö[ö\ö]€ÿöôX›Yö]ò€›ô\éÿòX⁄Ÿ‹õ›[ôùò\äKXÿ\ô
+_Kõ‹\ò]‹ã\õ›ÀX]ò]\ãZ[XYŸNõõ›
+‹‹ò◊J^Ÿ\‹^Nõõ€ô_Kõ‹\ò]‹ãZXY\ãX]ò]\û‹‹⁄][€éúô[]]ôNŸ\‹^Nô‹öY‹XŸKZ][\ŒòŸ[ù\éŸõ^õõ€ôN›⁄YåÕ⁄ZY⁄åÕ€X\ô⁄[ã\öY⁄ç‹›ô\ùXÿ[X[Y€éõZYNŸõ€ù]ŸZY⁄çå€[ôKZZY⁄å_IŒŸÿ›[Y[ùöXYò\[ô
+€€\‹Ÿ\î›[JN¬à€€\‹Ÿ\î›[Kù^€€ù[ù
+œXà€‹\ò]‹îô\T][›Oú‹[ûŸõ^åN€Z[ã]⁄Yå€›ô\ôõ›ŒöY[é›^[›ô\ôõ›Œô[\⁄\Œ›⁄]K\‹XŸNõõ›‹ò\Bà€‹\ò]‹îô\T][›Hõ‹\ò]‹ãXÿ[òŸ[\ô\^Ÿõ^õõ€ôNŸ\‹^Nô‹öY‹XŸKZ][\ŒòŸ[ù\é›⁄YåÃú⁄ZY⁄åÃú€Z[ã]⁄YåÃú€Z[ãZZY⁄åÃú‹Y[ôŒåÿõ‹ô\éåÿõ‹ô\ã\òY]\Œç‹ÿòX⁄Ÿ‹õ›[ôùò[ú‹\ô[ùÿ€€‹éùò\äKZ[ö NŸõ€ù\⁄^ôNååú€[ôKZZY⁄åNÿ›\ú€‹éú⁄[ù\üBà€‹\ò]‹îô\T][›Hõ‹\ò]‹ãXÿ[òŸ[\ô\Nö\ ö›ô\ãôõÿ›\À]ö\⁄XõJ^ÿòX⁄Ÿ‹õ›[ôùò\äKXÿ\ô
+_BàYYXJX^]⁄YéL
+^»€‹\ò]‹îô\T][›Hõ‹\ò]‹ãXÿ[òŸ[\ô\^›⁄Yç⁄ZY⁄ç€Z[ã]⁄Yç€Z[ãZZY⁄ç_Bà¬à€€\‹Ÿ\î›[Kù^€€ù[ù
+œXõ‹\ò]‹ãXX›]ôK[YôXﬁX€KXX›[€úﬁŸ\‹^Nö[õ[ôKYõ^Ÿÿ\çÿ[Y€ãZ][\ŒòŸ[ù\éŸõ^õõ€ôN›⁄]K\‹XŸNõõ›‹ò\Kõ‹\ò]‹ãXX›]ôK[YôXﬁX€KXX›[€úŒô[\^Ÿ\‹^Nõõ€ô_Kõ‹\ò]‹ãXX›]ôK[YôXﬁX€KXX›[€ú»ù]€ñÿ\öXK\ô\‹ŸY]ùYWNô\ÿXõY€‹X⁄]NåNÿ€€‹éùò\äKZ[ö NÿòX⁄Ÿ‹õ›[ôùò\äK\\\ä_Kõ‹\ò]‹ãX€€\‹Ÿ\ãXX›[€ú»õ‹\ò]‹ãZX€€ãXX›[€ûŸ\‹^Nô‹öY‹XŸKZ][\ŒòŸ[ù\éŸõ^õõ€ôN›⁄Yç€Z[ã]⁄Yç⁄ZY⁄ç€Z[ãZZY⁄ç‹Y[ôŒéÿõ‹ô\éå\€€Yò\äK[[ôJNÿõ‹ô\ã\òY]\ŒåLÿòX⁄Ÿ‹õ›[ôùò\äKXÿ\ô
+Nÿ€€‹éùò\äKZ[ö N€[ôKZZY⁄å_Kõ‹\ò]‹ãX€€\‹Ÿ\ãXX›[€ú»õ‹\ò]‹ãZX€€ãXX›[€à›ôﬁ›⁄Yåå\⁄ZY⁄åå\Ÿö[ò›\úô[ù€€‹üKõ‹\ò]‹ãX€€\‹Ÿ\ãXX›[€ú»õ‹\ò]‹ãZX€€ãXX›[€éö›ô\ûÿõ‹ô\ãX€€‹éùò\äKXúò[ô
+Nÿ€€‹éùò\äKXúò[ô
+_Kõ‹\ò]‹ãX€€\‹Ÿ\ãXX›[€ú»õ‹\ò]‹ãZX€€ãXX›[€éôõÿ›\À]ö\⁄Xõ^€›][ôNåú€€Yò\äKXúò[ô
+N€›][ôK[ŸôúŸ]åúPYYXJX^]⁄YéL
+^Àõ‹\ò]‹ãX€€\‹Ÿ\ãXX›[€ú»õ‹\ò]‹ãZX€€ãXX›[€û›⁄Yç€Z[ã]⁄Yç⁄ZY⁄ç€Z[ãZZY⁄ç_Kõ‹\ò]‹ã]õ⁄XŸK]ÿ]ô^Ÿ\‹^Nôõ^ÿ[Y€ãZ][\ŒòŸ[ù\é⁄ù\›YûKX€€ù[ùòŸ[ù\éŸÿ\åú›⁄Yåç⁄ZY⁄åçKõ‹\ò]‹ã]õ⁄XŸK]ÿ]ôH^Ÿ\‹^Nòõÿ⁄Œ›⁄Yå‹⁄ZY⁄çúÿõ‹ô\ã\òY]\Œå‹ÿòX⁄Ÿ‹õ›[ôò›\úô[ù€€‹é›ò[úŸõ‹õNúÿÿ[VJçä_H€‹\ò]‹ê€‹[›õ⁄XŸUŸŸ€VŸ]K]õ⁄XŸK\›]O[\›[ö[ô◊^ÿ€€‹éàÃMéYéÿõ‹ô\ãX€€‹éàÃMéYüH€‹\ò]‹ê€‹[›õ⁄XŸUŸŸ€VŸ]K]õ⁄XŸK\›]O[\›[ö[ô◊Hõ‹\ò]‹ã]õ⁄XŸK]ÿ]ôH^ÿ[ö[X][€éõ‹\ò]‹ïõ⁄XŸS\›[àé»X\ŸKZ[ã[›][ôö[ö]H[\õò]_H€‹\ò]‹ê€‹[›õ⁄XŸUŸŸ€VŸ]K]õ⁄XŸK\›]O\ô\‹€ô[ô◊^ÿ€€‹éàÕÃÕMŸNÿõ‹ô\ãX€€‹éàÕÃÕMŸ_H€‹\ò]‹ê€‹[›õ⁄XŸUŸŸ€VŸ]K]õ⁄XŸK\›]O\ô\‹€ô[ô◊Hõ‹\ò]‹ã]õ⁄XŸK]ÿ]ôH^ÿ[ö[X][€éõ‹\ò]‹ïõ⁄XŸT‹XZ»çLú»X\ŸKZ[ã[›][ôö[ö]H[\õò]_H€‹\ò]‹ê€‹[›õ⁄XŸUŸŸ€VŸ]K]õ⁄XŸK\›]OX€€õôX›[ô◊K€‹\ò]‹ê€‹[›õ⁄XŸUŸŸ€VŸ]K]õ⁄XŸK\›]O\›‹[ô◊^ÿ€€‹éùò\äKXúò[ô
+Nÿõ‹ô\ãX€€‹éùò\äKXúò[ô
+_H€‹\ò]‹ê€‹[›õ⁄XŸUŸŸ€VŸ]K]õ⁄XŸK\›]OX€€õôX›[ô◊Hõ‹\ò]‹ã]õ⁄XŸK]ÿ]ôHK€‹\ò]‹ê€‹[›õ⁄XŸUŸŸ€VŸ]K]õ⁄XŸK\›]O\›‹[ô◊Hõ‹\ò]‹ã]õ⁄XŸK]ÿ]ôH^ÿ[ö[X][€éõ‹\ò]‹ïõ⁄XŸS\›[àç\»X\ŸKZ[ã[›][ôö[ö]H[\õò]_H€‹\ò]‹ê€‹[›õ⁄XŸUŸŸ€VŸ]K]õ⁄XŸK\›]O[]]Y^€‹X⁄]NãçåüPŸ^Yúò[Y\»‹\ò]‹ïõ⁄XŸT‹XZﬁŸúõ€^›ò[úŸõ‹õNúÿÿ[VJçMJ_]ﬁ›ò[úŸõ‹õNúÿÿ[VJãçJ__PŸ^Yúò[Y\»‹\ò]‹ïõ⁄XŸS\›[ûŸúõ€^›ò[úŸõ‹õNúÿÿ[VJççJ_]ﬁ›ò[úŸõ‹õNúÿÿ[VJKçJ__H€‹\ò]‹ê€‹[›õ⁄XŸUŸŸ€Hõ‹\ò]‹ã]õ⁄XŸK]ÿ]ôHNõùX⁄[
+äK€‹\ò]‹ê€‹[›õ⁄XŸUŸŸ€Hõ‹\ò]‹ã]õ⁄XŸK]ÿ]ôHNõùX⁄[
+
+^ÿ[ö[X][€ãY[^NãåLúﬂH€‹\ò]‹ê€‹[›õ⁄XŸUŸŸ€Hõ‹\ò]‹ã]õ⁄XŸK]ÿ]ôHNõùX⁄[
+ ^ÿ[ö[X][€ãY[^NãåçﬂPYYXJôYô\úÀ\ôYXŸY[[›[€éúôYXŸJ^»€‹\ò]‹ê€‹[›õ⁄XŸUŸŸ€Hõ‹\ò]‹ã]õ⁄XŸK]ÿ]ôH^ÿ[ö[X][€éõõ€ôHZ[\‹ù[ù›ò[úŸõ‹õNõõ€ôHZ[\‹ù[ù_X¬à€€\‹Ÿ\î›[Kù^€€ù[ù
+œXõ‹\ò]‹ãXX›]ôK[YôXﬁX€KXX›[€ú»›ôÀõ‹\ò]‹ã[YôXﬁX€KZX€€û›⁄Yåå\⁄ZY⁄åå\Ÿö[õõ€ôN‹›õ⁄ŸNò›\úô[ù€€‹é‹›õ⁄ŸK]⁄YåKé‹›õ⁄ŸK[[ôXÿ\úõ›[ô‹›õ⁄ŸK[[ôZõ⁄[éúõ›[ôVŸ]K[‹\ò]‹ã[YôXﬁX€OX€‹ŸWHõ‹\ò]‹ã[YôXﬁX€KZX€€ûŸ\‹^Nõõ€ô_BàYYXJX^]⁄YéL
+^Àõ‹\ò]‹ãXX›]ôK[YôXﬁX€KXX›[€ú»Ÿ]K[‹\ò]‹ã[YôXﬁX€OX€‹ŸW^Ÿ\‹^Nô‹öY‹XŸKZ][\ŒòŸ[ù\é›⁄Yç€Z[ã]⁄Yç⁄ZY⁄ç€Z[ãZZY⁄ç‹Y[ôŒéKõ‹\ò]‹ãXX›]ôK[YôXﬁX€KXX›[€ú»Ÿ]K[‹\ò]‹ã[YôXﬁX€OX€‹ŸWHõ‹\ò]‹ã[YôXﬁX€KZX€€ûŸ\‹^Nòõÿ⁄ﬂKõ‹\ò]‹ãXX›]ôK[YôXﬁX€KXX›[€ú»õ‹\ò]‹ã[YôXﬁX€K[Xô[Ÿ\‹^Nõõ€ô__X¬à€€\‹Ÿ\î›[Kù^€€ù[ù
+œXàõ‹\ò]‹ãXXÿŸ\XX›[€éö\ ñŸ]KY‹õ›\\ô]\õóJ^‹Y[ôÀXõÿ⁄À\›\ùåúBà€‹\ò]‹ê€€\‹Ÿ\î€›\òŸKõ‹\ò]‹ãY‹õ›\X€€\‹Ÿ\ã\€›\òŸ^‹Y[ôÀXõÿ⁄À\›\ùåBàõ‹\ò]‹ãXX›]ôK[YôXﬁX€KXX›[€ú»Ÿ]K[‹\ò]‹ã[YôXﬁX€O[X]ôWŸ‹õ›\^›⁄]K\‹XŸNõõ‹õX[BàYYXJX^]⁄YéL
+^Àõ‹\ò]‹ãXXÿŸ\XX›[€èñŸ]KY‹õ›\\ô]\õóKõ‹\ò]‹ãXX›]ôK[YôXﬁX€KXX›[€ú»Ÿ]K[‹\ò]‹ã[YôXﬁX€O[X]ôWŸ‹õ›\^€Z[ãZZY⁄ç_Bà¬à€€\‹Ÿ\î›[Kù^€€ù[ù
+œX€‹\ò]‹ìY\ôŸYôXYõ›]\÷⁄Y[ó^Ÿ\‹^Nõõ€ô_H€‹\ò]‹ìY\ôŸYôXYõ›]\ﬁŸõ^õõ€ôN€Z[ã]⁄Yå‹Y[ôŒçLÿõ‹ô\ãXõ›€Nå\€€Yò\äK[[ôJNŸõ€ù\⁄^ôNåLúH€‹\ò]‹ìY\ôŸYôXYõ›]\»Xô[Ÿ\‹^Nôõ^ÿ[Y€ãZ][\ŒòŸ[ù\éŸõ^]‹ò\ù‹ò\Ÿÿ\çú€Z[ã]⁄YåH€‹\ò]‹ìY\ôŸYôXYõ›]\»Ÿ[X››⁄Yò]]Œ€X^]⁄YåL	N€Z[ãZZY⁄åÕúŸõ€ùö[ö\ö]ÿòX⁄Ÿ‹õ›[ôùò\äKXÿ\ô
+Nÿ€€‹éùò\äKZ[ö _H€‹\ò]‹ê€€\‹Ÿ\î€›\òŸV⁄Y[ó^Ÿ\‹^Nõõ€ô_H€‹\ò]‹ê€€\‹Ÿ\î€›\òŸ^Ÿ‹öYX€€[[éåKÀLN€Z[ã]⁄Yå‹Y[ôŒåú‹Ÿõ€ù\⁄^ôNåLúH€‹\ò]‹ê€€\‹Ÿ\î€›\òŸHXô[Ÿ\‹^Nôõ^ÿ[Y€ãZ][\ŒòŸ[ù\éŸÿ\ç\€Z[ã]⁄YåH€‹\ò]‹ê€€\‹Ÿ\î€›\òŸHŸ[X›€Z[ã]⁄Yå€X^]⁄YåL	N›⁄Yò]]Œÿõ‹ô\éåÿòX⁄Ÿ‹õ›[ôùò[ú‹\ô[ùÿ€€‹éùò\äKXúò[ô
+NŸõ€ùö[ö\ö]€Z[ãZZY⁄åé‹Y[ôŒåúKõ‹\ò]‹ãY‹õ›\\€›\òŸ\ﬁŸ\‹^Nôõ^Ÿõ^]‹ò\ù‹ò\Ÿÿ\çŸõ€ù\⁄^ôNåL\X¬à€€\‹Ÿ\î›[Kù^€€ù[ù
+œXõ‹\ò]‹ãXÿ\ŸKYòYù\ô]öY]ﬁÿõﬁ\⁄^ö[ôŒòõ‹ô\ãXõﬁŸõ^õõ€ôN€X^ZZY⁄åÕYö€›ô\ôõ›Œò]]Œ‹Y[ôŒåLúÿòX⁄Ÿ‹õ›[ôùò\äK\\\äNÿõ‹ô\éå\€€Yò\äK[[ôJNÿõ‹ô\ã\òY]\ŒåLKõ‹\ò]‹ãXÿ\ŸKYòYù\ô]öY]»›⁄]K\‹XŸNúôK]‹ò\€›ô\ôõ›À]‹ò\ò[û]⁄\ô_Kõ‹\ò]‹ãXÿ\ŸKYòYù\ô]öY]»ù]€û€Z[ãZZY⁄çX¬à€€\‹Ÿ\î›[Kù^€€ù[ù
+œXõ‹\ò]‹ã[Y\‹ÿYŸ^‹‹⁄][€éúô[]]ô_Kõ‹\ò]‹ã\ô\KXX›[€û‹‹⁄][€éòXú€€]N›‹åL‹öY⁄ò]]Œ€Yùòÿ[ L	H
+»
+N›ò[úŸõ‹õNõõ€ôN€‹X⁄]NåN‹⁄[ù\ãY]ô[ùŒò]]ﬂPYYXH
+Z[ã]⁄YéL\
+^Àõ‹\ò]‹ã[Y\‹ÿYŸVŸ]KY\ôX›[€è[›]€⁄[ô◊Hõ‹\ò]‹ã\ô\KXX›[€û€YùãMKõ‹\ò]‹ã\ô\KXX›[€û€‹X⁄]Nå‹⁄[ù\ãY]ô[ùŒò]]Œ›ò[ú⁄][€éõ‹X⁄]HåM»X\Ÿ_Kõ‹\ò]‹ã[Y\‹ÿYŸNö›ô\àõ‹\ò]‹ã\ô\KXX›[€ãõ‹\ò]‹ã[Y\‹ÿYŸNôõÿ›\À]⁄][àõ‹\ò]‹ã\ô\KXX›[€ãõ‹\ò]‹ã\ô\KXX›[€éö›ô\ãõ‹\ò]‹ã\ô\KXX›[€éôõÿ›\À]ö\⁄Xõ^€‹X⁄]NåN‹⁄[ù\ãY]ô[ùŒò]]ﬂ_PYYXJX^]⁄YéL
+^Àõ‹\ò]‹ã[Y\‹ÿYŸ^››X⁄XX›[€éú[ã^_Kõ‹\ò]‹ã[Y\‹ÿYŸNö\ õ‹\ò]‹ã[YYXKXÿ\ô
+^››X⁄XX›[€éò]]ﬂKõ‹\ò]‹ã[Y\‹ÿYŸK[Y]^‹Y[ôÀ\öY⁄åKõ‹\ò]‹ã[Y\‹ÿYŸHõ‹\ò]‹ã\ô\KXX›[€û‹‹⁄][€éòXú€€]N›‹ò]]Œ‹öY⁄éÿõ›€Nçú€Yùò]]Œ›⁄Yå\⁄ZY⁄å\€Z[ã]⁄Yå\€Z[ãZZY⁄å\‹Y[ôŒå›ò[úŸõ‹õNõõ€ôN€‹X⁄]Nåÿ€\\]ö[úŸ]
+L	JN€›ô\ôõ›ŒöY[é‹⁄[ù\ãY]ô[ùŒõõ€ô_Kõ‹\ò]‹ã[Y\‹ÿYŸHõ‹\ò]‹ã\ô\KXX›[€éôõÿ›\À]ö\⁄Xõ^›⁄Yç⁄ZY⁄ç€Z[ã]⁄Yç€Z[ãZZY⁄ç€‹X⁄]NåNÿ€\\]õõ€ôN‹⁄[ù\ãY]ô[ùŒò]]Œ€›][ôNåú€€Yò\äKXúò[ô
+N€›][ôK[ŸôúŸ]åú_Kõ‹\ò]‹ã[Y\‹ÿYŸVŸ]K\›⁄\K\ô\KYôYYòX⁄œ]ùYW^ÿõ‹ô\ãX€€‹éùò\äKXúò[ô
+N›ò[ú⁄][€éòõ‹ô\ãX€€‹àåMú»X\Ÿ_PYYXJôYô\úÀ\ôYXŸY[[›[€éúôYXŸJ^Àõ‹\ò]‹ã\ô\KXX›[€ãõ‹\ò]‹ã[Y\‹ÿYŸVŸ]K\›⁄\K\ô\KYôYYòX⁄œ]ùYW^›ò[ú⁄][€éõõ€ô__Kõ‹\ò]‹ã\ô\KX€€ù^[Y[ù^‹‹⁄][€éôö^YﬁãZ[ô^åLLŸ\‹^Nô‹öY€Z[ã]⁄YåMå€X^]⁄YõZ[äçÿ[ Lù»HMú
+JN‹Y[ôŒç\ÿòX⁄Ÿ‹õ›[ôùò\äKXÿ\ô
+Nÿ€€‹éùò\äKZ[ö Nÿõ‹ô\éå\€€Yò\äK[[ôJNÿõ‹ô\ã\òY]\ŒåLÿõﬁ\⁄Y›ŒåéÃKõ‹\ò]‹ã\ô\KX€€ù^[Y[ùHù]€ûŸ\‹^Nòõÿ⁄Œ›⁄YåL	N€Z[ãZZY⁄ç‹Y[ôŒéLúÿõ‹ô\éåÿõ‹ô\ã\òY]\Œç‹ÿòX⁄Ÿ‹õ›[ôùò[ú‹\ô[ùÿ€€‹éö[ö\ö]›^X[Y€éõYùŸõ€ùö[ö\ö]ÿ›\ú€‹éú⁄[ù\üKõ‹\ò]‹ã\ô\KX€€ù^[Y[ùHù]€éôõÿ›\À]ö\⁄Xõ^€›][ôNåú€€Yò\äKXúò[ô
+N€›][ôK[ŸôúŸ]ãLúKõ‹\ò]‹ã\ô\KX€€ù^[Y[ùH‹õ€O\›]\◊^‹Y[ôŒçLŸõ€ù\⁄^ôNåLúKõ‹\ò]‹ãYXY€õ‹›XÀX]Y[ﬁ€X\ô⁄[ã]‹åM‹Y[ôÀ]‹åLÿõ‹ô\ã]‹å\€€Yò\äK[[ôJ_Kõ‹\ò]‹ãYXY€õ‹›XÀX]Y[»ﬁ€X\ô⁄[éåŸõ€ù\⁄^ôNåM\Kõ‹\ò]‹ãYXY€õ‹›XÀX]Y[»Ÿ]KX]Y[ÀYXY€õ‹›X◊^‹Y[ôŒåLÿõ‹ô\ãXõ›€Nå\€€Yò\äK[[ôJ_Kõ‹\ò]‹ãYXY€õ‹›XÀX]Y[»Ÿ]KX]Y[ÀYXY€õ‹›X◊Oú›[[X\û^ÿ›\ú€‹éú⁄[ù\é€Z[ãZZY⁄ç‹Y[ôŒåLKõ‹\ò]‹ãYXY€õ‹›XÀX]Y[»Ÿ]KX]Y[ÀYXY€õ‹›X◊Oô]û€X\ô⁄[éç€›ô\ôõ›À]‹ò\ò[û]⁄\ô_Kõ‹\ò]‹ã\][›K\ôXŸZ\YXY€õ‹›Xﬁ€X\ô⁄[ã]‹åM‹Y[ôÀ]‹åLÿõ‹ô\ã]‹å\€€Yò\äK[[ôJ_Kõ‹\ò]‹ã\][›K\ôXŸZ\YXY€õ‹›Xœú›[[X\û^ÿ›\ú€‹éú⁄[ù\é€Z[ãZZY⁄ç‹Y[ôŒåLX¬à€€\‹Ÿ\î›[Kù^€€ù[ù
+œXõ‹\ò]‹ãX]Y[À]ò[úÿ‹ö\[€ã[Y[ù^‹‹⁄][€éúô[]]ôN⁄ù\›YûK\Ÿ[éú›\ùKõ‹\ò]‹ãX]Y[À]ò[úÿ‹ö\[€ã[Y[ùOú›[[X\û^Ÿ\‹^Nô‹öY‹XŸKZ][\ŒòŸ[ù\é›⁄YåÕ⁄ZY⁄åÕÿõ‹ô\éå\€€Yò\äK[[ôJNÿõ‹ô\ã\òY]\ŒéÿòX⁄Ÿ‹õ›[ôùò\äKXÿ\ô
+Nÿ€€‹éùò\äKZ[ö NŸõ€ù\⁄^ôNåå€[ôKZZY⁄åNÿ›\ú€‹éú⁄[ù\é€\›\›[Nõõ€ô_Kõ‹\ò]‹ãX]Y[À]ò[úÿ‹ö\[€ã[Y[ùOú›[[X\ûNéã]ŸXö⁄]Y]Z[À[X\öŸ\ûŸ\‹^Nõõ€ô_Kõ‹\ò]‹ãX]Y[À]ò[úÿ‹ö\[€ã[Y[ùOú›[[X\ûNôõÿ›\À]ö\⁄Xõ^€›][ôNåú€€Yò\äKXúò[ô
+N€›][ôK[ŸôúŸ]åúKõ‹\ò]‹ãX]Y[À]ò[úÿ‹ö\[€ã\‹›ô\û‹‹⁄][€éòXú€€]NﬁãZ[ô^åLé€Yùå›‹òÿ[ L	H
+»
+NŸ\‹^Nõõ€ôN›⁄YõZ[äÃÿ[ Lù»HÃú
+JN€X^ZZY⁄õZ[äLöÕå
+N€›ô\ôõ›Œò]]Œ‹Y[ôŒéÿòX⁄Ÿ‹õ›[ôùò\äKXÿ\ô
+Nÿ€€‹éùò\äKZ[ö Nÿõ‹ô\éå\€€Yò\äK[[ôJNÿõ‹ô\ã\òY]\ŒåLÿõﬁ\⁄Y›ŒåçÃﬂKõ‹\ò]‹ãX]Y[À]ò[úÿ‹ö\[€ã[Y[ùV€‹[óHõ‹\ò]‹ãX]Y[À]ò[úÿ‹ö\[€ã\‹›ô\ûŸ\‹^Nô‹öYŸÿ\çúKõ‹\ò]‹ãX]Y[À]ò[úÿ‹ö\[€ã\‹›ô\à‹õ€O\›]\◊^Ÿõ€ù\⁄^ôNåLúÿ€€‹éùò\äK[]]Y
+N€›ô\ôõ›À]‹ò\ò[û]⁄\ô_Kõ‹\ò]‹ãX]Y[À]ò[úÿ‹ö\[€ã\‹›ô\àù]€û€Z[ãZZY⁄ç›^X[Y€éõYù›⁄]K\‹XŸNõõ‹õX[Kõ‹\ò]‹ãX]Y[À]ò[úÿ‹ö\[€ã\‹›ô\àù]€éô\ÿXõY€‹X⁄]NãçüKõ‹\ò]‹ãX]Y[À]ò[úÿ‹ö\[€ã\‹›ô\àõ‹\ò]‹ã[YYXK[Y[ùKXX›[€úﬁŸ\‹^Nô‹öYŸÿ\ç‹Y[ôÀXõ›€Nçúÿõ‹ô\ãXõ›€Nå\€€Yò\äK[[ôJ_Kõ‹\ò]‹ãX]Y[À]ò[úÿ‹ö\[€ã\‹›ô\àõ‹\ò]‹ã[YYXK[Y[ùKXX›[€ú»ù]€û›⁄YåL	N‹Y[ôŒéLÿõ‹ô\éåÿõ‹ô\ã\òY]\ŒçúÿòX⁄Ÿ‹õ›[ôùò[ú‹\ô[ùÿ€€‹éö[ö\ö]Kõ‹\ò]‹ãX]Y[À]ò[úÿ‹ö\[€ã\‹›ô\àõ‹\ò]‹ã[YYXK[Y[ùKXX›[€ú»ù]€éö›ô\ãõ‹\ò]‹ãX]Y[À]ò[úÿ‹ö\[€ã\‹›ô\àõ‹\ò]‹ã[YYXK[Y[ùKXX›[€ú»ù]€éôõÿ›\À]ö\⁄Xõ^ÿòX⁄Ÿ‹õ›[ôùò\äK\\\ä_Kõ‹\ò]‹ãX]Y[À]ò[úÿ‹ö\[€ãZ\›‹û^Ÿõ€ù\⁄^ôNåLúKõ‹\ò]‹ãX]Y[À]ò[úÿ‹ö\[€ãZ\›‹ûH›[[X\û^€Z[ãZZY⁄åÕú‹Y[ôŒç‹ÿ›\ú€‹éú⁄[ù\éÿ€€‹éùò\äKXúò[ô
+_Kõ‹\ò]‹ãX]Y[À]ò[úÿ‹ö\[€ãZ\›‹ûH›⁄]K\‹XŸNúôK]‹ò\€›ô\ôõ›À]‹ò\ò[û]⁄\ôN€X\ô⁄[éç\‹Y[ôŒçúÿòX⁄Ÿ‹õ›[ôùò\äK\\\äNÿõ‹ô\ã\òY]\ŒçúKõ‹\ò]‹ã[YYXKXÿ\ôŸ]K[ò]]ôKX]Y[œ]ùYW^Ÿ‹öY][\]KX€€[[úŒõZ[õX^
+YúäH]]Œÿ[Y€ãZ][\ŒòŸ[ù\üKõ‹\ò]‹ã[YYXKXÿ\ôŸ]K[ò]]ôKX]Y[œ]ùYWHõ‹\ò]‹ã[ò]]ôKX]Y[ﬁŸ‹öYX€€[[éåKÀL_Kõ‹\ò]‹ã[YYXKXÿ\ôŸ]K[ò]]ôKX]Y[œ]ùYWHõ‹\ò]‹ã[YYXKX[ò[\⁄\Àõ‹\ò]‹ã[YYXKXÿ\ôŸ]K[ò]]ôKX]Y[œ]ùYWHõ‹\ò]‹ã[YYXKYö[K[Y]^Ÿ‹öYX€€[[éåKÀL_PYYXJX^]⁄YéL
+^Àõ‹\ò]‹ãX]Y[À]ò[úÿ‹ö\[€ã[Y[ùOú›[[X\û^›⁄Yç⁄ZY⁄çKõ‹\ò]‹ãX]Y[À]ò[úÿ‹ö\[€ã\‹›ô\û‹‹⁄][€éôö^Y€YùåLú‹öY⁄åLú›‹ò]]Œÿõ›€Nòÿ[ Lú
+»[ùäÿYôKX\ôXKZ[úŸ]Xõ›€K
+JN›⁄Yò]]Œ€X^ZZY⁄õZ[ä]öÕå
+__X¬à€€\‹Ÿ\î›[Kù^€€ù[ù
+œXõ‹\ò]‹ã[YYXK[Y[ù^‹‹⁄][€éúô[]]ôNŸ\‹^Nö[õ[ôKYõ^Ÿõ^õõ€ô_Kõ‹\ò]‹ã[YYXK[Y[ùOú›[[X\û^Ÿ\‹^Nô‹öY‹XŸKZ][\ŒòŸ[ù\é›⁄YåÕú⁄ZY⁄åÕú€Z[ã]⁄YåÕúÿõ‹ô\éå\€€Yò\äK[[ôJNÿõ‹ô\ã\òY]\ŒéÿòX⁄Ÿ‹õ›[ôùò\äKXÿ\ô
+Nÿ€€‹éùò\äKZ[ö NŸõ€ù\⁄^ôNåå€[ôKZZY⁄åNÿ›\ú€‹éú⁄[ù\é€\›\›[Nõõ€ô_Kõ‹\ò]‹ã[YYXK[Y[ùOú›[[X\ûNéã]ŸXö⁄]Y]Z[À[X\öŸ\ûŸ\‹^Nõõ€ô_Kõ‹\ò]‹ã[YYXK[Y[ùOú›[[X\ûNôõÿ›\À]ö\⁄Xõ^€›][ôNåú€€Yò\äKXúò[ô
+N€›][ôK[ŸôúŸ]åúKõ‹\ò]‹ã[YYXK[Y[ùV€‹[ó^ﬁãZ[ô^ååKõ‹\ò]‹ã[YYXK[Y[ùOô]ûŸ\‹^Nõõ€ôN‹‹⁄][€éòXú€€]NﬁãZ[ô^ååN‹öY⁄å›‹òÿ[ L	H
+»
+N€Z[ã]⁄YåNL€X^]⁄Yòÿ[ Lù»HÃú
+N‹Y[ôŒç\ÿòX⁄Ÿ‹õ›[ôùò\äKXÿ\ô
+Nÿ€€‹éùò\äKZ[ö Nÿõ‹ô\éå\€€Yò\äK[[ôJNÿõ‹ô\ã\òY]\Œé\ÿõﬁ\⁄Y›ŒåçÃﬂKõ‹\ò]‹ã[YYXK[Y[ùV€‹[óOô]ûŸ\‹^Nô‹öYŸÿ\çKõ‹\ò]‹ã[YYXK[Y[ùHù]€ûŸ\‹^Nòõÿ⁄Œ›⁄YåL	N€Z[ãZZY⁄ç‹Y[ôŒéLÿõ‹ô\éåÿõ‹ô\ã\òY]\ŒçúÿòX⁄Ÿ‹õ›[ôùò[ú‹\ô[ùÿ€€‹éö[ö\ö]›^X[Y€éõYù›⁄]K\‹XŸNõõ‹õX[Kõ‹\ò]‹ã[YYXK[Y[ùHù]€éö›ô\ãõ‹\ò]‹ã[YYXK[Y[ùHù]€éôõÿ›\À]ö\⁄Xõ^ÿòX⁄Ÿ‹õ›[ôùò\äK\\\ä_Kõ‹\ò]‹ã[YYXK[Y[ùHù]€éô\ÿXõY€‹X⁄]NãçüX¬à€€ú›õ⁄XŸPÿ\ô›[OYÿ›[Y[ùò‹ôX]Q[[Y[ù
+	‹›[I N›õ⁄XŸPÿ\ô›[Kù^€€ù[ùXàõ‹\ò]‹ã[Y\‹ÿYŸNö\ Ÿ]K[ò]]ôKX]Y[œ]ùYWJ^ÿõﬁ\⁄^ö[ôŒòõ‹ô\ãXõﬁ›⁄YõZ[äéL	JN€Z[ã]⁄YåBàõ‹\ò]‹ã[Y\‹ÿYŸHõ‹\ò]‹ã[YYXKXÿ\ôŸ]K[ò]]ôKX]Y[œ]ùYW^ÿõﬁ\⁄^ö[ôŒòõ‹ô\ãXõﬁŸ\‹^Nô‹öY›⁄YåL	N€Z[ã]⁄YåŸ‹öY][\]KX€€[[úŒõZ[õX^
+YúäNŸÿ\ç‹Y[ôŒçúÿ[Y€ãZ][\ŒòŸ[ù\üBàŸ]K[ò]]ôKX]Y[œ]ùYWHõ‹\ò]‹ãX]Y[ÀZXY[ôﬁŸ\‹^Nôõ^Ÿõ^]‹ò\ù‹ò\ÿ[Y€ãZ][\ŒòŸ[ù\éŸÿ\ç€Z[ã]⁄YåŸõ€ù\⁄^ôNåLú€[ôKZZY⁄åKåÕN€›ô\ôõ›À]‹ò\ò[û]⁄\ô_VŸ]K[ò]]ôKX]Y[œ]ùYWHõ‹\ò]‹ãX]Y[ÀY\ò][€û›⁄]K\‹XŸNõõ›‹ò\ÿ€€‹éùò\äK[]]Y
+NŸõ€ù]ŸZY⁄çBàŸ]K[ò]]ôKX]Y[œ]ùYWOãõ‹\ò]‹ãX]Y[ÀX€€ùõ€ﬁÿõﬁ\⁄^ö[ôŒòõ‹ô\ãXõﬁ›⁄YåL	N€Z[ã]⁄Yå⁄ZY⁄çVŸ]K[ò]]ôKX]Y[œ]ùYWHõ‹\ò]‹ã[ò]]ôKX]Y[ﬁŸ\‹^Nòõÿ⁄Œÿõﬁ\⁄^ö[ôŒòõ‹ô\ãXõﬁ›⁄YåL	N⁄ZY⁄ç€X^]⁄YåL	_VŸ]K[ò]]ôKX]Y[œ]ùYWOãõ‹\ò]‹ãX]Y[ÀX€€ùõ€÷ÿ\öXKY\ÿXõY]ùYW^€‹X⁄]NãçMNÿ›\ú€‹éôYò][VŸ]K[ò]]ôKX]Y[œ]ùYWOãõ‹\ò]‹ãX]Y[ÀX€€ùõ€÷ÿ\öXKY\ÿXõY]ùYWH]Y[ﬁ‹⁄[ù\ãY]ô[ùŒõõ€ô_BàŸ]K[ò]]ôKX]Y[œ]ùYWOòù]€ñŸ]K[YYXK[‹[ó^Ÿ\‹^Nõõ€ôHZ[\‹ù[ùÿõﬁ\⁄^ö[ôŒòõ‹ô\ãXõﬁ⁄ù\›YûK\Ÿ[éú›\ù€Z[ãZZY⁄ç€X^]⁄YåL	N€X\ô⁄[éå‹Y[ôŒéLúÿõ‹ô\éå\€€Yò\äK[[ôJNÿõ‹ô\ã\òY]\ŒéÿòX⁄Ÿ‹õ›[ôùò\äKXÿ\ô
+Nÿ€€‹éùò\äKZ[ö NŸõ€ùö[ö\ö]Ÿõ€ù\⁄^ôNåL‹›⁄]K\‹XŸNõõ‹õX[€›ô\ôõ›À]‹ò\õõ‹õX[›€‹ôXúôXZŒõõ‹õX[ÿ›\ú€‹éú⁄[ù\üVŸ]K[ò]]ôKX]Y[œ]ùYWOòù]€ñŸ]K[YYXK[‹[óNô\ÿXõY€‹X⁄]NãççNÿ›\ú€‹éôYò][VŸ]K[ò]]ôKX]Y[œ]ùYWOòù]€ñŸ]K[YYXK[‹[óNôõÿ›\À]ö\⁄Xõ^€›][ôNåú€€Yò\äKXúò[ô
+N€›][ôK[ŸôúŸ]åúBàŸ]K[ò]]ôKX]Y[œ]ùYWOñŸ]K[YYXK[ÿY\›]\◊^€Z[ã]⁄Yå€Z[ãZZY⁄åM‹Ÿõ€ù\⁄^ôNåLú€[ôKZZY⁄åKç€›ô\ôõ›À]‹ò\ò[û]⁄\ô_BàŸ]K[ò]]ôKX]Y[œ]ùYWOñŸ]K[YYXK[ÿY\›]\◊Nô[\^›ö\⁄Xö[]NöY[üVŸ]K[ò]]ôKX]Y[œ]ùYWOãõ‹\ò]‹ãX]Y[ÀX[ò[\⁄\ﬁ€Z[ã]⁄Yåÿõ‹ô\ã]‹å\€€Yò\äK[[ôJN‹Y[ôÀ]‹åúVŸ]K[ò]]ôKX]Y[œ]ùYWOãõ‹\ò]‹ãX]Y[ÀX[ò[\⁄\œú›[[X\û^Ÿ\‹^Nôõ^ÿ[Y€ãZ][\ŒòŸ[ù\é€Z[ãZZY⁄åÕúÿ›\ú€‹éú⁄[ù\éŸõ€ù\⁄^ôNåLúÿ€€‹éùò\äK[]]Y
+_VŸ]K[ò]]ôKX]Y[œ]ùYWHõ‹\ò]‹ã[YYXKX[ò[\⁄\ﬁŸ\‹^Nòõÿ⁄Œ›⁄]K\‹XŸNõõ‹õX[€›ô\ôõ›À]‹ò\ò[û]⁄\ôNŸõ€ù\⁄^ôNåLú€[ôKZZY⁄åKçVŸ]K[ò]]ôKX]Y[œ]ùYWHŸ]K[YYXK[Y]W^€X^]⁄YåL	N€Z[ã]⁄Yå€›ô\ôõ›À]‹ò\ò[û]⁄\ôNŸõ€ù\⁄^ôNåL\ÿ€€‹éùò\äK[]]Y
+_VŸ]K[ò]]ôKX]Y[œ]ùYWHŸ]K[YYXK[Y]WNô[\^Ÿ\‹^Nõõ€ô_Bàõ‹\ò]‹ã\›ÀX[ò[\⁄\ﬁÿõ‹ô\ã]‹å\€€Yò\äK[[ôJNŸõ€ù\⁄^ôNåLúÿ€€‹éùò\äK[]]Y
+_Kõ‹\ò]‹ã\›ÀX[ò[\⁄\œú›[[X\û^€Z[ãZZY⁄çŸ\‹^Nôõ^ÿ[Y€ãZ][\ŒòŸ[ù\éÿ›\ú€‹éú⁄[ù\üBàõ‹\ò]‹ã[Y\‹ÿYŸHõ‹\ò]‹ã[YYXKXÿ\ôòù]€ñŸ]K\›À\ô]öY]◊^‹‹⁄][€éúô[]]ôNŸ\‹^Nôõ^Ÿõ^Y\ôX›[€éò€€[[éÿ[Y€ãZ][\ŒòŸ[ù\é⁄ù\›YûKX€€ù[ùòŸ[ù\éŸÿ\ç\ÿõﬁ\⁄^ö[ôŒòõ‹ô\ãXõﬁ›⁄YõZ[äçåL	JN€Z[ã]⁄Yå€Z[ãZZY⁄åML€›ô\ôõ›ŒöY[é‹Y[ôŒåLúÿòX⁄Ÿ‹õ›[ôùò\äK\\\äNÿ€€‹éùò\äK[]]Y
+N›⁄]K\‹XŸNõõ‹õX[Kõ‹\ò]‹ã[YYXKXÿ\ôŸ]K\›À\ô]öY]◊HŸ]K[YYXK][XõòZ[^‹‹⁄][€éòXú€€]N⁄[úŸ]å›⁄YåL	N⁄ZY⁄åL	N€ÿöôX›Yö]ò€›ô\éŸö[\éòõ\ä‹
+N€‹X⁄]NãçMN›ò[úŸõ‹õNúÿÿ[JKåJN‹⁄[ù\ãY]ô[ùŒõõ€ô_Kõ‹\ò]‹ã[YYXKXÿ\ôŸ]K\›À\ô]öY]◊Oú‹[ãõ‹\ò]‹ã[YYXKXÿ\ôŸ]K\›À\ô]öY]◊Oú€X[‹‹⁄][€éúô[]]ôNﬁãZ[ô^åNÿòX⁄Ÿ‹õ›[ôùò\äKXÿ\ô
+N‹Y[ôŒå‹\ÿõ‹ô\ã\òY]\Œç€X^]⁄YåL	N€›ô\ôõ›À]‹ò\ò[û]⁄\ô_Kõ‹\ò]‹ã[YYXKXÿ\ôŸ]K\›À\ô]öY]◊HŸ]K\›À\XŸZ€\ó^›⁄Yç⁄ZY⁄çKõ‹\ò]‹ã[YYXKXÿ\ôŸ]K[YYXKZ⁄[ôZ[XYŸWOñŸ]K[YYXK\ô]öY]œZ[XYŸW^Ÿ\‹^Nòõÿ⁄Œ€X^]⁄YåL	N⁄ZY⁄ò]]Œ€X^ZZY⁄åÃå€ÿöôX›Yö]ò€€ùZ[üBàõ‹\ò]‹ãX€‹KX€€ùõ€Ÿ\‹^Nö[õ[ôKYõ^ÿ[Y€ãZ][\ŒòŸ[ù\éŸÿ\å‹€X^]⁄YåL	N›ô\ùXÿ[X[Y€éõZY_Kõ‹\ò]‹ãX€‹K[Y\‹ÿYŸ^Ÿ\‹^Nö[õ[ôKY‹öY‹XŸKZ][\ŒòŸ[ù\é€Z[ã]⁄YåÃú€Z[ãZZY⁄åÃú€X\ô⁄[éå‹‹Y[ôŒåÿõ‹ô\éåÿòX⁄Ÿ‹õ›[ôùò[ú‹\ô[ùÿ€€‹éùò\äK[]]Y
+Nÿ›\ú€‹éú⁄[ù\é›ô\ùXÿ[X[Y€éõZY_Kõ‹\ò]‹ãX€‹K[Y\‹ÿYŸNôõÿ›\À]ö\⁄Xõ^€›][ôNåú€€Yò\äKXúò[ô
+N€›][ôK[ŸôúŸ]å\Kõ‹\ò]‹ãX€‹KX€€ùõ€Ÿ]KX€‹K\›]\◊^Ÿõ€ù\⁄^ôNåL\ÿ€€‹éùò\äK[]]Y
+N€›ô\ôõ›À]‹ò\ò[û]⁄\ô_Kõ‹\ò]‹ãX€‹KX€€ùõ€Ÿ]KX€‹K\›]\◊Nô[\^Ÿ\‹^Nõõ€ô_PYYXJX^]⁄YéL
+^Àõ‹\ò]‹ãX€‹K[Y\‹ÿYŸ^€Z[ã]⁄Yç€Z[ãZZY⁄ç_Bàõ‹\ò]‹ã[Y\‹ÿYŸHõ‹\ò]‹ã[Y\‹ÿYŸK[Y]^Ÿ\‹^Nôõ^Ÿõ^]‹ò\ù‹ò\ÿ[Y€ãZ][\ŒòŸ[ù\éŸÿ\åú€X\ô⁄[ã]‹åú€Z[ã]⁄YåKõ‹\ò]‹ã[Y\‹ÿYŸK[‹öY⁄[ûŸ\‹^Nôõ^Ÿõ^åHHLÃŸõ^]‹ò\ù‹ò\ÿ[Y€ãZ][\ŒòŸ[ù\éŸÿ\ç€Z[ã]⁄Yå€›ô\ôõ›À]‹ò\ò[û]⁄\ô_Kõ‹\ò]‹ã[Y\‹ÿYŸK\€›\òŸ\ﬁŸõ^åHL	NŸ\‹^Nô‹öY€Z[ã]⁄YåŸÿ\åúKõ‹\ò]‹ã[Y\‹ÿYŸK\€›\òŸK[[ô^€Z[ã]⁄Yå€›ô\ôõ›À]‹ò\ò[û]⁄\ô_Kõ‹\ò]‹ã[Y\‹ÿYŸKXX›[€úﬁŸ\‹^Nö[õ[ôKYõ^ÿ[Y€ãZ][\ŒòŸ[ù\é⁄ù\›YûKX€€ù[ùôõ^Y[ôŸÿ\åúŸõ^åH]]Œ€X^]⁄YåL	N€X\ô⁄[ã[Yùò]]ﬂKõ‹\ò]‹ãX€‹KX€€ùõ€€Z[ã]⁄YåKõ‹\ò]‹ãX€‹KX€€ùõ€Ÿ]KX€‹K\›]\◊^€X^]⁄YåMLKõ‹\ò]‹ãY[]ô\ûK]X⁄‹ﬁŸ\‹^Nö[õ[ôKYõ^Ÿõ^õõ€ôNÿ[Y€ãZ][\ŒòŸ[ù\éÿ€€‹éàÕçÕôüKõ‹\ò]‹ãY[]ô\ûK]X⁄‹÷Ÿ]KY[]ô\ûK\›]O\ôXY^ÿ€€‹éàÃMôåﬂKõ‹\ò]‹ãY[]ô\ûK[õ›^Ÿõ€ù\⁄^ôNåL\€X^]⁄YåMÃ€›ô\ôõ›À]‹ò\ò[û]⁄\ôNÿ€€‹éùò\äK[]]Y
+_Kõ‹\ò]‹ãY[]ô\ûK[õ›VŸ]KY[]ô\ûK\›]OYòZ[Y^ÿ€€‹éùò\äKY[ôŸ\ä_Z[Ÿ]KX\][YOY\ö◊Hõ‹\ò]‹ãY[]ô\ûK]X⁄‹ﬁÿ€€‹éàÿXXéåüZ[Ÿ]KX\][YOY\ö◊Hõ‹\ò]‹ãY[]ô\ûK]X⁄‹÷Ÿ]KY[]ô\ûK\›]O\ôXY^ÿ€€‹éàÕÃÿÕŸôüKõ‹\ò]‹ã\ô\KX€€ù^[Y[ùH‹õ€O\›]\◊Nô[\^Ÿ\‹^Nõõ€ô_PYYXJX^]⁄YéL
+^Àõ‹\ò]‹ã[Y\‹ÿYŸNö\ õ‹\ò]‹ã\ô\KXX›[€éôõÿ›\À]ö\⁄XõJHõ‹\ò]‹ã[Y\‹ÿYŸKXX›[€úﬁ€X\ô⁄[ã\öY⁄ç_Bàõ‹\ò]‹ã[Y\‹ÿYŸKY^^ÿ[Y€ã\Ÿ[éòŸ[ù\é›^X[Y€éòŸ[ù\é›⁄Yôö]X€€ù[ù€X^]⁄YåL	N€X\ô⁄[éé]]»‹Y[ôŒçLúÿõ‹ô\éå\€€Yò\äK[[ôJNÿõ‹ô\ã\òY]\ŒåMúÿ€€‹éùò\äK[]]Y
+NŸõ€ù\⁄^ôNåLúBàõ‹\ò]‹ã[Y\‹ÿYŸK[Y]H[Y^›⁄]K\‹XŸNõõ›‹ò\Kõ‹\ò]‹ã[Y\‹ÿYŸHõ‹\ò]‹ã[Y\‹ÿYŸK[‹öY⁄[ûŸõ^åHH]]ŒŸõ€ù]ŸZY⁄çBàõ‹\ò]‹ã[Y\‹ÿYŸHõ‹\ò]‹ã[Y\‹ÿYŸKY]Z[œú›[[X\û^€\›\›[Nõõ€ôNŸ\‹^Nô‹öY‹XŸKZ][\ŒòŸ[ù\é€Z[ã]⁄YåÃú€Z[ãZZY⁄åÃúÿ›\ú€‹éú⁄[ù\éŸõ€ù\⁄^ôNåN€[ôKZZY⁄å_Bàõ‹\ò]‹ã[Y\‹ÿYŸKY]Z[œú›[[X\ûNéã]ŸXö⁄]Y]Z[À[X\öŸ\ûŸ\‹^Nõõ€ô_Kõ‹\ò]‹ã[Y\‹ÿYŸKY]Z[œú›[[X\ûNôõÿ›\À]ö\⁄Xõ^€›][ôNåú€€Yò\äKXúò[ô
+_Bàõ‹\ò]‹ã[Y\‹ÿYŸK[Y]Nö\ õ‹\ò]‹ã[Y\‹ÿYŸKY]Z[÷€‹[óJOãõ‹\ò]‹ã[Y\‹ÿYŸKXX›[€úﬁŸõ^]‹ò\ù‹ò\Bàõ‹\ò]‹ã[Y\‹ÿYŸKY]Z[÷€‹[ó^€‹ô\éåNŸõ^åHL	N€X^]⁄YåL	_Bàõ‹\ò]‹ã[Y\‹ÿYŸKY]Z[÷€‹[óOú›[[X\û^›⁄YåÃú€X\ô⁄[ãZ[õ[ôK\›\ùò]]ﬂBàõ‹\ò]‹ã[Y\‹ÿYŸKY]Z[\[ô[Ÿ\‹^Nô‹öYŸÿ\ç€X^]⁄YåL	N‹Y[ôŒéLÿõ‹ô\éå\€€Yò\äK[[ôJNÿõ‹ô\ã\òY]\ŒéÿòX⁄Ÿ‹õ›[ôùò\äKXÿ\ô
+NŸõ€ù\⁄^ôNåLú€›ô\ôõ›À]‹ò\ò[û]⁄\ôN›^X[Y€éú›\ùBàõ‹\ò]‹ã[Y\‹ÿYŸHõ‹\ò]‹ã\][›^Ÿ\‹^Nô‹öYŸÿ\åú€Z[ã]⁄YåBàõ‹\ò]‹ã\][›KX]]‹ûÿ€€‹éùò\äKXúò[ô
+_Kõ‹\ò]‹ã\][›K\ô]öY]ﬁ€›ô\ôõ›ŒöY[é›^[›ô\ôõ›Œô[\⁄\Œ›⁄]K\‹XŸNõõ›‹ò\€X^]⁄YåL	_BàYYXJX^]⁄YéL
+^Àõ‹\ò]‹ã[Y\‹ÿYŸHõ‹\ò]‹ã[Y\‹ÿYŸKY]Z[œú›[[X\û^€Z[ã]⁄Yç€Z[ãZZY⁄ç_Bàõ‹\ò]‹ã\ôXX›[€ã\õ›ﬁŸ\‹^Nôõ^⁄ù\›YûKX€€ù[ùôõ^Y[ôÿ[Y€ãZ][\ŒòŸ[ù\éŸõ^]‹ò\ù‹ò\€Z[ã]⁄YåŸÿ\å‹€X\ô⁄[éåKõ‹\ò]‹ã[Y\‹ÿYŸKXX›[€úœù[YKõ‹\ò]‹ã[Y\‹ÿYŸKY]Z[ﬁŸõ^õõ€ô_Kõ‹\ò]‹ã\ôXX›[€ã\õ›÷⁄Y[ó^Ÿ\‹^Nõõ€ô_BàŸ]K]⁄]ÿ\\ôXX›[€óNõõ›
+⁄Y[óJKõ‹\ò]‹ã\Y\ã\ôXX›[€ûŸ\‹^Nö[õ[ôKYõ^ÿ[Y€ãZ][\ŒòŸ[ù\éŸÿ\ç‹Y[ôŒåú‹ÿõ‹ô\éå\€€Yò\äK[[ôJNÿõ‹ô\ã\òY]\ŒåMÿòX⁄Ÿ‹õ›[ôùò\äKXÿ\ô
+_Bàõ‹\ò]‹ã\ôXX›[€ã\X⁄Ÿ\ûŸ\‹^Nô‹öYŸ‹öY][\]KX€€[[úŒúô\X]
+ÀYúäNŸÿ\åúÿõ‹ô\ã]‹å\€€Yò\äK[[ôJ_Bàõ‹\ò]‹ã\ôXX›[€ã\X⁄Ÿ\èú‹[ûŸ‹öYX€€[[éåKÀLN‹Y[ôŒç\LŸõ€ù\⁄^ôNåLúÿ€€‹éùò\äK[]]Y
+_Bàõ‹\ò]‹ã\ôXX›[€ã\X⁄Ÿ\àù]€û›^X[Y€éòŸ[ù\éŸõ€ù\⁄^ôNåNKõ‹\ò]‹ã\ôXX›[€ã\X⁄Ÿ\àù]€ñÿ\öXKX⁄X⁄ŸY]ùYW^ÿòX⁄Ÿ‹õ›[ôùò\äK[[ôJ_BàŸ]K[YYXKXX›[€ú◊V⁄Y[ó^Ÿ\‹^Nõõ€ôHZ[\‹ù[ùKõ‹\ò]‹ã\ô\KX€€ù^[Y[ù^ÿõﬁ\⁄^ö[ôŒòõ‹ô\ãXõﬁ€X^]⁄YõZ[äÃÿ[ Lù»HMú
+JN€X^ZZY⁄òÿ[ LöHMú
+N€›ô\ôõ›À^Nò]]Œ€›ô\úÿ‹õ€XôZ]ö[‹éò€€ùZ[üKõ‹\ò]‹ã\ô\KX€€ù^[Y[ùHŸ]KX€€ù^Yö[W^€Z[ã]⁄Yåÿõ‹ô\ã]‹å\€€Yò\äK[[ôJN‹Y[ôÀ]‹çKõ‹\ò]‹ã\ô\KX€€ù^[Y[ùHŸ]KX€€ù^Yö[WOú›õ€ôﬁŸ\‹^Nòõÿ⁄Œ‹Y[ôŒçúLŸõ€ù\⁄^ôNåLú€›ô\ôõ›À]‹ò\ò[û]⁄\ô_Kõ‹\ò]‹ã\ô\KX€€ù^[Y[ùHŸ]KX]Y[À]ò[úÿ‹ö\[€ã[Y[ùW^Ÿ\‹^Nô‹öYŸÿ\çKõ‹\ò]‹ã\ô\KX€€ù^[Y[ùHŸ]KX]Y[À]ò[úÿ‹ö\[€ãXX›[€ú◊^Ÿ\‹^Nô‹öYŸÿ\çKõ‹\ò]‹ã\ô\KX€€ù^[Y[ùH›⁄]K\‹XŸNúôK]‹ò\€›ô\ôõ›À]‹ò\ò[û]⁄\ô_Kõ‹\ò]‹ã\ô\KX€€ù^[Y[ùHù]€éô\ÿXõY€‹X⁄]Nãçéÿ›\ú€‹éôYò][BàŸÿ›[Y[ùöXYò\[ô
+õ⁄XŸPÿ\ô›[JN¬àù[ò›[€àö[ôò]]ôP]Y[—\úõ‹ú 
+^Ÿÿ›[Y[ùú]Y\ûTŸ[X›‹ê[
+	÷Ÿ]K[ò]]ôKX]Y[◊H]Y[… Kôõ‹ëXX⁄
+]Y[œOû⁄Yä]Y[Àô]\Ÿ]ô\úõ‹êõ›[ô
+\ô]\õéÿ]Y[Àô]\Ÿ]ô\úõ‹êõ›[ôI›ùYIŒÿ]Y[ÀòY]ô[ù\›[ô\ä	Ÿ\úõ‹âÀ
+
+OOû⁄YäX]Y[Àö\–€€õôX›YX]Y[ÀôŸ]]öXù]J	‹‹ò… _X]Y[Àô\úõ‹ä\ô]\õéÿ€€ú››]\œX]Y[Àò€‹Ÿ\›
+	÷Ÿ]K[ò]]ôKX]Y[◊I OÀú]Y\ûTŸ[X›‹ä	÷Ÿ]K[YYXK[ÿY\›]\◊I N⁄Yä›]\ \›]\Àù^€€ù[ùJ‹ùNâÙ$4`Ù-4.4/à4/t-t-4/¥`t`¥`Ù/Ù/t/ãà4'Ù/¥,¥`¥/¥`4.4`¥-H4/Ù/¥-Ù-¥-KâÀ^éâ–]Y[»2f[0Èÿ][à^Z[à€€úòHY[öY2f[à[ﬁ^q,[ãâÀ[éâ–]Y[»[ò]òZ[XõKàûHYÿZ[à]\ãâﬂV⁄LNãõ[ô›XYŸW_	–]Y[»[ò]òZ[XõKàûHYÿZ[à]\ãâ NﬂJNﬂJNﬂBàÿ›[Y[ùòY]ô[ù\›[ô\ä	›[ò[ùX⁄]X]X⁄Y[ùÀ\ôXYIÀö[ôò]]ôP]Y[—\úõ‹ú N¬à€€ú›‹\ò]‹ì\›ÿ‹õ€\èJ
+OOù⁄[ô›ÀõX]⁄YYXOÀä	 X^]⁄YéL
+I OÀõX]⁄\œ 	
+	€‹\ò]‹ì\›ÿ‹õ€	 _	
+	€‹\ò]‹îõ›‹… JNâ
+	€‹\ò]‹îõ›‹… N¬à]Y[Xô\è[ù[ÿ\Xö[]Y\œ^ﬂK\ÿ⁄L\›ô]ö\⁄[€èL‹[îô]ö\⁄[€èLXY€õ‹›X‘ô]ö\⁄[€èL‹õ›\Ÿ][ô‹‘ô]ö\⁄[€èLõ›‹œV◊Kô^ŸôúŸ][ù[›\úô[ùX[Ÿœ[ù[Ÿ[X›YX[Ÿœ[ù[Ÿ[X›YX[Ÿ”›€ô\èI…ÀöY]‘ô]\õëX[Ÿœ[ù[öY]‘ô]\õëX[Ÿ”›€ô\èI…À›\úô[ùYŸO[ù[XY€õ‹›X‘ÿ‹õ€[ù[XY€õ‹›X—õÿ›\œ[ù[[Y\ã\›ÿ‹õ€‹L]]‘ôYúô\⁄[Y\è[ù[]]‘ôYúô\⁄ù\ﬁOYò[ŸK[ôYúô\⁄ù\ﬁOYò[ŸK[›\ùO[ù[\“[ö]X[X[Ÿ‘€ò\⁄›Yò[ŸK\›X[Ÿ‘€ò\⁄›]L[ô[ô–⁄]€X[ù\[ù[[õõ›[òŸY⁄]õ›]RŸ^OI…Œ¬à€€ú›X[Ÿ‘YŸPÿX⁄O[ô]»X\
+
+KX[Ÿ‘ô]öY]–ÿX⁄O[ô]»X\
+
+KPS—◊‘Q—W––P“W”SRUMãPS—◊‘ëUíQU◊––P“W”SRULçPS—◊‘ëUíQU◊”QT‘–Q—T◊”SRULLPS—◊‘ëUíQU◊––P“W’LÃ
+çåÃPS—◊‘ëUíQU◊—SïñW”SRULLé
+åLçPS—◊‘ëUíQU◊––P“W–ñUT◊”SRULäåLç
+åLç[]ô\ûT›]\—õY⁄œ[ô]»X\
+
+K[]ô\ûT›]\–€€\]Y[ô]»Ÿ]
+
+K[]ô\ûT›]\–][\œ[ô]»X\
+
+N¬à]X[Ÿ‘ô]öY]–ÿX⁄Pû]\œL¬àÀ»ŸY\[›[ùYY]Y]HŸ\\ò]Nà\›‹ûHôXY»ÿ[à]]]H\‹^YYYŸKôX[Ÿ»ôYõ‹ôHô[ô\ö[ôÀÇà]€‹[›Yô\úôYYŸO[ù[\‹^YYYŸO[ù[\‹^YY[ô›XYŸO[ù[\‹^YYõ›]Tÿ€‹O[ù[\‹^YYõ›]T›]O[ù[X[Ÿ‘ôXYŸ\öX[LX[Ÿ‘ô[ô\îŸ\öX[L\›‹ûU\]TŸ\öX[L¬à€€ú›[ô[ô–€‹[›ô\]Y\›œ[ô]»X\
+
+N¬à€€ú›”‘S’‘SëSë◊‘Tó—PS—œLå”‘S’‘SëSë◊’’SLçMé¬à€€ú›]\›Y\‹ÿYŸRYœ[ô]»X\
+
+KUU◊‘ëQîëT“”TœLÃ¬à]\›õY⁄[ù[\›\›Ÿ^OI…À\›\›]L\õZ\‹⁄[€îÿ€‹OI…À[ô[ô—X[Ÿ‘õ›]O[ù[ÿ\ŸS[ö‘ô]ö\⁄[€èLÿ\ŸS[ö‘[ô[ôœYò[ŸN¬à€€ú›ôXYX\öŸ\úœ[ô]»X\
+
+KôXY[ëõY⁄[ô]»Ÿ]
+
+KôXYﬁ[ò“Ÿ^OJ
+OOò[ò[ùõ‹\ò]‹ãúôXYâ⁄Y[ù]JY[Xô\ä_X¬à]€›[ô[òXõY]ùYK€›[ô[õÿ⁄ŸYYò[ŸK€›[ô€€ù^[ù[¬à€€ú›€›[ôôYíŸ^OJ
+OOò[ò[ùõ‹\ò]‹ãõY\‹ÿYŸK\€›[ôâ€Y[Xô\èÀù[ò[ù⁄Y	…ﬂKâ€Y[Xô\èÀù[Y‹ò[W⁄Y	…ﬂX¬à€€ú›€›[ô€‹OJ
+OOä‹ùNû€€éâÙ%Ù,¥`Ù.à4/t/¥,¥bÙaH4`t/¥/¥,tbt-t/t.4.Nà4,¥.¥.ÀâÀŸôéâÙ%Ù,¥`Ù.à4/t/¥,¥bÙaH4`t/¥/¥,tbt-t/t.4.Nà4,¥bÙ.¥.ÀâÀ[õÿ⁄ŒâÙ't,4-¥/4.4`¥-K4aÙ`¥/¥,tb»4`4,4-Ù`4-tb4.4`¥c4-Ù,¥`Ù.âﬂK^éû€€éâ÷Y[öHY\ÿZàÚf\⁄NàZ›]âÀŸôéâ÷Y[öHY\ÿZàÚf\⁄NàÌõ∞Ô0Ô	À[õÿ⁄Œâ‘Úf\⁄HZ›]à]rfZ»0Ô0ÈÔà€Z€2f^Z[âﬂK[éû€€éâ”ô]»Y\‹ÿYŸH€›[ôà€âÀŸôéâ”ô]»Y\‹ÿYŸH€›[ôàŸôâÀ[õÿ⁄Œâ–€X⁄»»[òXõH€›[ô	ﬂ_V⁄LNãõ[ô›XYŸW_€€éâ”ô]»Y\‹ÿYŸH€›[ôà€âÀŸôéâ”ô]»Y\‹ÿYŸH€›[ôàŸôâÀ[õÿ⁄Œâ–€X⁄»»[òXõH€›[ô	ﬂJN¬àù[ò›[€àÿY€›[ôôYô\ô[òŸJ
+^›û^‹€›[ô[òXõY[ÿÿ[›‹òYŸKôŸ]][J€›[ôôYíŸ^J
+JHOOI€ŸôâŒﬂXÿ]⁄‹€›[ô[òXõY]ùYNﬂ]\]T€›[ôù]€ä
+NﬂBàù[ò›[€à\]T€›[ôù]€ä
+^ÿ€€ú›ù]€èI
+	€‹\ò]‹î€›[ôŸŸ€I N⁄YäXù]€ä\ô]\õéÿ€€ú›€‹O\€›[ô€‹J
+Nÿù]€ãù^€€ù[ù\€›[ô[òXõY €›[ô[õÿ⁄ŸYÿ€‹Kõ€éò€‹Kù[õÿ⁄ Nò€‹KõŸôéÿù]€ãúŸ]]öXù]J	ÿ\öXK\ô\‹ŸY	À›ö[ô €›[ô[òXõY
+JNÿù]€ãù]OXù]€ãù^€€ù[ùﬂBà€€ú›úõ›‹Ÿ\ìõ›XŸP€‹OJ
+OOä‹ùNûŸ[òXõNâÙ'Ù/¥-4.¥.Ùc¥aÙ.4`¥c4,t`4,4`Ù-Ù-t`4/tbÙ-H4`Ù,¥-t-4/¥/4.Ù-t/t.4c…À[òXõYâ‘\⁄4/Ù/¥-4.¥.Ùc¥aÙdt/H4/t,4ct`¥/¥/4`Ù`t`¥`4/¥.t`t`¥,¥-IÀ[öYYâÙ(Ù,¥-t-4/¥/4.Ù-t/t.4c»4-Ù,4/Ù`4-tbt-t/tb»4,à4/t,4`t`¥`4/¥.t.¥,4aH4,t`4,4`Ù-Ù-t`4,	À[ú›\‹ùYâÙ$t`4,4`Ù-Ù-t`4/t-H4/Ù/¥-4-4-t`4-¥.4,¥,4-t`à\⁄	À€€õôX›[ôŒâÙ'Ù/¥-4.¥.Ùc¥aÙ,4-t/\⁄8†)âÀ⁄X⁄⁄[ôŒâÙ'Ù`4/¥,¥-t`4cÙ-t/4/Ù/¥-4.¥.Ùc¥aÙ-t/t.4-H\⁄8†)âÀô\öYûNâÙ't-H4`Ù-4,4.Ù/¥`tc4/Ù`4/¥,¥-t`4.4`¥c\⁄à4't,4-¥/4.4`¥-K4aÙ`¥/¥,tb»4/Ù`4/¥,¥-t`4.4`¥c4`t/t/¥,¥,âÀ€€õôX›YâÙ(Ù`t`¥`4/¥.t`t`¥,¥/à4/Ù/¥-4.¥.Ùc¥aÙ-t/t/ãà4%4.Ùc»4,¥at/¥-4cÙbt.4aH4`t/¥/¥,tbt-t/t.4.H4`Ù,¥-t-4/¥/4.Ù-t/t.4-H4-4/¥.Ù-¥/t/à4,tbÙ`¥c4`4,4-Ù`4-tb4-t/t/à4,à4/t,4`t`¥`4/¥.t.¥,4aH4`t/¥`¥`4`Ù-4/t.4.¥,âÀõŸö[NâÙ't,4`t`¥`4/¥.t.¥,\⁄4/t-t-4/¥`t`¥`Ù/Ù/t,à4'¥`¥.¥`4/¥.t`¥-H4/Ù`4/¥a4.4.Ùc8°§à\⁄t`Ù,¥-t-4/¥/4.Ù-t/t.4cÀâﬂK^éûŸ[òXõNâ–úò]^ô\àö[\öqg€2f\ö[öH[Òg…À[òXõYâ‘\⁄ùH⁄Z^ôH[Òg›[XâÀ[öYYâ–úò]^ô\à^X\õ\±,[ôHö[\öqg€2f\àõ⁄€[±,XâÀ[ú›\‹ùYâ–úò]^ô\à\⁄2f\›2fZ€2f[Z\âÀ€€õôX›[ôŒâ‘\⁄[Òg›[\∏†)âÀ⁄X⁄⁄[ôŒâ‘\⁄òq'€[ù1,\Ò,H[ﬁ[±,[1,\∏†)âÀô\öYûNâ‘\⁄[ﬁ[õXY1,KàY[öY2f[à[ﬁ[X\H0Ô0ÈÔà€Z€2f^Z[ãâÀ€€õôX›Yâ–⁄Z^à[Òg›[Kà^[€[àY\ÿZàö[\öqg€2f\öH2f[rfZŸqg»^X\õ\±,[ôHZ›]à€X[1,Y1,\ãâÀõŸö[Nâ‘\⁄^X\±,H2f[0Èÿ][à^Z[àõŸö[8°§à\⁄ö[\öqg€2f\ö[öHpÈÒ,[ãâﬂK[éûŸ[òXõNâ–€€õôX›úõ›‹Ÿ\àõ›YöXÿ][€ú…À[òXõYâ‘\⁄€€õôX›Y€à\»]öXŸIÀ[öYYâ”õ›YöXÿ][€ú»\ôHõÿ⁄ŸY[àúõ›‹Ÿ\àŸ][ô‹…À[ú›\‹ùYâ’\»úõ›‹Ÿ\àŸ\»õ››\‹ù\⁄	À€€õôX›[ôŒâ–€€õôX›[ô»\⁄8†)âÀ⁄X⁄⁄[ôŒâ–⁄X⁄⁄[ô»\⁄€€õôX›[€∏†)âÀô\öYûNâ–€›[õ›ô\öYûH\⁄à€X⁄»»⁄X⁄»YÿZ[ãâÀ€€õôX›Yâ—]öXŸH€€õôX›Yà[ò€€Z[ôÀ[Y\‹ÿYŸHõ›YöXÿ][€ú»]\›ôH[òXõY[à[\ﬁYYHŸ][ô‹ÀâÀõŸö[Nâ‘\⁄Ÿ]\\»[ò]òZ[XõKà‹[àõŸö[H8°§à\⁄õ›YöXÿ][€úÀâﬂ_V⁄LNãõ[ô›XYŸW_Ÿ[òXõNâ–€€õôX›úõ›‹Ÿ\àõ›YöXÿ][€ú…À[òXõYâ‘\⁄€€õôX›Y€à\»]öXŸIÀ[öYYâ”õ›YöXÿ][€ú»\ôHõÿ⁄ŸY[àúõ›‹Ÿ\àŸ][ô‹…À[ú›\‹ùYâ’\»úõ›‹Ÿ\àŸ\»õ››\‹ù\⁄	À€€õôX›[ôŒâ–€€õôX›[ô»\⁄8†)âÀ⁄X⁄⁄[ôŒâ–⁄X⁄⁄[ô»\⁄€€õôX›[€∏†)âÀô\öYûNâ–€›[õ›ô\öYûH\⁄à€X⁄»»⁄X⁄»YÿZ[ãâÀ€€õôX›Yâ—]öXŸH€€õôX›Yà[ò€€Z[ôÀ[Y\‹ÿYŸHõ›YöXÿ][€ú»]\›ôH[òXõY[à[\ﬁYYHŸ][ô‹ÀâÀõŸö[Nâ‘\⁄Ÿ]\\»[ò]òZ[XõKà‹[àõŸö[H8°§à\⁄õ›YöXÿ][€úÀâﬂJN¬à]\⁄]öXŸP€€õôX›Y]⁄[ô›Àù[ò[ù\⁄€€õôX›YOO]ùYN¬à€€ú›õ›YöXÿ][€îôXŸZ\œ[ô]»Ÿ]
+
+N¬à€€ú›õ›YöXÿ][€îôXŸZ\Ÿ^OJ
+OOò[ò[ùõ‹\ò]‹ãòúõ›‹Ÿ\ã[õ›XŸK\ôXŸZ\Àâ⁄Y[ù]JY[Xô\ä_X¬àù[ò›[€à\]Púõ›‹Ÿ\ìõ›XŸPù]€ä
+^ÿ€€ú›ù]€èI
+	€‹\ò]‹ìõ›YöXÿ][€ïŸŸ€I K›]\œI
+	€‹\ò]‹ìõ›YöXÿ][€î›]\… N⁄YäXù]€ä\ô]\õé⁄Yä\[Ÿà⁄[ô›Àù[ò[ù\⁄€€õôX›YOOIÿõ€€X[â \\⁄]öXŸP€€õôX›Y]⁄[ô›Àù[ò[ù\⁄€€õôX›Yÿ€€ú›€‹OXúõ›‹Ÿ\ìõ›XŸP€‹J
+K›\‹ùYHH]⁄[ô›Àìõ›YöXÿ][€ã\õZ\‹⁄[€è\›\‹ùY”õ›YöXÿ][€ãú\õZ\‹⁄[€éâ›[ú›\‹ùY	À›]O]⁄[ô›Àù[ò[ù\⁄€€õôX›[€î›]Nÿù]€ãù^€€ù[ù\›]OOOI€ÿY[ô…œÿ€‹Kò⁄X⁄⁄[ôŒú›]OOOIŸ\úõ‹âœÿ€‹Kùô\öYûNú\õZ\‹⁄[€èOOIŸ‹ò[ùY	…âú\⁄]öXŸP€€õôX›Yÿ€‹Kô[òXõYú\õZ\‹⁄[€èOOIŸ[öYY	œÿ€‹Kô[öYYú\õZ\‹⁄[€èOOI›[ú›\‹ùY	œÿ€‹Kù[ú›\‹ùYò€‹Kô[òXõNÿù]€ãô\ÿXõY\\õZ\‹⁄[€èOOIŸ[öYY	ﬂ\õZ\‹⁄[€èOOI›[ú›\‹ùY	ﬂ›]OOOI€ÿY[ô…Œÿù]€ãúŸ]]öXù]J	ÿ\öXK\ô\‹ŸY	À›ö[ô \õZ\‹⁄[€èOOIŸ‹ò[ùY	…âú\⁄]öXŸP€€õôX›Y	âú›]HOOI€ÿY[ô……âú›]HOOIŸ\úõ‹â JNÿù]€ãù]OXù]€ãù^€€ù[ù⁄Yä›]\…âú\õZ\‹⁄[€èOOIŸYò][	 \›]\Àù^€€ù[ùI…ŒﬂBà⁄[ô›Àù[ò[ù‹\ò]‹ï\]Púõ›‹Ÿ\ìõ›XŸO]\]Púõ›‹Ÿ\ìõ›XŸPù]€é¬à\ﬁ[ò»ù[ò›[€àô\]Y\›úõ›‹Ÿ\ìõ›XŸT\õZ\‹⁄[€ä
+^ÿ€€ú›ù]€èI
+	€‹\ò]‹ìõ›YöXÿ][€ïŸŸ€I K›]\œI
+	€‹\ò]‹ìõ›YöXÿ][€î›]\… K€‹OXúõ›‹Ÿ\ìõ›XŸP€‹J
+N⁄Yä]⁄[ô›Àìõ›YöXÿ][€ä^⁄Yä›]\ \›]\Àù^€€ù[ùX€‹Kù[ú›\‹ùY›\]Púõ›‹Ÿ\ìõ›XŸPù]€ä
+N‹ô]\õéﬂZYäõ›YöXÿ][€ãú\õZ\‹⁄[€èOOIŸ[öYY	 ^⁄Yä›]\ \›]\Àù^€€ù[ùX€‹Kô[öYY›\]Púõ›‹Ÿ\ìõ›XŸPù]€ä
+N‹ô]\õéﬂZYäù]€äXù]€ãô\ÿXõY]ùYN⁄Yä›]\ \›]\Àù^€€ù[ùX€‹Kò€€õôX›[ôŒ›û^⁄Yä\[Ÿà⁄[ô›Àù[ò[ù\⁄[òXõHOOIŸù[ò›[€â ^⁄Yä›]\ \›]\Àù^€€ù[ùX€‹KúõŸö[N‹ô]\õéﬂX€€ú›ô\›[X]ÿZ]⁄[ô›Àù[ò[ù\⁄[òXõJ
+N‹\⁄]öXŸP€€õôX›Y]\[Ÿàô\›[OOIÿõ€€X[âœ‹ô\›[úô\›[Àò€€õôX›YOO]ùYN›⁄[ô›Àù[ò[ù\⁄€€õôX›Y\\⁄]öXŸP€€õôX›Y⁄Yä›]\ \›]\Àù^€€ù[ù\\⁄]öXŸP€€õôX›Yÿ€‹Kò€€õôX›Yä\[Ÿàô\›[OOI€ÿöôX›	…âúô\›[ÀõY\‹ÿYŸJ_€‹KúõŸö[NﬂXÿ]⁄⁄Yä›]\ \›]\Àù^€€ù[ùX€‹KúõŸö[NﬂYö[ò[^›\]Púõ›‹Ÿ\ìõ›XŸPù]€ä
+N⁄Yäù]€ââìõ›YöXÿ][€ãú\õZ\‹⁄[€àOOIŸ[öYY	…âìõ›YöXÿ][€ãú\õZ\‹⁄[€àOOI›[ú›\‹ùY	 Xù]€ãô\ÿXõYYò[ŸNﬂ_Bàù[ò›[€àõ›YûR[ò€€Z[ô”€òŸJõ›ÀY\‹ÿYŸRY
+^ÿ€€ú›X›]ô[UöY]⁄[ôœ\ÿ[YQX[Ÿ õ›À›\úô[ùX[Ÿ IâàYÿ›[Y[ùöY[âââ
+	›öY]ÀYX[Ÿ‹… OÀò€\‹”\›ò€€ùZ[ú 	ÿX›]ôI N⁄Yä\⁄]öXŸP€€õôX›Y⁄[ô›Àù[ò[ù\⁄€€õôX›YOO]ùY_]⁄[ô›Àìõ›YöXÿ][€üõ›YöXÿ][€ãú\õZ\‹⁄[€àOOIŸ‹ò[ùY	ﬂ[Y\‹ÿYŸRYX›]ô[UöY]⁄[ô \ô]\õéÿ€€ú››€ô\èZY[ù]JY[Xô\äKôXŸZ\T›ö[ô Y\‹ÿYŸRY
+KŸ^O[õ›YöXÿ][€îôXŸZ\Ÿ^J
+N⁄Yäõ›YöXÿ][€îôXŸZ\Àö\ ôXŸZ\
+J\ô]\õé€õ›YöXÿ][€îôXŸZ\ÀòY
+ôXŸZ\
+N›û^ÿ€€ú›ôXŸ[ùRî””ãú\úŸJÿÿ[›‹òYŸKôŸ]][JŸ^J_	÷◊I N⁄YäôXŸ[ùö[ò€Y\ ôXŸZ\
+J\ô]\õé€ÿÿ[›‹òYŸKúŸ]][JŸ^Kî””ãú›ö[ô⁄YûJÀããúôXŸ[ùú€XŸJNNJKôXŸZ\JJNﬂXÿ]⁄ﬂZYä›€ô\àOOZY[ù]JY[Xô\ä_Z\‘öY⁄
+	ŸX[Ÿ‹… _X›]ô[UöY]⁄[ô \ô]\õéÿ€€ú›õŸOT›ö[ô õ›Àõ\›€Y\‹ÿYŸW›^õ›Àõ\›€Y\‹ÿYŸW‹ô]öY]ﬂ	”ô]»›\›€Y\àY\‹ÿYŸI Kúô\XŸJ◊ ÀŸÀ	»	 Kùö[J
+Kú€XŸJN
+N›û^ÿ€€ú›õ›YöXÿ][€è[ô]»õ›YöXÿ][€äX[Ÿ’]Jõ› KÿõŸNòõŸ_	”ô]»›\›€Y\àY\‹ÿYŸIÀYŒâÿ⁄]I ‘›ö[ô õ›ÀõXY⁄Y	… Kô[õ›YûNôò[ŸK⁄[[ùùùYKX€€éâÀ⁄X€€ãLNLãúô…ﬂJN€õ›YöXÿ][€ãõ€ò€X⁄œJ
+OOû€õ›YöXÿ][€ãò€‹ŸOÀä
+N›û^›⁄[ô›Àôõÿ›\ 
+NﬂXÿ]⁄ﬂ]⁄[ô›Àù[ò[ù\ò]öYÿ]OÀä	ŸX[Ÿ‹…Àò[ŸJN⁄Yä\ÿ[YQX[Ÿ õ›À›\úô[ùX[Ÿ J\Ÿ][Y[›]
+
+
+OOû⁄Yä›€ô\èOOZY[ù]JY[Xô\äIâö\‘öY⁄
+	ŸX[Ÿ‹… J]õ⁄Y‹[ëX[Ÿ õ›ÀùYJNﬂK
+NﬂNﬂXÿ]⁄ﬂ_Bà\ﬁ[ò»ù[ò›[€à[õÿ⁄”Y\‹ÿYŸT€›[ô
+
+^⁄Yä\€›[ô[òXõY
+\ô]\õé›û^ÿ€€ú›]Y[œ]⁄[ô›Àê]Y[–€€ù^⁄[ô›ÀùŸXö⁄]]Y[–€€ù^⁄YäP]Y[ \ô]\õé‹€›[ô€€ù^\€›[ô€€ù^ô]»]Y[ 
+Nÿ]ÿZ]€›[ô€€ù^úô\›[YJ
+N‹€›[ô[õÿ⁄ŸY\€›[ô€€ù^ú›]OOOI‹ù[õö[ô…Œ›\]T€›[ôù]€ä
+NﬂXÿ]⁄‹€›[ô[õÿ⁄ŸYYò[ŸN›\]T€›[ôù]€ä
+Nﬂ_Bà]Y\‹ÿYŸT€›[ô[ù[L¬àù[ò›[€à^SY\‹ÿYŸT€›[ô
+
+^¬àYä\€›[ô[òXõY
+\ô]\õé¬àYä\€›[ô[õÿ⁄ŸY\€›[ô€€ù^€›[ô€€ù^ú›]HOOI‹ù[õö[ô… ^¬à€€ú›õ€\I
+	€‹\ò]‹î€›[ô›]\… N⁄Yäõ€\
+\õ€\ù^€€ù[ù\€›[ô€‹J
+Kù[õÿ⁄Œ¬àô]\õé¬àBà€€ú›õ›œ\€›[ô€€ù^ò›\úô[ù[YN¬àYäõ›œY\‹ÿYŸT€›[ô[ù[
+\ô]\õé¬àY\‹ÿYŸT€›[ô[ù[[õ› ÀåÃé»À»Hù\ú›Ÿà[ò€€Z[ô»Y\‹ÿYŸ\»^\»€ôH€X\à⁄[YKÇàû^¬àõ‹ä€€ú›‹]⁄[^K\ò][€óHŸà÷ŒMLåLóKÃLçÃåLKåNWWJ^¬à€€ú›‹ÿ⁄[]‹è\€›[ô€€ù^ò‹ôX]S‹ÿ⁄[]‹ä
+KÿZ[è\€›[ô€€ù^ò‹ôX]QÿZ[ä
+K][õ› Ÿ[^N¬à‹ÿ⁄[]‹ãù\OI›öX[ô€IŒ€‹ÿ⁄[]‹ãôúô\]Y[òﬁKùò[YO\]⁄¬àÿZ[ãôÿZ[ãúŸ]ò[YP][YJåK]
+N¬àÿZ[ãôÿZ[ãô^€ô[ùX[ò[\’ò[YP][YJåMK]
+ÀåMäN¬àÿZ[ãôÿZ[ãô^€ô[ùX[ò[\’ò[YP][YJåK]
+Ÿ\ò][€äN¬à‹ÿ⁄[]‹ãò€€õôX›
+ÿZ[äNŸÿZ[ãò€€õôX›
+€›[ô€€ù^ô\›[ò][€äN¬à‹ÿ⁄[]‹ãõ€ô[ôYJ
+OOû€‹ÿ⁄[]‹ãô\ÿ€€õôX›
+
+NŸÿZ[ãô\ÿ€€õôX›
+
+NﬂN¬à‹ÿ⁄[]‹ãú›\ù
+]
+N€‹ÿ⁄[]‹ãú›‹
+]
+Ÿ\ò][€äÀåJN¬àBàXÿ]⁄ﬂBàBàù[ò›[€à€›[ô€òŸJõ›ÀY\‹ÿYŸRY
+^¬à€€ú››€ô\èZY[ù]JY[Xô\äKôXŸZ\YX[Ÿ“Ÿ^Jõ› J…Œâ €Y\‹ÿYŸRYŸ^OI›[ò[ùõ‹\ò]‹ãú€›[ô\ôXŸZ\Àâ €›€ô\é¬à€€ú›^OJ
+OOû⁄Yä›€ô\àOOZY[ù]JY[Xô\ä_\€›[ô[òXõY\€›[ô[õÿ⁄ŸY
+\ô]\õé›û^ÿ€€ú›ôXŸ[ùRî””ãú\úŸJÿÿ[›‹òYŸKôŸ]][JŸ^J_	÷◊I N⁄YäôXŸ[ùö[ò€Y\ ôXŸZ\
+J\ô]\õé€ÿÿ[›‹òYŸKúŸ]][JŸ^Kî””ãú›ö[ô⁄YûJÀããúôXŸ[ùú€XŸJNNJKôXŸZ\JJNﬂXÿ]⁄ﬂ\^SY\‹ÿYŸT€›[ô
+
+NﬂN¬àYäò]öYÿ]‹ãõÿ⁄‹œÀúô\]Y\›
+]õ⁄Yò]öYÿ]‹ãõÿ⁄‹Àúô\]Y\›
+	›[ò[ùõ‹\ò]‹ãú€›[ôâ €›€ô\ã^JKòÿ]⁄
+
+
+OOûﬂJNŸ[ŸH^J
+N¬àBà€€ú›Y[ù]O[OOõO‘›ö[ô Kù[ò[ù⁄Y
+J…Œâ ‘›ö[ô Kù[Y‹ò[W⁄Y
+Nâ…Œ¬à€€ú›X[Ÿ“Ÿ^O\õ›œOñ‹õ›œÀúõ›öY\ü	ÿ€€õôX›	Àõ›œÀò⁄[õô[⁄Y	…Àõ›œÀò€€ùô\úÿ][€ó⁄Y	…Àõ›œÀõXY⁄Y	…◊Köõ⁄[ä	Œâ N¬à€€ú›ÿ[YQX[ŸœJKäOOàHXIâàHXââôX[Ÿ“Ÿ^JJOOOYX[Ÿ“Ÿ^JäN¬à€€ú›X[Ÿ”\›Ÿ^O\õ›œOúõ›Àô‹õ›\‹€›\òŸ\œÀõ[ô›…ÿ€€õôX›Y‹õ›\â ‹õ›Àò€€ùô\úÿ][€ó⁄YôX[Ÿ“Ÿ^Jõ› N¬à]‹õ›\€‹ö’[Y\è[ù[‹õ›\€‹ö‘ô\]Y\›[ù[¬à€€ú›‹õ›\€‹ö’ö\⁄XõOJ
+OOàYÿ›[Y[ùöY[ââö[ëX[Ÿ‹’öY] 
+N¬àù[ò›[€à›‹‹õ›\€‹ö‘ôYúô\⁄
+
+^¬à€X\ï[Y[›]
+‹õ›\€‹ö’[Y\äN¬à‹õ›\€‹ö’[Y\è[ù[¬à‹õ›\€‹ö‘ô\]Y\›ÀòXõ‹ù
+
+N¬àBàù[ò›[€àÿ[îôYúô\⁄‹õ›\€‹ö õ›]J^¬àÀ»H€›\òŸH\ò⁄]ôHÿ[à›[Ÿôô\àõ⁄[à⁄[H[õ›\à‹\ò]‹àXY»H‹õ›\Çàô]\õà‹õ›\€‹ö’ö\⁄XõJ
+IâõY[Xô\èÀòX›]ôOOO]ùYIâúõ›]OÀô‹õ›\›€‹ö◊‹ô]ö\⁄[€ââÇà\õ›]Kõ›€ô\ó€›ô\ùöY]◊‹ôXY€€õIâà\õ›]KúŸX\ò⁄€›ô\ùöY]◊‹ôXY€€õIâà\õ›]Kò€€XY›YW‹ôXY€€õIâà\õ›]Kú€›\òŸW€Y\‹ÿYŸW⁄Y¬àBàù[ò›[€àÿ⁄Y[Q‹õ›\€‹ö‘ôYúô\⁄
+[^OL
+^¬àYäXÿ[îôYúô\⁄‹õ›\€‹ö ›\úô[ùX[Ÿ J^‹›‹‹õ›\€‹ö‘ôYúô\⁄
+
+N‹ô]\õéﬂBàYä‹õ›\€‹ö‘ô\]Y\›‹õ›\€‹ö’[Y\àOO[ù[
+\ô]\õé¬à‹õ›\€‹ö’[Y\è\Ÿ][Y[›]
+⁄X⁄—‹õ›\€‹öÀ[^JN¬àBà\ﬁ[ò»ù[ò›[€à⁄X⁄—‹õ›\€‹ö 
+^¬à‹õ›\€‹ö’[Y\è[ù[¬à€€ú›õ›]OX›\úô[ùX[ŸÀöY]œ[‹[îô]ö\⁄[€ãô\ú⁄[€èY\ÿ⁄¬à€€ú››\úô[ùJ
+OOòÿ[îôYúô\⁄‹õ›\€‹ö ›\úô[ùX[Ÿ Iâùô\ú⁄[€èOOY\ÿ⁄	âùöY]œOO[‹[îô]ö\⁄[€ââúÿ[YQX[Ÿ õ›]K›\úô[ùX[Ÿ N¬à€€ú›ù\ﬁOJ
+OOú[ô[ô—X[Ÿ‘õ›]_YôXﬁX€R[ëõY⁄ú⁄^ôN¬àYäX›\úô[ù
+
+_ù\ﬁJ
+J^‹ÿ⁄Y[Q‹õ›\€‹ö‘ôYúô\⁄
+Ã
+N‹ô]\õéﬂBà€€ú›]Y\ûOZ\›‹ûT]Y\ûJõ›]JN¬à]Y\ûKúŸ]
+	Ÿ‹õ›\›€‹ö◊‹ô]ö\⁄[€âÀ	ÃI N¬à]Y\ûKúŸ]
+	⁄€õ›€óŸ‹õ›\›€‹ö◊‹ô]ö\⁄[€âÀõ›]Kô‹õ›\›€‹ö◊‹ô]ö\⁄[€äN¬à]Y\ûKúŸ]
+	Ÿ^X›Y›[ò[ù⁄Y	ÀY[Xô\ãù[ò[ù⁄Y
+N‹]Y\ûKúŸ]
+	Ÿ^X›Y›\Ÿ\ó⁄Y	ÀY[Xô\ãù[Y‹ò[W⁄Y
+N¬à€€ú›€€ùõ€\è[ô]»Xõ‹ù€€ùõ€\ä
+K›\ùY\\ôõ‹õX[òŸKõõ› 
+K[Y[›]\Ÿ][Y[›]
+
+
+OOò€€ùõ€\ãòXõ‹ù
+
+KML
+N¬à‹õ›\€‹ö‘ô\]Y\›X€€ùõ€\é¬àû^¬à€€ú›‹ô\›[OX]ÿZ]ò]–\J[ô⁄[ù
+…ŸX[Ÿ‹À⁄\›‹ûO… ‹]Y\ûK€Y]Ÿâ——U	À⁄Y€ò[ò€€ùõ€\ãú⁄Y€ò[K€‹[€ò[ÿ€‹YôXYùùY_JN¬àYä›\úô[ù
+
+IâàXù\ﬁJ
+Iâù\[Ÿàô\›[Àúô]ö\⁄[€èOOI‹›ö[ô……âúô\›[úô]ö\⁄[€àOOX›\úô[ùX[ŸÀô‹õ›\›€‹ö◊‹ô]ö\⁄[€äBà]ÿZ]‹[ëX[Ÿ ›\úô[ùX[ŸÀùYK	…À‹›\ô\‹‘ôXYùùYK‹õ›\€‹ö‘ôYúô\⁄ùùY_JN¬àXÿ]⁄
+\úõ‹ä^¬àYä›\úô[ù
+
+IâàXù\ﬁJ
+IâñÕÀKö[ò€Y\ \úõ‹ãú›]\ JBà]ÿZ]‹[ëX[Ÿ ›\úô[ùX[ŸÀùYK	…À‹›\ô\‹‘ôXYùùYKô]ò[Y]PXÿŸ\‹ŒùùY_JN¬àYö[ò[^¬à€X\ï[Y[›]
+[Y[›]
+N¬à‹õ›\€‹ö‘ô\]Y\›[ù[¬àÿ⁄Y[Q‹õ›\€‹ö‘ôYúô\⁄
+€€ùõ€\ãú⁄Y€ò[òXõ‹ùYÃìX]õX^
+LåJ\ôõ‹õX[òŸKõõ› 
+K\›\ùY
+JJN¬àBàBàù[ò›[€à›‹]]‘ôYúô\⁄
+
+^ÿ€X\ï[Y[›]
+]]‘ôYúô\⁄[Y\äNÿ]]‘ôYúô\⁄[Y\è[ù[ﬂBàù[ò›[€àÿ⁄Y[P]]‘ôYúô\⁄
+[^OPUU◊‘ëQîëT“”T ^¬à›‹]]‘ôYúô\⁄
+
+N¬à€€ú›òX⁄Ÿ‹õ›[ôõ›XŸT€[ôœYÿ›[Y[ùöY[ââù⁄[ô›Àìõ›YöXÿ][€èÀú\õZ\‹⁄[€èOOIŸ‹ò[ùY	…âà\\⁄]öXŸP€€õôX›Y¬àYä
+ÿ›[Y[ùöY[ââàXòX⁄Ÿ‹õ›[ôõ›XŸT€[ô _Z\‘öY⁄
+	ŸX[Ÿ‹… J\ô]\õé¬à]]‘ôYúô\⁄[Y\è\Ÿ][Y[›]
+\ﬁ[ò 
+OOû¬àYä]]‘ôYúô\⁄ù\ﬁ_\›õY⁄
+^‹ÿ⁄Y[P]]‘ôYúô\⁄
+
+N‹ô]\õéﬂBà]]‘ôYúô\⁄ù\ﬁO]ùYN¬àõ⁄YôYúô\⁄€Y[ù›\‹ùÿ\ŸJ
+N¬àû^¬àÀ»€€ôö\õYY\›‹öY\»[ôXYHô[ô]»Z\à›€àXÿŸ\‹Àà€\à€Y[ù¬àÀ»›[ôYYH\ö[ŸX»ô]ò[Y][€àŸàHŸ[X›Y€€ùô\úÿ][€ãÇà]ÿZ]ôYúô\⁄
+ò[ŸKò[ŸK€Y\‹ÿYŸP⁄[ôŸS€õNàHXX›]ôTôXY⁄[ô›ﬂH\Ÿ\\ò]Qõ‹ä›\úô[ùX[Ÿ KŸY\YŸ\ŒùùY_JN¬àYäYÿ›[Y[ùöY[ä]⁄[ô›Àù[ò[ùX[Ÿ›YP€€\[ûOÀúôYúô\⁄X›]ôP€€\[ûOÀä
+N¬àYö[ò[^ÿ]]‘ôYúô\⁄ù\ﬁOYò[ŸN‹ÿ⁄Y[P]]‘ôYúô\⁄
+
+NﬂBàK[^JN¬àBà]Y\‹ÿYŸTô]ö\⁄[€èI…À€€\[ûTô]ö\⁄[€èI…ÀY\‹ÿYŸU\]U[Y\è[ù[Y\‹ÿYŸU\]Tô\]Y\›[ù[¬à€€ú›ÿ[ïÿ]⁄Y\‹ÿYŸ\œJ
+OOõò]öYÿ]‹ãõ€ì[ôHOOYò[ŸIâàYÿ›[Y[ùöY[ââö[ëX[Ÿ‹’öY] 
+IâàY[XôYY€€ùô\úÿ][€ââÇàY[Xô\èÀòX›]ôOOO]ùYIâö\‘öY⁄
+	ŸX[Ÿ‹… IâàX€€XY›YRY
+
+N¬àù[ò›[€à›‹Y\‹ÿYŸU\]\ 
+^¬à€X\ï[Y[›]
+Y\‹ÿYŸU\]U[Y\äN€Y\‹ÿYŸU\]U[Y\è[ù[¬àY\‹ÿYŸU\]Tô\]Y\›ÀòXõ‹ù
+
+N€Y\‹ÿYŸU\]Tô\]Y\›[ù[¬àBàù[ò›[€àÿ⁄Y[SY\‹ÿYŸU\]\ [^OLL
+^¬àYäXÿ[ïÿ]⁄Y\‹ÿYŸ\ 
+J^‹›‹Y\‹ÿYŸU\]\ 
+N‹ô]\õéﬂBàYä[Y\‹ÿYŸTô]ö\⁄[€üY\‹ÿYŸU\]U[Y\àOO[ù[Y\‹ÿYŸU\]Tô\]Y\›
+\ô]\õé¬àY\‹ÿYŸU\]U[Y\è\Ÿ][Y[›]
+⁄X⁄”Y\‹ÿYŸU\]\À[^JN¬àBà\ﬁ[ò»ù[ò›[€à⁄X⁄”Y\‹ÿYŸU\]\ 
+^¬àY\‹ÿYŸU\]U[Y\è[ù[¬àYäXÿ[ïÿ]⁄Y\‹ÿYŸ\ 
+J\ô]\õé¬à€€ú›€€ùõ€\è[ô]»Xõ‹ù€€ùõ€\ä
+Kô\ú⁄[€èY\ÿ⁄¬à€€ú››\úô[ùJ
+OOõY\‹ÿYŸU\]Tô\]Y\›OOX€€ùõ€\ââùô\ú⁄[€èOOY\ÿ⁄	âòÿ[ïÿ]⁄Y\‹ÿYŸ\ 
+N¬à€€ú›XY[ôO\Ÿ][Y[›]
+
+
+OOò€€ùõ€\ãòXõ‹ù
+
+Kåå
+N¬àY\‹ÿYŸU\]Tô\]Y\›X€€ùõ€\é¬à€€ú››\ùY\\ôõ‹õX[òŸKõõ› 
+N¬à]ô]ûOLL¬àû^¬à€€ú›]Y\ûO[ô]»TìŸX\ò⁄\ò[\ ‹ô]ö\⁄[€éõY\‹ÿYŸTô]ö\⁄[€üJN¬àYä€€\[ûTô]ö\⁄[€ä\]Y\ûKúŸ]
+	ÿ€€\[ûW‹ô]ö\⁄[€âÀ€€\[ûTô]ö\⁄[€äN¬à€€ú›Ÿ[X›YX›\úô[ùX[ŸœÀúõ›öY\èOOIÿ€€õôX›	…âò›\úô[ùYŸOÿ›\úô[ùX[ŸŒõù[¬àYäŸ[X›Y
+^¬à]Y\ûKúŸ]
+	ÿ⁄[õô[⁄Y	ÀŸ[X›Yò⁄[õô[⁄Y
+N¬à]Y\ûKúŸ]
+	ÿ€€ùô\úÿ][€ó⁄Y	ÀŸ[X›Yò€€ùô\úÿ][€ó⁄Y
+N¬à]Y\ûKúŸ]
+	‹Ÿ[X›Yÿ⁄[ôŸ\…À	ÃI N¬àBà€€ú›‹ô\›[OX]ÿZ]ò]–\J[ô⁄[ù
+…ŸX[Ÿ‹À›\]\œ… ‹]Y\ûK‹⁄Y€ò[ò€€ùõ€\ãú⁄Y€ò[K€‹[€ò[ÿ€‹YôXYùùY_JN¬àYäX›\úô[ù
+
+_\[Ÿàô\›[Àúô]ö\⁄[€àOOI‹›ö[ô… \ô]\õé¬à€€ú›Y\‹ÿYŸ\–⁄[ôŸY\ô\›[úô]ö\⁄[€àOO[Y\‹ÿYŸTô]ö\⁄[€é¬à€€ú›€€\[ûP⁄[ôŸY]\[Ÿàô\›[ò€€\[ûW‹ô]ö\⁄[€èOOI‹›ö[ô……âúô\›[ò€€\[ûW‹ô]ö\⁄[€àOOX€€\[ûTô]ö\⁄[€é¬àYäY\‹ÿYŸ\–⁄[ôŸY€€\[ûP⁄[ôŸY\ôõ‹õX[òŸKõõ› 
+K\›\ùYèLL
+\ô]ûOL¬àYäY\‹ÿYŸ\–⁄[ôŸY€€\[ûP⁄[ôŸY
+^¬à]]ôR\›‹ûO[ù[¬àYäY\‹ÿYŸ\–⁄[ôŸY	âäô\›[úŸ[X›Yÿ⁄[ôŸYœ‹ô\›[úŸ[X›Y€]\›
+IâúŸ[X›Y	âúÿ[YQX[Ÿ Ÿ[X›Y›\úô[ùX[Ÿ Iâà\[ô[ô—X[Ÿ‘õ›]J^¬à€€ú›õ€Z\ŸOH\Ÿ\\ò]Qõ‹äŸ[X›Y
+IâäŸ[X›YõYôXﬁX€WŸ[òXõYŸ[X›YùŸXÿ[\›‹ûSY\ôŸRY
+›\úô[ùYŸJJBà€‹[ëX[Ÿ Ÿ[X›YùYJNò\[ôô]”Y\‹ÿYŸ\ Ÿ[X›Y
+N¬à]ôR\›‹ûO^‹õ›]NúŸ[X›Yõ€Z\Ÿ_N¬àBàÀ»H\››\ùYôYõ‹ôHH€€[Z]ÿ[à]ôHH›[H€ò\⁄›ÇàYä€€\[ûP⁄[ôŸY
+^€\›õY⁄[ù[€\›\›]LﬂBà[ŸH]ÿZ]\›õY⁄Àúõ€Z\ŸN¬àYäX›\úô[ù
+
+J\ô]\õé¬à€€ú›€€\[ûS€õOX€€\[ûP⁄[ôŸY	âà[Y\‹ÿYŸ\–⁄[ôŸY¬à€€ú›\›\ôYúô\⁄
+ò[ŸKò[ŸK€Y\‹ÿYŸP⁄[ôŸS€õNùùYK]ôR\›‹ûKŸY\YŸ\ŒùùYK\›€õNò€€\[ûS€õ_JN¬à€€ú›[ô[X€€\[ûP⁄[ôŸY›⁄[ô›Àù[ò[ùX[Ÿ›YP€€\[ûOÀúôYúô\⁄X›]ôP€€\[ûOÀäùYJOÀù[ä\]YOû¬àYä€€\[ûS€õIâù\]Y	âò›\úô[ù
+
+Iâõ\›õY⁄Àúõ€Z\ŸOOO[\›
+]\]S‹[ê€€\[ûSXô[
+\]Y
+N¬àô]\õà\]Y¬àJNõù[¬à€€ú›€ÿYY[ô[ôXYWOX]ÿZ]õ€Z\ŸKò[
+€\›[ô[JN¬àYäÿYY	âà[ÿYYô‹õ›\◊‹[ô[ô…âò›\úô[ù
+
+J^¬àY\‹ÿYŸTô]ö\⁄[€è\ô\›[úô]ö\⁄[€é¬àYä€€\[ûP⁄[ôŸY	âú[ô[ôXYHOOYò[ŸJX€€\[ûTô]ö\⁄[€è\ô\›[ò€€\[ûW‹ô]ö\⁄[€é¬àY[ŸHô]ûOLL¬àBàXÿ]⁄‹ô]ûOLLﬂBàö[ò[^¬à€X\ï[Y[›]
+XY[ôJN¬àYäY\‹ÿYŸU\]Tô\]Y\›OOX€€ùõ€\ä^€Y\‹ÿYŸU\]Tô\]Y\›[ù[‹ÿ⁄Y[SY\‹ÿYŸU\]\ ô]ûJNﬂBàBàBà€€ú›[\ëòYùœ[ô]»X\
+
+N€][\í\›‹ûP€‹⁄[ôœYò[ŸN¬à€€ú›€€ù^Ÿ^OJ⁄[ôõ›]OX›\úô[ùX[Ÿ OOò[ò[ùõ‹\ò]‹ãâ⁄⁄[ôKâ€Y[Xô\èÀù[ò[ù⁄Y	…ﬂKâ€Y[Xô\èÀù[Y‹ò[W⁄Y	…ﬂKâ⁄⁄[ôOOI‹õ›]Iœ……Œäõ›]OÀúõ›öY\ü	ÿ€€õôX›	 J…Àâ  õ›]OÀò⁄[õô[⁄Y	… J…Àâ  õ›]OÀò€€ùô\úÿ][€ó⁄Y	… _X¬à€€ú›⁄YŸ]ù[\›‹ûOJõ›]Kô]ö\⁄[€äOOúõ›]OÀúõ›öY\èOOI€‹\ò]‹ó›⁄YŸ]	…âúõ›]Kù⁄YŸ]⁄\›‹ûW‹ÿ€‹OOOIŸù[	…âÇà\[Ÿàô]ö\⁄[€èOOI‹›ö[ô……âã◊ñÿKYåNW^ÕçIÀù\›
+ô]ö\⁄[€äIâúõ›]Kù⁄YŸ]‹ô]ö\⁄[€èOO\ô]ö\⁄[€é¬à][ÿö[U€‹ö’[Y\èL[ÿö[Tô\›‹ôQô[òŸO[ù[¬àÀ»Hõ›YöXÿ][€à[ö»⁄[ú»›ô\à€\à\òXõH€‹ö»]ô[àYù\à]»]Y\ûBàÀ»\»€€ú›[YY‹à]»ôXYõ€Ÿà\»ô]õ⁄ŸYà€õHX›X[H\‹^YY€‹ö¬àÀ»ÿ[àô\XŸH]õ›]Hõ‹à[à[ãYÿ›[Y[ù[ÿö[Hô\›[YKÇàù[ò›[€àô[Y[Xô\ì[ÿö[Tô\›‹ôTõ›]Jõ›]J^¬àYä[ÿö[Tô\›‹ôQô[òŸJ[[ÿö[Tô\›‹ôQô[òŸO^€›€ô\éöY[ù]JY[Xô\äKŸ^NôX[Ÿ“Ÿ^Jõ›]J_N¬àBàù[ò›[€à›‹ôS[ÿö[QX[Ÿ’€‹ö 
+^¬à€X\ï[Y[›]
+[ÿö[U€‹ö’[Y\äN€[ÿö[U€‹ö’[Y\èL¬à€€ú›YŸOY\‹^YYYŸKõ›]O\YŸOÀôX[ŸÀ⁄]I
+	ÿ⁄]õ›‹… K[ú]I
+	ÿ⁄]^	 K][›OI
+	€‹\ò]‹îô\T][›I N¬àYä]⁄[ô›ÀõX]⁄YYXOÀä	 X^]⁄YéL
+I KõX]⁄\ﬂ[Y[Xô\üZ[ëX[Ÿ‹’öY] 
+_à[XôYY€€ùô\úÿ][€üZ\‘öY⁄
+	ŸX[Ÿ‹… J\ô]\õé¬à€€ú›^\õò[]⁄[ô›Àù[ò[ù[ú›Y‹ò[QX[Ÿ‹œÀõ[ÿö[U€‹öœÀäY[Xô\äN¬àYä^\õò[
+^¬àô[Y[Xô\ì[ÿö[Tô\›‹ôTõ›]J^\õò[úõ›]JN¬àõ⁄Y⁄[ô›Àù[ò[ùX[Ÿ”€õ[ôPÿX⁄OÀúÿ]ôU€‹ö Y[Xô\ãù[ò[ù⁄YY[Xô\ãù[Y‹ò[W⁄Y¬àöY]ŒâŸX[Ÿ‹…À\›ÿ‹õ€õ‹\ò]‹ì\›ÿ‹õ€\ä
+OÀúÿ‹õ€‹X[ŸŒô^\õò[àJN¬àô]\õé¬àBàYä\õ›]_õ›]Kúõ›öY\àOOIÿ€€õôX›	…âà]⁄YŸ]ù[\›‹ûJõ›]Kõ›]Kù⁄YŸ]‹ô]ö\⁄[€ä_\ÿ[YQX[Ÿ õ›]K›\úô[ùX[Ÿ _X⁄]Z[ú]àõ›]KúŸX\ò⁄€›ô\ùöY]◊‹ôXY€€õ_õ›]Kõ›€ô\ó€›ô\ùöY]◊‹ôXY€€õ_õ›]Kò\ò⁄]ôW‹ôXY€€õ_àõ›]Kò€€XY›YW‹ôXY€€õ_õ›]Kòÿ\ŸWÿ]X⁄Y[ù
+\ô]\õé¬à€€ú›XÿŸ\‹œ\Ÿ\\ò]Qõ‹äõ›]JN¬àYäXÿŸ\‹…âàXXÿŸ\‹Àò[›‹ YŸKö[ô\[ô[ù‹ôXY‹ÿ€‹JJ\ô]\õé¬àô[Y[Xô\ì[ÿö[Tô\›‹ôTõ›]Jõ›]JN¬àõ⁄Y⁄[ô›Àù[ò[ùX[Ÿ”€õ[ôPÿX⁄OÀúÿ]ôU€‹ö Y[Xô\ãù[ò[ù⁄YY[Xô\ãù[Y‹ò[W⁄Y¬àöY]ŒâŸX[Ÿ‹…À\›ÿ‹õ€õ‹\ò]‹ì\›ÿ‹õ€\ä
+OÀúÿ‹õ€‹àX[ŸŒû‹õ›]Nû‹õ›öY\éúõ›]Kúõ›öY\ã⁄[õô[⁄Yúõ›]Kò⁄[õô[⁄Y€€ùô\úÿ][€ó⁄Yúõ›]Kò€€ùô\úÿ][€ó⁄YXY⁄Yìù[Xô\äõ›]KõXY⁄Y
+Kàããäõ›]Kúõ›öY\èOOI€‹\ò]‹ó›⁄YŸ]	œﬁ‹€›\òŸW‹ô]ö\⁄[€éúõ›]Kù⁄YŸ]‹ô]ö\⁄[€üNûﬂJ_KàòYùúõ›]Kúõ›öY\èOOIÿ€€õôX›	ﬂõ›]Kòÿ[ó‹Ÿ[ôOO]ùYO⁄[ú]ùò[YNù[ôYö[ôY‹⁄][€éôX[Ÿ‘ôXY[ô‘‹⁄][€ä⁄]YŸJKà][›Nú][›Iâà\][›KöY[ââú][›Kô]\Ÿ]úô\T[ô[ô»OOI›ùYIœ‹][›Kô]\Ÿ]ú][›SY\‹ÿYŸRYù[ôYö[ôYBàJN¬àBàù[ò›[€à]Y]YS[ÿö[U€‹ö‘ÿ]ôJ
+^¬àYä]⁄[ô›ÀõX]⁄YYXOÀä	 X^]⁄YéL
+I KõX]⁄\ \ô]\õé¬à€X\ï[Y[›]
+[ÿö[U€‹ö’[Y\äN€[ÿö[U€‹ö’[Y\è\Ÿ][Y[›]
+›‹ôS[ÿö[QX[Ÿ’€‹öÀLå
+N¬àBàÿ›[Y[ùòY]ô[ù\›[ô\ä	›[ò[ùZ[ú›Y‹ò[K]€‹öÀX⁄[ôŸY	À]Y]YS[ÿö[U€‹ö‘ÿ]ôJN¬à⁄[ô›ÀòY]ô[ù\›[ô\ä	‹YŸZYIÀ›‹ôS[ÿö[QX[Ÿ’€‹öÀÿÿ\\ôNùùY_JN¬àÿ›[Y[ùòY]ô[ù\›[ô\ä	›ö\⁄Xö[]X⁄[ôŸIÀ
+
+OOû⁄Yäÿ›[Y[ùöY[ä\›‹ôS[ÿö[QX[Ÿ’€‹ö 
+NﬂKÿÿ\\ôNùùY_JN¬àù[ò›[€àô\›‹ôS[ÿö[QX[Ÿ’€‹ö €‹ö ^¬à€€ú›X[Ÿœ]€‹öœÀôX[ŸÀõ›]OYX[ŸœÀúõ›]N¬àYä€‹öœÀùöY]»OOIŸX[Ÿ‹…ﬂ[Y[Xô\üZ[ëX[Ÿ‹’öY] 
+_Z\‘öY⁄
+	ŸX[Ÿ‹… _›\úô[ùX[Ÿﬂ[ô[ô—X[Ÿ‘õ›]_ÿ\ŸS[ö‘[ô[ôﬂõ›YöXÿ][€ëX[Ÿ‘õ›]J
+J\ô]\õé¬àYä[ÿö[Tô\›‹ôQô[òŸIâä\õ›]_[ÿö[Tô\›‹ôQô[òŸKõ›€ô\àOOZY[ù]JY[Xô\ä_[ÿö[Tô\›‹ôQô[òŸKöŸ^HOOYX[Ÿ“Ÿ^Jõ›]JJJ\ô]\õé¬àYäù[Xô\ãö\—ö[ö]J€‹öÀõ\›ÿ‹õ€
+J^€\›ÿ‹õ€‹]€‹öÀõ\›ÿ‹õ€ÿ€€ú›\ôŸ][‹\ò]‹ì\›ÿ‹õ€\ä
+N⁄Yä\ôŸ]
+]\ôŸ]úÿ‹õ€‹[\›ÿ‹õ€‹ﬂBàYäõ›]OÀúõ›öY\èOOIÿ€€õôX›	 ]õ⁄Y‹[ëX[Ÿ õ›]KùYK	…À⁄ŸY\‹õ›\€›\òŸNùùYK›\ô\‹‘ôXYùùYKàôXY[ô‘‹⁄][€éôX[ŸÀú‹⁄][€ã€‹ö‘›]NôX[ŸﬂJN¬à[ŸHYäõ›]OÀúõ›öY\èOOI€‹\ò]‹ó›⁄YŸ]	…âã◊ñÿKYåNW^ÕçIÀù\›
+õ›]Kú€›\òŸW‹ô]ö\⁄[€ü	… JBàõ⁄Y‹[ëX[Ÿ õ›]KùYK	…À‹›\ô\‹‘ôXYùùYKô]ò[Y]PXÿŸ\‹ŒùùYKŸY\‹õ›\€›\òŸNùùYKà⁄YŸ]ô\›[YNúõ›]Kú€›\òŸW‹ô]ö\⁄[€ãôXY[ô‘‹⁄][€éôX[ŸÀú‹⁄][€ã€‹ö‘›]NôX[ŸﬂJN¬à[ŸHYäõ›]OÀú€›\òŸW‹ô]ö\⁄[€ââÇàõ›]Kúõ›öY\èOOI⁄[ú›Y‹ò[I…âúõ›]Kò⁄[õô[⁄YOOXÿ\Xö[]Y\Àö[ú›Y‹ò[W⁄[òõﬁ
+^¬à€€ú›ô\ú⁄[€èY\ÿ⁄‹[ö[ôœ[‹[îô]ö\⁄[€é¬à€€ú››[›\úô[ùJ
+OOùô\ú⁄[€èOOY\ÿ⁄	âõ‹[ö[ôœOO[‹[îô]ö\⁄[€ââö[ëX[Ÿ‹’öY] 
+Iâö\‘öY⁄
+	ŸX[Ÿ‹… IâÇàX›\úô[ùX[Ÿ…âà\[ô[ô—X[Ÿ‘õ›]IâàXÿ\ŸS[ö‘[ô[ô…ââ
+	€‹\ò]‹ï€‹ö‹‹XŸI OÀô]\Ÿ]úŸ[X›YOOI›ùYIŒ¬àYä›[›\úô[ù
+
+J]õ⁄YôYúô\⁄
+ò[ŸKùYK€\›€õNùùY_JKù[ä
+
+OOû¬àYä\›[›\úô[ù
+
+J\ô]\õé¬àõ⁄Y⁄[ô›Àù[ò[ù[ú›Y‹ò[QX[Ÿ‹œÀõ‹[îõ›]Jõ›]K›€‹ö‘›]NôX[ŸÀ›[›\úô[ùJN¬àJN¬àBàBàÿ›[Y[ùòY]ô[ù\›[ô\ä	›[ò[ùX\Yö\ú›]öY]…À]ô[ùOúô\›‹ôS[ÿö[QX[Ÿ’€‹ö ]ô[ùô]Z[Àõ[ÿö[U€‹ö JN¬àÿ›[Y[ùòY]ô[ù\›[ô\ä	›[ò[ù[[ÿö[K\YŸK\ô\›‹ôY	À\ﬁ[ò 
+OOû¬àYä[Y[Xô\üZ[ëX[Ÿ‹’öY] 
+J\ô]\õé¬à€€ú›ô\ú⁄[€èY\ÿ⁄‹[ö[ôœ[‹[îô]ö\⁄[€é¬à€€ú›€‹öœX]ÿZ]⁄[ô›Àù[ò[ùX[Ÿ”€õ[ôPÿX⁄OÀúôXY€‹ö Y[Xô\ãù[ò[ù⁄YY[Xô\ãù[Y‹ò[W⁄Y
+N¬àYäô\ú⁄[€èOOY\ÿ⁄	âõ‹[ö[ôœOO[‹[îô]ö\⁄[€ä\ô\›‹ôS[ÿö[QX[Ÿ’€‹ö €‹ö N¬àJN¬à€€ú›]õ›€O[õŸOOà[õŸ_õŸKúÿ‹õ€ZY⁄[õŸKúÿ‹õ€‹[õŸKò€Y[ùZY⁄é¬à€€ú›Yù\ì^[›]Xÿ[òX⁄œOù\[Ÿà⁄[ô›Àúô\]Y\›[ö[X][€ëúò[YOOOIŸù[ò›[€âœ›⁄[ô›Àúô\]Y\›[ö[X][€ëúò[YJÿ[òX⁄ Nîõ€Z\ŸKúô\€€ôJ
+Kù[äÿ[òX⁄ N¬à€€ú›ÿ[ê‹ôX]T›\‹ùJ
+OOòÿ\Xö[]Y\Àú›\‹ùÀò‹ôX]Oœ⁄\‘öY⁄
+	‹›\‹ù	 N¬àÀ»YŸHYZ\‹⁄[€à[ò€Y\»ÿ€‹YX[Ÿ»XÿŸ\‹Œ»H€ÿ\úŸH[Ÿ[H‹ò[ùŸ\»õ›ÇàÀ»\ãYX[Ÿ»ÿ\Xö[]Y\»
+[ò€Y[ô»ÿ[ó‹Ÿ[ô
+Hô[XZ[à]]‹ö]]]ôHõ‹àX›[€úÀÇà€€ú›\‘öY⁄\öY⁄OàH[Y[Xô\ââõY[Xô\ãòX›]ôHOOYò[ŸIâäàöY⁄OOIŸX[Ÿ‹……âù\[Ÿàÿ\Xö[]Y\ÀúYŸ\œÀôX[Ÿ‹œOOIÿõ€€X[â¬àÿÿ\Xö[]Y\ÀúYŸ\ÀôX[Ÿ‹¬àäÿ\Xö[]Y\Àõ[Ÿ[\œÀñ‹öY⁄Oœ Y[Xô\ãúõ€OOOI€›€ô\âﬂ
+Y[Xô\ãú\õZ\‹⁄[€úﬂ◊JKö[ò€Y\ öY⁄
+JJJN¬àù[ò›[€à€‹ŸP€‹[›[ô[
+úõ€R\›‹ûOYò[ŸJ^¬à€€ú›[ô[I
+	€‹\ò]‹ê€‹[›	 N⁄Yä\[ô[
+\ô]\õé¬à[ô[ú]Y\ûTŸ[X›‹ä	÷Ÿ]KX€‹[›]õ⁄XŸWI OÀô[ôõ⁄XŸOÀä
+N¬à[ô[öY[è]ùYN‹[ô[úô[[›ôP]öXù]J	ÿ\öXK[[Ÿ[	 N¬àYä	
+	€‹\ò]‹ê€‹[›òX⁄Ÿõ‹	 JI
+	€‹\ò]‹ê€‹[›òX⁄Ÿõ‹	 KöY[è]ùYN¬àYä	
+	€‹\ò]‹ëX[Ÿ–õŸI JI
+	€‹\ò]‹ëX[Ÿ–õŸI Kô]\Ÿ]ò€‹[›‹[èIŸò[ŸIŒ¬à	
+	€‹\ò]‹ê€‹[›ŸŸ€I OÀúŸ]]öXù]J	ÿ\öXKY^[ôY	À	Ÿò[ŸI N¬àYäYúõ€R\›‹ûIâàZ[\í\›‹ûP€‹⁄[ô…âö\›‹ûKú›]OÀõ‹\ò]‹í[\èOOX€€ù^Ÿ^J	⁄[\â J^⁄[\í\›‹ûP€‹⁄[ôœ]ùYN⁄\›‹ûKòòX⁄ 
+NﬂBàYä	
+	›öY]ÀYX[Ÿ‹… OÀò€\‹”\›ò€€ùZ[ú 	ÿX›]ôI JI
+	€‹\ò]‹ê€‹[›ŸŸ€I OÀôõÿ›\ ‹ô]ô[ùÿ‹õ€ùùY_JN¬àBàù[ò›[€àﬁ[ò”[ÿö[UöY]‹‹ù
+
+^¬à€€ú›ZY⁄]⁄[ô›Àùö\›X[öY]‹‹ùÀöZY⁄⁄[ô›Àö[õô\íZY⁄¬àYäZY⁄å
+Yÿ›[Y[ùôÿ›[Y[ù[[Y[ùú›[KúŸ]õ‹\ùJ	ÀK[‹\ò]‹ã]ö\›X[ZZY⁄	À	”X]úõ›[ô
+ZY⁄
+_\
+N¬àÿ›[Y[ùôÿ›[Y[ù[[Y[ùú›[KúŸ]õ‹\ùJ	ÀK[‹\ò]‹ã]ö\›X[]‹	À	”X]úõ›[ô
+⁄[ô›Àùö\›X[öY]‹‹ùÀõŸôúŸ]‹
+_\
+N¬àﬁ[ò–€‹[›öY]‹‹ù
+
+N¬àBàù[ò›[€àﬁ[ò–€‹[›öY]‹‹ù
+
+^¬à€€ú›õŸOI
+	€‹\ò]‹ëX[Ÿ–õŸI K[ô[I
+	€‹\ò]‹ê€‹[›	 KòX⁄Ÿõ‹I
+	€‹\ò]‹ê€‹[›òX⁄Ÿõ‹	 N¬àYäõŸIâú[ô[	âà\[ô[öY[ä^ÿ€€ú›[ÿö[OHH]⁄[ô›ÀõX]⁄YYXOÀä	 X^]⁄YàL
+I KõX]⁄\ŒÿõŸKô]\Ÿ]ò€‹[›‹[èT›ö[ô [ÿö[JN⁄YäòX⁄Ÿõ‹
+XòX⁄Ÿõ‹öY[èH[[ÿö[NﬂBàBà⁄[ô›Àùö\›X[öY]‹‹ùÀòY]ô[ù\›[ô\ä	‹ô\⁄^ôIÀﬁ[ò”[ÿö[UöY]‹‹ù‹\‹⁄]ôNùùY_JN¬à⁄[ô›Àùö\›X[öY]‹‹ùÀòY]ô[ù\›[ô\ä	‹ÿ‹õ€	Àﬁ[ò”[ÿö[UöY]‹‹ù‹\‹⁄]ôNùùY_JN¬à⁄[ô›ÀòY]ô[ù\›[ô\ä	‹ô\⁄^ôIÀﬁ[ò”[ÿö[UöY]‹‹ù‹\‹⁄]ôNùùY_JN¬àﬁ[ò”[ÿö[UöY]‹‹ù
+
+N¬à€€ú›€‹[›^ZŸ^OOä‹]Y\›[€éû‹ùNâÙ$¥/¥/Ù`4/¥`IÀ^éâ‘›X[	À[éâ‘]Y\›[€âﬂK]Nû‹ùNâ–RKt/Ù/¥/4/¥bt/t.4.âÀ^éâ–RHÌõrfZÈ⁄IÀ[éâ–RH\‹⁄\›[ù	ﬂKõ⁄XŸNû‹ùNâÙ$Ù/¥.Ù/¥`t/¥,¥/¥.H4`4,4-Ù,Ù/¥,¥/¥`4`HRIÀ^éâ–RH[2fHÚf\€HÌö≤f]	À[éâ’õ⁄XŸH€€ùô\úÿ][€à⁄]RIﬂK€€][€éû‹ùNâÙ't,4.t`¥.4`4-tb4-t/t.4-IÀ^éâ“2f[[€H\	À[éâ—ö[ô€€][€âﬂK[ú›ùX›[€éû‹ùNâÙ(t,¥/¥c»4.4/t`t`¥`4`Ù.¥a¥.4c…À^éâ–RK^rfH\1gÒ,\±,\Hô\âÀ[éâ–›\›€H[ú›ùX›[€âﬂKõ€\û‹ùNâÙ&4/t`t`¥`4`Ù.¥a¥.4c»4-4.Ùc»RH
+4/t-H4/¥`¥/Ù`4,4,¥.ÙcÙ-t`¥`tc»4.¥.Ù.4-t/t`¥` IÀ^éâ–RH0Ô0ÈÔà\1gÒ,\±,\H
+pÔ1g›2f\ö^rfHÌõô2f\ö[Z\äIÀ[éâ“[ú›ùX›[€àõ‹àRH
+õ›Ÿ[ù»›\›€Y\äIﬂK\⁄Œû‹ùNâÙ(t/Ù`4/¥`t.4`¥cRIÀ^éâ–RKY2f[à€‹ùqg…À[éâ–\⁄»RIﬂK€X\éû‹ùNâÙ'¥aÙ.4`t`¥.4`¥c4.¥/¥/t`¥-t.¥`t`âÀ^éâ“€€ùZ‹›H2f[Z^õ2fIÀ[éâ–€X\à€€ù^	ﬂK€õ›€YŸNû‹ùNâÙ'Ù`4/¥,¥-t`4-t/t/tbÙ-H4.4`t`¥/¥aÙ/t.4.¥.	À^éâ’2f\Ÿ\[2f[õZqg»rf[ò≤f[2f\âÀ[éâ’ô\öYöYY€›\òŸ\…ﬂK€‹ö⁄[ôŒû‹ùNâ–RH4,Ù/¥`¥/¥,¥.4`à4/¥`¥,¥-t`∏†)âÀ^éâ–RHÿ]òXà^±,\õ^q,\∏†)âÀ[éâ–RH\»ô\\ö[ô¯†)âﬂKòZ[Yû‹ùNâÙ't-H4`Ù-4,4.Ù/¥`tc4/Ù/¥.Ù`ÙaÙ.4`¥c4/¥`¥,¥-t`ãà4'Ù`4/¥,¥-t`4c4`¥-H4.Ù.4/4.4`à4.4/t,4`t`¥`4/¥.t.¥.⁄]RKâÀ^éâ–ÿ]òXà[1,[õXY1,KàRH[Z][öH≤fH^X\õ\±,[±,H[ﬁ^q,[ãâÀ[éâ–€›[õ›Ÿ]Hô\‹€úŸKà⁄X⁄»⁄]RHŸ][ô‹»[ô[Z]ÀâﬂKô\XŸNû‹ùNâÙ%Ù,4/4-t/t.4`¥c4`¥-t.¥`Ùbt.4.H4`¥-t.¥`t`à4`t/¥/¥,tbt-t/t.4c»4/¥`¥,¥-t`¥/¥/RO…À^éâ”pÌùò›YY\ÿZàrf]öHRHÿ]òX±,H[2fH2f]≤f^àY[⁄[è…À[éâ‘ô\XŸHH›\úô[ùY\‹ÿYŸH⁄]HRHô\O…ﬂKYYXP€€úŸ[ùû‹ùNâÙ%4.Ùc»4ct`¥/¥,Ù/à4/¥`¥,¥-t`¥,€‹[›4/4/¥-¥-t`à4/Ù-t`4-t-4,4`¥c‹[êRH4-4/àà4/Ù/¥`t.Ù-t-4/t.4aH4a4/¥`¥/à4.4.4-Ù,¥.Ù-taÙc4`¥-t.¥`t`à4/4,4.¥`t.4/4`Ù/4.4-»à4/Ù/¥`t.Ù-t-4/t.4aHã4.4.Ù.–÷4.4-»4`¥-t.¥`Ùbt-t,Ù/à4-4.4,4.Ù/¥,Ù,
+4/t-H4,t/¥.Ù-t-H4a4,4.t.Ù/¥,äKà4'Ù`4/¥-4/¥.Ù-¥.4`¥c…À^éâ–ùHÿ]òXà0Ô0ÈÔà€‹[›ÿ\öHX[‹Y[à€€àã^rfHrfY2f\à1gÚfZ€H‹[êRKXHÌõô2f\≤fH≤fH€€ààã≤fHXH–÷ò^[1,[ô[àrf]à0ÈÒ,^\òHö[2f\à
+Úf[ZH2f[à0È€ﬁò^[
+Kà]ò[HY[⁄[è…À[éâ—õ‹à\»ô\K€‹[›X^HŸ[ô\»àôXŸ[ù›‹»»‹[êRH[ô^òX›^úõ€H\»àôXŸ[ùã‹à–÷ö[\»[à\»€€ùô\úÿ][€à
+ö[\»X^[][JKà€€ù[ùYO…ﬂK€€ù^û‹ùNâÙ(ÙaÙ`¥-t/t/âÀ^éâ”≤f^≤f\≤fH[1,[ô1,IÀ[éâ’\ŸY	ﬂKY\‹ÿYŸ\Œû‹ùNâÙ`t/¥/¥,tbt-t/t.4.IÀ^éâ€Y\ÿZâÀ[éâ€Y\‹ÿYŸ\…ﬂKõ⁄XŸ\Œû‹ùNâÙ`¥`4,4/t`t.¥`4.4/Ùa¥.4.H4,4`Ù-4.4/âÀ^éâÿ]Y[»ò[ú⁄‹ö\⁄^X\Ò,IÀ[éâÿ]Y[»ò[úÿ‹ö\…ﬂK[XYŸ\Œû‹ùNâÙa4/¥`¥/âÀ^éâÒgÚfZ⁄[	À[éâ‹›‹…ﬂKÿ›[Y[ùŒû‹ùNâÙ-4/¥.¥`Ù/4-t/t`¥/¥,âÀ^éâ‹Úf[≤fY	À[éâŸÿ›[Y[ù…ﬂK⁄⁄\Yû‹ùNâÙ't-H4`Ù-4,4.Ù/¥`tc4`ÙaÙ-t`t`¥c	À^éâ”≤f^≤f\≤fH[1,[õXY1,IÀ[éâ–€›[õ›[ò€YIﬂK€€ù^]Z[Œû‹ùNâÙ'Ù/¥-4`4/¥,t/t/¥`t`¥.	À^éâÒ£›òYõ1,IÀ[éâ—]Z[…ﬂK€€ù^ôX\€€éû‹ùNâÙ`¥.4/»8†%4/Ù`4.4aÙ.4/t,	À^éâ€∞Ìùà8†%ÚfX≤fXâÀ[éâ›\H8†%ôX\€€âﬂK⁄⁄\ÿ€€ôö\õX][€ó‹ô\]Z\ôYû‹ùNâÙ/t-H4,¥.¥.Ùc¥aÙ-t/t/à4,t-t-»4/Ù/¥-4`¥,¥-t`4-¥-4-t/t.4c…À^éâ›2f\Ÿ\H€XY[à^[Y[rfYIÀ[éâ€õ›[ò€YY⁄]›]€€ôö\õX][€âﬂK⁄⁄\›ò[úÿ‹ö\[€ó›[ò]òZ[XõNû‹ùNâÙ/t-t`à4`t/¥at`4,4/tdt/t/t/¥.H4`¥`4,4/t`t.¥`4.4/Ùa¥.4.	À^éâ‹ÿ^[õq,qg»ò[ú⁄‹ö\⁄^XH[ﬁ\âÀ[éâ€õ»ÿ]ôYò[úÿ‹ö\[€âﬂK⁄⁄\›öY[◊€õ›ÿ[ò[^ôYû‹ùNâÙ,¥.4-4-t/à4/t-H4,4/t,4.Ù.4-Ù.4`4/¥,¥,4.Ù/¥`tc	À^éâ›öY[»2fZ[Y[rf^ZXâÀ[éâ›öY[»ÿ\»õ›[ò[^ôY	ﬂK⁄⁄\€YYXW›[ò]òZ[XõNû‹ùNâÙ,¥.Ù/¥-¥-t/t.4-H4/t-t-4/¥`t`¥`Ù/Ù/t/à4.4.Ù.4/t-t/Ù/¥-4-4-t`4-¥.4,¥,4-t/4/¥,Ù/à4a4/¥`4/4,4`¥,	À^éâÚf[]≤fH2f[0Èÿ][à^Z[≤fHXHõ‹õX]2f\›2fZ€2f[õZ\âÀ[éâÿ]X⁄Y[ù[ò]òZ[XõH‹à[ú›\‹ùY	ﬂK⁄⁄\‹ò]W€[Z]Yû‹ùNâ–€€õôX›4/¥,Ù`4,4/t.4aÙ.4.»4-Ù,4/Ù`4/¥`tb…À^éâ–€€õôX›€‹±'›[\±,HrfZYqgŸ1,\ô1,IÀ[éâ–€€õôX›ò]H[Z]	ﬂK⁄⁄\€[Ÿ[€õ◊›ö\⁄[€éû‹ùNâÙ/4/¥-4-t.Ùc4/t-H4/Ù/¥-4-4-t`4-¥.4,¥,4-t`à4.4-Ù/¥,t`4,4-¥-t/t.4c…À^éâ€[Ÿ[1gÚfZ⁄[2f\öH2f\›2fZ€2f[Z\âÀ[éâ€[Ÿ[Ÿ\»õ››\‹ù[XYŸ\…ﬂK⁄⁄\ÿ€€ù^€[Z]û‹ùNâÙ`t/¥/¥,tbt-t/t.4-H4,¥/t-H4,¥bÙ,t`4,4/t/t/¥,Ù/à4.¥/¥/t`¥-t.¥`t`¥,	À^éâ€Y\ÿZà€€ùZ‹›2f[àÚf[ò\ôY1,\âÀ[éâ€Y\‹ÿYŸH›]⁄YHŸ[X›Y€€ù^	ﬂK⁄⁄\€YYXWÿ€›[ù€[Z]û‹ùNâÙ/Ù`4-t,¥bÙb4-t/H4.Ù.4/4.4`à4.¥/¥.Ù.4aÙ-t`t`¥,¥,4a4,4.t.Ù/¥,âÀ^éâŸò^[ÿ^q,H[Z]HqgÒ,[1,XâÀ[éâŸö[H€›[ù[Z]ôXX⁄Y	ﬂK⁄⁄\⁄[XYŸWÿ€›[ù€[Z]û‹ùNâÙ/Ù`4-t,¥bÙb4-t/H4.Ù.4/4.4`à4.4-Ù/¥,t`4,4-¥-t/t.4.IÀ^éâÒgÚfZ⁄[[Z]HqgÒ,[1,XâÀ[éâ⁄[XYŸH[Z]ôXX⁄Y	ﬂK⁄⁄\Ÿÿ›[Y[ùÿ€›[ù€[Z]û‹ùNâÙ/Ù`4-t,¥bÙb4-t/H4.Ù.4/4.4`à4-4/¥.¥`Ù/4-t/t`¥/¥,âÀ^éâ‹Úf[≤fY[Z]HqgÒ,[1,XâÀ[éâŸÿ›[Y[ù[Z]ôXX⁄Y	ﬂK⁄⁄\€YYXWÿû]W€[Z]û‹ùNâÙ/Ù`4-t,¥bÙb4-t/H4.Ù.4/4.4`à4`4,4-Ù/4-t`4,4a4,4.t.Ù/¥,âÀ^éâŸò^[0Ìõ0ÈÔÔ[Z]HqgÒ,[1,XâÀ[éâŸö[H⁄^ôH[Z]ôXX⁄Y	ﬂK€X\ôYû‹ùNâÙ$¥/t`Ù`¥`4-t/t/t.4.H4.¥/¥/t`¥-t.¥`t`à4/¥aÙ.4bt-t/KâÀ^éâ—^[H€€ùZ‹›2f[Z^õ2f[ôKâÀ[éâ“[ù\õò[€€ù^€X\ôYâﬂ_V⁄Ÿ^WOÀñ⁄LNãõ[ô›XYŸW_	–RH\‹⁄\›[ù	 N¬à€€ú›YYXPYZ\‹⁄[€îôX\€€úœ^»òZW‹‹[ô€YYXW‹öXŸW›[ö€õ›€àéà»úùHéà¥'t-H4/t,4`t`¥`4/¥-t/H4`¥,4`4.4aT‘à4-4.Ùc»4,¥bÙ,t`4,4/t/t/¥.H4/4/¥-4-t.Ù.àãò^àéàîŸpÈ⁄[Zqg»[Ÿ[0Ô0ÈÔàT‘à\öYöH]\ù[X^q,Xãàãô[àéàïHŸ[X›Y[Ÿ[\»õ»€€ôöY›\ôYT‘à\öYôãàüKòZW‹‹[ôÿùYŸ]Ÿ^]\›Yéà»úùHéà¥&4`taÙ-t`4/Ù,4/H4-4-t/t-t-¥/tbÙ.H4.Ù.4/4.4`àRKàãò^àéàêRH[[Z]H0ÔÚf[öXãàãô[àéàïHRH‹[ô[ô»[Z]\»^]\›YàüKòZWÿÿ[€[Z]Ÿ^]\›Yéà»úùHéà¥&4`taÙ-t`4/Ù,4/H4-4/t-t,¥/t/¥.H4.Ù.4/4.4`à4,¥bÙ-Ù/¥,¥/¥,àRKàãò^àéàëÔô2f[Z»RH€‹±'›H[Z]H0ÔÚf[öXãàãô[àéàïHZ[HRHÿ[[Z]\»^]\›YàüKõYYXWÿ]]‹ö]Wÿ⁄[ôŸYéà»úùHéà¥(t/¥/¥,tbt-t/t.4-K4/t,4-Ù/t,4aÙ-t/t.4-H4,4,Ù-t/t`¥,4.4.Ù.4/t,4`t`¥`4/¥.t.¥.4.4-Ù/4-t/t.4.Ù.4`tcàãò^àéàìY\ÿZãYŸ[ù2f^Z[ò]1,H≤fHXH^X\õ\à2f^Zqg⁄Xãàãô[àéàïHY\‹ÿYŸKYŸ[ù\‹⁄Y€õY[ù‹àŸ][ô‹»⁄[ôŸYàüKú€›\òŸWÿXÿŸ\‹◊Ÿ[öYYéà»úùHéà¥'t-t`à4-4/¥`t`¥`Ù/Ù,4.à4.4`t`¥/¥aÙ/t.4.¥`»4,4`Ù-4.4/ãàãò^àéàîÚf\»rf[ò≤f^Z[≤fH⁄\öqg»[ﬁ\ãàãô[àéàêXÿŸ\‹»»H]Y[»€›\òŸHÿ\»[öYYàüKõYYXWÿYZ\‹⁄[€óŸòZ[Yéà»úùHéà¥$¥bÙ-Ù/¥,àT‘à4/t-H4-4/¥/Ù`Ùbt-t/Kà4'Ù`4/¥,¥-t`4c4`¥-H4/t,4`t`¥`4/¥.t.¥.RKàãò^àéàêT‘à€‹±'›\›[òHXÿ^≤fHô\ö[rfYKàRH^X\õ\±,[±,H[ﬁ^q,[ãàãô[àéàêT‘àYZ\‹⁄[€àòZ[Yà⁄X⁄»RHŸ][ô‹Ààü_N¬à€€ú›YYXPYZ\‹⁄[€îôX\€€èX€ŸOOõYYXPYZ\‹⁄[€îôX\€€ú÷ÿ€ŸWOÀñ⁄LNãõ[ô›XYŸW_	…Œ¬à€€ú›YYXT⁄⁄\ôX\€€è\ôX\€€èOõYYXPYZ\‹⁄[€îôX\€€äôX\€€ä_€‹[›^
+	‹⁄⁄\… ‘›ö[ô ôX\€€ü	€YYXW›[ò]òZ[XõI JN¬à€€ú›€‹[›[\]U^ZŸ^OOä›]Nû‹ùNâÙ*4,4,t.Ù/¥/tb»4,¥/¥/Ù`4/¥`t/¥,âÀ^éâ‘›X[1gÿXõ€õ\±,IÀ[éâ‘]Y\›[€à[\]\…ﬂK‹ôX]Nû‹ùNâÙ(t/¥-Ù-4,4`¥c4b4,4,t.Ù/¥/IÀ^éâÒgòXõ€àX\ò]	À[éâ–‹ôX]H[\]IﬂKò[YNû‹ùNâÙ't,4-Ù,¥,4/t.4-IÀ^éâ–Y	À[éâ”ò[YIﬂK]Y\›[€éû‹ùNâÙ(¥-t.¥`t`à4,¥/¥/Ù`4/¥`t,	À^éâ‘›X[1,[àrf]öIÀ[éâ‘]Y\›[€à^	ﬂKÿ]ôNû‹ùNâÙ(t/¥at`4,4/t.4`¥c4b4,4,t.Ù/¥/IÀ^éâÒgòXõ€ùHÿ^IÀ[éâ‘ÿ]ôH[\]IﬂKÿ[òŸ[û‹ùNâÙ'¥`¥/4-t/t,	À^éâ”2fq'›à]	À[éâ–ÿ[òŸ[	ﬂKY]û‹ùNâÙ&4-Ù/4-t/t.4`¥c	À^éâ—2f^Zqg…À[éâ—Y]	ﬂK[]Nû‹ùNâÙ(Ù-4,4.Ù.4`¥c	À^éâ‘⁄[	À[éâ—[]IﬂK[]P€€ôö\õNû‹ùNâÙ(Ù-4,4.Ù.4`¥c4ct`¥/¥`à4b4,4,t.Ù/¥/H4,¥/¥/Ù`4/¥`t,…À^éâ–ùH›X[1gÿXõ€ùH⁄[[ú⁄[è…À[éâ—[]H\»]Y\›[€à[\]O…ﬂK[Z]û‹ùNâÙ'4/¥-¥/t/à4`t/¥at`4,4/t.4`¥c4/t-H4,t/¥.Ù-t-Hå4b4,4,t.Ù/¥/t/¥,ãâÀ^éâÒ£€à0È€ﬁå1gÿXõ€àÿ^[X\H€\ãâÀ[éâ÷[›Hÿ[àÿ]ôH\»å[\]\ÀâﬂK[\Nû‹ùNâÙ(t/¥at`4,4/tdt/t/tbÙaH4b4,4,t.Ù/¥/t/¥,à4/Ù/¥.¥,4/t-t`ãâÀ^éâ“2f[2fHÿ^[õq,qg»1gÿXõ€à[ﬁ\ãâÀ[éâ”õ»ÿ]ôY[\]\»Y]âﬂKÿ]ôQòZ[Yû‹ùNâÙ't-H4`Ù-4,4.Ù/¥`tc4`t/¥at`4,4/t.4`¥c4b4,4,t.Ù/¥/H4,à4ct`¥/¥/4,t`4,4`Ù-Ù-t`4-KâÀ^éâÒgòXõ€ùHùHúò]^ô\ô2fHÿ^[X\HpÔZÔà€XY1,KâÀ[éâ–€›[õ›ÿ]ôHH[\]H[à\»úõ›‹Ÿ\ãâﬂK[úŸ\ùô\›[û‹ùNâÙ$¥`t`¥,4,¥.4`¥c4,à4`t/¥/¥,tbt-t/t.4-IÀ^éâ”Y\ÿZòH2f[]≤fH]	À[éâ’\ŸH[àY\‹ÿYŸIﬂK›[Tô\›[û‹ùNâÙ+t`¥/¥`à4/¥`¥,¥-t`à4/¥`¥/t/¥`t.4`¥`tc»4.à4/Ù`4-t-¥/t-t/4`»4/t,4-Ù/t,4aÙ-t/t.4cà4-4.4,4.Ù/¥,Ù,à4'Ù/¥.Ù`ÙaÙ.4`¥-H4/t/¥,¥bÙ.H4/¥`¥,¥-t`ãâÀ^éâ–ùHÿ]òXàX[‹][à2f]ù≤f[⁄H2f^Z[ò]1,[òHZY\ãàY[öHÿ]òXà[1,[ãâÀ[éâ’\»[ú›Ÿ\àô[€ô‹»»[àX\õY\àX[Ÿ›YH\‹⁄Y€õY[ùàŸ]Hô]»[ú›Ÿ\ãâﬂK[úŸ\ùYû‹ùNâÙ)Ù-t`4/t/¥,¥.4.à4`t/¥/¥,tbt-t/t.4c»4/¥,t/t/¥,¥.Ùdt/Kà4't.4aÙ-t,Ù/à4/t-H4/¥`¥/Ù`4,4,¥.Ù-t/t/ãâÀ^éâ”Y\ÿZàX\ò[[X\Ò,HY[ö[2f[ôKàpÈ»≤fHÌõô2f\ö[rfYKâÀ[éâ”Y\‹ÿYŸHòYù\]Yàõ›[ô»ÿ\»Ÿ[ùâﬂ_V⁄Ÿ^WOÀñ⁄LNãõ[ô›XYŸW_	’[\]I N¬à€€ú›€‹[›€€ù^⁄Y€ò]\ôO\õ›]OOíî””ãú›ö[ô⁄YûJŸX[Ÿ“Ÿ^Jõ›]JKõ›]OÀòYŸ[ù⁄Y	…Àõ›]OÀòYŸ[ù€[Ÿ_	…Àõ›]OÀò\‹⁄Y€õY[ù‹ô]ö\⁄[€ü	…Àõ›]OÀòYŸ[ù›ô\ú⁄[€ü	…◊JN¬à\ﬁ[ò»ù[ò›[€à€‹[›ô\]Y\›Y[ù]Jõ›]KŸ⁄Xÿ[›\úô[ù
+^¬à€€ú›ÿ€‹OZY[ù]JY[Xô\äJ…ﬂ	 ŸX[Ÿ“Ÿ^Jõ›]JK›€ô\èZY[ù]JY[Xô\äN¬à€€ú›[ú]Rî””ãú›ö[ô⁄YûJ€›€ô\ãõ›]Kúõ›öY\ü	ÿ€€õôX›	À›ö[ô õ›]KõXY⁄Y
+Kõ›]Kò⁄[õô[⁄Y	…Àõ›]Kò€€ùô\úÿ][€ó⁄Y	…ÀŸ⁄Xÿ[JN¬à€€ú›YŸ\›VÀããõô]»Z[ù\úò^J]ÿZ]‹û\Àú›XùKôYŸ\›
+	‘“KLçMâÀô]»^[ò€Ÿ\ä
+Kô[ò€ŸJ[ú]
+JJWKõX\
+û]OOòû]Kù‘›ö[ô MäKúY›\ù
+ã	Ã	 JKöõ⁄[ä	… N¬àYä›€ô\àOOZY[ù]JY[Xô\ä_X›\úô[ù
+
+J]õ›»ô]»\úõ‹ä
+	ÿ€€\[ûP⁄[ôŸY	 JN¬à]ùX⁄Ÿ]\[ô[ô–€‹[›ô\]Y\›ÀôŸ]
+ÿ€‹JN¬àYäùX⁄Ÿ]Àö\ YŸ\›
+J\ô]\õà‹ÿ€‹KYŸ\›YòùX⁄Ÿ]ôŸ]
+YŸ\›
+_N¬à€€ú››[VÀããú[ô[ô–€‹[›ô\]Y\›Àùò[Y\ 
+WKúôYXŸJ
+ãò[Y\ OOõä›ò[Y\Àú⁄^ôK
+N¬àYä
+ùX⁄Ÿ]Àú⁄^ô_
+OèP”‘S’‘SëSë◊‘Tó—PS—ﬂ›[èP”‘S’‘SëSë◊’’S
+]õ›»ô]»\úõ‹ä
+‹ùNâÙ%t`t`¥c4/t-t-Ù,4,¥-t`4b4dt/t/tbÙ-H4-Ù,4/Ù`4/¥`tb»RKà4'Ù`4/¥,¥-t`4c4`¥-H4.4aH4`t/¥`t`¥/¥cÙ/t.4-H4/Ù-t`4-t-4/t/¥,¥/¥.H4/¥/Ù-t`4,4a¥.4-t.KâÀ^éâ’[X[[[õX[q,qg»RH€‹±'›[\±,Hò\ãàY[öH2f[rf[^^X][à2f]ù≤f[›]\›H[ﬁ^q,[ãâÀ[éâ’\ôH\ôH[úô\€€ôYRHô\]Y\›Àà⁄X⁄»Z\à›]\»ôYõ‹ôH›\ù[ô»[õ›\à‹\ò][€ãâﬂV⁄LNãõ[ô›XYŸWJJN¬àYäXùX⁄Ÿ]
+^ÿùX⁄Ÿ][ô]»X\
+
+N‹[ô[ô–€‹[›ô\]Y\›ÀúŸ]
+ÿ€‹KùX⁄Ÿ]
+NﬂBà€€ú›YX‹û\Àúò[ô€UURQ
+
+NÿùX⁄Ÿ]úŸ]
+YŸ\›Y
+N‹ô]\õà‹ÿ€‹KYŸ\›YN¬àBàù[ò›[€àö[ö\⁄€‹[›ô\]Y\›
+[ôJ^¬àYäZ[ôJ\ô]\õé¬à€€ú›ùX⁄Ÿ]\[ô[ô–€‹[›ô\]Y\›ÀôŸ]
+[ôKúÿ€‹JN¬àYäùX⁄Ÿ]ÀôŸ]
+[ôKôYŸ\›
+HOOZ[ôKöY
+\ô]\õé¬àùX⁄Ÿ]ô[]J[ôKôYŸ\›
+N⁄YäXùX⁄Ÿ]ú⁄^ôJ\[ô[ô–€‹[›ô\]Y\›Àô[]J[ôKúÿ€‹JN¬àBÇà€€ú›€‹[›[\]T›[OYÿ›[Y[ùò‹ôX]Q[[Y[ù
+	‹›[I Nÿ€‹[›[\]T›[Kù^€€ù[ùIÀõ‹\ò]‹ãX€‹[›][\]\ﬁŸ\‹^Nô‹öYŸÿ\é€X\ô⁄[ééKõ‹\ò]‹ãX€‹[›][\]K[\›Ÿ\‹^Nô‹öYŸÿ\çúKõ‹\ò]‹ãX€‹[›][\]K\õ›ﬁŸ\‹^Nôõ^ÿ[Y€ãZ][\ŒòŸ[ù\éŸÿ\çúKõ‹\ò]‹ãX€‹[›][\]K\õ›»Ÿ]K][\]K]\ŸW^Ÿõ^åN€Z[ã]⁄Yå›^X[Y€éõYù€›ô\ôõ›À]‹ò\ò[û]⁄\ô_Kõ‹\ò]‹ãX€‹[›][\]K\õ›»ù]€û€Z[ãZZY⁄åÕúKõ‹\ò]‹ãX€‹[›][\]\»Xô[Ÿ\‹^Nô‹öYŸÿ\çKõ‹\ò]‹ãX€‹[›][\]\»[ú]õ‹\ò]‹ãX€‹[›][\]\»^\ôX^›⁄YåL	Nÿõﬁ\⁄^ö[ôŒòõ‹ô\ãXõﬁÿòX⁄Ÿ‹õ›[ôùò\äKXÿ\ô
+Nÿ€€‹éùò\äKZ[ö Nÿõ‹ô\éå\€€Yò\äK[[ôJNÿõ‹ô\ã\òY]\Œé‹Y[ôŒéKõ‹\ò]‹ãX€‹[›][\]\»^\ôX^€Z[ãZZY⁄éL‹ô\⁄^ôNùô\ùXÿ[PYYXJX^]⁄YéL
+^Àõ‹\ò]‹ãX€‹[›][\]K\õ›»ù]€û€Z[ãZZY⁄çKõ‹\ò]‹ãX€‹[›][\]\»õ‹\ò]‹ãX€‹[›XX›[€ú»ù]€ûŸõ^åN€Z[ãZZY⁄ç_IŒŸÿ›[Y[ùöXYò\[ô
+€‹[›[\]T›[JN¬àù[ò›[€à€€ù^€›[ù
+Ÿ^Kò[YK[ô›XYŸJ^ÿ€€ú›€›[ùSX]õX^
+ù[Xô\äò[YJ_
+N⁄Yä[ô›XYŸOOOI‹ùI ^ÿ€€ú›ô\›X€›[ù	LL\›\ô\›	LL€]õ‹õN⁄YäŸ^OOOI€Y\‹ÿYŸ\… Yõ‹õO\ô\›èLLIâúô\›LM…Ù`t/¥/¥,tbt-t/t.4.IŒõ\›OOLO…Ù`t/¥/¥,tbt-t/t.4-IŒõ\›èLââõ\›M…Ù`t/¥/¥,tbt-t/t.4c…ŒâÙ`t/¥/¥,tbt-t/t.4.IŒŸ[ŸHYäŸ^OOOI›õ⁄XŸ\… Yõ‹õO\ô\›èLLIâúô\›LM…Ù`¥`4,4/t`t.¥`4.4/Ùa¥.4.H4,4`Ù-4.4/âŒõ\›OOLO…Ù`¥`4,4/t`t.¥`4.4/Ùa¥.4c»4,4`Ù-4.4/âŒõ\›èLââõ\›M…Ù`¥`4,4/t`t.¥`4.4/Ùa¥.4.4,4`Ù-4.4/âŒâÙ`¥`4,4/t`t.¥`4.4/Ùa¥.4.H4,4`Ù-4.4/âŒŸ[ŸHYäŸ^OOOIŸÿ›[Y[ù… Yõ‹õO\ô\›èLLIâúô\›LM…Ù-4/¥.¥`Ù/4-t/t`¥/¥,âŒõ\›OOLO…Ù-4/¥.¥`Ù/4-t/t`âŒõ\›èLââõ\›M…Ù-4/¥.¥`Ù/4-t/t`¥,	ŒâÙ-4/¥.¥`Ù/4-t/t`¥/¥,âŒŸ[ŸHõ‹õOIÙa4/¥`¥/âŒ‹ô]\õà	ÿ€›[ùH	Ÿõ‹õ_XﬂX€€ú›õ‹õ\œ^ÿ^éû€Y\‹ÿYŸ\Œâ€Y\ÿZâÀõ⁄XŸ\Œâÿ]Y[»ò[ú⁄‹ö\⁄^X\Ò,IÀ[XYŸ\ŒâÒgÚfZ⁄[	Àÿ›[Y[ùŒâ‹Úf[≤fY	ﬂK[éû€Y\‹ÿYŸ\Œò€›[ùOOLO…€Y\‹ÿYŸIŒâ€Y\‹ÿYŸ\…Àõ⁄XŸ\Œò€›[ùOOLO…ÿ]Y[»ò[úÿ‹ö\	Œâÿ]Y[»ò[úÿ‹ö\…À[XYŸ\Œò€›[ùOOLO…‹›…Œâ‹›‹…Àÿ›[Y[ùŒò€›[ùOOLO…Ÿÿ›[Y[ù	ŒâŸÿ›[Y[ù…ﬂ_V€[ô›XYŸW_€Y\‹ÿYŸ\Œâ€Y\‹ÿYŸ\…Àõ⁄XŸ\Œâÿ]Y[»ò[úÿ‹ö\…À[XYŸ\Œâ‹›‹…Àÿ›[Y[ùŒâŸÿ›[Y[ù…ﬂN‹ô]\õà	ÿ€›[ùH	Ÿõ‹õ\÷⁄Ÿ^W_XﬂBàù[ò›[€à⁄›–€‹[›€€ù^
+\ÿYŸJ^ÿ€€ú›õﬁI
+	€‹\ò]‹êRP€€ù^\ÿYŸI N⁄YäXõﬁ
+\ô]\õéÿõﬁúô\XŸP⁄[ô[ä
+N⁄Yä]\ÿYŸ_Sù[Xô\ãö\—ö[ö]Jù[Xô\ä\ÿYŸKõY\‹ÿYŸ\ JJ^ÿõﬁöY[è]ùYN‹ô]\õéﬂXõﬁöY[èYò[ŸNÿ€€ú›[ô›XYŸOZLNãõ[ô›XYŸ_	Ÿ[âŒÿ€€ú›ù[Xô\èJò[YJOOìX]õX^
+ù[Xô\äò[YJ_
+Nÿ€€ú›€›[ùœV÷…€Y\‹ÿYŸ\…À\ÿYŸOÀõY\‹ÿYŸ\◊K…›õ⁄XŸ\…À\ÿYŸOÀùõ⁄XŸW›ò[úÿ‹ö\[€ú◊K…⁄[XYŸ\…À\ÿYŸOÀö[XYŸ\◊K…Ÿÿ›[Y[ù…À\ÿYŸOÀôÿ›[Y[ù◊WKôö[\ä
+Àò[YWJOOõù[Xô\äò[YJOå
+Nÿ€€ú››[[X\ûOYÿ›[Y[ùò‹ôX]Q[[Y[ù
+	‹‹[â N‹›[[X\ûKù^€€ù[ùX€‹[›^
+	ÿ€€ù^	 J…Œà	  €›[ùÀõ[ô›ÿ€›[ùÀõX\
+
+⁄Ÿ^Kò[YWJOOò€€ù^€›[ù
+Ÿ^Kò[YK[ô›XYŸJJKöõ⁄[ä	»0≠»	 Nò€€ù^€›[ù
+	€Y\‹ÿYŸ\…À[ô›XYŸJJNÿõﬁò\[ô
+›[[X\ûJN⁄Yäù[Xô\ä\ÿYŸKúÿ]ôY›ö\›X[€ÿúŸ\ùò][€ú J^ÿ€€ú›ÿ]ôYYÿ›[Y[ùò‹ôX]Q[[Y[ù
+	‹‹[â N‹ÿ]ôYù^€€ù[ùI»0≠»	 €ù[Xô\ä\ÿYŸKúÿ]ôY›ö\›X[€ÿúŸ\ùò][€ú J…»	  ‹ùNâÙ`t/¥at`4,4/tdt/t/tbÙaH4/t,4,t.Ùc¥-4-t/t.4.H4a4/¥`¥/âÀ^éâ‹ÿ^[õq,qg»1gÚfZ⁄[pÔ1gÿZY2f\⁄IÀ[éâ‹ÿ]ôY›»ÿúŸ\ùò][€ú…ﬂV€[ô›XYŸW_	‹ÿ]ôY›»ÿúŸ\ùò][€ú… Nÿõﬁò\[ô
+ÿ]ôY
+NﬂX€€ú›⁄⁄\YP\úò^Kö\–\úò^J\ÿYŸOÀú⁄⁄\Y
+O›\ÿYŸKú⁄⁄\Yñ◊N⁄Yä⁄⁄\Yõ[ô›
+^ÿ€€ú›[ùõœYÿ›[Y[ùò‹ôX]Q[[Y[ù
+	‹‹[â N⁄[ùõÀù^€€ù[ùX0≠»	ÿ€‹[›^
+	‹⁄⁄\Y	 _Nà	‹⁄⁄\Yõ[ô›Xÿõﬁò\[ô
+[ùõ Nÿ€€ú›]Z[œYÿ›[Y[ùò‹ôX]Q[[Y[ù
+	Ÿ]Z[… Nÿ€€ú››[[X\ûSõŸOYÿ›[Y[ùò‹ôX]Q[[Y[ù
+	‹›[[X\ûI N‹›[[X\ûSõŸKù^€€ù[ùX€‹[›^
+	ÿ€€ù^]Z[… Nÿ€€ú›\›Yÿ›[Y[ùò‹ôX]Q[[Y[ù
+	›[	 NŸõ‹ä€€ú›][HŸà⁄⁄\Y
+^ÿ€€ú›OYÿ›[Y[ùò‹ôX]Q[[Y[ù
+	€I Nÿ€€ú›⁄[ôJ›õ⁄XŸNû‹ùNâÙ,Ù/¥.Ù/¥`t/¥,¥/¥-IÀ^éâ‹Úf\…À[éâ›õ⁄XŸIﬂK[XYŸNû‹ùNâÙa4/¥`¥/âÀ^éâÒgÚfZ⁄[	À[éâ‹›…ﬂKÿ›[Y[ùû‹ùNâÙ-4/¥.¥`Ù/4-t/t`âÀ^éâ‹Úf[≤fY	À[éâŸÿ›[Y[ù	ﬂKöY[Œû‹ùNâÙ,¥.4-4-t/âÀ^éâ›öY[…À[éâ›öY[…ﬂ_V⁄][OÀö⁄[ôOÀñ€[ô›XYŸWJ_][OÀö⁄[ô	ÿ]X⁄Y[ù	Œ€Kù^€€ù[ùZ⁄[ô
+…»8†%	 €YYXT⁄⁄\ôX\€€ä][OÀúôX\€€äN€\›ò\[ô
+JNﬂY]Z[Àò\[ô
+›[[X\ûSõŸK\›
+Nÿõﬁò\[ô
+]Z[ Nﬂ_Bà€€ú›ô\U^ZŸ^OOäÿX›[€éû‹ùNâÙ'¥`¥,¥-t`¥.4`¥c	À^éâ–ÿ]òXõIÀ[éâ‘ô\IﬂK[ò]òZ[XõNû‹ùNâÙ'¥`¥,¥-t`à4/t-t-4/¥`t`¥`Ù/Ù-t/Nà4.4-4-t/t`¥.4a4.4.¥,4`¥/¥`4`t/¥/¥,tbt-t/t.4c»4/t-H4`t/¥at`4,4/tdt/KâÀ^éâ–ÿ]òXà2f[0Èÿ][à^Z[àY\ÿZ±,[àY[ùYöZÿ]‹ùHÿ^[±,[X^q,XãâÀ[éâ‘ô\H[ò]òZ[XõNàHY\‹ÿYŸHY[ùYöY\àÿ\»õ›ÿ]ôYâﬂK€‹Nû‹ùNâÙ&¥/¥/Ù.4`4/¥,¥,4`¥c4`¥-t.¥`t`âÀ^éâ”rf]öH€‹X[IÀ[éâ–€‹H^	ﬂK€‹YYû‹ùNâÙ(¥-t.¥`t`à4`t.¥/¥/Ù.4`4/¥,¥,4/IÀ^éâ”rf]à€‹X[[ô1,IÀ[éâ’^€‹YY	ﬂK€‹QòZ[Yû‹ùNâÙ't-H4`Ù-4,4.Ù/¥`tc4`t.¥/¥/Ù.4`4/¥,¥,4`¥c4`¥-t.¥`t`âÀ^éâ”rf]öH€‹X[[X\H€XY1,IÀ[éâ–€›[õ›€‹H^	ﬂK€‹ŸSY[ùNû‹ùNâÙ%Ù,4.¥`4bÙ`¥c4/4-t/tcâÀ^éâ”Y[û][ùHòq'€IÀ[éâ–€‹ŸHY[ùIﬂKô]öY]Œû‹ùNâÙ'¥`¥,¥-t`à4/t,4`t/¥/¥,tbt-t/t.4-IÀ^éâ”Y\ÿZòHÿ]òXâÀ[éâ‘ô\H»Y\‹ÿYŸIﬂK[ô[ôŒû‹ùNâÙ'Ù`4-t-4bÙ-4`Ùbt.4.H4/¥`¥,¥-t`à4/¥-¥.4-4,4-t`à4/Ù`4/¥,¥-t`4.¥.4/¥`¥/Ù`4,4,¥.¥.	À^éâÒ£›ù≤f[⁄Hÿ]òX±,[àÌõô2f\ö[rf\⁄H[ﬁ[õX[1,Y1,\âÀ[éâ’Hô]ö[›\»ô\HôYY»HŸ[ô›]\»⁄X⁄…ﬂKô[[›ôNû‹ùNâÙ(Ù,t`4,4`¥c4a¥.4`¥,4`¥`…À^éâ‘⁄]]1,H⁄[	À[éâ‘ô[[›ôH][›Iﬂ_V⁄Ÿ^WOÀñ⁄LNãõ[ô›XYŸW_	‘ô\I N¬à€€ú›Y\‹ÿYŸP€‹U^[Y\‹ÿYŸOOî›ö[ô Y\‹ÿYŸOÀö\◊›ò[úÿ‹ö\[€è Y\‹ÿYŸKò]Y[◊›ò[úÿ‹ö\Y\‹ÿYŸKòõŸ_	… Nä\–]X⁄Y[ùY\‹ÿYŸJY\‹ÿYŸJOÿ]X⁄Y[ùÿ\[€äY\‹ÿYŸJNõY\‹ÿYŸOÀòõŸ_	… JKúô\XŸJ◊–]X⁄Y[ù[ô[ô◊‹õÿŸ\‹⁄[ôŒà€€ù[ù»õ›ôXYKŸ⁄K	… Kúô\XŸJ◊–‘ìNñ◊óWJóKŸ⁄K	… Kùö[J
+N¬à€€ú›€‹P€€ùõ€X\ö›\[Y\‹ÿYŸOOõY\‹ÿYŸP€‹U^
+Y\‹ÿYŸJOÿ‹[à€\‹œHõ‹\ò]‹ãX€‹KX€€ùõ€èè‹[à]KX€‹K\›]\»õ€OHú›]\»à\öXK[]ôOHú€]Hèè‹‹[èèù]€à\OHòù]€àà€\‹œHõ‹\ò]‹ãX€‹K[Y\‹ÿYŸHà]KX€‹K[Y\‹ÿYŸOHâŸ\ÿ Y\‹ÿYŸKöYY\‹ÿYŸKô^\õò[⁄Y	… _Hà\öXK[Xô[HâŸ\ÿ ô\U^
+	ÿ€‹I J_Hà]OHâŸ\ÿ ô\U^
+	ÿ€‹I J_Hèè›ô»\öXKZY[èHùùYHà⁄YHåMààZY⁄HåMààöY]–õﬁHåççàö[Hõõ€ôHà›õ⁄ŸOHò›\úô[ù€€‹àà›õ⁄ŸK]⁄YHåKç»èèôX›HéàOHéà⁄YHåLààZY⁄HåL»àûHåàãœè]HìLMàçXLààLãLíXLààLàùéXLàààö»ãœè‹›ôœèÿù]€èè‹‹[èòâ…Œ¬à€€ú›[]ô\ûP€‹O\›]OOä‹ùNû‹Ÿ[ùâÙ'¥`¥/Ù`4,4,¥.Ù-t/t/âÀ[]ô\ôYâÙ%4/¥`t`¥,4,¥.Ù-t/t/âÀôXYâÙ'Ù`4/¥aÙ.4`¥,4/t/âÀ[ô[ôŒâÙ'¥-¥.4-4,4-t`à4/¥`¥/Ù`4,4,¥.¥.	Àô]ûZ[ôŒâÙ'¥`¥/Ù`4,4,¥.¥,4,Ù/¥`¥/¥,¥.4`¥`tc…ÀòZ[YâÙ'¥b4.4,t.¥,4-4/¥`t`¥,4,¥.¥.	À[ö€õ›€éâÙ(t`¥,4`¥`Ù`H4/t-t.4-Ù,¥-t`t`¥-t/IﬂK^éû‹Ÿ[ùâ—Ìõô2f\ö[XâÀ[]ô\ôYâ·ÿ]1,\±,[1,XâÀôXYâ”ﬁ[ùXâÀ[ô[ôŒâ—Ìõô2f\ö[rfHÌûõ2f[ö[\âÀô]ûZ[ôŒâ—Ìõô2f\õrfH^±,\õ[±,\âÀòZ[Yâ·ÿ]1,\±,[XH2f]\Ò,IÀ[ö€õ›€éâ‘›]\»rf[[H^Z[	ﬂK[éû‹Ÿ[ùâ‘Ÿ[ù	À[]ô\ôYâ—[]ô\ôY	ÀôXYâ‘ôXY	À[ô[ôŒâ’ÿZ][ô»»Ÿ[ô	Àô]ûZ[ôŒâ‘ô\\ö[ô»Ÿ[ô	ÀòZ[Yâ—[]ô\ûHòZ[Y	À[ö€õ›€éâ‘›]\»[ö€õ›€âﬂ_V⁄LNãõ[ô›XYŸW_ﬂJV‹›]W_›]N¬àù[ò›[€àô]Z[ë[]ô\ûQ]öY[òŸJô]ö[›\ÀYŸJ^¬àYä\ô]ö[›\ﬂ\ÿ[YQX[Ÿ ô]ö[›\ÀôX[ŸÀYŸKôX[Ÿ J\ô]\õé¬à€€ú›Ÿ^O[OOõKô\ôX›[€èOOI€›]€⁄[ô……âõKú€›\òŸOOOIÿ€€õôX›	…âõKô^\õò[⁄Y	âõKú€›\òŸWÿ⁄[õô[⁄Y	âõKú€›\òŸWÿ€€ùô\úÿ][€ó⁄Y“î””ãú›ö[ô⁄YûJ€KöYKô^\õò[⁄YKú€›\òŸWÿ⁄[õô[⁄YKú€›\òŸWÿ€€ùô\úÿ][€ó⁄YKú€›\òŸW€XY⁄YJNõù[¬à€€ú›€õ›€è[ô]»X\
+
+ô]ö[›\ÀõY\‹ÿYŸ\ﬂ◊JKõX\
+OOñ⁄Ÿ^JJKWJJN¬à€€ú›ò[öœ^‹Ÿ[ùåK[]ô\ôYåãôXYåﬂN¬àõ‹ä€€ú›Y\‹ÿYŸHŸàYŸKõY\‹ÿYŸ\ﬂ◊J^¬à€€ú›YZŸ^JY\‹ÿYŸJK€ZY	âö€õ›€ãôŸ]
+Y
+N⁄Yä[€
+X€€ù[ùYN¬àYä€úõ›öY\ó€Y\‹ÿYŸW⁄Y	âõY\‹ÿYŸKúõ›öY\ó€Y\‹ÿYŸW⁄Y	âõ€úõ›öY\ó€Y\‹ÿYŸW⁄YOO[Y\‹ÿYŸKúõ›öY\ó€Y\‹ÿYŸW⁄Y
+X€€ù[ùYN¬à€€ú›ôYõ‹ôO[€ô[]ô\ûW‹›]KYù\è[Y\‹ÿYŸKô[]ô\ûW‹›]N¬àYä
+…Ÿ[]ô\ôY	À	‹ôXY	◊Kö[ò€Y\ ôYõ‹ôJIâäò[ö÷ÿYù\ó_
+Oò[ö÷ÿôYõ‹ôWJ_
+ôYõ‹ôOOOI‹Ÿ[ù	…âñ…‹[ô[ô…À	‹ô]ûZ[ô…À	›[ö€õ›€âÀ[ôYö[ôYKö[ò€Y\ Yù\äJ_
+ôYõ‹ôOOOIŸòZ[Y	…âñ…‹[ô[ô…À	‹ô]ûZ[ô…À	‹Ÿ[ù	À[ôYö[ôYKö[ò€Y\ Yù\äJJ[Y\‹ÿYŸKô[]ô\ûW‹›]OXôYõ‹ôN¬àBàBàù[ò›[€à[]ô\ûSX\ö›\
+Y\‹ÿYŸJ^¬àYäY\‹ÿYŸKô\ôX›[€àOOI€›]€⁄[ô… \ô]\õà	…Œ¬à€€ú››]O[Y\‹ÿYŸKô[]ô\ûW‹›]N⁄YäV…‹Ÿ[ù	À	Ÿ[]ô\ôY	À	‹ôXY	À	‹[ô[ô…À	‹ô]ûZ[ô…À	ŸòZ[Y	À	›[ö€õ›€â◊Kö[ò€Y\ ›]JJ\ô]\õà	…Œ¬à€€ú›Xô[Y[]ô\ûP€‹J›]JN¬àYäV…‹Ÿ[ù	À	Ÿ[]ô\ôY	À	‹ôXY	◊Kö[ò€Y\ ›]JJ\ô]\õà‹[à€\‹œHõ‹\ò]‹ãY[]ô\ûK[õ›Hà]KY[]ô\ûK\›]OHâŸ\ÿ ›]J_Hàõ€OHú›]\»à]OHâŸ\ÿ Xô[
+_HèâŸ\ÿ Xô[
+_O‹‹[èò¬à€€ú›€›[ù^‹Ÿ[ùåK[]ô\ôYåãôXYåüV‹›]WK⁄YLM
+ÕJä€›[ùLJN¬àô]\õà‹[à€\‹œHõ‹\ò]‹ãY[]ô\ûK]X⁄‹»à]KY[]ô\ûK\›]OHâ‹›]_Hàõ€OHö[Y»à\öXK[Xô[HâŸ\ÿ Xô[
+_Hà]OHâŸ\ÿ Xô[
+_Hèè›ô»\öXKZY[èHùùYHà⁄YHâ›⁄YHàZY⁄HåMàöY]–õﬁHå	Ãå
+Õ ä€›[ùLJ_Håàö[Hõõ€ôHà›õ⁄ŸOHò›\úô[ù€€‹àà›õ⁄ŸK]⁄YHåàà›õ⁄ŸK[[ôXÿ\Húõ›[ôà›õ⁄ŸK[[ôZõ⁄[èHúõ›[ôèâ–\úò^Kôúõ€J€[ô›ò€›[ùK
+À[ô^
+OOâœ]HõLàLLLLàò[úŸõ‹õOHùò[ú€]J	  [ô^
+ç J…»
+Hãœâ Köõ⁄[ä	… _O‹›ôœè‹‹[èò¬àBà€€ú›€€\][€ï^ZŸ^OOäÿ€€\]Nû‹ùNâÙ%Ù,4,¥-t`4b4.4`¥c4/¥,t`4,4bt-t/t.4-IÀ^éâ”pÔòX⁄rf]H[X[[IÀ[éâ–€€\]Hô\]Y\›	ﬂKXY[ôŒû‹ùNâÙ(4-t-Ù`Ù.Ùc4`¥,4`à4/¥,t`4,4bt-t/t.4c…À^éâ”pÔòX⁄rf][à≤f]XÚf\⁄IÀ[éâ‘ô\]Y\››]€€YIﬂKô\€€ôYû‹ùNâÙ(4-tb4-t/t/à4.4/Ù/¥-4`¥,¥-t`4-¥-4-t/t/âÀ^éâ“2f[Y[H≤fH2f\Ÿ\[2f[ôIÀ[éâ‘ô\€€ôY[ô€€ôö\õYY	ﬂK[ö€õ›€éû‹ùNâÙ(4-t.¥/¥/4-t/t-4,4a¥.4.4-4,4/tbÀ4`4-t-Ù`Ù.Ùc4`¥,4`à4/t-t.4-Ù,¥-t`t`¥-t/IÀ^éâ’0Ìùú⁄^rfHô\ö[K≤f]XÚfHrf[[H^Z[	À[éâ–YöXŸH⁄]ô[ãô\›[[ö€õ›€âﬂK[úô\€€ôYû‹ùNâÙ't-H4`4-tb4-t/t/âÀ^éâ“2f[Y[rf^ZXâÀ[éâ’[úô\€€ôY	ﬂK[ôõŒû‹ùNâÙ&4/ta4/¥`4/4,4a¥.4/¥/t/t,4c»4.¥/¥/t`t`Ù.Ùc4`¥,4a¥.4c…À^éâ”rf[[X]rf\€2fZ2f]IÀ[éâ“[ôõ‹õX][€ò[	ﬂKõ›Nû‹ùNâÙ&¥/¥/4/4-t/t`¥,4`4.4.H4`t/¥`¥`4`Ù-4/t.4.¥,
+4/t-t/¥,tcÙ-Ù,4`¥-t.Ùc4/t/äIÀ^éâÒ£€rfZŸqgÒ,[àY^YH
+rfXÿù\öH^Z[
+IÀ[éâ—[\ﬁYYHõ›H
+‹[€ò[
+IﬂKõ‹‹ŸNû‹ùNâÙ'Ù`4-t-4.Ù/¥-¥.4`¥c4-4/¥,t,4,¥.4`¥c4/¥/ÙbÙ`à4,à4,t,4-Ù`»4-Ù/t,4/t.4.IÀ^éâ’2fX‹∞Ô≤f[öHö[Z»ò^ò\Ò,[òH2f[]≤fH]rf^ZH2fZ€Yà]	À[éâ‘õ‹‹ŸHY[ô»\»^\öY[òŸH»€õ›€YŸIﬂKÿ]ôNû‹ùNâÙ%Ù,4,¥-t`4b4.4`¥c4/¥,t`4,4bt-t/t.4-IÀ^éâ”pÔòX⁄rf]H[X[[IÀ[éâ–€€\]Hô\]Y\›	ﬂKÿ\ŸNû‹ùNâÙ(t/¥-Ù-4,4`¥c4.¥-t.t`H4`HRIÀ^éâ–RH[2fH[X\ò]	À[éâ–‹ôX]Hÿ\ŸH⁄]RIﬂK€ôNû‹ùNâÙ'¥,t`4,4bt-t/t.4-H4-Ù,4,¥-t`4b4-t/t/ãà4'Ù`Ù,t.Ù.4.¥,4a¥.4c»4-Ù/t,4/t.4c»4/t-H4,¥bÙ/Ù/¥.Ù/tcÙ.Ù,4`tcâÀ^éâ”pÔòX⁄rf][X[[[ô1,Kàö[Z»2f\ò»Y[rfYKâÀ[éâ‘ô\]Y\›€€\]Yàõ»€õ›€YŸHÿ\»Xõ\⁄YâﬂK‹ôX][ôŒû‹ùNâÙ'Ù/¥-4,Ù/¥`¥/¥,¥.¥,4.¥,4/t-4.4-4,4`¥,4.¥-t.t`t,8†)âÀ^éâ“[ò[Z^≤fYH^±,\õ[±,\∏†)âÀ[éâ‘ô\\ö[ô»Hÿ\ŸHÿ[ôY]x†)âﬂKÿ\ŸTôXYNû‹ùNâÙ&¥,4/t-4.4-4,4`à4/¥`¥.¥`4bÙ`à4,à4`4-t-4,4.¥`¥/¥`4-H4.¥-t.t`t/¥,à4-4.Ùc»4/Ù`4/¥,¥-t`4.¥.âÀ^éâ”ò[Z^≤fY[ﬁ[XH0Ô0ÈÔà[\àôYZ›‹ù[ôHpÈÒ,[1,KâÀ[éâ–ÿ[ôY]H‹[ôY[àHÿ\ŸHY]‹àõ‹àô]öY]ÀâﬂK€‹ŸNû‹ùNâÙ%Ù,4.¥`4bÙ`¥c	À^éâ–òq'€IÀ[éâ–€‹ŸIﬂ_V⁄Ÿ^WOÀñ⁄LNãõ[ô›XYŸW_	… N¬àù[ò›[€àõ›XŸJ^
+^ÿ€€ú›õŸOI
+	€‹\ò]‹ìõ›XŸI N⁄YäõŸIâõõŸKù^€€ù[ùOOJ^	… J[õŸKù^€€ù[ù]^	…ŒﬂBà€€ú›X[ùX[ÿ\ŸP€‹OZŸ^OOä‹ùNû⁄[ùõŒâÙ(t/¥-Ù-4,4`¥c4/¥,t`4,4bt-t/t.4-H4/Ù/à4ct`¥/¥/4`»4-4.4,4.Ù/¥,Ù`œ…À[ô[ôŒâÙ'Ù`4-t-4bÙ-4`Ùbt.4.H4-Ù,4/Ù`4/¥`H4-tbtdH4/t-H4/Ù/¥-4`¥,¥-t`4-¥-4dt/Kà4'4/¥-¥/t/à4/Ù`4/¥,¥-t`4.4`¥c4`¥/¥`à4-¥-H4-Ù,4/Ù`4/¥`KâÀ⁄X⁄ŒâÙ'Ù`4/¥,¥-t`4.4`¥c4`t/¥at`4,4/tdt/t/tbÙ.H4-Ù,4/Ù`4/¥`IÀZ\€X]⁄âÙ(t-t`4,¥-t`4/t-H4/Ù/¥-4`¥,¥-t`4-4.4.»4`¥/¥aÙ/t/¥-H4/¥,t`4,4bt-t/t.4-Kà4(t/¥-Ù-4,4/t.4-H4/Ù`4.4/¥`t`¥,4/t/¥,¥.Ù-t/t/é»4/Ù`4/¥,¥-t`4c4`¥-H4/¥,t`4,4bt-t/t.4-H4,à‘ìKâÀ›‹òYŸNâÙ't-H4`Ù-4,4.Ù/¥`tc4`t/¥at`4,4/t.4`¥c4-Ù,4/Ù`4/¥`H4,à4ct`¥/¥/4,t`4,4`Ù-Ù-t`4-Kà4'¥,t`4,4bt-t/t.4-H4/t-H4`t/¥-Ù-4,4,¥,4.Ù/¥`tcâÀÿ[òŸ[âÙ%Ù,4.¥`4bÙ`¥c	ﬂK^éû⁄[ùõŒâ–ùHX[‹H0Ôú≤fHpÔòX⁄rf]X\òY1,[Ò,[è…À[ô[ôŒâÒ£›ù≤f[⁄H€‹±'›H2f[2fH2f\Ÿ\[2f[õrf^ZXãà^[öH€‹±'›[ùH[ﬁ[X\H€\ãâÀ⁄X⁄Œâ‘ÿ^[õq,qg»€‹±'›[ùH[ﬁIÀZ\€X]⁄â‘Ÿ\ùô\à2f\Z\HpÔòX⁄rf]H2f\Ÿ\[2f[rfYKàX\ò]XH^X[ô1,\±,[1,Xé»‘ìKY2fHpÔòX⁄rf]H[ﬁ^q,[ãâÀ›‹òYŸNâ‘€‹±'›[ùHùHúò]^ô\ô2fHÿ^[X\H€XY1,KàpÔòX⁄rf]X\òY1,[XY1,KâÀÿ[òŸ[â–òq'€IﬂK[éû⁄[ùõŒâ–‹ôX]HHÿ\ŸHõ‹à\»€€ùô\úÿ][€è…À[ô[ôŒâ’Hô]ö[›\»ô\]Y\›\»[ò€€ôö\õYYà⁄X⁄»Hÿ[YHô\]Y\›âÀ⁄X⁄Œâ–⁄X⁄»ÿ]ôYô\]Y\›	ÀZ\€X]⁄â’HŸ\ùô\àYõ›€€ôö\õHH^X›ÿ\ŸKà‹ôX][€à\»€à€»⁄X⁄»Hÿ\ŸH[à‘ìKâÀ›‹òYŸNâ–€›[õ›ÿ]ôH\»ô\]Y\›[àHúõ›‹Ÿ\ãàõ»ÿ\ŸHÿ\»‹ôX]YâÀÿ[òŸ[â–€‹ŸIﬂ_V⁄LNãõ[ô›XYŸW_ﬂJV⁄Ÿ^W_Ÿ^N¬à€€ú›ÿ\ŸP‹ôX][€ï^ZŸ^OOä¬àùNû›]NâÙ%Ù,4,Ù/¥.Ù/¥,¥/¥.à4/¥,t`4,4bt-t/t.4c…À\ÿ‹ö\[€éâÙ'¥/Ù.4`t,4/t.4-H4/¥,t`4,4bt-t/t.4c…À[\ﬁYYTô\]Y\›âÙ)Ù`¥/à4`¥`4-t,t`Ù-t`¥`tc»4`t/¥`¥`4`Ù-4/t.4.¥`…Àÿ]ôY⁄]›]XÿŸ\‹ŒâÙ'¥,t`4,4bt-t/t.4-H4`t/¥-Ù-4,4/t/ãà4(»4,¥,4`H4/t-t`à4/Ù`4,4,¥,4/Ù`4/¥`t/4/¥`¥`4,âÀö[‹ö]NâÙ'Ù`4.4/¥`4.4`¥-t`âÀõ‹õX[âÙ'¥,tbÙaÙ/tbÙ.IÀY⁄âÙ$¥bÙ`t/¥.¥.4.IÀ\ôŸ[ùâÙ(t`4/¥aÙ/tbÙ.IﬂKà^éû›]Nâ”pÔòX⁄rf][àòqg€1,q'Ò,IÀ\ÿ‹ö\[€éâ”pÔòX⁄rf][à2f\›ö\öIÀ[\ﬁYYTô\]Y\›âÒ£€rfZŸqgŸ[à≤fH2f[2fXà€[ù\âÀÿ]ôY⁄]›]XÿŸ\‹Œâ”pÔòX⁄rf]X\òY1,[1,Kàò^1,qg»Xÿ^≤f[ö^à[ﬁ\ãâÀö[‹ö]Nâ‘ö[‹ö]]	Àõ‹õX[â–YIÀY⁄â÷pÔ‹ÚfZ…À\ôŸ[ùâ’2fX⁄[IﬂKà[éû›]Nâ–ÿ\ŸH]IÀ\ÿ‹ö\[€éâ–ÿ\ŸH\ÿ‹ö\[€âÀ[\ﬁYYTô\]Y\›â’⁄]H[\ﬁYYHôYY»»…Àÿ]ôY⁄]›]XÿŸ\‹Œâ–ÿ\ŸH‹ôX]Yà[›H»õ›]ôH\õZ\‹⁄[€à»öY]»]âÀö[‹ö]Nâ‘ö[‹ö]IÀõ‹õX[â”õ‹õX[	ÀY⁄â“Y⁄	À\ôŸ[ùâ’\ôŸ[ù	ﬂBàV⁄LNãõ[ô›XYŸW_ﬂJV⁄Ÿ^W_Ÿ^N¬à€€ú›X[ùX[ÿ\ŸQõY⁄œ[ô]»Ÿ]
+
+N¬à€€ú›ÿ[ê‹ôX]SX[ùX[ÿ\ŸO\õ›]OOà\õ›]OÀõYôXﬁX€WŸ[òXõY
+õ›]Kòÿ[ó‹Ÿ[ôOO]ùYIâúõ›]KõYôXﬁX€OÀú›]OOOIÿXÿŸ\Y	…âî›ö[ô õ›]KõYôXﬁX€Kõ‹\ò]‹ó⁄Y
+OOOT›ö[ô Y[Xô\èÀù[Y‹ò[W⁄Y
+Iâù\[Ÿàõ›]KõYôXﬁX€KöYOOI‹›ö[ô……âàH\õ›]KõYôXﬁX€KöY	âìù[Xô\ãö\‘ÿYôR[ùYŸ\äõ›]KõYôXﬁX€Kúô]ö\⁄[€äIâúõ›]KõYôXﬁX€Kúô]ö\⁄[€èèL
+N¬àù[ò›[€àX[ùX[ÿ\ŸRŸ^Jõ›]J^¬à€€ú›Ÿ^OI›[ò[ùõ‹\ò]‹ãõX[ùX[Xÿ\ŸKâ ⁄Y[ù]JY[Xô\äJ…Àâ ‘›ö[ô õ›]KõXY⁄Y
+N¬àYäõ›]KõYôXﬁX€OÀöY
+^¬à€€ú›ô]ö[›\œZŸ^J…Àâ “î””ãú›ö[ô⁄YûJ‹õ›]Kò⁄[õô[⁄Yõ›]Kò€€ùô\úÿ][€ó⁄Yõ›]KõYôXﬁX€KöYJN¬àû^⁄YäŸ\‹⁄[€î›‹òYŸKôŸ]][JŸ^JOOO[ù[	âúŸ\‹⁄[€î›‹òYŸKôŸ]][Jô]ö[›\ HOO[ù[
+\ô]\õàô]ö[›\ŒﬂXÿ]⁄ﬂBàBàô]\õàŸ^N¬àBàù[ò›[€à\‘[ô[ô”X[ùX[ÿ\ŸJõ›]J^¬àû^‹ô]\õàŸ\‹⁄[€î›‹òYŸKôŸ]][JX[ùX[ÿ\ŸRŸ^Jõ›]JJHOO[ù[ﬂXÿ]⁄‹ô]\õàò[ŸNﬂBàBà€€ú›ÿ[ì‹[ìX[ùX[ÿ\ŸO\õ›]OOòÿ[ê‹ôX]SX[ùX[ÿ\ŸJõ›]J_\‘[ô[ô”X[ùX[ÿ\ŸJõ›]JN¬à\ﬁ[ò»ù[ò›[€à‹[ìX[ùX[ÿ\ŸP‹ôX]J€›\òŸKù]€ã\–›\úô[ù^\õò[[ù[
+^¬àYäù]€ãô\ÿXõY	
+	€‹\ò]‹ê‹ôX]Pÿ\ŸS[Ÿ[	 _Xÿ[ê‹ôX]T›\‹ù
+
+_Z\‘öY⁄
+	ŸX[Ÿ‹… _Xÿ[ì‹[ìX[ùX[ÿ\ŸJ€›\òŸJJ\ô]\õé¬àù]€ãô\ÿXõY]ùYN¬à€€ú››€ô\èZY[ù]JY[Xô\äKŸ^OY^\õò[“î””ãú›ö[ô⁄YûJ…Ÿ^\õò[Xÿ\ŸIÀ›€ô\ã€›\òŸKò⁄[õô[⁄Y€›\òŸKò€€ùô\úÿ][€ó⁄Y^\õò[úô]ö\⁄[€óJNõX[ùX[ÿ\ŸRŸ^J€›\òŸJN¬à€€ú›ÿ[YOJ
+OOõ›€ô\èOOZY[ù]JY[Xô\äIâòÿ[ê‹ôX]T›\‹ù
+
+Iâö\‘öY⁄
+	ŸX[Ÿ‹… Iâö\–›\úô[ù
+
+N¬àû^¬à]ÿ]ôY›û^‹ÿ]ôYRî””ãú\úŸJŸ\‹⁄[€î›‹òYŸKôŸ]][JŸ^J_	€ù[	 NﬂXÿ]⁄›õ›»\úõ‹äX[ùX[ÿ\ŸP€‹J	€Z\€X]⁄	 JNﬂBà]õ›]O^Àããú€›\òŸ_N¬àYä\õ›]Kò⁄[õô[⁄Y\õ›]Kò€€ùô\úÿ][€ó⁄Y
+^ÿ€€ú›\›‹ûOX]ÿZ]\J	ŸX[Ÿ‹À⁄\›‹ûO… €ô]»TìŸX\ò⁄\ò[\ ‹õ›öY\éâÿ€€õôX›	ÀXY⁄Yú€›\òŸKõXY⁄YJJN‹õ›]OZ\›‹ûKôX[ŸﬂﬂNﬂBàYä\ÿ[YJ
+J\ô]\õé¬àYäõ›]Kúõ›öY\ââä^\õò[»V…›Z›⁄…À	⁄[ú›Y‹ò[I◊Kö[ò€Y\ õ›]Kúõ›öY\äNúõ›]Kúõ›öY\àOOIÿ€€õôX›	 _\õ›]Kò⁄[õô[⁄Y\õ›]Kò€€ùô\úÿ][€ó⁄Y›ö[ô õ›]KõXY⁄Y
+HOOT›ö[ô €›\òŸKõXY⁄Y
+J]õ›»\úõ‹äX[ùX[ÿ\ŸP€‹J	€Z\€X]⁄	 JN¬àYäÿ]ôY	âä\ÿ]ôYú^[ÿY›ö[ô ÿ]ôYú^[ÿYô^X›Y›[ò[ù⁄Y
+HOOT›ö[ô Y[Xô\ãù[ò[ù⁄Y
+_›ö[ô ÿ]ôYú^[ÿYô^X›Y›\Ÿ\ó⁄Y
+HOOT›ö[ô Y[Xô\ãù[Y‹ò[W⁄Y
+_›ö[ô ÿ]ôYú^[ÿYõXY⁄Y
+HOOT›ö[ô õ›]KõXY⁄Y
+_ÿ]ôYú^[ÿYò⁄[õô[⁄YOO\õ›]Kò⁄[õô[⁄Yÿ]ôYú^[ÿYò€€ùô\úÿ][€ó⁄YOO\õ›]Kò€€ùô\úÿ][€ó⁄Y
+J]õ›»\úõ‹äX[ùX[ÿ\ŸP€‹J	€Z\€X]⁄	 JN¬à€€ú›[Ÿ[Yÿ›[Y[ùò‹ôX]Q[[Y[ù
+	Ÿ]â N€[Ÿ[öYI€‹\ò]‹ê‹ôX]Pÿ\ŸS[Ÿ[	Œ€[Ÿ[ò€\‹”ò[YOI€‹\ò]‹ãX€€\]K[[Ÿ[	Œ¬à€€ú›ÿ\ôYÿ›[Y[ùò‹ôX]Q[[Y[ù
+	‹ŸX›[€â Nÿÿ\ôò€\‹”ò[YOI€‹\ò]‹ãX€€\]KXÿ\ô	Œÿÿ\ôúŸ]]öXù]J	‹õ€IÀ	ŸX[Ÿ… Nÿÿ\ôúŸ]]öXù]J	ÿ\öXK[[Ÿ[	À	›ùYI Nÿÿ\ôúŸ]]öXù]J	ÿ\öXK[Xô[YûIÀ	€‹\ò]‹ê‹ôX]Pÿ\ŸU]I N¬à€€ú›]OYÿ›[Y[ùò‹ôX]Q[[Y[ù
+	⁄â N›]KöYI€‹\ò]‹ê‹ôX]Pÿ\ŸU]IŒ›]Kù^€€ù[ù]
+	ÿ‹ôX]UX⁄Ÿ]	 N¬à€€ú›õ‹õOYÿ›[Y[ùò‹ôX]Q[[Y[ù
+	Ÿõ‹õI K[ùõœYÿ›[Y[ùò‹ôX]Q[[Y[ù
+	‹	 N⁄[ùõÀù^€€ù[ù[X[ùX[ÿ\ŸP€‹J	⁄[ùõ… N¬à€€ú››]\œYÿ›[Y[ùò‹ôX]Q[[Y[ù
+	‹	 N‹›]\ÀúŸ]]öXù]J	‹õ€IÀ	‹›]\… N‹›]\ÀúŸ]]öXù]J	ÿ\öXK[]ôIÀ	‹€]I N¬à€€ú›ÿ\ŸU]SXô[Yÿ›[Y[ùò‹ôX]Q[[Y[ù
+	€Xô[	 Kÿ\ŸU]OYÿ›[Y[ùò‹ôX]Q[[Y[ù
+	⁄[ú]	 N¬àÿ\ŸU]SXô[ù^€€ù[ùXÿ\ŸP‹ôX][€ï^
+	›]I Nÿÿ\ŸU]Kõò[YOI›]IŒÿÿ\ŸU]Kúô\]Z\ôY]ùYNÿÿ\ŸU]KõX^[ô›LMå¬àÿ\ŸU]SXô[ò\[ô
+ÿ\ŸU]JN¬à€€ú›\ÿ‹ö\[€ìXô[Yÿ›[Y[ùò‹ôX]Q[[Y[ù
+	€Xô[	 K\ÿ‹ö\[€èYÿ›[Y[ùò‹ôX]Q[[Y[ù
+	›^\ôXI N¬à\ÿ‹ö\[€ìXô[ù^€€ù[ùXÿ\ŸP‹ôX][€ï^
+	Ÿ\ÿ‹ö\[€â NŸ\ÿ‹ö\[€ãúô\]Z\ôY]ùYNŸ\ÿ‹ö\[€ãõX^[ô›LLŸ\ÿ‹ö\[€ãúõ›‹œLŒ¬à\ÿ‹ö\[€ãõò[YOIŸ\ÿ‹ö\[€âŒŸ\ÿ‹ö\[€ìXô[ò\[ô
+\ÿ‹ö\[€äN¬à€€ú›ô\]Y\›Xô[Yÿ›[Y[ùò‹ôX]Q[[Y[ù
+	€Xô[	 K[\ﬁYYTô\]Y\›Yÿ›[Y[ùò‹ôX]Q[[Y[ù
+	›^\ôXI N¬àô\]Y\›Xô[ù^€€ù[ùXÿ\ŸP‹ôX][€ï^
+	Ÿ[\ﬁYYTô\]Y\›	 N¬à[\ﬁYYTô\]Y\›õò[YOIŸ[\ﬁYYW‹ô\]Y\›	ŒŸ[\ﬁYYTô\]Y\›úô\]Z\ôY]ùYNŸ[\ﬁYYTô\]Y\›õX^[ô›LLŸ[\ﬁYYTô\]Y\›úõ›‹œLŒ¬àô\]Y\›Xô[ò\[ô
+[\ﬁYYTô\]Y\›
+N¬à€€ú›ö[‹ö]SXô[Yÿ›[Y[ùò‹ôX]Q[[Y[ù
+	€Xô[	 Kö[‹ö]OYÿ›[Y[ùò‹ôX]Q[[Y[ù
+	‹Ÿ[X›	 N¬àö[‹ö]SXô[ù^€€ù[ùXÿ\ŸP‹ôX][€ï^
+	‹ö[‹ö]I N‹ö[‹ö]KöYI€‹\ò]‹ê‹ôX]Pÿ\ŸTö[‹ö]IŒ¬àõ‹ä€€ú›ò[YHŸà…€õ‹õX[	À	⁄Y⁄	À	›\ôŸ[ù	◊J^¬à€€ú›‹[€èYÿ›[Y[ùò‹ôX]Q[[Y[ù
+	€‹[€â N€‹[€ãùò[YO]ò[YN€‹[€ãù^€€ù[ùXÿ\ŸP‹ôX][€ï^
+ò[YJN‹ö[‹ö]Kò\[ô
+‹[€äN¬àBàö[‹ö]SXô[ò\[ô
+ö[‹ö]JN¬à€€ú›X›[€úœYÿ›[Y[ùò‹ôX]Q[[Y[ù
+	Ÿ]â K›XõZ]Yÿ›[Y[ùò‹ôX]Q[[Y[ù
+	ÿù]€â Kÿ[òŸ[Yÿ›[Y[ùò‹ôX]Q[[Y[ù
+	ÿù]€â N¬àX›[€úÀò€\‹”ò[YOI€‹\ò]‹ãX€€\]KXX›[€ú…Œ¬à›XõZ]ù\OI‹›XõZ]	Œ‹›XõZ]ò€\‹”ò[YOI‹ö[X\ûIŒ‹›XõZ]ù^€€ù[ù]
+	ÿ‹ôX]UX⁄Ÿ]	 N¬àÿ[òŸ[ù\OIÿù]€âŒÿÿ[òŸ[ò€\‹”ò[YOI€›][ôIŒÿÿ[òŸ[ù^€€ù[ù[X[ùX[ÿ\ŸP€‹J	ÿÿ[òŸ[	 N¬àX›[€úÀò\[ô
+›XõZ]ÿ[òŸ[
+NŸõ‹õKò\[ô
+[ùõÀÿ\ŸU]SXô[\ÿ‹ö\[€ìXô[ô\]Y\›Xô[ö[‹ö]SXô[›]\ÀX›[€ú N¬àÿ\ôò\[ô
+]Kõ‹õJN€[Ÿ[ò\[ô
+ÿ\ô
+NŸÿ›[Y[ùòõŸKò\[ô
+[Ÿ[
+N¬à€€ú›Z[ùÿ]ôYJ
+OOû¬àYä\ÿ]ôY
+\ô]\õé¬àYäÿ]ôYú^[ÿYô\ÿ‹ö\[€ä^¬àÿ\ŸU]Kùò[YO\ÿ]ôYú^[ÿYù]_ÿ]ôYú^[ÿYô\ÿ‹ö\[€ãú€XŸJMå
+Nÿÿ\ŸU]Kô\ÿXõY]ùYN¬à\ÿ‹ö\[€ãùò[YO\ÿ]ôYú^[ÿYô\ÿ‹ö\[€éŸ\ÿ‹ö\[€ãô\ÿXõY]ùYN¬à[\ﬁYYTô\]Y\›ùò[YO\ÿ]ôYú^[ÿYô[\ﬁYYW‹ô\]Y\›ÿ]ôYú^[ÿYõô^‹›\ﬂ	…ŒŸ[\ﬁYYTô\]Y\›ô\ÿXõY]ùYN¬àö[‹ö]Kùò[YO\ÿ]ôYú^[ÿYúö[‹ö]_	€õ‹õX[	Œ‹ö[‹ö]Kô\ÿXõY]ùYN¬àBà›XõZ]ù^€€ù[ù[X[ùX[ÿ\ŸP€‹J	ÿ⁄X⁄… N‹›XõZ]ô\ÿXõY[X[ùX[ÿ\ŸQõY⁄Àö\ Ÿ^JN¬à›]\Àù^€€ù[ù[X[ùX[ÿ\ŸP€‹J	‹[ô[ô… N¬àN‹Z[ùÿ]ôY
+
+N¬à]‹›[ôœYò[ŸN¬àõ‹ä€€ú›öY[Ÿàÿÿ\ŸU]K\ÿ‹ö\[€ã[\ﬁYYTô\]Y\›J^¬àöY[õ€ö[ú]J
+OOûŸöY[úŸ]›\›€Uò[Y]J	… N‹›]\Àù^€€ù[ùI…ŒﬂN¬àBà€€ú›\‹‹ŸOJ
+OOû€[Ÿ[úô[[›ôJ
+NŸÿ›[Y[ùúô[[›ôQ]ô[ù\›[ô\ä	⁄Ÿ^Y›€âÀ€íŸ^KùYJNŸõ‹ä€€ú›\HŸà…›[ò[ù\õŸö[IÀ	›[ò[ùX]]Z[ùò[Y	À	›[ò[ùX⁄]X€‹ŸIÀ	›[ò[ù]öY]…◊JYÿ›[Y[ùúô[[›ôQ]ô[ù\›[ô\ä\K€îÿ€‹JNﬂNÿ€€ú›€îÿ€‹OJ
+OOû⁄Yä\ÿ[YJ
+JY\‹‹ŸJ
+NﬂN¬à€€ú›€‹ŸOJ
+OOû⁄Yä‹›[ô \ô]\õéŸ\‹‹ŸJ
+N⁄Yäÿ[YJ
+J^ÿù]€ãô\ÿXõYYò[ŸNÿù]€ãôõÿ›\ 
+Nﬂ_Nÿÿ[òŸ[õ€ò€X⁄œX€‹ŸN€[Ÿ[õ€ò€X⁄œY]ô[ùOû⁄Yä]ô[ùù\ôŸ]OO[[Ÿ[
+X€‹ŸJ
+NﬂN¬à€€ú›€íŸ^OY]ô[ùOû⁄Yä[[Ÿ[ö\–€€õôX›Y
+\ô]\õé⁄Yä]ô[ùöŸ^OOOI—\ÿÿ\I ^Ÿ]ô[ùúô]ô[ùYò][
+
+NŸ]ô[ùú›‹õ‹Yÿ][€ä
+Nÿ€‹ŸJ
+NﬂY[ŸHYä]ô[ùöŸ^OOOI’Xâ ^ÿ€€ú›€€ùõ€œVÀããòÿ\ôú]Y\ûTŸ[X›‹ê[
+	ÿù]€ã[ú]Ÿ[X›^\ôXI WKôö[\äõŸOOà[õŸKô\ÿXõY	âà[õŸKöY[äN⁄YäX€€ùõ€Àõ[ô›
+\ô]\õéÿ€€ú›ö\ú›X€€ùõ€÷ÃK\›X€€ùõ€Àò]
+LJN⁄Yä]ô[ùú⁄YùŸ^Iâôÿ›[Y[ùòX›]ôQ[[Y[ùOOYö\ú›
+^Ÿ]ô[ùúô]ô[ùYò][
+
+N€\›ôõÿ›\ 
+NﬂY[ŸHYäY]ô[ùú⁄YùŸ^Iâôÿ›[Y[ùòX›]ôQ[[Y[ùOO[\›
+^Ÿ]ô[ùúô]ô[ùYò][
+
+NŸö\ú›ôõÿ›\ 
+NﬂY[ŸHYäXÿ\ôò€€ùZ[ú ÿ›[Y[ùòX›]ôQ[[Y[ù
+J^Ÿ]ô[ùúô]ô[ùYò][
+
+NŸö\ú›ôõÿ›\ 
+Nﬂ__NŸÿ›[Y[ùòY]ô[ù\›[ô\ä	⁄Ÿ^Y›€âÀ€íŸ^KùYJNŸõ‹ä€€ú›\HŸà…›[ò[ù\õŸö[IÀ	›[ò[ùX]]Z[ùò[Y	À	›[ò[ùX⁄]X€‹ŸIÀ	›[ò[ù]öY]…◊JYÿ›[Y[ùòY]ô[ù\›[ô\ä\K€îÿ€‹JN¬àõ‹õKõ€ú›XõZ]X\ﬁ[ò»]ô[ùOû¬à]ô[ùúô]ô[ùYò][
+
+N⁄Yä‹›[ôﬂX[ùX[ÿ\ŸQõY⁄Àö\ Ÿ^J_\ÿ[YJ
+J\ô]\õé¬àYä\ÿ]ôYÀú^[ÿYô\ÿ‹ö\[€ä^¬àYäXÿ[ê‹ôX]SX[ùX[ÿ\ŸJõ›]JJ\ô]\õé¬àõ‹ä€€ú›ŸöY[Xô[HŸà÷ÿÿ\ŸU]K	›]I◊KŸ\ÿ‹ö\[€ã	Ÿ\ÿ‹ö\[€â◊KŸ[\ﬁYYTô\]Y\›	Ÿ[\ﬁYYTô\]Y\›	◊WJ^¬àYäYöY[ùò[YKùö[J
+J^ŸöY[úŸ]›\›€Uò[Y]Jÿ\ŸP‹ôX][€ï^
+Xô[
+JNŸöY[úô\‹ùò[Y]J
+N‹ô]\õéﬂBàBà€€ú›€€ù[ù^›]Nòÿ\ŸU]Kùò[YKùö[J
+K\ÿ‹ö\[€éô\ÿ‹ö\[€ãùò[YKùö[J
+K[\ﬁYYW‹ô\]Y\›ô[\ﬁYYTô\]Y\›ùò[YKùö[J
+Kö[‹ö]Núö[‹ö]Kùò[Y_N¬à€€ú›ò\ŸO\ÿ]ôYÀú^[ÿY‹ô\]Y\›⁄Yò‹û\Àúò[ô€UURQ
+
+KXY⁄Yúõ›]KõXY⁄Y⁄[õô[⁄Yúõ›]Kò⁄[õô[⁄Y€€ùô\úÿ][€ó⁄Yúõ›]Kò€€ùô\úÿ][€ó⁄Yà^X›Y›[ò[ù⁄YõY[Xô\ãù[ò[ù⁄Y^X›Y›\Ÿ\ó⁄YõY[Xô\ãù[Y‹ò[W⁄Yããäõ›]KõYôXﬁX€WŸ[òXõYﬁŸ\\€ŸW⁄Yúõ›]KõYôXﬁX€KöY^X›Y‹ô]ö\⁄[€éúõ›]KõYôXﬁX€Kúô]ö\⁄[€üNûﬂJ_N¬à€€ú›õ‹‹ŸY^Àããúÿ]ôY^[ÿYûÀããòò\ŸKããò€€ù[ù_N¬àû^‹Ÿ\‹⁄[€î›‹òYŸKúŸ]][JŸ^Kî””ãú›ö[ô⁄YûJõ‹‹ŸY
+JN‹ÿ]ôY\õ‹‹ŸYﬂXÿ]⁄‹›]\Àù^€€ù[ù[X[ùX[ÿ\ŸP€‹J	‹›‹òYŸI N‹ô]\õéﬂBàBàZ[ùÿ]ôY
+
+N‹‹›[ôœ]ùYN€X[ùX[ÿ\ŸQõY⁄ÀòY
+Ÿ^JN‹›XõZ]ô\ÿXõY]ùYNÿÿ[òŸ[ô\ÿXõY]ùYN¬àû^¬à€€ú›^[ÿY\ÿ]ôYú^[ÿY¬àYä^\õò[
+^¬à]ÿZ]^\õò[ò‹ôX]J	›X⁄Ÿ]	À^[ÿYúô\]Y\›⁄Y›]Nú^[ÿYù]K\ÿ‹ö\[€éú^[ÿYô\ÿ‹ö\[€ãàö[‹ö]Nú^[ÿYúö[‹ö]Kô^‹›\Œú^[ÿYô[\ﬁYYW‹ô\]Y\›JN¬àŸ\‹⁄[€î›‹òYŸKúô[[›ôR][JŸ^JNŸ\‹‹ŸJ
+NŸÿ›[Y[ùô\‹]⁄]ô[ù
+ô]»›\›€Q]ô[ù
+	›[ò[ù\›\‹ùX⁄[ôŸY	 JN¬à^\õò[úôYúô\⁄
+
+N‹ô]\õé¬àBà€€ú›‹ô\›[ò‹ôX]YOX]ÿZ]ò]–\J[ô⁄[ù
+…‹›\‹ù]X⁄Ÿ]…À€Y]Ÿâ‘‘’	ÀõŸNíî””ãú›ö[ô⁄YûJ^[ÿY
+Kà⁄Y€ò[ù⁄[ô›ÀêXõ‹ù⁄Y€ò[Àù[Y[›]Àäå
+_JN¬à€€ú›X⁄Ÿ]X‹ôX]YÀùX⁄Ÿ]ôXŸZ\X‹ôX]YÀò‹ôX]W‹ôXŸZ\¬à€€ú›‹ö]S€õOX‹ôX]YÀúôXYXõOOOYò[ŸIâúôXŸZ\Àúô\]Y\›⁄YOO\^[ÿYúô\]Y\›⁄Yà	âî›ö[ô ôXŸZ\ù[ò[ù⁄Y
+OOOT›ö[ô ^[ÿYô^X›Y›[ò[ù⁄Y
+Iâî›ö[ô ôXŸZ\òX›‹ó⁄Y
+OOOT›ö[ô ^[ÿYô^X›Y›\Ÿ\ó⁄Y
+N¬à€€ú›ôXYXõOX‹ôX]YÀúôXYXõHOOYò[ŸIâã◊ñÃNXKYó^ŒJŒãVÃNXKYó^ÕJ^ÃﬂKVÃNXKYó^ÃLüI⁄Kù\›
+X⁄Ÿ]ÀöY	… Bà	âî›ö[ô X⁄Ÿ]ù[ò[ù⁄Y
+OOOT›ö[ô ^[ÿYô^X›Y›[ò[ù⁄Y
+IâùX⁄Ÿ]ò‹ôX]W‹ô\]Y\›⁄YOO\^[ÿYúô\]Y\›⁄Yà	âî›ö[ô X⁄Ÿ]õXY⁄Y
+OOOT›ö[ô ^[ÿYõXY⁄Y
+IâùX⁄Ÿ]ò⁄[õô[⁄YOO\^[ÿYò⁄[õô[⁄Y	âùX⁄Ÿ]ò€€ùô\úÿ][€ó⁄YOO\^[ÿYò€€ùô\úÿ][€ó⁄Y¬àYä]‹ö]S€õIâà\ôXYXõJ]õ›»\úõ‹äX[ùX[ÿ\ŸP€‹J	€Z\€X]⁄	 JN¬àŸ\‹⁄[€î›‹òYŸKúô[[›ôR][JŸ^JNŸ\‹‹ŸJ
+N¬à€€ú›⁄›€è[›€ô\èOOZY[ù]JY[Xô\äIâö\‘öY⁄
+	ŸX[Ÿ‹… Iâúÿ[YQX[Ÿ õ›]K›\úô[ùX[Ÿ Iâäÿ[YJ
+_[ëX[Ÿ‹’öY] 
+JN¬àYäÿ[YJ
+_⁄›€ä^¬àYä⁄›€ââàXÿ[ê‹ôX]SX[ùX[ÿ\ŸJ›\úô[ùX[Ÿ JXù]€ãúô[[›ôJ
+N¬à[ŸHYäù]€ãö\–€€õôX›Y
+^ÿù]€ãô\ÿXõYYò[ŸNÿù]€ãôõÿ›\ ‹ô]ô[ùÿ‹õ€ùùY_JNﬂBà€€ú›ôYYòX⁄œ\⁄›€è…
+	€‹\ò]‹ê⁄]\úõ‹â Nâ
+	‹›\‹ùõ›XŸI N¬àYäôYYòX⁄ YôYYòX⁄Àù^€€ù[ù]‹ö]S€õOÿÿ\ŸP‹ôX][€ï^
+	‹ÿ]ôY⁄]›]XÿŸ\‹… Nù
+	›X⁄Ÿ]ÿ]ôY	 N¬à€€ú›]ô[ùX‹ôX]Yòÿ\ŸWÿ‹ôX]YŸ]ô[ù¬àYäôXYXõIâú⁄›€ââô]ô[ùÀöYOOI‹›\‹ùXÿ\ŸNâ ›X⁄Ÿ]öY
+\⁄›”YôXﬁX€U[Y[[ôQ]ô[ù
+]ô[ù	ÿÿ\ŸWÿ‹ôX]Y	 N¬àBàYä›€ô\èOOZY[ù]JY[Xô\äJYÿ›[Y[ùô\‹]⁄]ô[ù
+ô]»›\›€Q]ô[ù
+	›[ò[ù\›\‹ùX⁄[ôŸY	 JN¬àXÿ]⁄
+\úõ‹ä^¬à€€ú›ôZôX›YVÕKLÀMWKö[ò€Y\ \úõ‹ãú›]\ N¬àYäôZôX›Y
+^‹Ÿ\‹⁄[€î›‹òYŸKúô[[›ôR][JŸ^JN‹ÿ]ôY[ù[ﬂBàYäõ›]KõYôXﬁX€WŸ[òXõY	âô\úõ‹ãú›]\œOOMIâúÿ[YJ
+J^¬à\‹‹ŸJ
+Nÿù]€ãô\ÿXõYYò[ŸNÿ]ÿZ]‹[ëX[Ÿ ›\úô[ùX[Ÿﬂõ›]KùYJN¬àYä›€ô\èOOZY[ù]JY[Xô\äIâúÿ[YQX[Ÿ õ›]K›\úô[ùX[Ÿ Iââ
+	€‹\ò]‹ê⁄]\úõ‹â JI
+	€‹\ò]‹ê⁄]\úõ‹â Kù^€€ù[ùY\úõ‹ãõY\‹ÿYŸN¬àô]\õé¬àBàYä[Ÿ[ö\–€€õôX›Y
+^¬àYäôZôX›Y
+^ÿÿ\ŸU]Kô\ÿXõYYò[ŸNŸ\ÿ‹ö\[€ãô\ÿXõYYò[ŸNŸ[\ﬁYYTô\]Y\›ô\ÿXõYYò[ŸN‹ö[‹ö]Kô\ÿXõYYò[ŸN‹›XõZ]ù^€€ù[ù]
+	ÿ‹ôX]UX⁄Ÿ]	 NﬂBà›]\Àù^€€ù[ù\ôZôX›YŸ\úõ‹ãõY\‹ÿYŸNô\úõ‹ãõY\‹ÿYŸJ…»	 €X[ùX[ÿ\ŸP€‹J	‹[ô[ô… N¬àBàYö[ò[^‹‹›[ôœYò[ŸN€X[ùX[ÿ\ŸQõY⁄Àô[]JŸ^JN⁄Yä[Ÿ[ö\–€€õôX›Y
+^‹›XõZ]ô\ÿXõYYò[ŸNÿÿ[òŸ[ô\ÿXõYYò[ŸN⁄YäXÿ\ôò€€ùZ[ú ÿ›[Y[ùòX›]ôQ[[Y[ù
+JXÿ[òŸ[ôõÿ›\ 
+Nﬂ_BàN¬à
+ÿ]ôYÿÿ[òŸ[òÿ\ŸU]JKôõÿ›\ 
+N¬àXÿ]⁄
+\úõ‹ä^⁄Yäÿ[YJ
+J^ÿ€€ú››]\œI
+	€‹\ò]‹ê⁄]\úõ‹â _	
+	‹›\‹ùõ›XŸI N⁄Yä›]\ \›]\Àù^€€ù[ùY\úõ‹ãõY\‹ÿYŸNÿù]€ãô\ÿXõYYò[ŸNﬂ_Bàö[ò[^⁄Yä\ÿ[YJ
+J^…
+	€‹\ò]‹ê‹ôX]Pÿ\ŸS[Ÿ[	 OÀúô[[›ôJ
+Nÿù]€ãô\ÿXõYYò[ŸNﬂ_BàBÇà€€ú›YôXﬁX€U^ZŸ^OOä›ZŸ[›ô\éû‹ùNâÙ%Ù,4,t`4,4`¥c4`t-t,t-IÀ^éâÁ≤f\ö[rfHÌù0ÔâÀ[éâ’ZŸH›ô\âﬂK\€Z\‹Œû‹ùNâÙ(4.4`¥/¥`4.4aÙ-t`t.¥.4.H4,¥/¥/Ù`4/¥`IÀ^éâ‘ö]‹öZ»›X[	À[éâ‘ö]‹öXÿ[]Y\›[€âﬂKXÿŸ\û‹ùNâÙ'Ù`4.4/tcÙ`¥c4-4.4,4.Ù/¥,…À^éâ—X[‹]HrfXù[]	À[éâ–XÿŸ\X[Ÿ›YIﬂK›\ùû‹ùNâÙ't,4aÙ,4`¥c4-4.4,4.Ù/¥,…À^éâ—X[‹XHòqg€IÀ[éâ‘›\ùX[Ÿ›YIﬂK€‹ŸNû‹ùNâÙ%Ù,4,¥-t`4b4.4`¥c	À^éâ’[X[[IÀ[éâ–€€\]IﬂKò[úŸô\éû‹ùNâÙ'Ù-t`4-t-4,4`¥c	À^éâÂù0ÔâÀ[éâ’ò[úŸô\âﬂKôX⁄\Y[ùû‹ùNâÙ(t/¥`¥`4`Ù-4/t.4.âÀ^éâÒ£€rfZŸqg…À[éâ—[\ﬁYYIﬂK\\€ŸNû‹ùNâÙ%Ù,4,¥-t`4b4dt/t/t/¥-H4/¥,t`4,4bt-t/t.4-IÀ^éâ’[X[[[õq,qg»pÔòX⁄rf]	À[éâ–€€\]Yô\]Y\›	ﬂKÿ[òŸ[û‹ùNâÙ'¥`¥/4-t/t,	À^éâ”2fq'›à]	À[éâ–ÿ[òŸ[	ﬂKÿ\ŸNû‹ùNâÙ'¥`¥/Ù`4,4,¥.4`¥c4,à4.¥-t.t`tb…À^éâ“[\òHÌõô2f\âÀ[éâ‘Ÿ[ô»ÿ\Ÿ\…ﬂKÿ\ŸTXõ\⁄Yû‹ùNâÙ&¥-t.t`H4/¥/Ù`Ù,t.Ù.4.¥/¥,¥,4/H4-4.Ùc»4/t,4-Ù/t,4aÙ-t/t/t/¥,Ù/à4,4,Ù-t/t`¥,âÀ^éâ“[2f^Z[àY[Zqg»YŸ[ù0Ô0ÈÔà2f\ò»Y[KâÀ[éâ–ÿ\ŸHXõ\⁄Yõ‹àH\‹⁄Y€ôYYŸ[ùâﬂKÿ\ŸQ€ôNû‹ùNâÙ)Ù-t`4/t/¥,¥.4.à4.¥-t.t`t,4`t/¥-Ù-4,4/Kà4'Ù`Ù,t.Ù.4.¥,4a¥.4.4/t-H4,tbÙ.Ù/ãâÀ^éâ“[1,[àX\ò[[X\Ò,HX\òY1,[1,Kà2f\ò»Y[rfYKâÀ[éâ–ÿ\ŸHòYù‹ôX]Yàõ›[ô»ÿ\»Xõ\⁄YâﬂKÿ\ŸPùYŸ]û‹ùNâ–RH4/Ù`4/¥,¥-t`4.4`à4,¥bÙ,t`4,4/t/t/¥-H4/¥,t`4,4bt-t/t.4-Kà4'Ù/¥-4`¥,¥-t`4-¥-4dt/t/t/¥-H4`4-tb4-t/t.4-H4/Ù`Ù,t.Ù.4.¥`Ù-t`¥`tc»4`¥/¥.Ùc4.¥/à4-4.Ùc»4/t,4-Ù/t,4aÙ-t/t/t/¥,Ù/à4,4,Ù-t/t`¥,4/Ù`4.4/t,4.Ù.4aÙ.4.4,¥,4b4.4aH4/Ù`4,4,é»4.4/t,4aÙ-H4`t/¥at`4,4/tcÙ-t`¥`tc»4aÙ-t`4/t/¥,¥.4.à4`H4/Ù`4.4aÙ.4/t/¥.Kà4&4`t/Ù/¥.Ùc4-Ù`Ù-t`¥`tc»4-4-t.t`t`¥,¥`Ùc¥bt.4.HRKt,tc¥-4-¥-t`ã4,t-t-»4-4/¥/Ù/¥.Ù/t.4`¥-t.Ùc4/t/¥,Ù/à4/Ù.Ù,4`¥/t/¥,Ù/à4,4/t,4.Ù.4-Ù,4,¥.Ù/¥-¥-t/t.4.KâÀ^éâ–RHŸpÈ⁄[Zqg»pÔòX⁄rf]H[ﬁ^XXÿ\Kà2f\Ÿ\[2f[õZqg»2f[X[±,^à0Ô]\[\±,[±,^à€\YH2f^Z[àY[Zqg»YŸ[ù0Ô0ÈÔà2f\ò»Y[\ã2fZ‹»[HÚfX≤fXöH[2fHX\ò[[XHÿ^[±,[1,\ãàpÌùò›YRH∞ÔÚf\⁄H\›YòY2fH€[ù\é»2f[]≤f[2f\≤fH2f[]≤fH0Ìô2f[öqg»[ﬁ\ãâÀ[éâ–RH⁄X⁄‹»€õHHŸ[X›Y€€\]Yô\]Y\›àõ›ô[à€€][€ú»Xõ\⁄»H\‹⁄Y€ôYYŸ[ù€õH⁄][›\à^\›[ô»\õZ\‹⁄[€úŒ»›\ù⁄\ŸHHòYù^Z[ú»⁄Kà\Ÿ\»H^\›[ô»RHùYŸ]⁄]›]Y][€ò[ZY]X⁄Y[ù[ò[\⁄\ÀâﬂKÿ\ŸT[ô[ôŒû‹ùNâÙ$4/t,4.Ù.4-»4-tbtdH4/t-H4-Ù,4,¥-t`4b4dt/Kà4'Ù/¥,¥`¥/¥`4/t/¥-H4/t,4-¥,4`¥.4-H4/Ù`4/¥,¥-t`4.4`à4`¥/¥`à4-¥-H4-Ù,4/Ù`4/¥`K4,t-t-»4/t/¥,¥/¥,Ù/à4/Ù.Ù,4`¥/t/¥,Ù/à4-Ù,4/Ù`Ù`t.¥,âÀ^éâ’2fZ[2f[2fH[X[[[õX^q,Xãà2fZ‹ò\à€Z»^[öH€‹±'›[ùH[ﬁ^q,\ãY[öH0Ìô2f[öqg€Hqg»òqg€]q,\ãâÀ[éâ–[ò[\⁄\»\»õ›€€\]Kà€X⁄⁄[ô»YÿZ[à⁄X⁄‹»Hÿ[YHô\]Y\›⁄]›]Hô]»ZYù[ãâﬂKÿ\ŸU[ú›Z]XõNû‹ùNâ–RH4/t-H4/t,4b4dt.»4/4,4`¥-t`4.4,4.Ù,4/Ù`4.4,Ù/¥-4/t/¥,Ù/à4-4.Ùc»4/¥,t`ÙaÙ-t/t.4cÀà4&¥-t.t`H4/t-H4`t/¥-Ù-4,4/KâÀ^éâ–RH2f[[H0Ô0ÈÔà^q'›[àX]\öX[\XY1,Kà[X\òY1,[XY1,KâÀ[éâ–RHõ›[ôõ»›Z]XõHX\õö[ô»X]\öX[àõ»ÿ\ŸHÿ\»‹ôX]YâﬂKÿ\ŸQòZ[Yû‹ùNâÙ)Ù-t`4/t/¥,¥.4.à4/t-H4`t/¥-Ù-4,4/Kà4't/¥,¥bÙ.H4/Ù.Ù,4`¥/tbÙ.H4-Ù,4/Ù`Ù`t.à4/t-H4,¥bÙ/Ù/¥.Ù/tcÙ.Ù`tcÀà4'Ù`4/¥,¥-t`4c4`¥-H4`4-t-Ù`Ù.Ùc4`¥,4`à4,4/t,4.Ù.4-Ù,4,à4-4.4,4,Ù/t/¥`t`¥.4.¥-KâÀ^éâ‘X\ò[[XHX\òY1,[XY1,KàY[öH0Ìô2f[öqg€Hqg»òqg€Y1,[XY1,Kà2fZ[[à≤f]XÚf\⁄[öHX\[õ‹›ZÿYH[ﬁ^q,[ãâÀ[éâ”õ»òYùÿ\»‹ôX]Yàõ»ô]»ZYù[àÿ\»›\ùYàô]öY]»H[ò[\⁄\»XY€õ‹›XÀâﬂK[ò]òZ[XõNû‹ùNâÙ%4.4,4.Ù/¥,»4,t/¥.Ùc4b4-H4/t-t-4/¥`t`¥`Ù/Ù-t/H4,à4,¥,4b4-t.H4/¥aÙ-t`4-t-4.âÀ^éâ—X[‹H\ù1,\H∞Ìùò≤f[ö^ô2fH2f[0Èÿ][à^Z[âÀ[éâ—X[Ÿ›YH\»õ»€ôŸ\à]òZ[XõH[à[›\à]Y]YKâﬂKô]ûNû‹ùNâÙ'Ù/¥,¥`¥/¥`4.4`¥c4/Ù`4/¥,¥-t`4.¥`…À^éâ÷Y[öY2f[à[ﬁIÀ[éâ–⁄X⁄»YÿZ[âﬂ_V⁄Ÿ^WOÀñ⁄LNãõ[ô›XYŸW_Ÿ^JN¬à€€ú›YôXﬁX€Tô\]Y\›œ[ô]»X\
+
+KYôXﬁX€S\››]\œ[ô]»X\
+
+KYôXﬁX€R[ëõY⁄[ô]»Ÿ]
+
+N¬à]‹õ›\ô\T›⁄]⁄[ù[¬àù[ò›[€àô[Y[Xô\ìYôXﬁX€S\››]Jõ›]K›]J^¬àYä\õ›]OÀõYôXﬁX€WŸ[òXõY\›]_Sù[Xô\ãö\“[ùYŸ\ä›]Kúô]ö\⁄[€äJ\ô]\õé¬à€€ú›Ÿ^OX€€ù^Ÿ^J	€YôXﬁX€K[\›	Àõ›]JKô]ö[›\œ[YôXﬁX€S\››]\ÀôŸ]
+Ÿ^JN¬àYä\ô]ö[›\ﬂ›]Kúô]ö\⁄[€èè\ô]ö[›\Àúô]ö\⁄[€ä[YôXﬁX€S\››]\ÀúŸ]
+Ÿ^K‹›]Nú›]Kú›]Kô]ö\⁄[€éú›]Kúô]ö\⁄[€ãYú›]KöY‹\ò]‹ó⁄Yú›]Kõ‹\ò]‹ó⁄Yõ◊‹ô\W€ôYYYú›]Kõõ◊‹ô\W€ôYYYOO]ùY_JN¬àBà€€ú›]Y]YS[ŸOJ
+OOâ
+	€‹\ò]‹ìYôXﬁX€I OÀùò[Y_	ÿ[	Œ¬à€€ú››€ô\ì›ô\ùöY]”[ŸOJ
+OOõY[Xô\èÀúõ€OOOI€›€ô\â…âäHY[XôYY€€ùô\úÿ][€ü]Y]YS[ŸJ
+OOOIÿ[	 N¬à]›€ô\ì›ô\ùöY]’ÿ\–X›]ôOYò[ŸN¬à€€ú›ô[Y[Xô\ì›€ô\ì›ô\ùöY]”[ŸOJ
+OOû€›€ô\ì›ô\ùöY]’ÿ\–X›]ôO[›€ô\ì›ô\ùöY]”[ŸJ
+NﬂN¬àù[ò›[€àŸ]]Y]YS[Ÿ\ 
+^ÿ€€ú›Ÿ[X›I
+	€‹\ò]‹ìYôXﬁX€I N⁄Yä\Ÿ[X›
+\ô]\õéÿ€€ú›ò[YO\Ÿ[X›ùò[Y_	ÿ[	Œ‹Ÿ[X›ö[õô\íSV…ÿ[	À	ÿX›]ôIÀ	ÿ€€\]Y	◊KõX\
+Ÿ^OOò‹[€àò[YOHâ⁄Ÿ^_Hèâ ÿ[û‹ùNâÙ$¥`t-H4-4.4,4.Ù/¥,Ù.	À^éâ–∞Ô0ÔàX[‹[\âÀ[éâ–[X[Ÿ›Y\…ﬂKX›]ôNû‹ùNâÙ$à4`4,4,t/¥`¥-IÀ^éâÒ,1gŸ2fIÀ[éâ–X›]ôIﬂK€€\]Yû‹ùNâÙ%Ù,4,¥-t`4b4dt/t/tbÙ-IÀ^éâ’[X[[[õq,qg…À[éâ–€€\]Y	ﬂ_JV⁄Ÿ^WV⁄LNãõ[ô›XYŸW_Ÿ^_O€‹[€èò
+Köõ⁄[ä	… N‹Ÿ[X›ùò[YO]ò[YN‹Ÿ[X›úŸ]]öXù]J	ÿ\öXK[Xô[	À
+‹ùNâÙ(t/¥`t`¥/¥cÙ/t.4-H4/¥aÙ-t`4-t-4.	À^éâ”∞Ìùò≤f[ö[à≤f^ö^^rf]IÀ[éâ‘]Y]YH›]IﬂJV⁄LNãõ[ô›XYŸW_	‘]Y]YH›]I N‹ô[Y[Xô\ì›€ô\ì›ô\ùöY]”[ŸJ
+NﬂBàù[ò›[€àôX€€ò⁄[SYôXﬁX€Tõ›‹ 
+^¬à€€ú›ôX€€ò⁄[O\õ›]OOû¬àô[Y[Xô\ìYôXﬁX€S\››]Jõ›]Kõ›]KõYôXﬁX€JN¬à€€ú››]O[YôXﬁX€S\››]\ÀôŸ]
+€€ù^Ÿ^J	€YôXﬁX€K[\›	Àõ›]JJN¬àYä\õ›]KõYôXﬁX€WŸ[òXõY\›]_›]Kúô]ö\⁄[€èSù[Xô\äõ›]KõYôXﬁX€OÀúô]ö\⁄[€èœÀLJJ\ô]\õàõ›]N¬àÀ»H›XÿŸ\‹Ÿù[XÿŸ\[òŸKÿ€‹›\ôHôXŸZ\ÿ[à›]ù[à[à€\à\›ô\‹€úŸKÇàô]\õàÀããúõ›]KYôXﬁX€NûÀããúõ›]KõYôXﬁX€Kããú›]_Kàããä…ÿXÿŸ\Y	À	ÿ€‹ŸY	◊Kö[ò€Y\ ›]Kú›]JOﬁ€Z\‹ŸYÿÿ[‹[ô[ôŒôò[Ÿ_NûﬂJ_N¬àN¬àõ›‹œ\õ›‹ÀõX\
+õ›œOúõ›Àô‹õ›\‹€›\òŸ\œÀõ[ô›ﬁÀããúôX€€ò⁄[Jõ› K‹õ›\‹€›\òŸ\Œúõ›Àô‹õ›\‹€›\òŸ\ÀõX\
+ôX€€ò⁄[J_NúôX€€ò⁄[Jõ› JN¬à€€ú›[ŸO\]Y]YS[ŸJ
+KX]⁄\œ\õ›]OOõ[ŸOOOIÿ[	ﬂ
+[ŸOOOIÿ€€\]Y	œ÷…ÿ€‹ŸY	À	Ÿ\€Z\‹ŸY	◊Kö[ò€Y\ õ›]KõYôXﬁX€OÀú›]JNàV…ÿ€‹ŸY	À	Ÿ\€Z\‹ŸY	◊Kö[ò€Y\ õ›]KõYôXﬁX€OÀú›]JIâàJõ›]KõYôXﬁX€WŸ[òXõY	âúõ›]KõYôXﬁX€OÀú›]OOOI›ÿZ][ô……âúõ›]KõYôXﬁX€Kö\◊⁄[òõ›[ôOOYò[ŸJJN¬àõ›‹œ\õ›‹Àôõ]X\
+õ›œOû¬àYä\õ›Àô‹õ›\‹€›\òŸ\œÀõ[ô›
+\ô]\õàX]⁄\ õ› O÷‹õ›◊Nñ◊N¬à€€ú›€›\òŸ\œ\õ›Àô‹õ›\‹€›\òŸ\Àôö[\äX]⁄\ N⁄Yä\€›\òŸ\Àõ[ô›
+\ô]\õà◊N⁄Yä€›\òŸ\Àõ[ô›OO\õ›Àô‹õ›\‹€›\òŸ\Àõ[ô›
+\ô]\õà‹õ›◊N¬àÀ»HX]⁄[ô»⁄Xõ[ô»]\›õ›ŸY\H€€\]Y€›]€⁄[ôÀ[€õHõ›]H\»Hÿ\ôô\ô\Ÿ[ù]]ôKÇà€€ú›ô\ô\Ÿ[ù]]ôO\€›\òŸ\Àôö[ô
+€›\òŸOOúÿ[YQX[Ÿ €›\òŸKõ› J_€›\òŸ\ÀúôYXŸJ
+]\›€›\òŸJOOä]Kú\úŸJ€›\òŸKõ\›€Y\‹ÿYŸWÿ]
+_
+Oä]Kú\úŸJ]\›õ\›€Y\‹ÿYŸWÿ]
+_
+O‹€›\òŸNõ]\›
+N¬àô]\õàﬁÀããúõ›Àããúô\ô\Ÿ[ù]]ôK‹õ›\‹€›\òŸ\Œú€›\òŸ\À[úôXYÿ€›[ùìX]õX^
+ããú€›\òŸ\ÀõX\
+€›\òŸOOìù[Xô\ä€›\òŸKù[úôXYÿ€›[ù
+_
+J_WN¬àJN¬àBàù[ò›[€à\]SYôXﬁX€S\›
+õ›]K›]Kúõ€R\›‹ûOYò[ŸJ^¬àYäúõ€R\›‹ûJ^¬à€€ú›ô]ö[›\œ[YôXﬁX€S\››]\ÀôŸ]
+€€ù^Ÿ^J	€YôXﬁX€K[\›	Àõ›]JJN¬àYä\õ›]KõYôXﬁX€WŸ[òXõY\›]_ô]ö[›\…âúô]ö[›\Àúô]ö\⁄[€èOO\›]Kúô]ö\⁄[€ââúô]ö[›\Àú›]OOO\›]Kú›]J^¬à\]TŸ[X›YX[Ÿ‘õ›‹ 
+N‹ô]\õé¬àBàBàô[Y[Xô\ìYôXﬁX€S\››]Jõ›]K›]JN‹ôX€€ò⁄[SYôXﬁX€Tõ›‹ 
+N‹ô[ô\îõ›‹ 
+N¬àBà€€ú›€€\]P[€‹OZŸ^OOä¬à€€ôö\õP€€\[ûNû‹ùNâÙ'Ù/¥/ÙbÙ`¥,4`¥c4`tc»4-Ù,4,¥-t`4b4.4`¥c4-4/àÿ€›[ùH4/Ù`4.4/tcÙ`¥bÙaH4-4.4,4.Ù/¥,Ù/¥,à4`H4`Ù.¥,4-Ù,4/t/t/¥.H4.¥/¥/4/Ù,4/t.4-t.O»4'Ù-t`4-t-4-Ù,4,¥-t`4b4-t/t.4-t/4`t-t`4,¥-t`4/Ù`4/¥,¥-t`4.4`à4/Ù`4.4,¥cÙ-Ù.¥`»4.4,4-4`4-t`H4.¥,4-¥-4/¥,Ù/à4-4.4,4.Ù/¥,Ù,à4't-H4/Ù`4/¥b4-t-4b4.4-H4/Ù`4/¥,¥-t`4.¥`»4.4/t/¥,¥bÙ-H4-4.4,4.Ù/¥,Ù.4/¥`t`¥,4/t`Ù`¥`tc»4,à4/¥aÙ-t`4-t-4.âÀ^éâÒgö\öÚf]2f[\rf\⁄H€[àÿ€›[ùHrfXù[Y[Zqg»X[‹]H[X[[[Xq'ÿH0Èÿ[1,qgÿ\O»Ÿ\ùô\à2f\àX[‹][à1g⁄\öÚf][öH≤fH0Ôùò[±,[±,H[ﬁ^XXÿ\Kà[ﬁ[XY[àŸpÈ€rf^rf[à≤fHY[öHX[‹[\à∞Ìùò≤fY2fHX[Xÿ\KâÀ[éâ’ûH»€€\]H\»ÿ€›[ùHXÿŸ\YX[Ÿ›Y\»⁄]H€€\[ûH[öœ»HŸ\ùô\à⁄[ô\öYûHXX⁄[ö»[ôX[Ÿ›YHYô\‹»ôYõ‹ôH€€\][ô»]àô]»X[Ÿ›Y\»[ô[ûH]òZ[ô\öYöXÿ][€à›^H‹[ãâﬂKà]Nû‹ùNâÙ'¥`¥/4-t`¥.4`¥c4,¥`t-H4-4.4,4.Ù/¥,Ù.4-Ù,4,¥-t`4b4dt/t/tbÙ/4.	À^éâ–∞Ô0ÔàX[‹[\±,H[X[[[õq,qg»qgÿ\≤f[2fIÀ[éâ”X\ö»[X[Ÿ›Y\»€€\]Y	ﬂKàÿY[ôŒû‹ùNâÙ'Ù`4/¥,¥-t`4cÙcà4-4/¥`t`¥`Ù/Ù/tbÙ-H4-4.4,4.Ù/¥,Ù.8†)âÀ^éâÒ£€0Èÿ][àX[‹[\à[ﬁ[±,[1,\∏†)âÀ[éâ–⁄X⁄⁄[ô»XÿŸ\‹⁄XõHX[Ÿ›Y\¯†)âﬂKà⁄X⁄⁄[ôŒû‹ùNâÙ'Ù`4/¥,¥-t`4-t/t/à4.4`t`¥/¥aÙ/t.4.¥/¥,éàÿ€›[ùKà4'Ù/¥.¥,4/t.4aÙ-t,Ù/à4/t-H4.4-Ù/4-t/t-t/t/ãâÀ^éâ÷[ﬁ[±,[q,qg»rf[ò≤f[2f\éàÿ€›[ùKà2f[2fHpÈ»≤fH2f^Zqg€rf^ZXãâÀ[éâ‘€›\òŸ\»⁄X⁄ŸYàÿ€›[ùKàõ›[ô»⁄[ôŸYY]âﬂKà\Z[ôŒû‹ùNâÙ%Ù,4,¥-t`4b4-t/t/éàŸ€ô_Kà4'¥`t`¥,4.Ù/¥`tc4/Ù`4/¥,¥-t`4.4`¥cà‹ô[XZ[ö[ôﬂKâÀ^éâ’[X[[[ô1,NàŸ€ô_KàX[[éà‹ô[XZ[ö[ôﬂKâÀ[éâ–€€\]YàŸ€ô_Kàô[XZ[ö[ôŒà‹ô[XZ[ö[ôﬂKâﬂKà€€ôö\õNû‹ùNâÙ%Ù,4,¥-t`4b4.4`¥cÿ€›[ùH4.4`t`¥/¥aÙ/t.4.¥/¥,à4-4.4,4.Ù/¥,Ù/¥,à4,¥/à4,¥`t-t.H4-4/¥`t`¥`Ù/Ù/t/¥.H4/¥aÙ-t`4-t-4.
+4a4.4.Ùc4`¥`4b»4/t-H4`ÙaÙ.4`¥bÙ,¥,4c¥`¥`tc O»4$t`Ù-4`Ù`à4-Ù,4,¥-t`4b4-t/tb»4`¥/¥.Ùc4.¥/à4/Ù`4.4/tcÙ`¥bÙ-H4,¥,4/4.4-4.4,4.Ù/¥,Ù.à4't/¥,¥bÙ-H4-4.4,4.Ù/¥,Ù.4/t-H4.4-Ù/4-t/tcÙ`¥`tcÀà4)Ù`Ù-¥.4-H4/Ù`4.4/tcÙ`¥bÙ-H4-4.4,4.Ù/¥,Ù.4/t-H4.4-Ù/4-t/tcÙ`¥`tcÀà4't-t/Ù`4/¥aÙ.4`¥,4/t/tbÙ-H4`t/¥/¥,tbt-t/t.4c»4/¥`t`¥,4/t`Ù`¥`tc»4/t-t/Ù`4/¥aÙ.4`¥,4/t/tbÙ/4.âÀ^éâ–∞Ô0Ôà2f[0Èÿ][à∞Ìùò≤fY2fHÿ€›[ùHX[‹Hrf[ò≤f^ZH[X[[[úÒ,[à
+ö[õ2f\à≤f^≤f\≤fH[1,[õq,\äO»X[±,^àrfXù[]^Z[ö^àX[‹[\à[X[[[òXÿ\KàY[öHX[‹[\à2f^Zqg€rf^rfXÚfZÀàòqg‹X[\±,[±,[àrfXù[]^ZHX[‹[\à≤fHﬁ[õX[q,qg»ÿ^q'ÿX€\à2f^Zqg€rf^rfXÚfZÀâÀ[éâ–€€\]Hÿ€›[ùHX[Ÿ›YH€›\òŸ\»X‹õ‹‹»[›\àXÿŸ\‹⁄XõH]Y]YH
+ö[\ú»Y€õ‹ôY
+O»€õHX[Ÿ›YH€›\òŸ\»XÿŸ\YûH[›H⁄[ôH€€\]Yàô]»][\»⁄[õ›⁄[ôŸKà][\»XÿŸ\YûH›\ú»[ô[úôXY€›[ù\ú»⁄[õ›⁄[ôŸKâﬂKà€ôNû‹ùNâÙ%Ù,4,¥-t`4b4-t/t/éàŸ€ô_Kà4'Ù`4/¥/Ù`Ùbt-t/t/à4.4-Àt-Ù,4.4-Ù/4-t/t-t/t.4.H4.4.Ù.4-4/¥`t`¥`Ù/Ù,à‹⁄⁄\YKà4't-H4/Ù/¥-4`¥,¥-t`4-¥-4-t/t/éà›[ö€õ›€üKà4't-H4/¥,t`4,4,t/¥`¥,4/t/éà‹ô[XZ[ö[ôﬂKâÀ^éâ’[X[[[ô1,NàŸ€ô_Kà2f^Zqg⁄Z€Z»≤fHXH⁄\öqg»ÚfX≤fXö[ô2f[àù\ò^1,[1,Nà‹⁄⁄\YKà2f\Ÿ\[2f[õrfYNà›[ö€õ›€üKà1,1g€2f[õrfYNà‹ô[XZ[ö[ôﬂKâÀ[éâ–€€\]YàŸ€ô_Kà⁄⁄\YYù\à⁄[ôŸ\»‹àXÿŸ\‹»ô\›öX›[€úŒà‹⁄⁄\YKà[ò€€ôö\õYYà›[ö€õ›€üKàõ›õÿŸ\‹ŸYà‹ô[XZ[ö[ôﬂKâﬂKà[ù\úù\Yû‹ùNâÙ'¥/Ù-t`4,4a¥.4c»4/Ù`4-t`4,¥,4/t,à4(t/¥at`4,4/t-t/t/éàŸ€ô_Kà4'Ù`4/¥/Ù`Ùbt-t/t/éà‹⁄⁄\YKà4(4-t-Ù`Ù.Ùc4`¥,4`à4/t-H4/Ù/¥-4`¥,¥-t`4-¥-4dt/Nà›[ö€õ›€üKà4't-H4/¥,t`4,4,t/¥`¥,4/t/éà‹ô[XZ[ö[ôﬂKà4'¥,t/t/¥,¥.4`¥-H4`t/Ù.4`t/¥.à4/Ù-t`4-t-4/t/¥,¥/¥.H4/Ù/¥/ÙbÙ`¥.¥/¥.KâÀ^éâÒ£€rf[^^X]^X[ô1,\±,[1,Kàÿ^[±,[1,NàŸ€ô_Kàù\ò^1,[1,Nà‹⁄⁄\YKà2f\Ÿ\[2f[õrfYNà›[ö€õ›€üKà1,1g€2f[õrfYNà‹ô[XZ[ö[ôﬂKàY[öY2f[àÚfZ]rf^ô2f[à2f]ù≤f[⁄^XZ1,[±,HY[ö[2f^Z[ãâÀ[éâ”‹\ò][€à[ù\úù\Yàÿ]ôYàŸ€ô_Kà⁄⁄\Yà‹⁄⁄\YKà[ò€€ôö\õYYà›[ö€õ›€üKàõ›õÿŸ\‹ŸYà‹ô[XZ[ö[ôﬂKàôYúô\⁄H\›ôYõ‹ôHûZ[ô»YÿZ[ãâﬂKà^€YYû‹ùNâÙ't-H4,¥.¥.Ùc¥aÙ-t/t/à4,à4/¥/Ù-t`4,4a¥.4céàŸ^€YYH
+4/t-t`à4,¥at/¥-4cÙbt-t,Ù/à4`t/¥/¥,tbt-t/t.4cŒà€õ“[òõ›[ôN»4/Ù`4.4/tcÙ`¥/à4-4`4`Ù,Ù.4/4`t/¥`¥`4`Ù-4/t.4.¥/¥/à€›\ì›€ô\üN»4-4-t.t`t`¥,¥.4-H4/t-t-4/¥`t`¥`Ù/Ù/t/éà›[ò]òZ[Xõ_JKà4+t`¥.4-4.4,4.Ù/¥,Ù.4/t-H4.4-Ù/4-t/t-t/tbÀâÀ^éâÒ£€rf[^^X]H^[Y[rfYNàŸ^€YYH
+Úf[2f[àY\ÿZà[ﬁ\éà€õ“[òõ›[ôN»òqg‹XH2f[rfZŸqg»rfXù[YXéà€›\ì›€ô\üN»2f[rf[^^X]2f[0Èÿ][à^Z[à›[ò]òZ[Xõ_JKàùHX[‹[\à2f^ZqgŸ\ö[rfYKâÀ[éâ”õ›[ò€YY[à\»‹\ò][€éàŸ^€YYH
+õ»[ò€€Z[ô»Y\‹ÿYŸNà€õ“[òõ›[ôN»XÿŸ\YûH[õ›\à[\ﬁYYNà€›\ì›€ô\üN»X›[€à[ò]òZ[XõNà›[ò]òZ[Xõ_JKà\ŸHX[Ÿ›Y\»Ÿ\ôHõ›⁄[ôŸYâﬂKà[\Nû‹ùNâÙ't-t`à4-4/¥`t`¥`Ù/Ù/tbÙaH4-4.4,4.Ù/¥,Ù/¥,à4-4.Ùc»4-Ù,4,¥-t`4b4-t/t.4cÀâÀ^éâ’[X[[[X\H0Ô0ÈÔà2f[0Èÿ][àX[‹H[ﬁ\ãâÀ[éâ”õ»[Y⁄XõHX[Ÿ›Y\»»€€\]KâﬂKà[Z]û‹ùNâÙ't-H4`Ù-4,4.Ù/¥`tc4/Ù/¥.Ù`ÙaÙ.4`¥c4/Ù/¥.Ù/t`Ùcà4/¥aÙ-t`4-t-4cà4't.4aÙ-t,Ù/à4/t-H4.4-Ù/4-t/t-t/t/ãâÀ^éâ’[H∞Ìùò≤f[öH2f[2fH]rfZ»pÔZÔà€XY1,KàpÈ»≤fH2f^Zqg€rfYKâÀ[éâ–€›[õ›ÿùZ[àH€€\]H]Y]YKàõ›[ô»⁄[ôŸYâﬂBàV⁄Ÿ^WOÀñ⁄LNãõ[ô›XYŸW_Ÿ^JN¬àù[ò›[€à€€\]P[õ›XŸJ^
+^ÿ€€ú›õŸOI
+	€‹\ò]‹êù[–€€\][€î›]\… N⁄YäõŸJ^€õŸKù^€€ù[ù]^	…Œ€õŸKöY[èH]^ﬂ_Bà]€€\]P[ù\ﬁOYò[ŸN¬à\ﬁ[ò»ù[ò›[€à€€\]P[X[Ÿ‹ 
+^¬à€€ú›ù]€èI
+	€‹\ò]‹ê€€\]P[	 N¬àYä€€\]P[ù\ﬁ_Z\‘öY⁄
+	ŸX[Ÿ‹… J\ô]\õé¬à€€ú››€ô\èZY[ù]JY[Xô\äKô\ú⁄[€èY\ÿ⁄›\úô[ùJ
+OOõ›€ô\èOOZY[ù]JY[Xô\äIâùô\ú⁄[€èOOY\ÿ⁄	âö\‘öY⁄
+	ŸX[Ÿ‹… N¬à€€\]P[ù\ﬁO]ùYNÿù]€ãô\ÿXõY]ùYN¬à]€ôOL⁄⁄\YL[ö€õ›€èLô[XZ[ö[ôœL\Z[ôœYò[ŸK€€\[ûQÿ]OYò[ŸN¬à€€ú›^€YY^€õ“[òõ›[ôå›\ì›€ô\éå[ò]òZ[XõNå€€\[ûNåõ‘ô\NåN¬à]€€\]YöY]œ[ù[¬à€€ú›^€\⁄[€î›[[X\ûOJ
+OOò€€\]P[€‹J	Ÿ^€YY	 Kúô\XŸJ	ﬁŸ^€YYIÀ›ö[ô ÿöôX›ùò[Y\ ^€YY
+KúôYXŸJ
+KäOOòJÿã
+JJKúô\XŸJ	ﬁ€õ“[òõ›[ôIÀ›ö[ô ^€YYõõ“[òõ›[ô
+JKúô\XŸJ	ﬁ€›\ì›€ô\üIÀ›ö[ô ^€YYõ›\ì›€ô\äJKúô\XŸJ	ﬁ›[ò]òZ[Xõ_IÀ›ö[ô ^€YYù[ò]òZ[XõJJN¬à€€ú›⁄]^€\⁄[€úœ]^Où^
+…»	 Ÿ^€\⁄[€î›[[X\ûJ
+J¬à
+^€YYò€€\[ûO…»	 ÿ€€\[ûP€‹ŸU^
+	ÿù[–⁄⁄XŸI Kúô\XŸJ	ﬁÿ€›[ùIÀ›ö[ô ^€YYò€€\[ûJJNâ… J¬à
+^€YYõõ‘ô\O…»	 ÿ€€\[ûP€‹ŸU^
+	ÿù[’ÿZ][ô… Kúô\XŸJ	ﬁÿ€›[ùIÀ›ö[ô ^€YYõõ‘ô\JJNâ… N¬àû^¬à€€\]P[õ›XŸJ€€\]P[€‹J	€ÿY[ô… JN¬àÀ»€ò\⁄›]ô\ûHYŸHôYõ‹ôH\⁄⁄[ô»õ‹à€€ôö\õX][€ãàô]ô\àô]⁄[‹ôBàÀ»ÿ[ôY]\»Yù\à\õ›ò[àô]»\úö]ò[»]\›õ›õ⁄[à\»‹\ò][€ãÇà€€ú›õ›]\œ[ô]»X\
+
+KŸôúŸ]œ[ô]»Ÿ]
+
+N€]ŸôúŸ]L¬à⁄[JŸôúŸ]OO[ù[
+^¬àYäX›\úô[ù
+
+J\ô]\õé¬àYäŸôúŸ]Àö\ ŸôúŸ]
+_ŸôúŸ]Àú⁄^ôOèLL
+]õ›»\úõ‹ä€€\]P[€‹J	€[Z]	 JN¬àŸôúŸ]ÀòY
+ŸôúŸ]
+N¬à€€ú›YŸOX]ÿZ]\J	ŸX[Ÿ‹œ… €ô]»TìŸX\ò⁄\ò[\ €ŸôúŸ]€€\][€ó‹ô]öY]ŒåKYôXﬁX€NâÿX›]ôIﬂJJN¬àYäX›\úô[ù
+
+J\ô]\õé¬àYäYŸKò€€\][€ó‹ô]öY]»OO]ùYJ]õ›»\úõ‹ä€€\]P[€‹J	€[Z]	 JN¬àõ‹ä€€ú›õ›»ŸàYŸKôX[Ÿ‹ﬂ◊JYõ‹ä€€ú›õ›]HŸàõ›Àô‹õ›\‹€›\òŸ\œÀõ[ô›‹õ›Àô‹õ›\‹€›\òŸ\Œñ‹õ›◊J^¬àYäõ›]Kúõ›öY\èOOIÿ€€õôX›	…âúõ›]KõYôXﬁX€WŸ[òXõY	âñ…›ÿZ][ô…À	ÿXÿŸ\Y	◊Kö[ò€Y\ õ›]KõYôXﬁX€OÀú›]JJ\õ›]\ÀúŸ]
+X[Ÿ“Ÿ^Jõ›]JKõ›]JN¬àBà€€\]P[õ›XŸJ€€\]P[€‹J	ÿ⁄X⁄⁄[ô… Kúô\XŸJ	ﬁÿ€›[ùIÀ›ö[ô õ›]\Àú⁄^ôJJJN¬àŸôúŸ]\YŸKõô^€ŸôúŸ]œ€ù[¬àBà€€ú›ÿ[ôY]\œV◊N¬àõ‹ä€€ú›õ›]HŸàõ›]\Àùò[Y\ 
+J^¬àYäX›\úô[ù
+
+J\ô]\õé¬àÀ»ô\\ò][€à\Ÿ\»HŸ\ùô\â‹»ôXY[€õK]]‹ö^ôYò]⁄€ò\⁄›ÇàÀ»^\›[ô»]]][€ú»›[ôX⁄X⁄»›€ô\ú⁄\€›\òŸH‹ò[ù»[ô⁄Ÿ[úÀÇà€€ú›úô\⁄\õ›]K›]OYúô\⁄ÀõYôXﬁX€N¬àYäYúô\⁄õYôXﬁX€WŸ[òXõYSù[Xô\ãö\“[ùYŸ\ä›]OÀúô]ö\⁄[€äJ^Ÿ^€YYù[ò]òZ[XõJ Œÿ€€ù[ùYNﬂBàYä›]Kòù[◊ÿ€€\[ûWŸÿ]JX€€\[ûQÿ]O]ùYN¬àYä›]Kòù[◊ÿ€€\[ûWŸÿ]OOOIÿ⁄€‹ŸI ^Ÿ^€YYò€€\[ûJ Œÿ€€ù[ùYNﬂBàYä›]Kòù[◊ÿ€€\[ûWŸÿ]OOOI€õ◊‹ô\W‹Ÿ\\ò]I ^Ÿ^€YYõõ‘ô\J Œÿ€€ù[ùYNﬂBàYä›]Kú›]OOOI›ÿZ][ô……âä›]Kòù[◊›ÿZ][ôœOO]ùY_›]Kõõ◊‹ô\W€ôYYYOO]ùY_
+J	ÿù[◊›ÿZ][ô…»[à›]JIâú›]Kòÿ[óŸ\€Z\‹œOO]ùYJJJ^Ÿ^€YYõõ‘ô\J Œÿ€€ù[ùYNﬂBà€€ú›X›[€è\›]Kú›]OOOIÿXÿŸ\Y	…âú›]Kòÿ[óÿ€‹ŸIâî›ö[ô ›]Kõ‹\ò]‹ó⁄Y
+OOOT›ö[ô Y[Xô\ãù[Y‹ò[W⁄Y
+O…ÿ€‹ŸIŒõù[¬àYäXX›[€ä^¬àYä›]Kú›]OOOI›ÿZ][ô……âú›]Kö\◊⁄[òõ›[ôOOYò[ŸJY^€YYõõ“[òõ›[ô
+ Œ¬à[ŸHYä›]Kú›]OOOIÿXÿŸ\Y	…âî›ö[ô ›]Kõ‹\ò]‹ó⁄Y
+HOOT›ö[ô Y[Xô\ãù[Y‹ò[W⁄Y
+JY^€YYõ›\ì›€ô\ä Œ¬à[ŸH^€YYù[ò]òZ[XõJ Œ¬à€€ù[ùYN¬àBàÿ[ôY]\Àú\⁄
+‹õ›]Nôúô\⁄^[ÿYû‹õ›öY\éôúô\⁄úõ›öY\ã⁄[õô[⁄Yôúô\⁄ò⁄[õô[⁄Y€€ùô\úÿ][€ó⁄Yôúô\⁄ò€€ùô\úÿ][€ó⁄YXY⁄Yôúô\⁄õXY⁄YX›[€ã^X›Y‹ô]ö\⁄[€éú›]Kúô]ö\⁄[€ãô\]Y\›⁄Yò‹û\Àúò[ô€UURQ
+
+__JN¬àBàYäX›\úô[ù
+
+J\ô]\õé¬àYäXÿ[ôY]\Àõ[ô›
+^ÿ€€\]P[õ›XŸJ⁄]^€\⁄[€ú €€\]P[€‹J	Ÿ[\I JJN‹ô]\õéﬂBàYä]⁄[ô›Àò€€ôö\õJ⁄]^€\⁄[€ú €€\]P[€‹J€€\[ûQÿ]O…ÿ€€ôö\õP€€\[ûIŒâÿ€€ôö\õI Kúô\XŸJ	ﬁÿ€›[ùIÀ›ö[ô ÿ[ôY]\Àõ[ô›
+JJJJ^ÿ€€\]P[õ›XŸJ	… N‹ô]\õéﬂBà\Z[ôœ]ùYN‹ô[XZ[ö[ôœXÿ[ôY]\Àõ[ô›¬àõ‹ä€€ú›‹õ›]K^[ÿYHŸàÿ[ôY]\ ^¬àYäX›\úô[ù
+
+J\ô]\õé¬àô[XZ[ö[ôÀKN¬à€€\]P[õ›XŸJ€€\]P[€‹J	ÿ\Z[ô… Kúô\XŸJ	ﬁŸ€ô_IÀ›ö[ô €ôJJKúô\XŸJ	ﬁ‹ô[XZ[ö[ôﬂIÀ›ö[ô ô[XZ[ö[ô ÃJJJN¬àû^¬àÀ»H^\›[ô»]]][€àÿ⁄‹»[ôôX⁄X⁄‹»\õZ\‹⁄[€úÀô]ö\⁄[€à[ôàÀ»[òõ›[ôQ[ô‹ö]\»]»›€àY[\›[ùôXŸZ\[ô]Y]ôX€‹ôÇà€€ú›ô\›[X]ÿZ]\J	ŸX[Ÿ‹◊€YôXﬁX€IÀ	‘‘’	À^[ÿY
+N¬àYäX›\úô[ù
+
+J\ô]\õé¬àYä\ô\›[õYôXﬁX€_ô\›[õYôXﬁX€Kú›]HOOIÿ€‹ŸY	ﬂSù[Xô\ãö\“[ùYŸ\äô\›[õYôXﬁX€Kúô]ö\⁄[€ä_ô\›[õYôXﬁX€Kúô]ö\⁄[€è\^[ÿYô^X›Y‹ô]ö\⁄[€ä^›[ö€õ›€ä ŒÿúôXZŒﬂBà€ôJ Œ›\]SYôXﬁX€S\›
+õ›]Kô\›[õYôXﬁX€JN¬àYäÿ[YQX[Ÿ õ›]K›\úô[ùX[Ÿ Iâìù[Xô\ä›\úô[ùX[ŸÀõYôXﬁX€OÀúô]ö\⁄[€èœÀLJO\ô\›[õYôXﬁX€Kúô]ö\⁄[€ä^¬àYä›\úô[ùYŸJ^¬à›\úô[ùX[Ÿœ^Àããò›\úô[ùX[ŸÀÿ[ó‹Ÿ[ôôò[ŸKYôXﬁX€NûÀããò›\úô[ùX[ŸÀõYôXﬁX€Kããúô\›[õYôXﬁX€Kÿ[óÿ€‹ŸNôò[ŸKÿ[ó›ò[úŸô\éôò[Ÿ__N¬à›\úô[ùYŸKôX[ŸœX›\úô[ùX[ŸŒ‹ô[ô\ëX[Ÿ ›\úô[ùYŸK‹›\ô\‹‘ôXYùùY_JN¬à€€\]YöY]œ^‹õ›]Nò›\úô[ùX[ŸÀô]ö\⁄[€éõ‹[îô]ö\⁄[€ãŸ\öX[ôX[Ÿ‘ôXYŸ\öX[N¬àBàBàXÿ]⁄
+\úõ‹ä^¬àYäX›\úô[ù
+
+J\ô]\õé¬àYä\úõ‹ãú›]\œOOMåââúõ›]KõYôXﬁX€OÀòù[◊ÿ€€\[ûWŸÿ]OOOI‹ô[[öŸY›[ùô\öYöYY	 Y^€YYò€€\[ûJ Œ¬à[ŸHYäÕÀWKö[ò€Y\ \úõ‹ãú›]\ J\⁄⁄\Y
+ Œ¬à[ŸH›[ö€õ›€ä ŒÿúôXZŒﬂHÀ»ô]€‹ö»[XöY›Z]Nà»õ›õ[ôHô]ûKÇàBàBàYä›\úô[ù
+
+JX€€\]P[õ›XŸJ⁄]^€\⁄[€ú €€\]P[€‹J[ö€õ›€è…⁄[ù\úù\Y	ŒâŸ€ôI Kúô\XŸJ	ﬁŸ€ô_IÀ›ö[ô €ôJJKúô\XŸJ	ﬁ‹⁄⁄\YIÀ›ö[ô ⁄⁄\Y
+JKúô\XŸJ	ﬁ›[ö€õ›€üIÀ›ö[ô [ö€õ›€äJKúô\XŸJ	ﬁ‹ô[XZ[ö[ôﬂIÀ›ö[ô ô[XZ[ö[ô JJJN¬àXÿ]⁄
+\úõ‹ä^⁄Yä›\úô[ù
+
+JX€€\]P[õ›XŸJ\Z[ôœ›⁄]^€\⁄[€ú €€\]P[€‹J	⁄[ù\úù\Y	 Kúô\XŸJ	ﬁŸ€ô_IÀ›ö[ô €ôJJKúô\XŸJ	ﬁ‹⁄⁄\YIÀ›ö[ô ⁄⁄\Y
+JKúô\XŸJ	ﬁ›[ö€õ›€üIÀ›ö[ô [ö€õ›€äÃJJKúô\XŸJ	ﬁ‹ô[XZ[ö[ôﬂIÀ›ö[ô ô[XZ[ö[ô JJNô\úõ‹ãõY\‹ÿYŸJNﬂBàö[ò[^¬à€€\]P[ù\ﬁOYò[ŸN⁄Yäù]€ãö\–€€õôX›Y
+Xù]€ãô\ÿXõYYò[ŸN¬àYä€€\]YöY] ]õ⁄YôYúô\⁄€€\]YöY]–X›[€ú €€\]YöY]À›\úô[ù
+N¬àBàBà\ﬁ[ò»ù[ò›[€àôYúô\⁄€€\]YöY]–X›[€ú öY]À›\úô[ù
+^¬àÀ»HôXŸZ\õ›ô\»Hò[ú⁄][€ãõ›úô\⁄\õZ\‹⁄[€úÀàô]öY]ôH€õBàÀ»HŸ[X›Yõ›]I‹»ÿ\Xö[]H[ôX]ôH\›‹ûK‹ÿ‹õ€‹ô[Z[ô\ú»[€ôKÇà€€ú›ô]ö\⁄[€è]öY]Àúõ›]KõYôXﬁX€Kúô]ö\⁄[€é¬à€€ú›ÿ[YOJ
+OOò›\úô[ù
+
+Iâö[ëX[Ÿ‹’öY] 
+IâÇàÿ[YQX[Ÿ ›\úô[ùX[ŸÀöY]Àúõ›]JIâò›\úô[ùYŸIâÇàöY]Àúô]ö\⁄[€èOO[‹[îô]ö\⁄[€ââùöY]ÀúŸ\öX[OOYX[Ÿ‘ôXYŸ\öX[	âÇà›\úô[ùX[ŸÀõYôXﬁX€OÀúô]ö\⁄[€èOO\ô]ö\⁄[€é¬àYä\ÿ[YJ
+J\ô]\õé¬àû^¬à€€ú›úô\⁄J]ÿZ]\J	ŸX[Ÿ‹À⁄\›‹ûO… ŸX[Ÿ›YR\›‹ûT]Y\ûJöY]Àúõ›]JJJOÀôX[ŸŒ¬àYä\ÿ[YJ
+_\ÿ[YQX[Ÿ úô\⁄öY]Àúõ›]J_úô\⁄õYôXﬁX€OÀúô]ö\⁄[€àOO\ô]ö\⁄[€üàúô\⁄õYôXﬁX€OÀú›]HOO]öY]Àúõ›]KõYôXﬁX€Kú›]J\ô]\õé¬à€€ú››\ù‹›I
+	€‹\ò]‹êXÿŸ\X›[€â Kö[X\ûR‹›I
+	€‹\ò]‹îö[X\ûPX›[€â N¬àYä\›\ù‹›\ö[X\ûR‹›
+\ô]\õé¬à€€ú›Z\‹⁄[ôœ[ô]»Ÿ]
+
+N¬àYäúô\⁄õYôXﬁX€Kòÿ[ó‹›\ùOO]ùYIâà\›\ù‹›ú]Y\ûTŸ[X›‹ä	÷Ÿ]K[‹\ò]‹ã[YôXﬁX€OHú›\ùóI J[Z\‹⁄[ôÀòY
+	‹›\ù	 N¬à€€ú›ò[úŸô\ìô]œXÿ[î⁄YXò\ïò[úŸô\äúô\⁄
+IâàI
+	€‹\ò]‹î⁄YXò\ïò[úŸô\â N¬àYä[Z\‹⁄[ôÀú⁄^ôIâà]ò[úŸô\ìô] \ô]\õé¬àÿöôX›ò\‹⁄Y€ä›\úô[ùX[ŸÀõYôXﬁX€Kÿÿ[ó‹›\ùôúô\⁄õYôXﬁX€Kòÿ[ó‹›\ùÿ[ó›ò[úŸô\éôúô\⁄õYôXﬁX€Kòÿ[ó›ò[úŸô\üJN¬à›\úô[ùYŸKôX[ŸœX›\úô[ùX[ŸŒ¬àYäò[úŸô\ìô] \ô[ô\ëX[Ÿ ›\úô[ùYŸK‹›\ô\‹‘ôXYùùY_JN¬à[ŸHô[ô\ìYôXﬁX€PX›[€ú ›\úô[ùX[ŸÀö[X\ûR‹›Z\‹⁄[ô N¬àXÿ]⁄ﬂHÀ»ŸY\X›[€ú»\ÿXõY[ù[HŸ\ùô\à€€ôö\õ\»[KÇàBà]€‹ŸSYôXﬁX€S[Ÿ[J
+OOûﬂN¬àù[ò›[€àô[[›ôSYôXﬁX€QX[Ÿ õ›]J^¬àX[Ÿ‘YŸPÿX⁄Kô[]JYŸPÿX⁄RŸ^Jõ›]JJN¬àõ‹ôŸ]X[Ÿ‘ô]öY] õ›]JN¬àõ›‹œ\õ›‹Àôö[\äõ›œOà\ÿ[YQX[Ÿ õ›Àõ›]JJN¬àYäÿ[YQX[Ÿ Ÿ[X›YX[ŸÀõ›]JJ^‹Ÿ[X›YX[Ÿœ[ù[‹Ÿ[X›YX[Ÿ”›€ô\èI…ŒﬂBàYäÿ[YQX[Ÿ öY]‘ô]\õëX[ŸÀõ›]JJ^›öY]‘ô]\õëX[Ÿœ[ù[›öY]‘ô]\õëX[Ÿ”›€ô\èI…ŒﬂBàYäÿ[YQX[Ÿ ›\úô[ùX[ŸÀõ›]JJ^¬à€‹ŸQX[Ÿ ùYKùYJN¬à€€ú››]O^Àããö\›‹ûKú›]_NŸõ‹ä€€ú›Ÿ^HŸà…€‹\ò]‹ëX[Ÿ…À	€‹\ò]‹ëX[Ÿ”›€ô\âÀ	€‹\ò]‹ëX[Ÿ“\›‹ûQ[ùûIÀ	€‹\ò]‹í[\â◊JY[]H›]V⁄Ÿ^WN⁄\›‹ûKúô\XŸT›]J›]K	… N¬àBà[\ëòYùÀô[]J€€ù^Ÿ^J	⁄[\âÀõ›]JJN¬àõ‹ä€€ú›⁄[ôŸà…ŸòYù	À	⁄[ò€€Z[ôÀXÿ\ŸKYòYù	◊J]û^‹Ÿ\‹⁄[€î›‹òYŸKúô[[›ôR][J€€ù^Ÿ^J⁄[ôõ›]JJNﬂXÿ]⁄ﬂBà€‹ŸSYôXﬁX€S[Ÿ[
+
+N¬àYä	
+	€‹\ò]‹îõ›‹… J\ô[ô\îõ›‹ 
+N¬àBà€€ú›ô[[›ò[€‹OJ
+OOä¬àùNû€Xô[âÙ(Ù-4,4.Ù.4`¥c4-4.4,4.Ù/¥,…À€€ôö\õNâÙ(Ù,t`4,4`¥c4ct`¥/¥`à4-4.4,4.Ù/¥,»4.4-»4`t/Ù.4`t.¥,4/t,4,¥bÙ,t`4,4/t/t/¥/4.¥,4/t,4.Ù-O»4'Ù-t`4-t/Ù.4`t.¥,4`t/¥at`4,4/t.4`¥`tcÀà4't/¥,¥/¥-H4`t/¥/¥,tbt-t/t.4-H4.¥.Ù.4-t/t`¥,4,¥-t`4/tdt`à4-4.4,4.Ù/¥,»4,à4`t/Ù.4`t/¥.ãâÀ€ôNâÙ%4.4,4.Ù/¥,»4`Ù-4,4.Ùdt/H4.4-»4`t/Ù.4`t.¥,âÀòZ[YâÙ't-H4`Ù-4,4.Ù/¥`tc4/Ù/¥-4`¥,¥-t`4-4.4`¥c4`Ù-4,4.Ù-t/t.4-H4-4.4,4.Ù/¥,Ù,âﬂKà^éû€Xô[â—X[‹]H⁄[	À€€ôö\õNâ–ùHX[‹HŸpÈ⁄[Zqg»ÿ[ò[1,[à⁄^XZ1,\Ò,[ô[à⁄[[ú⁄[è»X^±,qg€XHÿ^[±,[Xÿ\KàpÔ1g›2f\ö[ö[àY[öHY\ÿZ±,HX[‹]H⁄^XZ1,^XHX^]\òXÿ\KâÀ€ôNâ—X[‹H⁄^XZ1,Y[à⁄[[ôKâÀòZ[Yâ—X[‹][à⁄[[õrf\⁄H2f\Ÿ\[2f[õrfYKâﬂKà[éû€Xô[â—[]H€€ùô\úÿ][€âÀ€€ôö\õNâ‘ô[[›ôH\»€€ùô\úÿ][€àúõ€HHŸ[X›Y⁄[õô[8†&\»\›»H\›‹ûH⁄[ôHŸ\àHô]»›\›€Y\àY\‹ÿYŸH⁄[úö[ô»]òX⁄ÀâÀ€ôNâ–€€ùô\úÿ][€àô[[›ôYúõ€HH\›âÀòZ[Yâ–€€ùô\úÿ][€àô[[›ò[€›[õ›ôH€€ôö\õYYâﬂBàV⁄LNãõ[ô›XYŸWJN¬àù[ò›[€àô[[›ò[ù]€äõ›]KY[ùKÿ[YJ^¬à€€ú›ù]€èYÿ›[Y[ùò‹ôX]Q[[Y[ù
+	ÿù]€â N¬àù]€ãù\OIÿù]€âŒÿù]€ãò€\‹”ò[YOIŸ[ôŸ\âŒÿù]€ãô]\Ÿ]õ‹\ò]‹îô[[›ôQX[ŸœI›ùYIŒ¬àù]€ãù^€€ù[ù\ô[[›ò[€‹J
+KõXô[¬à€€ú››€ô\èZY[ù]JY[Xô\äN¬à]ô\]Y\›Y¬àù]€ãõ€ò€X⁄œX\ﬁ[ò 
+OOû¬àYäù]€ãô\ÿXõY\ÿ[YJ
+_]⁄[ô›Àò€€ôö\õJô[[›ò[€‹J
+Kò€€ôö\õJJ\ô]\õé¬àô\]Y\›YH‹û\Àúò[ô€UURQ
+
+N¬àù]€ãô\ÿXõY]ùYN¬à€€ú›õ€Ÿè^‹õ›öY\éúõ›]Kúõ›öY\ã⁄[õô[⁄Yúõ›]Kò⁄[õô[⁄Y€€ùô\úÿ][€ó⁄Yúõ›]Kò€€ùô\úÿ][€ó⁄YXY⁄Yúõ›]KõXY⁄YN¬àû^¬à€€ú›ô\›[X]ÿZ]\J	ŸX[Ÿ‹À‹ô[[›ôIÀ	‘‘’	ÀÀããúõ€Ÿãô\]Y\›⁄Yúô\]Y\›Y€€ôö\õYYùùY_JN¬àYä\ô\›[Àúô[[›ôYÿöôX›öŸ^\ õ€ŸäKú€€YJŸ^OOî›ö[ô ô\›[⁄Ÿ^WJHOOT›ö[ô õ€Ÿñ⁄Ÿ^WJJJ]õ›»\úõ‹ä	⁄[ùò[Y‹ôXŸZ\	 N¬àYä›€ô\àOOZY[ù]JY[Xô\äJ\ô]\õé¬àY[ùKõ‹[èYò[ŸN¬à\›ô]ö\⁄[€ä Œ€\›õY⁄[ù[€\›\›]L¬àô[[›ôSYôXﬁX€QX[Ÿ õ›]JN¬à]ÿZ]ôYúô\⁄
+ò[ŸKò[ŸK‹›\ô\‹‘ôXYùùY_JN¬àYä›€ô\èOOZY[ù]JY[Xô\äJ[õ›XŸJô[[›ò[€‹J
+Kô€ôJN¬àXÿ]⁄
+\úõ‹ä^¬àYäÿ[YJ
+JI
+	€‹\ò]‹ê⁄]\úõ‹â Kù^€€ù[ùY\úõ‹ãú›]\œOOMœ›
+	€õ–XÿŸ\‹… Núô[[›ò[€‹J
+KôòZ[Y¬àYö[ò[^⁄Yäù]€ãö\–€€õôX›Y
+Xù]€ãô\ÿXõYYò[ŸNﬂBàN¬àô]\õàù]€é¬àBàù[ò›[€à⁄›”YôXﬁX€Uò[úŸô\îôXŸZ\
+õ›]K]ô[ù
+^¬àÀ»õ‹H€õ›]H[ô]»Y\‹ÿYŸ\»ôYõ‹ôH⁄›⁄[ô»H€€ôö\õYY[ôŸôãÇàô[[›ôSYôXﬁX€QX[Ÿ õ›]JN¬àYä]ô[ùÀö⁄[ôOOI›ò[úŸô\âﬂ]ò[Y‹\ò]‹ë]ô[ù
+]ô[ù
+_I
+	›öY]ÀYX[Ÿ‹… OÀò€\‹”\›ò€€ùZ[ú 	ÿX›]ôI J\ô]\õé¬à€€ú›XY\èI
+	€‹\ò]‹ê€€ùô\úÿ][€íXY\â K€€ù[ùI
+	€‹\ò]‹ê€€ùô\úÿ][€ê€€ù[ù	 N¬àYäZXY\üX€€ù[ù
+\ô]\õé¬àXY\ãö[õô\íSXù]€à\OHòù]€àà€\‹œHõ‹\ò]‹ãXòX⁄À]À[\›à]K[‹\ò]‹ãXòX⁄»\öXK[Xô[HâŸ\ÿ 
+	ÿòX⁄’”\›	 J_Hà]OHâŸ\ÿ 
+	ÿòX⁄’”\›	 J_Hè∏†.Oÿù]€èè]à€\‹œHõ‹\ò]‹ãX€€ùô\úÿ][€ãY[\HèâŸ\ÿ 
+	ŸX[Ÿ‹… J_OŸ]èò¬à€€ù[ùö[õô\íSIœŸX›[€àYHõ‹\ò]‹ïò[úŸô\ê€€ôö\õX][€àà€\‹œHõ‹\ò]‹ãYX[ŸÀ\⁄[èè]àYHò⁄]õ›‹»à€\‹œHõ‹\ò]‹ãX⁄]Z\›‹ûHàõ€OHú›]\»èèŸ]èè‹ŸX›[€èâŒ¬àXŸS‹\ò]‹ë]ô[ù 	
+	ÿ⁄]õ›‹… K€‹\ò]‹óŸ]ô[ùŒñŸ]ô[ù_JN¬à	
+	€‹\ò]‹ï€‹ö‹‹XŸI Kô]\Ÿ]úŸ[X›YI›ùYIŒ¬à	
+	€‹\ò]‹ëX[Ÿ‹… Kô]\Ÿ]ò€€ùô\úÿ][€ì‹[èI›ùYIŒ¬àXY\ãú]Y\ûTŸ[X›‹ä	÷Ÿ]K[‹\ò]‹ãXòX⁄◊I Kôõÿ›\ 
+N¬àBàù[ò›[€àYôXﬁX€U[ò]òZ[XõJ\úõ‹ãõ›]J^¬àYäõ›]OÀõYôXﬁX€WŸ[òXõY	âñÕÀWKö[ò€Y\ \úõ‹ãú›]\ J^‹ô[[›ôSYôXﬁX€QX[Ÿ õ›]JN€õ›XŸJYôXﬁX€U^
+	›[ò]òZ[XõI JN‹ô]\õàùYNﬂ\ô]\õàò[ŸN¬àBàù[ò›[€à⁄›”YôXﬁX€U[Y[[ôQ]ô[ù
+]ô[ù⁄[ô
+^¬àYäX›\úô[ùYŸ_\ÿ[YQX[Ÿ ›\úô[ùYŸKôX[ŸÀ›\úô[ùX[Ÿ _]ô[ùÀö⁄[ôOOZ⁄[ô]ò[Y‹\ò]‹ë]ô[ù
+]ô[ù
+J\ô]\õé¬àô]Z[ì‹\ò]‹ë]ô[ù ›\úô[ùYŸK⁄[ôOOIÿÿ\ŸWÿ‹ôX]Y	œﬁÿÿ\ŸWÿ‹ôX]YŸ]ô[ùŒñŸ]ô[ù_Nû€‹\ò]‹óŸ]ô[ùŒñŸ]ô[ù_JN¬à€€ú›⁄]I
+	ÿ⁄]õ›‹… N¬àYäX⁄]
+\ô]\õé¬à€€ú›õ€›œX]õ›€J⁄]
+K‹X⁄]úÿ‹õ€‹[ò⁄‹èYõ€›œ€ù[ù[Y[[ôUöY]‹‹ù[ò⁄‹ä⁄]
+N¬àXŸS‹\ò]‹ë]ô[ù ⁄]›\úô[ùYŸJN¬àŸ][Y[[ôTÿ‹õ€
+⁄]õ€›œÿ⁄]úÿ‹õ€ZY⁄ù[Y[[ôTÿ‹õ€‹
+‹[ò⁄‹äKùYJN¬àBàù[ò›[€à\SYôXﬁX€TôXŸZ\
+õ›]KX›[€ãô\›[
+^¬à€€ú››]O\ô\›[õYôXﬁX€K€€ùõ€œ\ô\›[ò€€ùõ€Œ¬à€€ú›XÿŸ\YXX›[€èOOIÿXÿŸ\	ﬂX›[€èOOI‹›\ù	Œ¬àYäX›\úô[ùYŸ_\ÿ[YQX[Ÿ ›\úô[ùYŸKôX[ŸÀõ›]J_\›]_à›]Kúô]ö\⁄[€àOOSù[Xô\äõ›]KõYôXﬁX€OÀúô]ö\⁄[€äJÃ_à›ö[ô ›]Kõ‹\ò]‹ó⁄Y
+HOOT›ö[ô Y[Xô\ãù[Y‹ò[W⁄Y
+_à›]Kú›]HOOJXÿŸ\Y…ÿXÿŸ\Y	Œâÿ€‹ŸY	 J\ô]\õé¬à⁄›”YôXﬁX€U[Y[[ôQ]ô[ù
+ô\›[õ‹\ò]‹óŸ]ô[ùX›[€äN¬à€€ú›ô]ö[›\œX›\úô[ùX[ŸÀõYôXﬁX€N¬àYäù[Xô\äô]ö[›\œÀúô]ö\⁄[€äOè\›]Kúô]ö\⁄[€ä\ô]\õé¬à€€ú›ÿ€€\[ûWÿ€€\][€ã‹õ›\‹ô\›\ùŸ\\€ŸW⁄Yããúö[‹üO\ô]ö[›\ﬂﬂN¬à€€ú›YôXﬁX€O^Àããúö[‹ãÿ[óÿXÿŸ\ôò[ŸKÿ[óŸ\€Z\‹Œôò[ŸKÿ[ó›ZŸ[›ô\éôò[ŸKàÿ[óÿ€‹ŸNòXÿŸ\Yÿ[ó›ò[úŸô\éôò[ŸKÿ[ó‹›\ùôò[ŸKÿ[ó‹›XõZ]ÿÿ\ŸNôò[ŸKàõ◊‹ô\W€ôYYYôò[ŸKããò€€ùõ€œÀõYôXﬁX€Kããú›]_N¬àYä€€ùõ€œÀò€‹ŸYŸ\\€ŸJ^¬à€€ú›\\€ŸOX€€ùõ€Àò€‹ŸYŸ\\€ŸN¬àYôXﬁX€Kò€€\]YŸ\\€Ÿ\œVŸ\\€ŸKããäö[‹ãò€€\]YŸ\\€Ÿ\ﬂ◊JKôö[\ä€Oõ€öYOOY\\€ŸKöY
+WKú€XŸJå
+N¬àBà€€ú›ÿ[îŸ[ôXXÿŸ\Y	âò€€ùõ€œÀòÿ[ó‹Ÿ[ôOO]ùYIâÇàX›\úô[ùX[ŸÀò\ò⁄]ôW‹ôXY€€õIâàX›\úô[ùX[ŸÀõ›€ô\ó€›ô\ùöY]◊‹ôXY€€õIâàX›\úô[ùX[ŸÀúŸX\ò⁄€›ô\ùöY]◊‹ôXY€€õN¬àÀ»HôK]ò[ú⁄][€àôXYŸà\»öY]»]\›õ›ô\XŸHHôXŸZ\‹ÇàÀ»ô[[›ôHHX[Ÿ›YHHŸ\ùô\à\»ù\›€€ôö\õYY\»›\úÀÇàX[Ÿ‘ôXYŸ\öX[
+ Œ¬à[ô[ô—X[Ÿ‘õ›]O[ù[¬à	
+	€‹\ò]‹ê€€ùô\úÿ][€ê€€ù[ù	 OÀúŸ]]öXù]J	ÿ\öXKXù\ﬁIÀ	Ÿò[ŸI N¬à›\úô[ùX[Ÿœ^Àããò›\úô[ùX[ŸÀYôXﬁX€Kÿ[ó‹Ÿ[ôòÿ[îŸ[ôŸ[ôÿõÿ⁄◊‹ôX\€€éòÿ[îŸ[ô……ŒâŸX[Ÿ◊ÿXÿŸ\‹ô\]Z\ôY	ÀZ\‹ŸYÿÿ[‹[ô[ôŒôò[Ÿ_N¬àYä€€ùõ€œÀô‹õ›\›€‹ö◊‹ô]ö\⁄[€ä^¬à[]HYôXﬁX€Kô‹õ›\ÿ]òZ[XõN¬à›\úô[ùX[ŸÀô‹õ›\›€‹ö◊‹ô]ö\⁄[€èX€€ùõ€Àô‹õ›\›€‹ö◊‹ô]ö\⁄[€é¬àBàŸ[X›YX[ŸœX›\úô[ùX[ŸŒ¬à›\úô[ùYŸO^Àããò›\úô[ùYŸKX[ŸŒò›\úô[ùX[ŸÀÿ‹õ€›◊€]\›ôò[Ÿ_N¬àô[ô\ëX[Ÿ ›\úô[ùYŸK‹›\ô\‹‘ôXYùùY_JN¬àYäXÿŸ\Y
+]⁄[ô›Àù[ò[ùX[Ÿ›YP€€\[ûOÀúôYúô\⁄Àä
+N¬àBàù[ò›[€à\Q‹õ›\\ùX⁄\][€îôXŸZ\
+õ›]KX›[€ãô\›[
+^¬à€€ú›€€ùõ€œ\ô\›[ò€€ùõ€ÀYôXﬁX€OX€€ùõ€œÀõYôXﬁX€N¬à⁄›”YôXﬁX€U[Y[[ôQ]ô[ù
+ô\›[õ‹\ò]‹óŸ]ô[ùX›[€äN¬àYäX›\úô[ùYŸ_\ÿ[YQX[Ÿ ›\úô[ùYŸKôX[ŸÀõ›]J_[YôXﬁX€OÀô‹õ›\›€‹öﬂàSù[Xô\ãö\‘ÿYôR[ùYŸ\äYôXﬁX€Kúô]ö\⁄[€ä_YôXﬁX€Kúô]ö\⁄[€èSù[Xô\ä›\úô[ùX[ŸÀõYôXﬁX€OÀúô]ö\⁄[€èœÀLJ_à›\úô[ùX[ŸÀò\ò⁄]ôW‹ôXY€€õ_›\úô[ùX[ŸÀõ›€ô\ó€›ô\ùöY]◊‹ôXY€€õ_›\úô[ùX[ŸÀúŸX\ò⁄€›ô\ùöY]◊‹ôXY€€õJ\ô]\õé¬à€€ú›ÿ[îŸ[ôXX›[€èOOI⁄õ⁄[óŸ‹õ›\	…âò€€ùõ€Àòÿ[ó‹Ÿ[ôOO]ùYN¬à›\úô[ùX[Ÿœ^Àããò›\úô[ùX[ŸÀããò€€ùõ€Àô‹õ›\ŸX[ŸÀYôXﬁX€NûÀããò›\úô[ùX[ŸÀõYôXﬁX€KããõYôXﬁX€_Kà‹õ›\›€‹ö◊‹ô]ö\⁄[€éò€€ùõ€Àô‹õ›\›€‹ö◊‹ô]ö\⁄[€ãÿ[ó‹Ÿ[ôòÿ[îŸ[ôàŸ[ôÿõÿ⁄◊‹ôX\€€éòÿ[îŸ[ô……Œò€€ùõ€Àô‹õ›\ŸX[ŸœÀúŸ[ôÿõÿ⁄◊‹ôX\€€ü	ŸX[Ÿ◊ÿXÿŸ\‹ô\]Z\ôY	ﬂN¬àŸ[X›YX[ŸœX›\úô[ùX[ŸŒ¬à›\úô[ùYŸO^Àããò›\úô[ùYŸKX[ŸŒò›\úô[ùX[ŸÀÿ‹õ€›◊€]\›ôò[Ÿ_N¬àô[ô\ëX[Ÿ ›\úô[ùYŸK‹›\ô\‹‘ôXYùùY_JN¬àBà\ﬁ[ò»ù[ò›[€àYôXﬁX€PX›[€äõ›]KX›[€ãù]€ã\ôŸ]\\€ŸRY
+^¬àYäù]€ãô\ÿXõY\ÿ[YQX[Ÿ õ›]K›\úô[ùX[Ÿ J\ô]\õé¬à€€ú›‹õ›\Y\õ›]KõYôXﬁX€OÀô‹õ›\›€‹öœÀöYõ›]KõYôXﬁX€OÀô‹õ›\‹ô\›\ùŸ\\€ŸW⁄Y¬à€€ú›ô\ú⁄[€èY\ÿ⁄öY]œ[‹[îô]ö\⁄[€ãŸ^OX€€ù^Ÿ^J	€YôXﬁX€IÀõ›]JJ…Àâ ›ô\ú⁄[€ä…Àâ ‹õ›]KõYôXﬁX€OÀúô]ö\⁄[€ä…Àâ ÿX›[€ä…Àâ  \ôŸ]	… J…Àâ  \\€ŸRY	… N¬àYäYôXﬁX€R[ëõY⁄ö\ Ÿ^JJ\ô]\õé¬à]^[ÿY[YôXﬁX€Tô\]Y\›ÀôŸ]
+Ÿ^JN¬àYä\^[ÿY
+^‹^[ÿY^‹õ›öY\éúõ›]Kúõ›öY\ã⁄[õô[⁄Yúõ›]Kò⁄[õô[⁄Y€€ùô\úÿ][€ó⁄Yúõ›]Kò€€ùô\úÿ][€ó⁄YXY⁄Yúõ›]KõXY⁄YX›[€ã^X›Y‹ô]ö\⁄[€éúõ›]KõYôXﬁX€OÀúô]ö\⁄[€ãô\]Y\›⁄Yò‹û\Àúò[ô€UURQ
+
+Kããä\ôŸ]ﬁ›\ôŸ]Ÿ[\ﬁYYW⁄Yìù[Xô\ä\ôŸ]
+_NûﬂJKããäX›[€èOOIŸ\€Z\‹…œﬁ€Y\‹ÿYŸW⁄Yúõ›]KõYôXﬁX€OÀõ\›⁄[òõ›[ô⁄Y[ô]öYX[€õ◊‹ô\NùùY_NûﬂJKããä\\€ŸRYﬁŸ\\€ŸW⁄Yô\\€ŸRYNûﬂJKããäX›[€èOOIÿ€‹ŸIœﬁÿ€€\[ûWÿ⁄⁄XŸNâ›[ò⁄[ôŸY	ﬂNûﬂJKããä‹õ›\YﬁŸ^X›YŸ‹õ›\Ÿ\\€ŸW⁄Yô‹õ›\YNûﬂJ_N€YôXﬁX€Tô\]Y\›ÀúŸ]
+Ÿ^K^[ÿY
+NﬂBàYôXﬁX€R[ëõY⁄òY
+Ÿ^JNÿù]€ãô\ÿXõY]ùYN¬à€€ú›\ùX⁄\][€èXX›[€èOOI⁄õ⁄[óŸ‹õ›\	ﬂX›[€èOOI€X]ôWŸ‹õ›\	Œ¬à€€ú›€€ôö\õZ[ô—‹õ›\\õ›]KõYôXﬁX€OÀô‹õ›\ÿ]òZ[XõIâñ…ÿXÿŸ\	À	‹›\ù	◊Kö[ò€Y\ X›[€äN¬à€€ú›‹öY⁄[ò[Xô[Xù]€ãù^€€ù[ù¬à€€ú›[ô[ô”Xô[X€€ôö\õZ[ô—‹õ›\\ùX⁄\][€ÇàŸ‹õ›\€‹ö’^
+
+ÿXÿŸ\âÿXÿŸ\[ô…À›\ùâ‹›\ù[ô…Àõ⁄[óŸ‹õ›\â⁄õ⁄[ö[ô…ÀX]ôWŸ‹õ›\â€X]ö[ô…ﬂJVÿX›[€óJNõù[¬àYä[ô[ô”Xô[
+^¬àù]€ãúŸ]]öXù]J	ÿ\öXKXù\ﬁIÀ	›ùYI N¬àù]€ãù^€€ù[ù\[ô[ô”Xô[¬àBàû^¬à€€ú›ô\›[X]ÿZ]\J	ŸX[Ÿ‹◊€YôXﬁX€IÀ	‘‘’	À^[ÿY
+N¬àYôXﬁX€Tô\]Y\›Àô[]JŸ^JN¬àYäô\ú⁄[€àOOY\ÿ⁄
+\ô]\õé¬àYä\ùX⁄\][€ü…ÿXÿŸ\	À	›ZŸ[›ô\âÀ	‹›\ù	À	ÿ€‹ŸIÀ	Ÿ\€Z\‹…◊Kö[ò€Y\ X›[€äJBà\]SYôXﬁX€S\›
+õ›]K
+\ùX⁄\][€ââúô\›[ò€€ùõ€œÀõYôXﬁX€J_ô\›[õYôXﬁX€_ô\›[ôX[ŸœÀõYôXﬁX€JN¬àYäöY]»OO[‹[îô]ö\⁄[€ü\ÿ[YQX[Ÿ õ›]K›\úô[ùX[Ÿ J\ô]\õé¬à€‹ŸSYôXﬁX€S[Ÿ[
+
+NŸX[Ÿ‘YŸPÿX⁄Kô[]JYŸPÿX⁄RŸ^Jõ›]JJNŸõ‹ôŸ]X[Ÿ‘ô]öY] õ›]JN¬àYäô\›[ô‹õ›\ÿ⁄[ôŸY
+^¬àYä\ùX⁄\][€ââúô\›[õ‹\ò]‹óŸ]ô[ù
+^¬à\Q‹õ›\\ùX⁄\][€îôXŸZ\
+õ›]KX›[€ãô\›[
+N¬àõ⁄Y‹[ëX[Ÿ ›\úô[ùX[ŸÀùYK	…À‹›\ô\‹‘ôXYùùY_JN¬à\›õY⁄[ù[€\›\›]L›õ⁄YôYúô\⁄
+ò[ŸKò[ŸK‹›\ô\‹‘ôXYùùY_JN‹ô]\õé¬àBàYäô\›[ò€€ùõ€…âñ…ÿXÿŸ\	À	‹›\ù	◊Kö[ò€Y\ X›[€äJX\SYôXﬁX€TôXŸZ\
+õ›]KX›[€ãô\›[
+N¬àYä…€X]ôWŸ‹õ›\	À	ÿ€‹ŸI◊Kö[ò€Y\ X›[€äJ^¬àYä	
+	‹Ÿ[ô⁄]	 JI
+	‹Ÿ[ô⁄]	 Kô\ÿXõY]ùYN¬àYä	
+	ÿ⁄]^	 JI
+	ÿ⁄]^	 Kô\ÿXõY]ùYN¬àBà]ÿZ]‹[ëX[Ÿ ›\úô[ùX[ŸÀùYK	…À‹›\ô\‹‘ôXYùùY_JN¬à\›õY⁄[ù[€\›\›]L›õ⁄YôYúô\⁄
+ò[ŸKò[ŸK‹›\ô\‹‘ôXYùùY_JN‹ô]\õé¬àBàÀ»H›XÿŸ\‹Ÿù[ôXŸZ\\»]]‹ö]]]ôH]ô[à⁄[H\›‹ûH\»ôYúô\⁄[ôÀÇàYä…ÿXÿŸ\	À	›ZŸ[›ô\âÀ	‹›\ù	À	ÿ€‹ŸI◊Kö[ò€Y\ X›[€äJXù]€ãúô[[›ôJ
+N¬àYäõ›]Kúõ›öY\èOOI€‹\ò]‹ó›⁄YŸ]	 ^¬à⁄›”YôXﬁX€U[Y[[ôQ]ô[ù
+ô\›[õ‹\ò]‹óŸ]ô[ùX›[€èOOIŸ\€Z\‹…œ…€õ◊‹ô\IŒòX›[€äN¬àYäX›[€èOOI›ò[úŸô\â ^ÿ€‹ŸQX[Ÿ 
+N›õ⁄YôYúô\⁄
+
+N‹ô]\õéﬂBàYäX›[€èOOIÿ€‹ŸI…âúô\›[õYôXﬁX€OÀú›]OOOIÿ€‹ŸY	 ^¬àYä	
+	‹Ÿ[ô⁄]	 JI
+	‹Ÿ[ô⁄]	 Kô\ÿXõY]ùYN¬àYä	
+	ÿ⁄]^	 JI
+	ÿ⁄]^	 Kô\ÿXõY]ùYN¬àBà]ÿZ]‹[ëX[Ÿ õ›]KùYK	…À‹›\ô\‹‘ôXYùùY_JN›õ⁄YôYúô\⁄
+
+N‹ô]\õé¬àBàYäX›[€èOOIÿXÿŸ\	ﬂX›[€èOOIÿ€‹ŸI ^¬à\SYôXﬁX€TôXŸZ\
+õ›]KX›[€ãô\›[
+N¬àô]\õé¬àBàYäX›[€èOOI‹›\ù	ﬂX›[€èOOI›ZŸ[›ô\â \⁄›”YôXﬁX€U[Y[[ôQ]ô[ù
+ô\›[õ‹\ò]‹óŸ]ô[ùX›[€äN¬àYäX›[€èOOI‹›\ù	 ]⁄[ô›Àù[ò[ùX[Ÿ›YP€€\[ûOÀúôYúô\⁄Àä
+N¬àYäX›[€èOOI›ò[úŸô\â ^‹⁄›”YôXﬁX€Uò[úŸô\îôXŸZ\
+õ›]Kô\›[õ‹\ò]‹óŸ]ô[ù
+N›õ⁄YôYúô\⁄
+
+N‹ô]\õéﬂBàYäX›[€èOOIŸ\€Z\‹… ^¬àYä›\úô[ùYŸIâúô\›[õYôXﬁX€OÀú›]OOOIÿXÿŸ\Y	…âúô\›[õYôXﬁX€OÀõõ◊‹ô\W€ôYYYOO]ùYJ^¬à⁄›”YôXﬁX€U[Y[[ôQ]ô[ù
+ô\›[õ‹\ò]‹óŸ]ô[ù	€õ◊‹ô\I N¬àYäù[Xô\ä›\úô[ùX[ŸÀõYôXﬁX€OÀúô]ö\⁄[€èœÀLJO\ô\›[õYôXﬁX€Kúô]ö\⁄[€ä^¬à›\úô[ùX[Ÿœ^Àããò›\úô[ùX[ŸÀYôXﬁX€NûÀããò›\úô[ùX[ŸÀõYôXﬁX€Kããúô\›[õYôXﬁX€Kÿ[óŸ\€Z\‹Œôò[Ÿ__N¬à›\úô[ùYŸKôX[ŸœX›\úô[ùX[ŸŒ‹ô[ô\ëX[Ÿ ›\úô[ùYŸK‹›\ô\‹‘ôXYùùY_JN¬àBàBàõ⁄YôYúô\⁄
+ò[ŸKò[ŸK‹ô]ò[Y]TŸ[X›YùùYK›\ô\‹‘ôXYùùY_JN‹ô]\õé¬àBàYäX›[€èOOIÿÿ\ŸI ^ÿ]ÿZ]‹[ëX[Ÿ õ›]KùYJN⁄Yäô\ú⁄[€èOOY\ÿ⁄	âúÿ[YQX[Ÿ õ›]K›\úô[ùX[Ÿ Iââ
+	€‹\ò]‹ê⁄]\úõ‹â J^ÿ€€ú›Ÿ^O\ô\›[úXõXÿ][€èÀú›]OOOI‹Xõ\⁄Y	œ…ÿÿ\ŸTXõ\⁄Y	Œúô\›[òÿ\ŸW‹›]OOOIÿ€€\]Y	…âúô\›[òÿ\ŸW⁄Y…ÿÿ\ŸQ€ôIŒúô\›[òÿ\ŸW‹›]OOOI€õ›‹›Z]XõIœ…ÿÿ\ŸU[ú›Z]XõIŒñ…‹ù[õö[ô…À	›[ö€õ›€â◊Kö[ò€Y\ ô\›[òÿ\ŸW‹›]JO…ÿÿ\ŸT[ô[ô…Œâÿÿ\ŸQòZ[Y	Œ…
+	€‹\ò]‹ê⁄]\úõ‹â Kù^€€ù[ù[YôXﬁX€U^
+Ÿ^JJ ô\›[ú›Z]Xö[]OÀúôX\€€è…»	 ‹ô\›[ú›Z]Xö[]KúôX\€€éâ… J ô\›[úXõXÿ][€èÀú›]OOOIŸòYù	…âúô\›[úXõXÿ][€ãúôX\€€è…»	 ‹ô\›[úXõXÿ][€ãúôX\€€éâ… Nﬂ\ô]\õéﬂBà]ÿZ]‹[ëX[Ÿ Àããúõ›]Kããäô\›[ôX[ŸﬂﬂJKYôXﬁX€Núô\›[õYôXﬁX€_ô\›[ôX[ŸœÀõYôXﬁX€_õ›]KõYôXﬁX€_KùYJN¬àXÿ]⁄
+\úõ‹ä^¬àYäô\ú⁄[€èOOY\ÿ⁄	âùöY]œOO[‹[îô]ö\⁄[€ââúÿ[YQX[Ÿ õ›]K›\úô[ùX[Ÿ J^¬àYäX›[€èOOIŸ\€Z\‹……âô\úõ‹ãú›]\œOOMJ^¬à]ÿZ]‹[ëX[Ÿ õ›]KùYK	…À‹›\ô\‹‘ôXYùùY_JN¬à€€ú››]\œI
+	€‹\ò]‹ê⁄]\úõ‹â N⁄Yä›]\…âúÿ[YQX[Ÿ õ›]K›\úô[ùX[Ÿ J\›]\Àù^€€ù[ùY\úõ‹ãõY\‹ÿYŸN¬àô]\õé¬àBàYäÕÀWKö[ò€Y\ \úõ‹ãú›]\ Iâä‹õ›\Yõ›]KõYôXﬁX€OÀô‹õ›\ÿ]òZ[XõJJ^¬à€‹ŸSYôXﬁX€S[Ÿ[
+
+NŸX[Ÿ‘YŸPÿX⁄Kô[]JYŸPÿX⁄RŸ^Jõ›]JJNŸõ‹ôŸ]X[Ÿ‘ô]öY] õ›]JN¬à]ÿZ]‹[ëX[Ÿ õ›]KùYK	…À‹›\ô\‹‘ôXYùùYKô]ò[Y]PXÿŸ\‹ŒùùY_JN¬àYäÿ[YQX[Ÿ õ›]K›\úô[ùX[Ÿ Iââ
+	€‹\ò]‹ê⁄]\úõ‹â JI
+	€‹\ò]‹ê⁄]\úõ‹â Kù^€€ù[ùY\úõ‹ãõY\‹ÿYŸN¬àõ⁄YôYúô\⁄
+ò[ŸKò[ŸK‹›\ô\‹‘ôXYùùY_JN‹ô]\õé¬àBà€€ú›[ò]òZ[XõO[YôXﬁX€U[ò]òZ[XõJ\úõ‹ãõ›]JN¬àYä[ò]òZ[XõJ^⁄YäX›[€èOOI‹›\ù	 ]õ⁄YôYúô\⁄
+
+NﬂBà[Ÿ^¬à€€ú››]\œI
+	€‹\ò]‹ìYôXﬁX€T›]\… _	
+	€‹\ò]‹ê⁄]\úõ‹â N⁄Yä›]\ \›]\Àù^€€ù[ùY\úõ‹ãõY\‹ÿYŸN¬àù]€ãô\ÿXõYYò[ŸN¬àYäX›[€èOOI€X]ôWŸ‹õ›\	ﬂù]€ãö\–]öXù]J	Ÿ]KY‹õ›\X€‹ŸI J\ô]\õé¬à€€ú›Xô[Xù]€ãú]Y\ûTŸ[X›‹ä	Àõ‹\ò]‹ã[YôXﬁX€K[Xô[	 N¬àYäXô[
+[Xô[ù^€€ù[ù[YôXﬁX€U^
+	‹ô]ûI N¬à[ŸHYäX›[€àOOIŸ\€Z\‹… Xù]€ãù^€€ù[ù[YôXﬁX€U^
+	‹ô]ûI NﬂBàBàYö[ò[^¬àYôXﬁX€R[ëõY⁄ô[]JŸ^JNÿù]€ãúô[[›ôP]öXù]J	ÿ\öXKXù\ﬁI N¬àYä[ô[ô”Xô[	âùô\ú⁄[€èOOY\ÿ⁄	âùöY]œOO[‹[îô]ö\⁄[€ââúÿ[YQX[Ÿ õ›]K›\úô[ùX[Ÿ Iâòù]€ãö\–€€õôX›Y
+^¬àù]€ãô\ÿXõYYò[ŸN¬àYäù]€ãù^€€ù[ùOO\[ô[ô”Xô[
+Xù]€ãù^€€ù[ù[‹öY⁄[ò[Xô[¬àBàBàBà€€ú›‹õ›\€‹ö’^ZŸ^OOä¬àùNû⁄õ⁄[éâÙ'Ù`4.4`t/¥-t-4.4/t.4`¥c4`tc…Àô]\õéâÙ$¥-t`4/t`Ù`¥c4`tc»4,à4-4.4,4.Ù/¥,…ÀX]ôNâÙ%Ù,4,¥-t`4b4.4`¥c4`t,¥/¥dH4`ÙaÙ,4`t`¥.4-IÀ€‹ŸNâÙ%Ù,4,¥-t`4b4.4`¥c4/¥,tbt.4.H4-4.4,4.Ù/¥,…Àò[úŸô\éâÙ'Ù-t`4-t-4,4`¥c4,¥-t-4-t/t.4-IÀXÿŸ\[ôŒâÙ'Ù`4.4/t.4/4,4-t/8†)âÀ›\ù[ôŒâÙ't,4aÙ.4/t,4-t/8†)âÀõ⁄[ö[ôŒâÙ'Ù/¥-4.¥.Ùc¥aÙ,4-t/8†)âÀX]ö[ôŒâÙ%Ù,4,¥-t`4b4,4-t/4`ÙaÙ,4`t`¥.4-x†)âÀXY\éâÙ$¥-t-4`Ùbt.4.IÀ\ùX⁄\[ùâÙ(ÙaÙ,4`t`¥/t.4.âÀù[Xô\éâÙ't/¥/4-t`4/¥`¥/Ù`4,4,¥.¥.	ÀŸôõ[ôNâÙ(Ù`t`¥,4/t/¥,¥.4`¥-H4`t`¥,4`¥`Ù`H0™Ù$à4`t-t`¥.0ÆÀ4aÙ`¥/¥,tb»4/¥`¥,¥-t`¥.4`¥câÀõ⁄[óŸ‹õ›\âÙ'Ù/¥-4.¥.Ùc¥aÙ.4.Ù`tc»4.à4-4.4,4.Ù/¥,Ù`…ÀX]ôWŸ‹õ›\âÙ%Ù,4,¥-t`4b4.4.»4`ÙaÙ,4`t`¥.4-IÀò[úŸô\óŸ‹õ›\âÙ$¥-t-4-t/t.4-H4/Ù-t`4-t-4,4/t/âﬂKà^éû⁄õ⁄[éâ‘[Òg›[	Àô]\õéâ—X[‹XHX^q,]	ÀX]ôNâÒ,1g›\òZÒ,[q,H[X[[IÀ€‹ŸNâÁ][ZHX[‹]H[X[[IÀò[úŸô\éâ‘≤fZ≤f\õ^ZH0Ìù0ÔâÀXÿŸ\[ôŒâ‘rfXù[Y[\∏†)âÀ›\ù[ôŒâ–òqg€Y1,[1,\∏†)âÀõ⁄[ö[ôŒâ‘[Òg›[\∏†)âÀX]ö[ôŒâÒ,1g›\òZ»[X[[[±,\∏†)âÀXY\éâ–\\±,XÒ,IÀ\ùX⁄\[ùâÒ,1g›\òZÈÒ,IÀù[Xô\éâ—Ìõô2f\≤f[à∞Ìõ\≤fIÀŸôõ[ôNâ–ÿ]òXàô\õrfZ»0Ô0ÈÔà0™”€õ^[∞Æ»›]\›[ùHŸpÈ⁄[ãâÀõ⁄[óŸ‹õ›\â—X[‹XH[Òg›[IÀX]ôWŸ‹õ›\âÒ,1g›\òZÒ,H[X[[Y1,IÀò[úŸô\óŸ‹õ›\â‘≤fZ≤f\õZ»0Ìù0Ô∞Ô0Ô	ﬂKà[éû⁄õ⁄[éâ“õ⁄[âÀô]\õéâ‘ô]\õà»X[Ÿ›YIÀX]ôNâ–€€\]H^H\ùX⁄\][€âÀ€‹ŸNâ–€€\]HH‹õ›\€€ùô\úÿ][€âÀò[úŸô\éâ’ò[úŸô\àXY	ÀXÿŸ\[ôŒâ–XÿŸ\[ô¯†)âÀ›\ù[ôŒâ‘›\ù[ô¯†)âÀõ⁄[ö[ôŒâ“õ⁄[ö[ô¯†)âÀX]ö[ôŒâ–€€\][ô»\ùX⁄\][€∏†)âÀXY\éâ”XY	À\ùX⁄\[ùâ‘\ùX⁄\[ù	Àù[Xô\éâ‘Ÿ[ô[ô»ù[Xô\âÀŸôõ[ôNâ—€»€õ[ôH»ô\KâÀõ⁄[óŸ‹õ›\â“õ⁄[ôYH€€ùô\úÿ][€âÀX]ôWŸ‹õ›\â–€€\]YZ\à\ùX⁄\][€âÀò[úŸô\óŸ‹õ›\â”XYò[úŸô\úôY	ﬂBàV⁄LNãõ[ô›XYŸW_ﬂJV⁄Ÿ^WN¬àù[ò›[€à‹[ë‹õ›\€‹ö”[Ÿ[
+õ›]J^¬à€‹ŸSYôXﬁX€S[Ÿ[
+
+N¬à€€ú›Y\úœ\õ›]KõYôXﬁX€OÀô‹õ›\›€‹öœÀò€€XY›Y\ﬂ◊N¬àYä\Y\úÀõ[ô›
+\ô]\õé¬à€€ú›[Ÿ[Yÿ›[Y[ùò‹ôX]Q[[Y[ù
+	Ÿ]â N€[Ÿ[öYI€‹\ò]‹ìYôXﬁX€S[Ÿ[	Œ€[Ÿ[ò€\‹”ò[YOI€‹\ò]‹ãX€€\]K[[Ÿ[	Œ¬à[Ÿ[ö[õô\íSXŸX›[€à€\‹œHõ‹\ò]‹ãX€€\]KXÿ\ôàõ€OHôX[Ÿ»à\öXK[[Ÿ[HùùYHà\öXK[Xô[YûOHõ‹\ò]‹ìYôXﬁX€U]HèÇààYHõ‹\ò]‹ìYôXﬁX€U]HèâŸ\ÿ ‹õ›\€‹ö’^
+	›ò[úŸô\â J_O⁄èÇàŸ[X›\öXK[Xô[HâŸ\ÿ ‹õ›\€‹ö’^
+	›ò[úŸô\â J_Hèè‹Ÿ[X›ÇàYHõ‹\ò]‹ìYôXﬁX€T›]\»àõ€OHú›]\»èè‹Çà]à€\‹œHõ‹\ò]‹ãX€€\]KXX›[€ú»èÇàù]€à\OHòù]€àà€\‹œHúö[X\ûHà]KY‹õ›\]ò[úŸô\èâŸ\ÿ ‹õ›\€‹ö’^
+	›ò[úŸô\â J_Oÿù]€èÇàù]€à\OHòù]€àà€\‹œHõ›][ôHà]KXÿ[òŸ[âŸ\ÿ YôXﬁX€U^
+	ÿÿ[òŸ[	 J_Oÿù]€èÇàŸ]èè‹ŸX›[€èò¬à€€ú›Ÿ[X›[[Ÿ[ú]Y\ûTŸ[X›‹ä	‹Ÿ[X›	 N¬àõ‹ä€€ú›Y\àŸàY\ú \Ÿ[X›ò\[ô
+ô]»‹[€äY\ãõò[Y_€Y[ùÿ\ô^
+	‹›Yôâ KY\ãô[\ﬁYYW⁄Y
+JN¬à€€ú›]ô[ùœV…›[ò[ùX⁄]X€‹ŸIÀ	›[ò[ùX]]Z[ùò[Y	À	›[ò[ù\õŸö[IÀ	›[ò[ù]öY]…◊N¬à€€ú›€‹ŸOJ
+OOû€[Ÿ[úô[[›ôJ
+NŸÿ›[Y[ùúô[[›ôQ]ô[ù\›[ô\ä	⁄Ÿ^Y›€âÀŸ^KùYJNŸõ‹ä€€ú›ò[YHŸà]ô[ù Yÿ›[Y[ùúô[[›ôQ]ô[ù\›[ô\äò[YK€‹ŸJNÿ€‹ŸSYôXﬁX€S[Ÿ[J
+OOûﬂNﬂN¬à€€ú›Ÿ^OY]ô[ùOû⁄Yä]ô[ùöŸ^OOOI—\ÿÿ\I ^Ÿ]ô[ùúô]ô[ùYò][
+
+NŸ]ô[ùú›‹[[YYX]Tõ‹Yÿ][€ä
+Nÿ€‹ŸJ
+Nﬂ_N¬àÿ›[Y[ùòY]ô[ù\›[ô\ä	⁄Ÿ^Y›€âÀŸ^KùYJNŸõ‹ä€€ú›ò[YHŸà]ô[ù Yÿ›[Y[ùòY]ô[ù\›[ô\äò[YK€‹ŸJN¬à€‹ŸSYôXﬁX€S[Ÿ[X€‹ŸN¬à[Ÿ[ú]Y\ûTŸ[X›‹ä	÷Ÿ]KXÿ[òŸ[I Kõ€ò€X⁄œX€‹ŸN¬à[Ÿ[õ€ò€X⁄œY]ô[ùOû⁄Yä]ô[ùù\ôŸ]OO[[Ÿ[
+X€‹ŸJ
+NﬂN¬à[Ÿ[ú]Y\ûTŸ[X›‹ä	÷Ÿ]KY‹õ›\]ò[úŸô\óI Kõ€ò€X⁄œY]ô[ùOùõ⁄YYôXﬁX€PX›[€äõ›]K	›ò[úŸô\óŸ‹õ›\	À]ô[ùò›\úô[ù\ôŸ]Ÿ[X›ùò[YJN¬àÿ›[Y[ùòõŸKò\[ô
+[Ÿ[
+N‹Ÿ[X›ôõÿ›\ 
+N¬àBà€€ú›ò[úŸô\î⁄YXò\ï^ZŸ^OOä¬àùNûŸ[\NâÙ't-t`à4-4/¥`t`¥`Ù/Ù/tbÙaH4`t/¥`¥`4`Ù-4/t.4.¥/¥,à4,à4`t-t`¥.âÀÿY[ôŒâÙ'Ù`4/¥,¥-t`4cÙ-t/4.¥`¥/à4,à4`t-t`¥.8†)âÀòZ[YâÙ't-H4`Ù-4,4.Ù/¥`tc4/Ù-t`4-t-4,4`¥c4-4.4,4.Ù/¥,Àà4'Ù`4/¥,¥-t`4c4`¥-H4`t/Ù.4`t/¥.à4.4/Ù/¥/Ù`4/¥,t`Ù.t`¥-H4`t/t/¥,¥,âÀ›[NâÙ%4.4,4.Ù/¥,»4.4.Ù.4`t`¥,4`¥`Ù`H4`t/¥`¥`4`Ù-4/t.4.¥,4.4-Ù/4-t/t.4.Ù`tcÀà4'¥,t/t/¥,¥.4`¥-H4`t/Ù.4`t/¥.ãâÀŸ[ô[ôŒâÙ'Ù-t`4-t-4,4dt/4-4.4,4.Ù/¥,¯†)âÀô]ûNâÙ'¥,t/t/¥,¥.4`¥c4`t/Ù.4`t/¥.âﬂKà^éûŸ[\NâÒ£€0Èÿ][à€õ^[à2f[rfZŸqg»[ﬁ\ãâÀÿY[ôŒâ”€õ^[à2f[rfZŸqg€\à[ﬁ[±,[1,\∏†)âÀòZ[Yâ—X[‹]H0Ìù0ÔõrfZ»€XY1,Kà⁄^XZ1,[±,H[ﬁ^q,XàY[öY2f[àÚfZY[ãâÀ›[Nâ—X[‹H≤fHXH2f[rfZŸqgÒ,[à›]\›H2f^Zqg⁄Xãà⁄^XZ1,[±,HY[ö[2f^Z[ãâÀŸ[ô[ôŒâ—X[‹H0Ìù0Ô∞Ô0Ô∏†)âÀô]ûNâ‘⁄^XZ1,[±,HY[ö[2fIﬂKà[éûŸ[\Nâ”õ»[Y⁄XõH[\ﬁYY\»€õ[ôKâÀÿY[ôŒâ–⁄X⁄⁄[ô»⁄»\»€õ[ôx†)âÀòZ[Yâ–€›[õ›ò[úŸô\àH€€ùô\úÿ][€ãà⁄X⁄»H\›[ôûHYÿZ[ãâÀ›[Nâ’H€€ùô\úÿ][€à‹à[\ﬁYYH›]\»⁄[ôŸYàôYúô\⁄H\›âÀŸ[ô[ôŒâ’ò[úŸô\úö[ô»€€ùô\úÿ][€∏†)âÀô]ûNâ‘ôYúô\⁄\›	ﬂBàV⁄LNãõ[ô›XYŸW_ﬂJV⁄Ÿ^WN¬à€€ú›ò[úŸô\î›Yôï^ZŸ^OOä¬àùNû€ÿY[ôŒâÙ%Ù,4,Ù`4`Ù-¥,4-t/4`t/¥`¥`4`Ù-4/t.4.¥/¥,∏†)âÀ[\NâÙ't-t`à4`t/¥`¥`4`Ù-4/t.4.¥/¥,à4`H4-4/¥`t`¥`Ù/Ù/¥/4.à4ct`¥/¥/4`»4.4`t`¥/¥aÙ/t.4.¥`ÀâﬂKà^éû€ÿY[ôŒâÒ£€rfZŸqg€\àpÔ€2f[ö\∏†)âÀ[\Nâ–ùHrf[ò≤f^rfH⁄\öqg»Xÿ^≤f\⁄H€[à2f[rfZŸqg»[ﬁ\ãâﬂKà[éû€ÿY[ôŒâ”ÿY[ô»[\ﬁYY\¯†)âÀ[\Nâ”õ»[\ﬁYY\»]ôHXÿŸ\‹»»\»€›\òŸKâﬂBàV⁄LNãõ[ô›XYŸW_ﬂJV⁄Ÿ^WN¬à€€ú›ÿ[î⁄YXò\ïò[úŸô\è\õ›]OOñ…ÿ€€õôX›	À	€‹\ò]‹ó›⁄YŸ]	◊Kö[ò€Y\ õ›]OÀúõ›öY\äIâà\õ›]Kò\ò⁄]ôW‹ôXY€€õIâà\õ›]Kõ›€ô\ó€›ô\ùöY]◊‹ôXY€€õIâúõ›]KõYôXﬁX€OÀòÿ[ó›ò[úŸô\èOO]ùYN¬à€€ú›⁄YXò\ïò[úŸô\ëõY⁄œ[ô]»Ÿ]
+
+N¬àù[ò›[€à[›[ù⁄YXò\ïò[úŸô\ä‹›õ›]K›\úô[ù
+^¬à€€ú›Y[ùOZ‹›Àú]Y\ûTŸ[X›‹ä	Ÿ]Z[… N⁄Yä[Y[ù_Xÿ[î⁄YXò\ïò[úŸô\äõ›]JJ\ô]\õà
+
+OOûﬂN¬à€€ú›ô\›[œ[Y[ùKú]Y\ûTŸ[X›‹ä	÷Ÿ]K]ò[úŸô\ã]\ôŸ]◊I K›]\œ[Y[ùKú]Y\ûTŸ[X›‹ä	÷‹õ€O\›]\◊I Kô]ûO[Y[ùKú]Y\ûTŸ[X›‹ä	÷Ÿ]K]ò[úŸô\ã\ô]ûWI N¬à€€ú›õŸö[O[Y[Xô\ã›€ô\èZY[ù]JõŸö[JKô]ö\⁄[€è\õ›]KõYôXﬁX€Kúô]ö\⁄[€é¬à€€ú›^X›^‹õ›öY\éúõ›]Kúõ›öY\ã⁄[õô[⁄Yúõ›]Kò⁄[õô[⁄Y€€ùô\úÿ][€ó⁄Yúõ›]Kò€€ùô\úÿ][€ó⁄YXY⁄Yúõ›]KõXY⁄Y^X›Y‹ô]ö\⁄[€éúô]ö\⁄[€üN¬à€€ú›õY⁄Ÿ^OX€€ù^Ÿ^J	‹⁄YXò\ã]ò[úŸô\âÀõ›]JJ…Àâ ‹ô]ö\⁄[€é¬à€€ú›õ›]P›\úô[ùJ
+OOò›\úô[ù
+
+Iâö‹›ö\–€€õôX›Y	âõY[ùKò€‹Ÿ\›
+	ŸX[Ÿ… OÀõ‹[ââÇàÿ[î⁄YXò\ïò[úŸô\ä›\úô[ùX[Ÿ Iâò›\úô[ùX[ŸÀõYôXﬁX€Kúô]ö\⁄[€èOO\ô]ö\⁄[€é¬à]⁄⁄XŸTôXY[ù[¬à€€ú›ÿ[òŸ[J
+OOûÿ⁄⁄XŸTôXYÀòXõ‹ù
+
+Nÿ⁄⁄XŸTôXY[ù[‹ô\›[Àúô\XŸP⁄[ô[ä
+NﬂN¬à€€ú›[Y⁄XõU\ôŸ]Y[\ﬁYYOOô[\ﬁYYIâìù[Xô\ãö\‘ÿYôR[ùYŸ\ä[\ﬁYYKô[\ﬁYYW⁄Y
+IâÇà[\ﬁYYKô[\ﬁYYW⁄YOOSù[Xô\äõŸö[Kù[Y‹ò[W⁄Y
+Iâù\[Ÿà[\ﬁYYKõò[YOOOI‹›ö[ô……âô[\ﬁYYKõò[YKùö[J
+N¬à\ﬁ[ò»ù[ò›[€àÿY
+
+^¬àÿ[òŸ[
+
+N‹ô]ûKöY[è]ùYN¬àYä[Y[ùKõ‹[ü\õ›]P›\úô[ù
+
+J\ô]\õé¬àYä⁄YXò\ïò[úŸô\ëõY⁄Àö\ õY⁄Ÿ^JJ^‹›]\Àù^€€ù[ù]ò[úŸô\î⁄YXò\ï^
+	‹Ÿ[ô[ô… N‹ô]\õéﬂBà€€ú›ôXY[ô]»Xõ‹ù€€ùõ€\ä
+Nÿ⁄⁄XŸTôXY\ôXY¬à€€ú›]ôOJ
+OOò⁄⁄XŸTôXYOO\ôXY	âõY[ùKõ‹[ââúõ›]P›\úô[ù
+
+N¬à›]\Àù^€€ù[ùV…€›€ô\âÀ	ÿYZ[â◊Kö[ò€Y\ õŸö[Kúõ€JO›ò[úŸô\î›Yôï^
+	€ÿY[ô… Nùò[úŸô\î⁄YXò\ï^
+	€ÿY[ô… N¬àû^¬à€€ú›]Y\ûO[ô]»TìŸX\ò⁄\ò[\ Àããô^X›^X›Y›[ò[ù⁄Yî›ö[ô õŸö[Kù[ò[ù⁄Y
+K^X›Y›\Ÿ\ó⁄Yî›ö[ô õŸö[Kù[Y‹ò[W⁄Y
+_JN¬à€€ú›ô\OX]ÿZ]ô]⁄
+[ô⁄[ù
+…ŸX[Ÿ‹À›ò[úŸô\ãXÿ[ôY]\œ… ‹]Y\ûKÿÿX⁄Nâ€õÀ\›‹ôIÀ‹ôY[ùX[Œâ‹ÿ[YK[‹öY⁄[âÀ⁄Y€ò[úôXYú⁄Y€ò[JN¬à€€ú›^[ÿYX]ÿZ]ô\Köú€€ä
+N¬àYä[]ôJ
+J\ô]\õé¬àYä\ô\Kõ⁄ﬂ^[ÿYÀú›XÿŸ\‹»OO]ùY_P\úò^Kö\–\úò^J^[ÿYúô\›[Àù\ôŸ] J]õ›»ÿöôX›ò\‹⁄Y€ä\úõ‹ä
+K‹›]\Œúô\Kú›]\ﬂJN¬à€€ú›[›”Ÿôõ[ôO\^[ÿYúô\›[ò[›◊€Ÿôõ[ôOOO]ùYN¬à€€ú›ŸY[è[ô]»Ÿ]
+
+N¬àõ‹ä€€ú›[\ﬁYYHŸà^[ÿYúô\›[ù\ôŸ] ^¬àYäY[Y⁄XõU\ôŸ]
+[\ﬁYYJ_ŸY[ãö\ [\ﬁYYKô[\ﬁYYW⁄Y
+JX€€ù[ùYN¬àŸY[ãòY
+[\ﬁYYKô[\ﬁYYW⁄Y
+N¬à€€ú›èYÿ›[Y[ùò‹ôX]Q[[Y[ù
+	ÿù]€â Nÿãù\OIÿù]€âŒÿãù^€€ù[ùY[\ﬁYYKõò[YN¬àãõ€ò€X⁄œJ
+OOùõ⁄Yò[úŸô\ä[\ﬁYYKô[\ﬁYYW⁄Y[›”Ÿôõ[ôJN¬àô\›[Àò\[ô
+äN¬àBà›]\Àù^€€ù[ù\ŸY[ãú⁄^ôO……Œò[›”Ÿôõ[ôO›ò[úŸô\î›Yôï^
+	Ÿ[\I Nùò[úŸô\î⁄YXò\ï^
+	Ÿ[\I N¬àXÿ]⁄
+\úõ‹ä^⁄Yä]ôJ
+J^‹›]\Àù^€€ù[ù]ò[úŸô\î⁄YXò\ï^
+ÕÀWKö[ò€Y\ \úõ‹ãú›]\ O…‹›[IŒâŸòZ[Y	 N‹ô]ûKöY[èYò[ŸNﬂ_Bàö[ò[^⁄Yä⁄⁄XŸTôXYOO\ôXY
+X⁄⁄XŸTôXY[ù[ﬂBàBà\ﬁ[ò»ù[ò›[€àò[úŸô\ä\ôŸ][›”Ÿôõ[ôJ^¬àYä[Y[ùKõ‹[ü\õ›]P›\úô[ù
+
+_⁄YXò\ïò[úŸô\ëõY⁄Àö\ õY⁄Ÿ^JJ\ô]\õé¬à€€ú›ô\]Y\›Ÿ^OYõY⁄Ÿ^J…Àâ ›\ôŸ]¬à]ô\]Y\›[YôXﬁX€Tô\]Y\›ÀôŸ]
+ô\]Y\›Ÿ^JN¬àYä\ô\]Y\›
+^¬àô\]Y\›^Àããô^X›X›[€éâ›ò[úŸô\âÀ\ôŸ]Ÿ[\ﬁYYW⁄Yù\ôŸ]àããä[›”Ÿôõ[ôOﬁÿ[›◊€Ÿôõ[ôNùùY_Nû€€õ[ôW€€õNùùY_JKô\]Y\›⁄Yò‹û\Àúò[ô€UURQ
+
+_N¬àYôXﬁX€Tô\]Y\›ÀúŸ]
+ô\]Y\›Ÿ^Kô\]Y\›
+N¬àBà⁄YXò\ïò[úŸô\ëõY⁄ÀòY
+õY⁄Ÿ^JNÿÿ[òŸ[
+
+N‹ô]ûKöY[è]ùYN‹›]\Àù^€€ù[ù]ò[úŸô\î⁄YXò\ï^
+	‹Ÿ[ô[ô… N¬àû^¬à€€ú›ô\œX]ÿZ]ô]⁄
+[ô⁄[ù
+…ŸX[Ÿ‹◊€YôXﬁX€IÀ€Y]Ÿâ‘‘’	ÀÿX⁄Nâ€õÀ\›‹ôIÀ‹ôY[ùX[Œâ‹ÿ[YK[‹öY⁄[âÀàXY\úŒû…–€€ù[ùU\IŒâÿ\Xÿ][€ã⁄ú€€âﬂKõŸNíî””ãú›ö[ô⁄YûJÀããúô\]Y\›^X›Y›[ò[ù⁄YúõŸö[Kù[ò[ù⁄Y^X›Y›\Ÿ\ó⁄YúõŸö[Kù[Y‹ò[W⁄YJ_JN¬à€€ú›^[ÿYX]ÿZ]ô\Àöú€€ä
+N¬àYä\ô\Àõ⁄ﬂ^[ÿYÀú›XÿŸ\‹»OO]ùYJ]õ›»ÿöôX›ò\‹⁄Y€ä\úõ‹ä
+K‹›]\Œúô\Àú›]\ﬂJN¬àYôXﬁX€Tô\]Y\›Àô[]Jô\]Y\›Ÿ^JN¬àYä›€ô\àOOZY[ù]JY[Xô\ä_Z\‘öY⁄
+	ŸX[Ÿ‹… J\ô]\õé¬àYäÿ[YQX[Ÿ õ›]K›\úô[ùX[Ÿ Iâò›\úô[ùX[ŸÀõYôXﬁX€OÀúô]ö\⁄[€èOO\ô]ö\⁄[€ä^¬à⁄›”YôXﬁX€Uò[úŸô\îôXŸZ\
+õ›]K^[ÿYúô\›[Àõ‹\ò]‹óŸ]ô[ù
+N¬àBàõ⁄YôYúô\⁄
+
+N¬àXÿ]⁄
+\úõ‹ä^¬àYäÕÀKåóKö[ò€Y\ \úõ‹ãú›]\ J[YôXﬁX€Tô\]Y\›Àô[]Jô\]Y\›Ÿ^JN¬àYäY[ùKõ‹[ââúõ›]P›\úô[ù
+
+J^‹›]\Àù^€€ù[ù]ò[úŸô\î⁄YXò\ï^
+ÕÀWKö[ò€Y\ \úõ‹ãú›]\ O…‹›[IŒâŸòZ[Y	 N‹ô]ûKöY[èYò[ŸNﬂBàYö[ò[^‹⁄YXò\ïò[úŸô\ëõY⁄Àô[]JõY⁄Ÿ^JNﬂBàBàô]ûKõ€ò€X⁄œJ
+OOùõ⁄YÿY
+
+N¬àY[ùKõ€ùŸŸ€OJ
+OOû⁄YäY[ùKõ‹[ä]õ⁄YÿY
+
+NŸ[ŸHÿ[òŸ[
+
+NﬂN¬àô]\õà
+
+OOû€Y[ùKõ‹[èYò[ŸNÿÿ[òŸ[
+
+NﬂN¬àBàù[ò›[€à‹[ìYôXﬁX€Q\\€ŸPÿ\ŸJõ›]J^¬à€‹ŸSYôXﬁX€S[Ÿ[
+
+N¬à€€ú›[Ÿ[Yÿ›[Y[ùò‹ôX]Q[[Y[ù
+	Ÿ]â N€[Ÿ[öYI€‹\ò]‹ìYôXﬁX€S[Ÿ[	Œ€[Ÿ[ò€\‹”ò[YOI€‹\ò]‹ãX€€\]K[[Ÿ[	Œ¬à[Ÿ[ö[õô\íSXŸX›[€à€\‹œHõ‹\ò]‹ãX€€\]KXÿ\ôàõ€OHôX[Ÿ»à\öXK[[Ÿ[HùùYHà\öXK[Xô[YûOHõ‹\ò]‹ìYôXﬁX€U]HèèàYHõ‹\ò]‹ìYôXﬁX€U]HèâŸ\ÿ YôXﬁX€U^
+	ÿÿ\ŸI J_O⁄èèõ‹õOèXô[âŸ\ÿ YôXﬁX€U^
+	Ÿ\\€ŸI J_OŸ[X›ô\]Z\ôY]KY\\€ŸK\Ÿ[X›è‹[€àò[YOHàèè€‹[€èè‹Ÿ[X›è€Xô[è€\‹œHú›XàèâŸ\ÿ YôXﬁX€U^
+	ÿÿ\ŸPùYŸ]	 J_O‹èYHõ‹\ò]‹ìYôXﬁX€T›]\»àõ€OHú›]\»èè‹è]à€\‹œHõ‹\ò]‹ãX€€\]KXX›[€ú»èèù]€à\OHú›XõZ]à€\‹œHúö[X\ûHà\ÿXõYâŸ\ÿ YôXﬁX€U^
+	ÿÿ\ŸI J_Oÿù]€èèù]€à\OHòù]€àà€\‹œHõ›][ôHà]KXÿ[òŸ[âŸ\ÿ YôXﬁX€U^
+	ÿÿ[òŸ[	 J_Oÿù]€èèŸ]èèŸõ‹õOè‹ŸX›[€èò¬à€€ú›Ÿ[X›[[Ÿ[ú]Y\ûTŸ[X›‹ä	‹Ÿ[X›	 K›XõZ][[Ÿ[ú]Y\ûTŸ[X›‹ä	÷›\O\›XõZ]I N¬àõ‹ä€€ú›\\€ŸHŸàõ›]KõYôXﬁX€Kò€€\]YŸ\\€Ÿ\ﬂ◊J^¬à€€ú›‹[€èYÿ›[Y[ùò‹ôX]Q[[Y[ù
+	€‹[€â N€‹[€ãùò[YOT›ö[ô \\€ŸKöY
+N€‹[€ãô\ÿXõYHHY\\€ŸKòÿ\ŸW⁄Y¬à‹[€ãù^€€ù[ùVŸ\\€ŸKòXÿŸ\Yÿ]\\€ŸKò€‹ŸYÿ]KõX\
+ò[YOOöLNãô]Jò[YJJKöõ⁄[ä	»8°§à	 J \\€ŸKòÿ\ŸW⁄Y…»0≠»	 €YôXﬁX€U^
+	ÿÿ\ŸQ€ôI Nâ… N‹Ÿ[X›ò\[ô
+‹[€äN¬àBà€€ú››€ô\èZY[ù]JY[Xô\äK]ô[ùœV…›[ò[ùX⁄]X€‹ŸIÀ	›[ò[ùX]]Z[ùò[Y	À	›[ò[ù\õŸö[IÀ	›[ò[ù]öY]…◊N¬à€€ú›€‹ŸOJ
+OOû€[Ÿ[úô[[›ôJ
+NŸÿ›[Y[ùúô[[›ôQ]ô[ù\›[ô\ä	⁄Ÿ^Y›€âÀŸ^KùYJNŸõ‹ä€€ú›ò[YHŸà]ô[ù Yÿ›[Y[ùúô[[›ôQ]ô[ù\›[ô\äò[YK€‹ŸJNÿ€‹ŸSYôXﬁX€S[Ÿ[J
+OOûﬂNﬂN¬à€€ú›Ÿ^OY]ô[ùOû⁄Yä]ô[ùöŸ^OOOI—\ÿÿ\I ^Ÿ]ô[ùúô]ô[ùYò][
+
+NŸ]ô[ùú›‹[[YYX]Tõ‹Yÿ][€ä
+Nÿ€‹ŸJ
+Nﬂ_N¬àÿ›[Y[ùòY]ô[ù\›[ô\ä	⁄Ÿ^Y›€âÀŸ^KùYJNŸõ‹ä€€ú›ò[YHŸà]ô[ù Yÿ›[Y[ùòY]ô[ù\›[ô\äò[YK€‹ŸJNÿ€‹ŸSYôXﬁX€S[Ÿ[X€‹ŸN¬à[Ÿ[ú]Y\ûTŸ[X›‹ä	÷Ÿ]KXÿ[òŸ[I Kõ€ò€X⁄œX€‹ŸSYôXﬁX€S[Ÿ[€[Ÿ[õ€ò€X⁄œY]ô[ùOû⁄Yä]ô[ùù\ôŸ]OO[[Ÿ[
+X€‹ŸSYôXﬁX€S[Ÿ[
+
+NﬂN¬àŸ[X›õ€ò⁄[ôŸOJ
+OOû‹›XõZ]ô\ÿXõYH\Ÿ[X›ùò[YNﬂN¬à[Ÿ[ú]Y\ûTŸ[X›‹ä	Ÿõ‹õI Kõ€ú›XõZ]Y]ô[ùOûŸ]ô[ùúô]ô[ùYò][
+
+N⁄Yä›€ô\àOOZY[ù]JY[Xô\ä_\ÿ[YQX[Ÿ õ›]K›\úô[ùX[Ÿ J^ÿ€‹ŸSYôXﬁX€S[Ÿ[
+
+N‹ô]\õéﬂX€€ú›⁄‹Ÿ[èJõ›]KõYôXﬁX€Kò€€\]YŸ\\€Ÿ\ﬂ◊JKôö[ô
+\\€ŸOOî›ö[ô \\€ŸKöY
+OOO\Ÿ[X›ùò[YIâàY\\€ŸKòÿ\ŸW⁄Y
+N⁄Yä⁄‹Ÿ[ä]õ⁄YYôXﬁX€PX›[€äõ›]K	ÿÿ\ŸIÀ›XõZ]ù[⁄‹Ÿ[ãöY
+NﬂNŸÿ›[Y[ùòõŸKò\[ô
+[Ÿ[
+N¬àBà€€ú›€€\[ûP€‹ŸU^ZŸ^OOä¬àù[–⁄⁄XŸNû‹ùNâÙ'¥`t`¥,4,¥.Ù-t/t/à4,à4`4,4,t/¥`¥-K4/t`Ù-¥/t,4/Ù`4/¥,¥-t`4.¥,4.¥/¥/4/Ù,4/t.4.àÿ€›[ùKâÀ^éâÒgö\öÚf][ﬁ[õX[1,Y1,\ãqgŸ2fHX[1,Nàÿ€›[ùKâÀ[éâ”Yù‹[àõ‹à€€\[ûHô\öYöXÿ][€éàÿ€›[ùKâﬂKàù[’ÿZ][ôŒû‹ùNâÙ't-H4/Ù`4.4/tcÙ`¥b»4,à4`4,4,t/¥`¥`Œàÿ€›[ùKâÀ^éâ“2f[2fHrfXù[Y[rf^ZXéàÿ€›[ùKâÀ[éâ”õ›Y]XÿŸ\Yàÿ€›[ùKâﬂBàV⁄Ÿ^WOÀñ⁄LNãõ[ô›XYŸW_Ÿ^JN¬à€€ú›[ù\õò[€€[Y[ùXô[J
+OOä‹ùNâÙ$¥/t`Ù`¥`4-t/t/t.4.H4.¥/¥/4/4-t/t`¥,4`4.4.IÀ^éâ—^[H1gÚf\ö	À[éâ“[ù\õò[€€[Y[ù	ﬂV⁄LNãõ[ô›XYŸW_	“[ù\õò[€€[Y[ù	 N¬à€€\‹Ÿ\î›[Kù^€€ù[ù
+œXõ‹\ò]‹ãX⁄]Z\›‹ûHõ‹\ò]‹ã][Y[[ôKY]ô[ùõ‹\ò]‹ãZ[ù\õò[X€€[Y[ùŸ\‹^Nô‹öYŸ‹öY][\]KX€€[[úŒõZ[õX^
+X^X€€ù[ù
+H]]Œÿ[Y€ãZ][\Œòò\Ÿ[[ôN€X^]⁄YõZ[äL	Kå
+NÿòX⁄Ÿ‹õ›[ôùò[ú‹\ô[ùKõ‹\ò]‹ãZ[ù\õò[X€€[Y[ùú‹[ûŸ‹öY\õ›ŒåNŸ‹öYX€€[[éå_Kõ‹\ò]‹ãZ[ù\õò[X€€[Y[ùù[Y^Ÿ‹öY\õ›ŒåNŸ‹öYX€€[[éåüKõ‹\ò]‹ãZ[ù\õò[X€€[Y[ùñŸ]KZ[ù\õò[X€€[Y[ùXõŸW^Ÿ‹öY\õ›ŒåéŸ‹öYX€€[[éåKÀLN⁄ù\›YûK\Ÿ[éòŸ[ù\é€X^]⁄YåL	Nÿõﬁ\⁄^ö[ôŒòõ‹ô\ãXõﬁ€X\ô⁄[éå‹Y[ôŒç\\ÿõ‹ô\ã\òY]\ŒéÿòX⁄Ÿ‹õ›[ôùò\äK\\\äNÿ€€‹éùò\äKZ[ö NŸõ€ù\⁄^ôNåL‹Ÿõ€ù]ŸZY⁄çL›^X[Y€éú›\ù›⁄]K\‹XŸNúôK]‹ò\€›ô\ôõ›À]‹ò\ò[û]⁄\ô_X¬àù[ò›[€à⁄›“[ù\õò[€€[Y[ù
+€€[Y[ù
+^¬àô]Z[í[ù\õò[€€[Y[ù ›\úô[ùYŸK⁄[ù\õò[ÿ€€[Y[ùŒñÿ€€[Y[ù_JN¬à€€ú›⁄]I
+	ÿ⁄]õ›‹… N¬àYä⁄]
+^¬à€€ú›õ€›œX]õ›€J⁄]
+K‹X⁄]úÿ‹õ€‹[ò⁄‹èYõ€›œ€ù[ù[Y[[ôUöY]‹‹ù[ò⁄‹ä⁄]
+N¬àXŸS‹\ò]‹ë]ô[ù ⁄]›\úô[ùYŸJN¬àŸ][Y[[ôTÿ‹õ€
+⁄]õ€›œÿ⁄]úÿ‹õ€ZY⁄ù[Y[[ôTÿ‹õ€‹
+‹[ò⁄‹äKùYJN¬àBàBàù[ò›[€àX€‹ò]SYôXﬁX€PX›[€äù]€ãX›[€ä^¬àù]€ãô]\Ÿ]õ‹\ò]‹ìYôXﬁX€OXX›[€é¬àYäX›[€èOOIŸ\€Z\‹…ﬂX›[€èOOIÿ€‹ŸI ^¬à€€ú›Xô[Xù]€ãù^€€ù[ù¬àù]€ãúŸ]]öXù]J	ÿ\öXK[Xô[	ÀXô[
+Nÿù]€ãù]O[Xô[¬à€€ú›]XX›[€èOOIŸ\€Z\‹…œ…”LåLKçXNKNHHKLÀKç[MHHKåãMåêNHHåLKçVìNKéXLãåàãåàHçÃKçKLãåàKçÀLãåà€L⁄åIŒâ”LåHLòNHHHKLNHHHNõKLL»ãçHãçSMàIŒ¬àù]€ãö[õô\íSX›ô»€\‹œHõ‹\ò]‹ã[YôXﬁX€KZX€€àà\öXKZY[èHùùYHàöY]–õﬁHåççèè]Hâ‹]Hãœè‹›ôœò¬àYäX›[€èOOIŸ\€Z\‹… Xù]€ãò€\‹”\›òY
+	€‹\ò]‹ãZX€€ãXX›[€â N¬à[Ÿ^¬à€€ú›^Yÿ›[Y[ùò‹ôX]Q[[Y[ù
+	‹‹[â N›^ò€\‹”ò[YOI€‹\ò]‹ã[YôXﬁX€K[Xô[	Œ›^ù^€€ù[ù[Xô[ÿù]€ãò\[ô
+^
+N¬àBàBàBÇàù[ò›[€àô[ô\ìYôXﬁX€PX›[€ú õ›]K‹›€õO[ù[
+^¬à€€ú››]O\õ›]KõYôXﬁX€_ﬂN¬àYä[€õIâúõ›]Kúõ›öY\èOOI€‹\ò]‹ó›⁄YŸ]	…âñ…›ÿZ][ô…À	ÿ€‹ŸY	◊Kö[ò€Y\ ›]Kú›]JIâÇà\›]Kòÿ[óÿXÿŸ\	âà\›]Kòÿ[ó‹›\ù	âú›]KòX›[€óÿõÿ⁄◊‹ôX\€€ä^¬à€€ú›ôX\€€èYÿ›[Y[ùò‹ôX]Q[[Y[ù
+	‹‹[â N¬àôX\€€ãò€\‹”ò[YOI‹›XâŒ‹ôX\€€ãúŸ]]öXù]J	‹õ€IÀ	‹›]\… N¬àôX\€€ãô]\Ÿ]ù⁄YŸ]X›[€îôX\€€èI…Œ¬àôX\€€ãù^€€ù[ù]
+›]KòX›[€óÿõÿ⁄◊‹ôX\€€äN¬à	
+	€‹\ò]‹êXÿŸ\X›[€â Kò\[ô
+ôX\€€äN¬àBàõ‹ä€€ú›ÿX›[€ã[›ŸYHŸà÷…›ZŸ[›ô\âÀ›]Kòÿ[ó›ZŸ[›ô\èOO]ùYWK…ÿXÿŸ\	À›]Kú›]OOOI›ÿZ][ô……âú›]Kòÿ[óÿXÿŸ\	âä›]Kõ\›⁄[òõ›[ô⁄YY[Xô\èÀúõ€OOOI€›€ô\âﬂ
+õ›]Kúõ›öY\èOOIÿ€€õôX›	…âúõ›]Kõ\›€Y\‹ÿYŸW›\OOOIÿÿ[€Z\‹ŸY	…âúõ›]Kõ\›€Y\‹ÿYŸWŸ\ôX›[€èOOI‹ﬁ\›[I JWK…‹›\ù	À…ÿ€‹ŸY	À	Ÿ\€Z\‹ŸY	◊Kö[ò€Y\ ›]Kú›]JIâú›]Kòÿ[ó‹›\ùK…Ÿ\€Z\‹…À›]Kú›]OOOIÿXÿŸ\Y	…âä›]Kòÿ[óŸ\€Z\‹ﬂ
+›]Kòÿ[óÿ€‹ŸIâú›]Kõõ◊‹ô\W€ôYYY
+JIâú]Y]YS[ŸJ
+HOOIÿ€€\]Y	◊K…ÿ€‹ŸIÀ›]Kòÿ[óÿ€‹ŸOOO]ùYWK…ÿÿ\ŸIÀ›]Kòÿ[ó‹›XõZ]ÿÿ\Ÿ_
+›]Kò€€\]YŸ\\€Ÿ\ﬂ◊JKú€€YJ\\€ŸOOàY\\€ŸKòÿ\ŸW⁄Y
+WWJ^¬àYäX[›ŸY
+€õIâà[€õKö\ X›[€äJJX€€ù[ùYN¬à€€ú›ù]€èYÿ›[Y[ùò‹ôX]Q[[Y[ù
+	ÿù]€â N¬àù]€ãù\OIÿù]€âŒ¬àù]€ãò€\‹”ò[YOV…ÿXÿŸ\	À	‹›\ù	À	›ZŸ[›ô\â◊Kö[ò€Y\ X›[€äO…‹ö[X\ûIŒâ€›][ôIŒ¬àù]€ãô]\Ÿ]õ‹\ò]‹ìYôXﬁX€OXX›[€é¬àYäX›[€èOOI›ZŸ[›ô\â Xù]€ãù^€€ù[ùJ‹ùNâÙ%Ù,4,t`4,4`¥c4`t-t,t-IÀ^éâÁ≤f\ö[rfHÌù0ÔâÀ[éâ’ZŸH›ô\âﬂV⁄LNãõ[ô›XYŸW_	’ZŸH›ô\â N¬à[ŸHYäX›[€èOOIÿ€‹ŸI…âú›]Kô‹õ›\›€‹öœÀúõ€J^¬àù]€ãô]\Ÿ]ô‹õ›\€‹ŸOI…Œ¬àù]€ãù^€€ù[ùY‹õ›\€‹ö’^
+	ÿ€‹ŸI N¬àY[ŸHù]€ãù^€€ù[ù[YôXﬁX€U^
+X›[€äN¬àX€‹ò]SYôXﬁX€PX›[€äù]€ãX›[€äN¬àYäX›[€èOOIŸ\€Z\‹… ^ÿ€€ú›X\öŸY\›]Kõõ◊‹ô\W€ôYYYOO]ùYNÿù]€ãúŸ]]öXù]J	ÿ\öXK\ô\‹ŸY	À›ö[ô X\öŸY
+JNÿù]€ãô\ÿXõY[X\öŸYﬂBàYäX›[€èOOIÿÿ\ŸI Xù]€ãù]O[YôXﬁX€U^
+	ÿÿ\ŸPùYŸ]	 N¬àù]€ãõ€ò€X⁄œJ
+OOû¬àYäX›[€èOOIÿÿ\ŸI…âú›]Kò€€\]YŸ\\€Ÿ\œÀõ[ô›
+[‹[ìYôXﬁX€Q\\€ŸPÿ\ŸJõ›]JN¬à[ŸHõ⁄YYôXﬁX€PX›[€äõ›]KX›[€ãù]€äN¬àN⁄Yä…ÿXÿŸ\	À	‹›\ù	À	›ZŸ[›ô\â◊Kö[ò€Y\ X›[€äJI
+	€‹\ò]‹êXÿŸ\X›[€â Kò\[ô
+ù]€äNŸ[ŸHYäX›[€èOOIÿ€‹ŸIﬂX›[€èOOIŸ\€Z\‹… I
+	€‹\ò]‹êX›]ôSYôXﬁX€PX›[€ú… Kò\[ô
+ù]€äNŸ[ŸH‹›ò\[ô
+ù]€äN¬àBàBàù[ò›[€à‹[ê€€\][€äõ›]J^¬à€€ú›€I
+	€‹\ò]‹ê€€\]S[Ÿ[	 N€€Àúô[[›ôJ
+N€]ô\]Y\›YI…À[ò[\⁄\“YI…Œ¬à€€ú›[Ÿ[Yÿ›[Y[ùò‹ôX]Q[[Y[ù
+	Ÿ]â N€[Ÿ[ò€\‹”ò[YOI€‹\ò]‹ãX€€\]K[[Ÿ[	Œ€[Ÿ[öYI€‹\ò]‹ê€€\]S[Ÿ[	Œ€[Ÿ[úŸ]]öXù]J	‹õ€IÀ	‹ô\Ÿ[ù][€â N¬à€€ú››]€€Y\œV÷…‹ô\€€ôYÿ€€ôö\õYY	À€€\][€ï^
+	‹ô\€€ôY	 WK…‹ôX€€[Y[ô][€ú◊›[ö€õ›€âÀ€€\][€ï^
+	›[ö€õ›€â WK…›[úô\€€ôY	À€€\][€ï^
+	›[úô\€€ôY	 WK…⁄[ôõ‹õX][€ò[	À€€\][€ï^
+	⁄[ôõ… WWN¬à[Ÿ[ö[õô\íSXŸX›[€à€\‹œHõ‹\ò]‹ãX€€\]KXÿ\ôàõ€OHôX[Ÿ»à\öXK[[Ÿ[HùùYHà\öXK[Xô[YûOHõ‹\ò]‹ê€€\]U]HèèàYHõ‹\ò]‹ê€€\]U]Hèâÿ€€\][€ï^
+	⁄XY[ô… _O⁄èèõ‹õOèXô[âÿ€€\][€ï^
+	⁄XY[ô… _OŸ[X›ô\]Z\ôYâ€›]€€Y\ÀõX\
+
+›ò[YKXô[JOOò‹[€àò[YOHâ›ò[Y_Hèâ€Xô[O€‹[€èò
+Köõ⁄[ä	… _O‹Ÿ[X›è€Xô[èXô[âÿ€€\][€ï^
+	€õ›I _O^\ôXHX^[ô›HåLåèè›^\ôXOè€Xô[èXô[è[ú]\OHò⁄X⁄ÿõﬁà]K\õ‹‹ŸOà	ÿ€€\][€ï^
+	‹õ‹‹ŸI _O€Xô[èõ€OHú›]\»èè‹è]à€\‹œHõ‹\ò]‹ãX€€\]KXX›[€ú»èèù]€à€\‹œHúö[X\ûHà\OHú›XõZ]èâÿ€€\][€ï^
+	‹ÿ]ôI _Oÿù]€èèù]€à€\‹œHõ›][ôHà\OHòù]€àà]KX€‹ŸOâÿ€€\][€ï^
+	ÿ€‹ŸI _Oÿù]€èèù]€à€\‹œHõ›][ôHà\OHòù]€àà]KXÿ\ŸHY[èâÿ€€\][€ï^
+	ÿÿ\ŸI _Oÿù]€èèŸ]èèŸõ‹õOè‹ŸX›[€èò¬àÿ›[Y[ùòõŸKò\[ô
+[Ÿ[
+Nÿ€€ú›õ‹õO[[Ÿ[ú]Y\ûTŸ[X›‹ä	Ÿõ‹õI K›]\œYõ‹õKú]Y\ûTŸ[X›‹ä	÷‹õ€O\›]\◊I Kÿ]ôOYõ‹õKú]Y\ûTŸ[X›‹ä	÷›\O\›XõZ]I Kÿ\ŸPù]€èYõ‹õKú]Y\ûTŸ[X›‹ä	÷Ÿ]KXÿ\ŸWI N¬àõ‹õKú]Y\ûTŸ[X›‹ä	÷Ÿ]K\õ‹‹ŸWI Kô\ÿXõYH\õ›]KòYŸ[ù⁄YŸõ‹õKú]Y\ûTŸ[X›‹ä	÷Ÿ]K\õ‹‹ŸWI Kù]O\õ›]KòYŸ[ù⁄Y……ŒùòZ[ö[ô’^
+	€õ–YŸ[ù	 N¬à€€ú›€‹ŸOJ
+OOõ[Ÿ[úô[[›ôJ
+N€[Ÿ[ú]Y\ûTŸ[X›‹ä	÷Ÿ]KX€‹ŸWI Kõ€ò€X⁄œX€‹ŸN€[Ÿ[õ€ò€X⁄œYOOû⁄YäKù\ôŸ]OO[[Ÿ[
+X€‹ŸJ
+NﬂN¬àõ‹õKõ€ú›XõZ]X\ﬁ[ò»]ô[ùOûŸ]ô[ùúô]ô[ùYò][
+
+N⁄Yäÿ]ôKô\ÿXõY
+\ô]\õé‹ÿ]ôKô\ÿXõY]ùYN‹ô\]Y\›Y\ô\]Y\›Y‹û\Àúò[ô€UURQ
+
+Nÿ€€ú›õ‹‹ŸOYõ‹õKú]Y\ûTŸ[X›‹ä	÷Ÿ]K\õ‹‹ŸWI Kò⁄X⁄ŸY¬àû^ÿ€€ú›ô\›[X]ÿZ]\J	‹›\‹ù]X⁄Ÿ]Àÿ€€\]IÀ	‘‘’	À‹ô\]Y\›⁄Yúô\]Y\›YXY⁄Yúõ›]KõXY⁄Y⁄[õô[⁄Yúõ›]Kò⁄[õô[⁄Y€€ùô\úÿ][€ó⁄Yúõ›]Kò€€ùô\úÿ][€ó⁄Y›]€€YNôõ‹õKú]Y\ûTŸ[X›‹ä	‹Ÿ[X›	 Kùò[YKõ›Nôõ‹õKú]Y\ûTŸ[X›‹ä	›^\ôXI Kùò[YKõ‹‹ŸW⁄€õ›€YŸNúõ‹‹Ÿ_JN¬à€€ú›X⁄Ÿ]\ô\›[ùX⁄Ÿ]⁄Yä]X⁄Ÿ]ÀöY
+]õ›»ô]»\úõ‹ä	Ù'¥,t`4,4bt-t/t.4-H4/t-H4/Ù/¥-4`¥,¥-t`4-¥-4-t/t/à4`t-t`4,¥-t`4/¥/â NŸÿ›[Y[ùô\‹]⁄]ô[ù
+ô]»›\›€Q]ô[ù
+	›[ò[ù\›\‹ùX⁄[ôŸY	 JN‹›]\Àù^€€ù[ùX€€\][€ï^
+	Ÿ€ôI NŸõ‹õKú]Y\ûTŸ[X›‹ä	‹Ÿ[X›	 Kô\ÿXõY]ùYNŸõ‹õKú]Y\ûTŸ[X›‹ä	›^\ôXI Kô\ÿXõY]ùYNŸõ‹õKú]Y\ûTŸ[X›‹ä	÷Ÿ]K\õ‹‹ŸWI Kô\ÿXõY]ùYN‹ÿ]ôKöY[è]ùYN¬àYäõ‹‹ŸJ^ÿÿ\ŸPù]€ãöY[èYò[ŸNÿÿ\ŸPù]€ãô]\Ÿ]ùX⁄Ÿ]Y]X⁄Ÿ]öYﬂY[ŸH[Ÿ[ú]Y\ûTŸ[X›‹ä	÷Ÿ]KX€‹ŸWI Kôõÿ›\ 
+N¬àXÿ]⁄
+\úõ‹ä^‹›]\Àù^€€ù[ùY\úõ‹ãõY\‹ÿYŸN‹ÿ]ôKô\ÿXõYYò[ŸNﬂBàN¬àÿ\ŸPù]€ãõ€ò€X⁄œX\ﬁ[ò 
+OOû⁄Yäÿ\ŸPù]€ãô\ÿXõY
+\ô]\õé⁄Yä\õ›]KòYŸ[ù⁄Y
+^‹›]\Àù^€€ù[ù]òZ[ö[ô’^
+	€õ–YŸ[ù	 N‹ô]\õéﬂXÿ\ŸPù]€ãô\ÿXõY]ùYNÿ[ò[\⁄\“YX[ò[\⁄\“Y‹û\Àúò[ô€UURQ
+
+N‹›]\Àù^€€ù[ùX€€\][€ï^
+	ÿ‹ôX][ô… N¬àû^ÿ€€ú›ô\‹€úŸOX]ÿZ]ò]–\J[ô⁄[ù
+…⁄€õ›€YŸKXÿ[ôY]\…À€Y]Ÿâ‘‘’	ÀõŸNíî””ãú›ö[ô⁄YûJŸ^X›Y›[ò[ù⁄YõY[Xô\èÀù[ò[ù⁄Y^X›Y›\Ÿ\ó⁄YõY[Xô\èÀù[Y‹ò[W⁄Yô\]Y\›⁄Yò[ò[\⁄\“Yõ›öY\éâÿ€€õôX›	À⁄[õô[⁄Yúõ›]Kò⁄[õô[⁄Y€€ùô\úÿ][€ó⁄Yúõ›]Kò€€ùô\úÿ][€ó⁄Y\›‹ûW€[ŸNâÿ⁄[õô[	ÀX⁄Ÿ]⁄Yòÿ\ŸPù]€ãô]\Ÿ]ùX⁄Ÿ]Y[ô›XYŸNñ…‹ùIÀ	ÿ^âÀ	Ÿ[â◊Kö[ò€Y\ LNãõ[ô›XYŸJO⁄LNãõ[ô›XYŸNâÿ^âﬂJ_JN¬à€€ú›ÿ[ôY]\œ\ô\‹€úŸKúô\›[Àòÿ[ôY]\ﬂ◊N⁄YäXÿ[ôY]\Àõ[ô›
+]õ›»ô]»\úõ‹ä	–RH4/t-H4`ta4/¥`4/4.4`4/¥,¥,4.»4.¥,4/t-4.4-4,4`¥,à4'Ù/¥,¥`¥/¥`4/tbÙ.H4-Ù,4/Ù`4/¥`H4`H4/t/¥,¥bÙ/Q4/t-H4,¥bÙ/Ù/¥.Ù/tcÙ.Ù`tcÀâ N¬à€€ú›ÿ[ôY]OXÿ[ôY]\÷ÃN‹›]\Àù^€€ù[ùX€€\][€ï^
+	ÿÿ\ŸTôXYI Nÿ€€ú›ò]èYÿ›[Y[ùú]Y\ûTŸ[X›‹ä	Àõò]àŸ]K]öY]œHú›\‹ùÿÿ\Ÿ\»óI N⁄Yä[ò]üò]ãöY[ä]õ›»ô]»\úõ‹ä	Ù'¥`¥.¥`4/¥.t`¥-H4`4,4-Ù-4-t.»0™Ù&¥-t.t`tb»4/Ù/¥-4-4-t`4-¥.¥.0ÆÀ4aÙ`¥/¥,tb»4/Ù`4/¥,¥-t`4.4`¥c4.¥,4/t-4.4-4,4`¥,â N€ò]ãò€X⁄ 
+N‹Ÿ][Y[›]
+
+
+OOù⁄[ô›Àù[ò[ù€õ›€YŸPÿ\Ÿ\œÀõ‹[êÿ\ô
+ÿ[ôY]KöY
+Kå
+N‹Ÿ][Y[›]
+€‹ŸKL
+N¬àXÿ]⁄
+\úõ‹ä^‹›]\Àù^€€ù[ùY\úõ‹ãõY\‹ÿYŸNÿÿ\ŸPù]€ãô\ÿXõYYò[ŸNﬂBàN¬àBà€€ú›òZ[ö[ô’^ZŸ^OOäÿù]€éû‹ùNâÙ't,4/¥,t`ÙaÙ-t/t.4-IÀ^éâ’2f[[rfHÌõô2f\âÀ[éâ‘Ÿ[ôõ‹àX\õö[ô…ﬂKõ–YŸ[ùû‹ùNâÙ(t/t,4aÙ,4.Ù,4/t,4-Ù/t,4aÙc4`¥-H4,4,Ù-t/t`¥,4-4.4,4.Ù/¥,Ù`…À^éâÒ£›ù≤f[ÚfHX[‹XHYŸ[ù2f^Z[àY[âÀ[éâ–\‹⁄Y€à[àYŸ[ù»\»€€ùô\úÿ][€àö\ú›	ﬂKõ–XÿŸ\‹Œû‹ùNâÙ't-t`à4-4/¥`t`¥`Ù/Ù,4.à4.¥-t.t`t,4/	À^éâ“[\òH⁄\öqg»[ﬁ\âÀ[éâ”õ»XÿŸ\‹»»ÿ\Ÿ\…ﬂK]Nû‹ùNâÙ$¥bÙ,t-t`4.4`¥-H4,Ù`4,4/t.4a¥b»4/¥,t`4,4bt-t/t.4c…À^éâ”pÔòX⁄rf][àÚf\ö2fY2f\ö[öHŸpÈ⁄[âÀ[éâ‘Ÿ[X›Hô\]Y\›õ›[ô\öY\…ﬂK›\ùû‹ùNâÙ'Ù-t`4,¥/¥-H4`t/¥/¥,tbt-t/t.4-IÀ^éâÒ,»Y\ÿZâÀ[éâ—ö\ú›Y\‹ÿYŸIﬂK[ôû‹ùNâÙ'Ù/¥`t.Ù-t-4/t-t-H4`t/¥/¥,tbt-t/t.4-IÀ^éâ‘€€àY\ÿZâÀ[éâ”\›Y\‹ÿYŸIﬂK›XõZ]û‹ùNâÙ'¥`¥/Ù`4,4,¥.4`¥c4/t,4`4,4-Ù,t/¥`	À^éâ–ò^1,[Xq'ÿHÌõô2f\âÀ[éâ‘Ÿ[ôõ‹àô]öY]…ﬂKÿY[ôŒû‹ùNâÙ'Ù/¥-4,Ù/¥`¥/¥,¥.¥,4.¥-t.t`t,8†)âÀ^éâ“[^±,\õ[±,\∏†)âÀ[éâ‘ô\\ö[ô»ÿ\Ÿx†)âﬂKŸ[ùû‹ùNâÙ'Ù`4.4/tcÙ`¥/à4/t,4`4,4-Ù,t/¥`à4$¥.Ù/¥-¥-t/t.4c»4/4/¥,Ù`Ù`à4`¥`4-t,t/¥,¥,4`¥c4/¥`¥-4-t.Ùc4/t/¥,Ù/à4,4/t,4.Ù.4-Ù,âÀ^éâ–ò^1,[Xq'ÿHrfXù[Y[Kà1£€]≤f[2f\à^\±,XÿH2fZ[2f[2fXàY2fHö[2f\ãâÀ[éâ–XÿŸ\Yõ‹àô]öY]Àà]X⁄Y[ù»X^Hô\]Z\ôHŸ\\ò]H[ò[\⁄\ÀâﬂK\Xÿ]Nû‹ùNâÙ+t`¥/à4/¥,t`4,4bt-t/t.4-H4`Ù-¥-H4/¥`¥/Ù`4,4,¥.Ù-t/t/ãâÀ^éâ–ùHpÔòX⁄rf]\ù1,\HÌõô2f\ö[XãâÀ[éâ’\»ô\]Y\›ÿ\»[ôXYH›XõZ]YâﬂKô]ûNû‹ùNâÙ'Ù/¥,¥`¥/¥`4.4`¥c4/Ù/¥`t.Ù-H4`t,t/¥c»4/Ù/¥-4,Ù/¥`¥/¥,¥.¥.	À^éâ“^±,\õ1,\H2f]\Ò,[ô[à€€úòHY[öY2f[àÚfZ]	À[éâ‘ô]ûHYù\àô\\ò][€àòZ[\ôIﬂKô]ûTôXYNû‹ùNâÙ(t,t/¥.H4/Ù`4/¥.4-Ù/¥b4dt.»4-4/à4/¥`¥/Ù`4,4,¥.¥.4/4/¥-4-t.Ù.à4'4/¥-¥/t/à4/Ù/¥,¥`¥/¥`4.4`¥c4,¥`4`ÙaÙ/t`ÙcãâÀ^éâ÷2f]H[Ÿ[2fHÌõô2f\ö[rf^ô2f[à2f]ù≤f[òqg»ô\ôKà1£€[2fHY[öY2f[àÚfZY2fHö[2f\ú⁄[ö^ãâÀ[éâ‘ô\\ò][€àòZ[YôYõ‹ôH[Ÿ[\‹]⁄à[›Hÿ[àô]ûHX[ùX[KâﬂKòZ[Yû‹ùNâÙ't-H4`Ù-4,4.Ù/¥`tc4/Ù/¥-4,Ù/¥`¥/¥,¥.4`¥c4.¥-t.t`KâÀ^éâ“[^±,\õ[òHö[rfYKâÀ[éâ–€›[õ›ô\\ôHHÿ\ŸKâﬂKX\õY\éû‹ùNâÙ'Ù/¥.¥,4-Ù,4/tb»4-4/àÃ4/Ù/¥`t.Ù-t-4/t.4aH4`t/¥/¥,tbt-t/t.4.Kà4$¥bÙ,t-t`4.4`¥-H4/¥-4/t/à4/¥,t`4,4bt-t/t.4-Kà4%4.Ù.4/t/tbÙ-H4`¥-t.¥`t`¥b»4,4/t,4.Ù.4-Ù.4`4`Ùc¥`¥`tc»4/Ù/à4`t/¥.¥`4,4btdt/t/tbÙ/4,¥bÙ-4-t`4-¥.¥,4/4/t-H4a¥-t.Ù.4.¥/¥/âÀ^éâÒ£€à0È€ﬁÃ€€àY\ÿZàÌú›2f\ö[\ãàö\àpÔòX⁄rf]ŸpÈ⁄[ãà^ù[àrf]õ2f\à[H^Z[q,\ÿ[1,[q,qg»\‹Úf[2f\õ2fH2fZ[€[ù\ãâÀ[éâ’\»ÃôXŸ[ùY\‹ÿYŸ\»\ôH⁄›€ãàŸ[X›€ôHô\]Y\›à€ô»^»\ôH[ò[^ôY\»⁄‹ù[ôY^Ÿ\úÀõ›[àù[âﬂ_V⁄Ÿ^WOÀñ⁄LNãõ[ô›XYŸW_	… N¬à€€ú›òZ[ö[ô”Y\‹ÿYŸR⁄[ôZ⁄[ôOûÿ€€ú›ò[YOT›ö[ô ⁄[ô	… Kù”›Ÿ\êÿ\ŸJ
+KXô[œ^‹ùNû›^âÙ(¥-t.¥`t`âÀ]X⁄Y[ùâÙ$¥.Ù/¥-¥-t/t.4-IﬂK^éû›^â”rf]âÀ]X⁄Y[ùâ‘[Òg€XIﬂK[éû›^â’^	À]X⁄Y[ùâ–]X⁄Y[ù	ﬂ_V⁄LNãõ[ô›XYŸW_›^â’^	À]X⁄Y[ùâ–]X⁄Y[ù	ﬂN⁄Yäò[YOOOI›^	 \ô]\õàXô[Àù^ÿ€€ú›Ÿ^O]ò[YOOOI⁄[XYŸIœ…‹›…Œñ…ÿ]Y[…À	›õ⁄XŸIÀ	›õ⁄XŸW€Y\‹ÿYŸIÀ	‹	◊Kö[ò€Y\ ò[YJO…›õ⁄XŸSY\‹ÿYŸIŒùò[YOOOI›öY[…œ…›öY[…Œñ…Ÿÿ›[Y[ù	À	Ÿö[I◊Kö[ò€Y\ ò[YJO…Ÿö[IŒâ…Œ‹ô]\õàŸ^O›
+Ÿ^JNõXô[Àò]X⁄Y[ùﬂN¬à€€ú›òZ[ö[ô‘õ€SXô[\õ€OOäÿ›\›€Y\éù
+	ÿ›\›€Y\â K‹\ò]‹éù
+	€‹\ò]‹â K[\ﬁYYNù
+	Ÿ[\ﬁYYI K\ùX⁄\[ùù
+	Ÿ‹õ›\\ùX⁄\[ù	 KZNù
+	ÿZPYŸ[ù	 Kﬁ\›[Nù
+	‹ﬁ\›[I _JV‘›ö[ô õ€_	… Kù”›Ÿ\êÿ\ŸJ
+W_
+	‹ﬁ\›[I N¬à€€ú›òZ[ö[ô”Y\‹ÿYŸSXô[J][K[ô^
+OOûÿ€€ú›ô]öY]œT›ö[ô ][Kù^	… Kúô\XŸJ◊–]X⁄Y[ù[ô[ô◊‹õÿŸ\‹⁄[ôŒà€€ù[ù»õ›ôXYKŸÀ	»	 Kúô\XŸJ◊ ÀŸÀ	»	 Kùö[J
+K⁄[ô]òZ[ö[ô”Y\‹ÿYŸR⁄[ô
+][KõY\‹ÿYŸW›\_][KõYYXW⁄⁄[ô
+K[YOZ][Kö\[ôYÿ]⁄LNãô]J][Kö\[ôYÿ]
+Nä‹ùNâÙ$¥`4-t/4c»4/t-t.4-Ù,¥-t`t`¥/t/âÀ^éâ’ò^rf[[H^Z[	À[éâ’[YH[ò]òZ[XõIﬂV⁄LNãõ[ô›XYŸW_	’[YH[ò]òZ[XõI Kò[YOT›ö[ô ][KúŸ[ô\ó€ò[Y_	… Kùö[J
+KŸ[ô\è[ò[YO÷€ò[YKòZ[ö[ô‘õ€SXô[
+][Kúõ€JWKöõ⁄[ä	»0≠»	 NùòZ[ö[ô‘õ€SXô[
+][Kúõ€JN‹ô]\õà‘›ö[ô [ô^
+ÃJJ…Àà	 ‹Ÿ[ô\ã[YK⁄[ôô]öY]◊Kôö[\äõ€€X[äKöõ⁄[ä	»0≠»	 NﬂN¬à\ﬁ[ò»ù[ò›[€à‹[ïòZ[ö[ô õ›]Kÿ[YJ^¬à€€ú›€I
+	€‹\ò]‹ïòZ[ö[ô”[Ÿ[	 N€€Àúô[[›ôJ
+Nÿ€€ú›[Ÿ[Yÿ›[Y[ùò‹ôX]Q[[Y[ù
+	Ÿ]â N€[Ÿ[ò€\‹”ò[YOI€‹\ò]‹ãX€€\]K[[Ÿ[	Œ€[Ÿ[öYI€‹\ò]‹ïòZ[ö[ô”[Ÿ[	Œ¬à[Ÿ[ö[õô\íSXŸX›[€à€\‹œHõ‹\ò]‹ãX€€\]KXÿ\ôàõ€OHôX[Ÿ»à\öXK[[Ÿ[HùùYHèèèâŸ\ÿ òZ[ö[ô’^
+	›]I J_O⁄èè]KXYŸ[ùè‹èâŸ\ÿ òZ[ö[ô’^
+	ŸX\õY\â J_O‹èXô[âŸ\ÿ òZ[ö[ô’^
+	‹›\ù	 J_OŸ[X›]K\›\ùè‹Ÿ[X›è€Xô[èXô[âŸ\ÿ òZ[ö[ô’^
+	Ÿ[ô	 J_OŸ[X›]KY[ôè‹Ÿ[X›è€Xô[èõ€OHú›]\»èè‹è]à€\‹œHõ‹\ò]‹ãX€€\]KXX›[€ú»èèù]€à\OHòù]€àà€\‹œHúö[X\ûHà]K\›XõZ]\ÿXõYâŸ\ÿ òZ[ö[ô’^
+	‹›XõZ]	 J_Oÿù]€èèù]€à\OHòù]€àà€\‹œHõ›][ôHà]K\ô]ûHY[èâŸ\ÿ òZ[ö[ô’^
+	‹ô]ûI J_Oÿù]€èèù]€à\OHòù]€àà€\‹œHõ›][ôHà]KX€‹ŸOâŸ\ÿ €€\][€ï^
+	ÿ€‹ŸI J_Oÿù]€èèŸ]èè‹ŸX›[€èò¬àÿ›[Y[ùòõŸKò\[ô
+[Ÿ[
+Nÿ€€ú››]\œ[[Ÿ[ú]Y\ûTŸ[X›‹ä	÷‹õ€O\›]\◊I KŸ[ô[[Ÿ[ú]Y\ûTŸ[X›‹ä	÷Ÿ]K\›XõZ]I N€[Ÿ[ú]Y\ûTŸ[X›‹ä	÷Ÿ]KX€‹ŸWI Kõ€ò€X⁄œJ
+OOõ[Ÿ[úô[[›ôJ
+N¬à€€ú›^X›Y^Ÿ^X›Y›[ò[ù⁄YõY[Xô\èÀù[ò[ù⁄Y^X›Y›\Ÿ\ó⁄YõY[Xô\èÀù[Y‹ò[W⁄YKÿ[J]]JOOúò]–\J[ô⁄[ù
+…⁄€õ›€YŸKXÿ[ôY]\À… ‹]€Y]Ÿâ‘‘’	ÀõŸNíî””ãú›ö[ô⁄YûJÀããô^X›Yããô]_J_JN¬àû^ÿ€€ú›ô\›[J]ÿZ]ÿ[
+	€‹\ò]‹ã\ô]öY]…Àÿ⁄[õô[⁄Yúõ›]Kò⁄[õô[⁄Y€€ùô\úÿ][€ó⁄Yúõ›]Kò€€ùô\úÿ][€ó⁄YJJKúô\›[⁄Yä\ÿ[YJ
+_[[Ÿ[ö\–€€õôX›Y
+^€[Ÿ[úô[[›ôJ
+N‹ô]\õéﬂBà[Ÿ[ú]Y\ûTŸ[X›‹ä	÷Ÿ]KXYŸ[ùI Kù^€€ù[ù\ô\›[òYŸ[ùòYŸ[ù€ò[YNÿ€€ú›][\œ\ô\›[õY\‹ÿYŸ\ﬂ◊K›\ù[[Ÿ[ú]Y\ûTŸ[X›‹ä	÷Ÿ]K\›\ùI K[ô[[Ÿ[ú]Y\ûTŸ[X›‹ä	÷Ÿ]KY[ôI N¬àõ‹ä€€ú›Ÿ[X›Ÿà‹›\ù[ôJ^ÿ€€ú›‹[€èYÿ›[Y[ùò‹ôX]Q[[Y[ù
+	€‹[€â N€‹[€ãùò[YOI…Œ€‹[€ãù^€€ù[ùI¯†%	Œ‹Ÿ[X›ò\[ô
+‹[€äNﬂZ][\Àôõ‹ëXX⁄
+
+][K[ô^
+OOûÿ€€ú›Xô[]òZ[ö[ô”Y\‹ÿYŸSXô[
+][K[ô^
+NŸõ‹ä€€ú›Ÿ[X›Ÿà‹›\ù[ôJ^ÿ€€ú›‹[€èYÿ›[Y[ùò‹ôX]Q[[Y[ù
+	€‹[€â N€‹[€ãùò[YOT›ö[ô [ô^
+N€‹[€ãù^€€ù[ù[Xô[‹Ÿ[X›ò\[ô
+‹[€äNﬂ_JN€]ù\ﬁOYò[ŸKô]ûRY[ù[ÿ€€ú›ô]ûO[[Ÿ[ú]Y\ûTŸ[X›‹ä	÷Ÿ]K\ô]ûWI Nÿ€€ú›⁄X⁄–õ›[ôœJ
+OOû‹ô]ûRY[ù[‹ô]ûKöY[è]ùYN‹Ÿ[ôô\ÿXõYXù\ﬁ_›\ùùò[YOOOI…ﬂ[ôùò[YOOOI…ﬂù[Xô\ä›\ùùò[YJOìù[Xô\ä[ôùò[YJ_ù[Xô\ä[ôùò[YJKSù[Xô\ä›\ùùò[YJJÃOäô\›[õX^€Y\‹ÿYŸ\ﬂÃ
+NﬂN‹›\ùõ€ò⁄[ôŸOX⁄X⁄–õ›[ôŒŸ[ôõ€ò⁄[ôŸOX⁄X⁄–õ›[ôŒÿ⁄X⁄–õ›[ô 
+N¬à€€ú››XõZ]][\X\ﬁ[ò \ô[ùY[ù[
+OOû¬àYäù\ﬁJ\ô]\õé⁄Yä\ÿ[YJ
+_[[Ÿ[ö\–€€õôX›Y
+^€[Ÿ[úô[[›ôJ
+N‹ô]\õéﬂBà€€ú›ö\ú›Sù[Xô\ä›\ùùò[YJK\›Sù[Xô\ä[ôùò[YJN¬àYä›\ùùò[YOOOI…ﬂ[ôùò[YOOOI…ﬂö\ú›õ\›\›Yö\ú›
+ÃOäô\›[õX^€Y\‹ÿYŸ\ﬂÃ
+J^‹›]\Àù^€€ù[ù]òZ[ö[ô’^
+	›]I N‹ô]\õéﬂBàù\ﬁO]ùYN‹Ÿ[ôô\ÿXõY]ùYN‹ô]ûKô\ÿXõY]ùYN‹›\ùô\ÿXõY]ùYNŸ[ôô\ÿXõY]ùYN‹›]\Àù^€€ù[ù]òZ[ö[ô’^
+	€ÿY[ô… N¬àû^¬à€€ú›ô\‹€úŸOJ]ÿZ]ÿ[
+	€‹\ò]‹ã\›XõZ]	Àÿ⁄[õô[⁄Yúõ›]Kò⁄[õô[⁄Y€€ùô\úÿ][€ó⁄Yúõ›]Kò€€ùô\úÿ][€ó⁄YY\‹ÿYŸW⁄YŒö][\Àú€XŸJö\ú›\›
+ÃJKõX\
+][OOö][KöY
+KYŸ[ù⁄Yúô\›[òYŸ[ùòYŸ[ù⁄YYŸ[ù›ô\ú⁄[€éúô\›[òYŸ[ùòYŸ[ù›ô\ú⁄[€ã\‹⁄Y€õY[ù‹ô]ö\⁄[€éúô\›[òYŸ[ùò\‹⁄Y€õY[ù‹ô]ö\⁄[€ãããä\ô[ùYﬁ‹ô]ûW‹ô\]Y\›⁄Yú\ô[ùYNûﬂJ_JJKúô\›[¬àYä\ÿ[YJ
+_[[Ÿ[ö\–€€õôX›Y
+^€[Ÿ[úô[[›ôJ
+N‹ô]\õéﬂBàô]ûRY\ô\‹€úŸKúôYõY⁄‹ô]ûWÿ]òZ[XõOOO]ùYIâúô\‹€úŸKúô\]Y\›ÀöY‹ô\‹€úŸKúô\]Y\›öYõù[‹ô]ûKöY[èH\ô]ûRY¬à€€ú››]O\ô\‹€úŸKúô\]Y\›Àô^X›][€ó‹›]\Œ¬àYäô]ûRY
+\›]\Àù^€€ù[ù]òZ[ö[ô’^
+	‹ô]ûTôXYI N¬à[ŸHYäô\‹€úŸKò[ôXYW‹›XõZ]Y	âä›]OOOI‹ù[õö[ô…ﬂ
+›]OOOIÿ€€\]Y	…âäô\‹€úŸKòÿ[ôY]\ﬂ◊JKõ[ô›
+JJ\›]\Àù^€€ù[ù]òZ[ö[ô’^
+	Ÿ\Xÿ]I N¬à[ŸHYä›]OOOIÿ€€\]Y	…âäô\‹€úŸKòÿ[ôY]\ﬂ◊JKõ[ô›
+\›]\Àù^€€ù[ù]òZ[ö[ô’^
+	‹Ÿ[ù	 N¬à[ŸH›]\Àù^€€ù[ù]òZ[ö[ô’^
+	ŸòZ[Y	 N¬àXÿ]⁄
+\úõ‹ä^⁄Yä[Ÿ[ö\–€€õôX›Y
+\›]\Àù^€€ù[ùY\úõ‹ãõY\‹ÿYŸ_òZ[ö[ô’^
+	ŸòZ[Y	 NﬂBàö[ò[^ÿù\ﬁOYò[ŸN⁄Yä[Ÿ[ö\–€€õôX›Y
+^‹Ÿ[ôô\ÿXõYYò[ŸN‹ô]ûKô\ÿXõYYò[ŸN‹›\ùô\ÿXõYYò[ŸNŸ[ôô\ÿXõYYò[ŸNﬂ_BàN¬àŸ[ôõ€ò€X⁄œJ
+OOú›XõZ]][\
+
+N‹ô]ûKõ€ò€X⁄œJ
+OOúô]ûRY‹›XõZ]][\
+ô]ûRY
+Nù[ôYö[ôY¬àXÿ]⁄
+\úõ‹ä^⁄Yä[Ÿ[ö\–€€õôX›Y
+\›]\Àù^€€ù[ùY\úõ‹ãõY\‹ÿYŸ_òZ[ö[ô’^
+	ŸòZ[Y	 NﬂBàBà\ﬁ[ò»ù[ò›[€àò]–\J\õ‹[€úœ^ﬂK€‹[€ò[ÿ€‹YôXYYò[Ÿ_O^ﬂJ^¬à€€ú›ô\ú⁄[€èY\ÿ⁄⁄œZY[ù]JY[Xô\äN¬à€€ú›\‘ôXYJ‹[€úÀõY]Ÿ	——U	 OOOI——U	ÀXY\úœ^ﬂN¬àYä‹[€úÀòõŸJZXY\ú÷…–€€ù[ùU\I◊OIÿ\Xÿ][€ã⁄ú€€âŒ¬àYä\‘ôXY
+^¬àXY\ú÷…÷U[ò[ùRY	◊OT›ö[ô Y[Xô\èÀù[ò[ù⁄Y	… N¬àXY\ú÷…÷U\Ÿ\ãRY	◊OT›ö[ô Y[Xô\èÀù[Y‹ò[W⁄Y	… N¬àYä\õú›\ù’⁄]
+[ô⁄[ù
+…ŸX[Ÿ‹À⁄\›‹ûO… J^¬à€€ú›]Y\ûO[ô]»TìŸX\ò⁄\ò[\ \õú€XŸJ\õö[ô^Ÿä	œ… JÃJJN¬àYä]Y\ûKôŸ]
+	‹õ›öY\â OOOIÿ€€õôX›	…âú]Y\ûKôŸ]
+	ÿ€€\X›⁄\›‹ûI OOOIÃI…âà\]Y\ûKö\ 	ÿôYõ‹ôI Iâà\]Y\ûKö\ 	ÿ[ò⁄‹â JBàXY\ú÷…÷QX[ŸÀQYô\ãUò[úŸô\ãU\ôŸ]…◊OIÃIŒ¬àBàBà€€ú›ô\‹€úŸOX]ÿZ]ô]⁄
+\õÀããõ‹[€úÀ‹ôY[ùX[Œâ‹ÿ[YK[‹öY⁄[âÀÿX⁄Nâ€õÀ\›‹ôIÀXY\úŒûÀããöXY\úÀããõ‹[€úÀöXY\úﬂ_JN¬à€€ú›^[ÿYX]ÿZ]ô\‹€úŸKöú€€ä
+N¬àYä‹[€úÀôX[Ÿ“\›‹ûTôXY
+X⁄X⁄—X[Ÿ“\›‹ûT⁄Y€ò[
+‹[€úÀú⁄Y€ò[
+N¬àYäYÿ›[Y[ùÀòõŸ_ô\ú⁄[€àOOY\ÿ⁄⁄»OOZY[ù]JY[Xô\äJ]õ›»ô]»\úõ‹ä
+	ÿ€€\[ûP⁄[ôŸY	 JN¬à€€ú›[ùô\öYöYYÿ€‹O\^[ÿYúÿ€‹W›ô\öYöYYOO]ùYN¬àYä[‹[€ò[ÿ€‹YôXY	âäô\‹€úŸKú›]\œOOM_
+[ùô\öYöYYÿ€‹Iâäô\‹€úŸKú›]\œOOMﬂ
+
+‹[€úÀõY]Ÿ	——U	 OOOI——U	…âúô\‹€úŸKú›]\œOOMJJJJJ^‹õŸö[P⁄[ôŸY
+ﬂJN⁄Yäô\‹€úŸKú›]\œOOMJ]õ⁄Y⁄[ô›Àù[ò[ùô\]Y\›€€‹ô[ò]‹èÀúô]ò[Y]TõŸö[J
+Kòÿ]⁄
+
+
+OOûﬂJNﬂBàYä
+‹[€úÀõY]Ÿ	——U	 HOOI——U	…âà]\õô[ô’⁄]
+	ÀŸX[Ÿ‹ÀŸ[]ô\ûK\›]\Ÿ\… J^⁄Yä\õô[ô’⁄]
+	ÀŸX[Ÿ‹À‹ôXY	 Iâõ\›õY⁄
+\ôXYôYúô\⁄Yù\ì\›õY⁄]ùYN€\›õY⁄[ù[€\›\›]LﬂBàYä\ô\‹€úŸKõ⁄ﬂ\^[ÿYú›XÿŸ\‹ ^¬à€€ú›ô\€›\òŸO]\õú›\ù’⁄]
+[ô⁄[ù
+O›\õú€XŸJ[ô⁄[ùõ[ô›
+Kú‹]
+	œ… VÃNâ…Œ¬àYäÕKÀKö[ò€Y\ ô\‹€úŸKú›]\ Iâñ…ŸX[Ÿ‹…À	ŸX[Ÿ‹À⁄\›‹ûIÀ	ŸX[Ÿ‹À›\]\…◊Kö[ò€Y\ ô\€›\òŸJJ^¬à€€ú›ô\]Y\›Y\ô\€›\òŸOOOIŸX[Ÿ‹À⁄\›‹ûIœ”ÿöôX›ôúõ€Q[ùöY\ ô]»Tì
+\õÿÿ][€ãõ‹öY⁄[äKúŸX\ò⁄\ò[\ Nõù[¬à€€ú›[öYY‹[è\Ÿ\ùô\ï⁄[ô›‹…âúô\]Y\›Y	âúÿ[YQX[Ÿ ô\]Y\›Y›\úô[ùX[Ÿ N¬à⁄[ô›Àù[ò[ùX[Ÿ”€õ[ôPÿX⁄OÀúô]õ⁄ŸJ
+N¬àYä[öYY‹[ââàX›\úô[ùX[Ÿ…ââ
+	€‹\ò]‹ê€€ùô\úÿ][€ê€€ù[ù	 J^¬à€€ú››]\œYÿ›[Y[ùò‹ôX]Q[[Y[ù
+	‹	 N‹›]\ÀöYI€‹\ò]‹ê⁄]\úõ‹âŒ‹›]\Àò€\‹”ò[YOI€‹\ò]‹ãY\úõ‹âŒ¬à›]\ÀúŸ]]öXù]J	‹õ€IÀ	‹›]\… N‹›]\Àù^€€ù[ù\^[ÿYô\úõ‹ü
+	€õ–XÿŸ\‹… N¬à	
+	€‹\ò]‹ê€€ùô\úÿ][€ê€€ù[ù	 Kúô\XŸP⁄[ô[ä›]\ N¬àBàYäŸ\ùô\ï⁄[ô›‹…âúô\€›\òŸOOOIŸX[Ÿ‹À⁄\›‹ûI…âö[ëX[Ÿ‹’öY] 
+IâàYÿ›[Y[ùöY[ââö\‘öY⁄
+	ŸX[Ÿ‹… JBàõ⁄YôYúô\⁄
+ò[ŸKò[ŸK€\›€õNùùY_JN¬àBà€€ú›\úõ‹è[ô]»\úõ‹ä^[ÿYô\úõ‹ü
+	Ÿ\úõ‹â JN¬à\úõ‹ãú›]\œ\ô\‹€úŸKú›]\Œ¬à\úõ‹ãöŸY\ô\]Y\›\^[ÿYöŸY\‹ô\]Y\›OOYò[ŸN¬à\úõ‹ãô[]ô\ûT\ŸO\^[ÿYô[]ô\ûW‹\ŸN¬à\úõ‹ãô\úõ‹ê€ŸO\^[ÿYô\úõ‹óÿ€ŸN¬àõ›»\úõ‹é¬àBàYä^[ÿYòÿX⁄W‹YŸOÀúôXY›⁄[ô›◊€\ ^¬à€€ú››\ù]⁄[ô›Àù[ò[ùô\]Y\›€€‹ô[ò]‹èÀúôXY›\ùÀäô\‹€úŸJN¬àYä›\ù
+Z\›‹ûTô\‹€úŸT›\ùÀúŸ]
+^[ÿY›\ù
+N¬àBàô]\õà^[ÿY¬àBà€€ú›\›‹ûTô\‹€úŸT›\ùœ[ô]»ŸXZ”X\
+
+N¬à€€ú›ô\›‹ôYò[úÿ‹ö\œ[ô]»ŸXZ‘Ÿ]
+
+N¬à€€ú›‹ò[ùYYŸ\œ[ô]»ŸXZ”X\
+
+N¬à][ù[ùôXY[ù[[ù[ù[Y\ãX›]ôR\›‹ûTôXY[ù[¬à€€ú›⁄X⁄—X[Ÿ“\›‹ûT⁄Y€ò[\⁄Y€ò[Oû⁄Yä⁄Y€ò[ÀòXõ‹ùY
+]õ›»⁄Y€ò[úôX\€€üô]»”Q^Ÿ\[€ä	—X[Ÿ»\›‹ûHôXYÿ[òŸ[Y	À	–Xõ‹ù\úõ‹â NﬂN¬à€€ú›X[Ÿ“\›‹ûS‹[€úœ\⁄Y€ò[Oú⁄Y€ò[ﬁ‹⁄Y€ò[X[Ÿ“\›‹ûTôXYùùY_NûﬂN¬à€€ú›‹ô[ò\ûP€€õôX›\›‹ûO\õ›]OOàY[XôYY€€ùô\úÿ][€ââúõ›]OÀúõ›öY\èOOIÿ€€õôX›	…âÇà\õ›]Kò€€XY›YW‹ôXY€€õIâà\õ›]Kò\ò⁄]ôW‹ôXY€€õIâà\õ›]Kõ›€ô\ó€›ô\ùöY]◊‹ôXY€€õIâÇà\õ›]KúŸX\ò⁄€›ô\ùöY]◊‹ôXY€€õIâà\õ›]Kòÿ\ŸWÿ]X⁄Y[ù	âà\õ›]Kú€›\òŸW€Y\‹ÿYŸW⁄Y	âÇà\õ›]Kö\›‹ûW‹Z\ó⁄Y	âà\õ›]Kö\›‹ûW€Y\ôŸW⁄Y	âàZ\—X[Ÿ—‹õ›\
+õ›]JN¬àù[ò›[€àÿ[òŸ[X[Ÿ“\›‹ûTôXY
+
+^¬à€€ú›ö[‹èXX›]ôR\›‹ûTôXYÿX›]ôR\›‹ûTôXY[ù[¬àYäö[‹ä\ö[‹ãò€€ùõ€\ãòXõ‹ù
+
+N¬àBàù[ò›[€àŸ[X›X[Ÿ“\›‹ûTôXY
+õ›]J^¬àYä[‹ô[ò\ûP€€õôX›\›‹ûJõ›]JJ^ÿÿ[òŸ[X[Ÿ“\›‹ûTôXY
+
+N‹ô]\õàù[ﬂBà€€ú›Ÿ^OYX[Ÿ“Ÿ^Jõ›]JK›€ô\èZY[ù]JY[Xô\äN¬àYäX›]ôR\›‹ûTôXYÀöŸ^HOOZŸ^_X›]ôR\›‹ûTôXYõ›€ô\àOO[›€ô\üX›]ôR\›‹ûTôXYô\ÿ⁄OOY\ÿ⁄
+^¬àÿ[òŸ[X[Ÿ“\›‹ûTôXY
+
+N¬àX›]ôR\›‹ûTôXY^⁄Ÿ^K›€ô\ã\ÿ⁄€€ùõ€\éõô]»Xõ‹ù€€ùõ€\ä
+KYŸ\Œõô]»X\
+
+_N¬àBàô]\õàX›]ôR\›‹ûTôXYò€€ùõ€\ãú⁄Y€ò[¬àBàù[ò›[€àX[Ÿ“\›‹ûT⁄Y€ò[
+õ›]J^¬àYä[‹ô[ò\ûP€€õôX›\›‹ûJõ›]JJ\ô]\õàù[¬àYäX›]ôR\›‹ûTôXYÀöŸ^OOOYX[Ÿ“Ÿ^Jõ›]JIâòX›]ôR\›‹ûTôXYõ›€ô\èOOZY[ù]JY[Xô\äIâòX›]ôR\›‹ûTôXYô\ÿ⁄OOY\ÿ⁄
+Bàô]\õàX›]ôR\›‹ûTôXYò€€ùõ€\ãú⁄Y€ò[¬àô]\õàÿ[YQX[Ÿ õ›]K›\úô[ùX[Ÿ Iâö[ëX[Ÿ‹’öY] 
+O‹Ÿ[X›X[Ÿ“\›‹ûTôXY
+õ›]JNõù[¬àBà€€ú›ÿ[òŸ[[ù[ùJ
+OOûÿ€X\ï[Y[›]
+[ù[ù[Y\äNÿ€€ú›ö[‹èZ[ù[ùôXY⁄[ù[ùôXY[ù[‹ö[‹èÀò€€ùõ€\èÀòXõ‹ù
+
+NﬂN¬àÿ›[Y[ùòY]ô[ù\›[ô\ä	›[ò[ùYX[ŸÀ\ôXY]⁄[ô›ÀY[ôY	Àÿ[òŸ[[ù[ù
+N¬àù[ò›[€àô\\ôTôXŸ[ùX[Ÿ ]ô[ù
+^¬à€€ú›ù]€èY]ô[ùù\ôŸ]Àò€‹Ÿ\›Àä	»€‹\ò]‹îõ›‹»Ÿ]K[‹[ã[‹\ò]‹óI N¬àYäXù]€üù]€ãò€€ùZ[ú ]ô[ùúô[]Y\ôŸ]
+J\ô]\õé¬à€X\ï[Y[›]
+[ù[ù[Y\äN¬à€€ú›õ›œ\õ›‹÷”ù[Xô\äù]€ãô]\Ÿ]õ‹[ì‹\ò]‹äWKÿX⁄O]⁄[ô›Àù[ò[ùX[Ÿ”€õ[ôPÿX⁄N¬àYä\õ›ﬂXÿX⁄_\Ÿ\ùô\ï⁄[ô›‹ﬂZ[ëX[Ÿ‹’öY] 
+_ÿ›[Y[ùöY[üò]öYÿ]‹ãõ€ì[ôOOOYò[Ÿ_àÿ[YQX[Ÿ õ›À›\úô[ùX[Ÿ _\—X[Ÿ—‹õ›\
+õ› _€€XY›YRY
+
+_õ›Àö\›‹ûW€Y\ôŸW⁄Yàõ›ÀúŸX\ò⁄€›ô\ùöY]◊‹ôXY€€õ_õ›Àòÿ\ŸWÿ]X⁄Y[ùõ›Àú€›\òŸW€Y\‹ÿYŸW⁄Y
+\ô]\õé¬àYäõ›Àúõ›öY\èOOIÿ€€õôX›	…âù⁄[ô›Àù[ò[ùX[Ÿ‘ôXYXÿŸ\‹œÀô[òXõY
+	ÿ€€õôX›	 J\ô]\õé¬à€€ú›\ò[\œ][Y[[ôR\›‹ûT]Y\ûJõ› KŸ^OZ\›‹ûT\õZ\‹⁄[€íŸ^J\ò[\ K]IŸX[Ÿ‹À⁄\›‹ûO… ‹\ò[\Œ¬àYäÿX⁄Kú\õZ\‹⁄[€äŸ^J_[ù[ùôXYÀú]OO\]
+\ô]\õé¬à[ù[ù[Y\è\Ÿ][Y[›]
+\ﬁ[ò 
+OOû¬àYäXù]€ãö\–€€õôX›YXù]€ãõX]⁄\ 	Œö›ô\ãôõÿ›\À]⁄][â _ÿ›[Y[ùöY[üò]öYÿ]‹ãõ€ì[ôOOOYò[ŸJ\ô]\õé¬à€€ú›ô\ú⁄[€èY\ÿ⁄⁄X⁄œXÿX⁄Kú›\ù⁄X⁄ 
+N¬à€€ú›]XÿX⁄KúYZ 	‹YŸIÀ]Y[Xô\èÀù[ò[ù⁄YY[Xô\èÀù[Y‹ò[W⁄Y
+_]ÿZ]ÿX⁄Kõ€⁄›\
+	‹YŸIÀ]Y[Xô\èÀù[ò[ù⁄YY[Xô\èÀù[Y‹ò[W⁄Y
+N¬àYäZ]ÀõY]_ô\ú⁄[€àOOY\ÿ⁄XÿX⁄Kúô[XZ[ö[ô ⁄X⁄ _ÿ[YQX[Ÿ õ›À›\úô[ùX[Ÿ _[ô[ô—X[Ÿ‘õ›]_[ù[ùôXY
+\ô]\õé¬à€€ú›€€ùõ€\è[‹ô[ò\ûP€€õôX›\›‹ûJõ› O€ô]»Xõ‹ù€€ùõ€\ä
+Nõù[¬à€€ú›[ô[ôœ^‹]€€ùõ€\ãõ€Z\ŸNúôXY€õ[ôTYŸJ]ÿX⁄Kò[ŸK€€ùõ€\èÀú⁄Y€ò[
+_N¬à[ù[ùôXY\[ô[ôŒ¬àû^¬à€€ú›YŸOX]ÿZ][ô[ôÀúõ€Z\ŸKôXŸZ\Y‹ò[ùYYŸ\ÀôŸ]
+YŸJN¬àYäôXŸZ\	âòÿX⁄Kúô[XZ[ö[ô ôXŸZ\
+J\ôXŸZ\ö[ù[ùYŸO\YŸN¬àXÿ]⁄ﬂYö[ò[^⁄Yä[ù[ùôXYOO\[ô[ô Z[ù[ùôXY[ù[ﬂBàKML
+N¬àBàÿ›[Y[ùòY]ô[ù\›[ô\ä	‹⁄[ù\õ›ô\âÀô\\ôTôXŸ[ùX[ŸÀ‹\‹⁄]ôNùùY_JN¬àÿ›[Y[ùòY]ô[ù\›[ô\ä	Ÿõÿ›\⁄[âÀô\\ôTôXŸ[ùX[Ÿ N¬à€€ú›ôXY⁄[ô›“Ÿ^OJ]\ò[\ OOú]
+…œ… ‹\ò[\Àù‘›ö[ô 
+N¬àù[ò›[€à\›‹ûT\õZ\‹⁄[€íŸ^J\ò[\ ^¬à€€ú›ÿ€‹O[ô]»TìŸX\ò⁄\ò[\ \ò[\ N¬àÿ€‹Kô[]J	€‹\ò]‹óŸ]ô[ù◊‹ô]ö\⁄[€â N¬àô]\õàôXY⁄[ô›“Ÿ^J	ŸX[Ÿ‹À⁄\›‹ûIÀÿ€‹JN¬àBà]X›]ôTôXY⁄[ô›œ[ù[ô[ô]‘ôXY[Y\ã^\ôTôXY[Y\ã›\‹[ôYõ›]O[ù[ô\›‹ö[ô—ÿ\[ù[Ÿ\ùô\ï⁄[ô›‹œYò[ŸN¬àù[ò›[€à›‹ôXY⁄[ô› 
+^¬à€X\ï[Y[›]
+ô[ô]‘ôXY[Y\äNÿ€X\ï[Y[›]
+^\ôTôXY[Y\äNÿX›]ôTôXY⁄[ô›œ[ù[¬àBà]Ÿ\\ò]TôXY[ù[¬à€€ú›Ÿ\\ò]Qõ‹è\õ›]OOúŸ\\ò]TôXY	âúÿ[YQX[Ÿ Ÿ\\ò]TôXYúõ›]Kõ›]JO‹Ÿ\\ò]TôXYõù[¬àù[ò›[€à⁄›”[ÿö[T›\‹[ôYõ›]Jô^
+^¬àYä[ô^V…ÿ€€õôX›	À	€‹\ò]‹ó›⁄YŸ]	◊Kö[ò€Y\ ô^úõ›öY\ä_]⁄[ô›ÀõX]⁄YYXOÀä	 X^]⁄YéL
+I KõX]⁄\ﬂZ[ëX[Ÿ‹’öY] 
+J\ô]\õé¬à€€ú›XY\èI
+	€‹\ò]‹ê€€ùô\úÿ][€íXY\â K€€ù[ùI
+	€‹\ò]‹ê€€ùô\úÿ][€ê€€ù[ù	 N¬àYäZXY\üX€€ù[ù
+\ô]\õé¬à€€ú››]\œJò]öYÿ]‹ãõ€ì[ôOOOYò[ŸBàﬁ‹ùNâÙ't-t`à4`t,¥cÙ-Ù.à4'4-t`t`¥/à4,à4-4.4,4.Ù/¥,Ù-H4`t/¥at`4,4/t-t/t/ãâÀ^éâ–òq'€[ù1,H[ﬁ\ãàX[‹YHY\ö[ö^àÿ^[±,[1,XãâÀ[éâ”Ÿôõ[ôKà[›\àXŸH[àH€€ùô\úÿ][€à\»ÿ]ôYâﬂBàû‹ùNâÙ'Ù`4/¥,¥-t`4cÙ-t/4-4/¥`t`¥`Ù/»4.à4-4.4,4.Ù/¥,Ù`¯†)âÀ^éâ—X[‹XH⁄\öqg»[ﬁ[±,[1,\∏†)âÀ[éâ–⁄X⁄⁄[ô»XÿŸ\‹»»H€€ùô\úÿ][€∏†)âﬂJV⁄LNãõ[ô›XYŸW_
+	€ÿY[ô… N¬à	
+	€‹\ò]‹ï€‹ö‹‹XŸI Kô]\Ÿ]úŸ[X›YI›ùYIŒ…
+	€‹\ò]‹ëX[Ÿ‹… Kô]\Ÿ]ò€€ùô\úÿ][€ì‹[èI›ùYIŒ¬àXY\ãö[õô\íSXù]€à\OHòù]€àà€\‹œHõ‹\ò]‹ãXòX⁄À]À[\›à]K[‹\ò]‹ãXòX⁄»\öXK[Xô[HâŸ\ÿ 
+	ÿòX⁄’”\›	 J_Hè∏†.Oÿù]€èò¬à€€ù[ùö[õô\íSXŸX›[€à€\‹œHõ‹\ò]‹ãYX[ŸÀ\⁄[à]K[[ÿö[KYX[ŸÀ\›\‹[ôYèõ€OHú›]\»èâŸ\ÿ ›]\ _O‹è‹ŸX›[€èò¬àBàù[ò›[€àYTôXY⁄[ô› ôX\€€ãŸY\Ÿ\\ò]OYò[ŸJ^¬àYäXX›]ôTôXY⁄[ô›…âàJ›\úô[ùX[Ÿ…âäŸ\ùô\ï⁄[ô›‹ﬂôX\€€èOOI€Ÿôõ[ôI JJ\ô]\õé¬à€€ú›\›X›\úô[ùX[ŸŒ¬à€€ú›õ›[ô\ûOX›\úô[ùYŸOÀõY\‹ÿYŸ\œÀò]
+LJN¬à€€ú›[ù\úù\Y\ô\›‹ö[ô—ÿ\ÀöŸ^OOOYX[Ÿ“Ÿ^J\›
+O‹ô\›‹ö[ô—ÿ\õù[¬àô\›‹ö[ô—ÿ\[ù[¬à›‹ôXY⁄[ô› 
+N¬àYä[\›[XôYY€€ùô\úÿ][€ä\ô]\õé¬àÀ»ŸY\Y[ùYöY\ú»[ôŸ[€Y]ûH€õKàHò[úÿ‹ö\]Ÿ[à\»⁄][àÀ»[ù[HŸ\ùô\à[ô\[ô[ùH]]‹ö^ô\»Hô\›‹ôYYŸ\ÀÇà›\‹[ôYõ›]OV…€Ÿôõ[ôIÀ	Ÿ^\ôY	À	‹õŸö[I◊Kö[ò€Y\ ôX\€€äIâÇà[\›ò€€XY›YW‹ôXY€€õIâà[\›úŸX\ò⁄€›ô\ùöY]◊‹ôXY€€õOﬁ¬àõ›öY\éõ\›úõ›öY\ã⁄[õô[⁄Yõ\›ò⁄[õô[⁄YXY⁄Yõ\›õXY⁄Y€€ùô\úÿ][€ó⁄Yõ\›ò€€ùô\úÿ][€ó⁄Y›€ô\éöY[ù]JY[Xô\äKàôXY[ô‘‹⁄][€éôX[Ÿ‘ôXY[ô‘‹⁄][€ä	
+	ÿ⁄]õ›‹… K\‹^YYYŸJKàããä⁄YŸ]ù[\›‹ûJ\›\›ù⁄YŸ]‹ô]ö\⁄[€äOﬁ›⁄YŸ]ô\›[YNõ\›ù⁄YŸ]‹ô]ö\⁄[€üNûﬂJKà\›ŸY[éö[ù\úù\YÀöYõ›[ô\ûOÀöY\›ŸY[ê]ö[ù\úù\YÀò]õ›[ô\ûOÀö\[ôYÿ]õ›[ô\ûOÀò‹ôX]Yÿ]Nõù[¬à€‹ŸQX[Ÿ ò[ŸKùYKùYKò[ŸKŸY\Ÿ\\ò]JN¬àÿ›[Y[ùô\‹]⁄]ô[ù
+ô]»›\›€Q]ô[ù
+	›[ò[ùX⁄]Z\›‹ûK\ô\Ÿ]	ÀŸ]Z[ûŸõ‹ÿX⁄NùùY__JJN¬à⁄›”[ÿö[T›\‹[ôYõ›]J›\‹[ôYõ›]JN¬àYäôX\€€èOOIŸ^\ôY	…âàZŸY\Ÿ\\ò]Iâú›\‹[ôYõ›]Iâö[ëX[Ÿ‹’öY] 
+IâàYÿ›[Y[ùöY[ââõò]öYÿ]‹ãõ€ì[ôHOOYò[ŸJ^¬à€€ú›‹ôXY[ô‘‹⁄][€ã\›ŸY[ã\›ŸY[ê]›€ô\ã⁄YŸ]ô\›[YKããõô^O\›\‹[ôYõ›]N‹›\‹[ôYõ›]O[ù[¬àõ⁄Y‹[ëX[Ÿ ô^ùYK	…À‹›\ô\‹‘ôXYùùYKŸY\‹õ›\€›\òŸNùùYKôXY[ô‘‹⁄][€ã⁄YŸ]ô\›[YKô]ò[Y]PXÿŸ\‹ŒàH]⁄YŸ]ô\›[Y_JN¬àBàBàù[ò›[€à\õTôXY⁄[ô› õ›]KôXŸZ\
+^¬à€€ú›ÿX⁄O]⁄[ô›Àù[ò[ùX[Ÿ”€õ[ôPÿX⁄N¬àYäXÿX⁄_\ôXŸZ\[XôYY€€ùô\úÿ][€ü\ÿ[YQX[Ÿ õ›]K›\úô[ùX[Ÿ J\ô]\õé¬à›‹ôXY⁄[ô› 
+NÿX›]ôTôXY⁄[ô›œ\ôXŸZ\¬à€€ú›YùXÿX⁄Kúô[XZ[ö[ô ôXŸZ\
+N¬àYäYùL
+^⁄YTôXY⁄[ô› 	Ÿ^\ôY	 N‹ô]\õéﬂBà^\ôTôXY[Y\è\Ÿ][Y[›]
+
+
+OOû⁄YäX›]ôTôXY⁄[ô›œOO\ôXŸZ\
+ZYTôXY⁄[ô› 	Ÿ^\ôY	 NﬂKX]òŸZ[
+Yù
+JN¬àÀ»›\ù€ôHô[ô]ÿ[[ùÿ^Hõ›Y⁄H^\›[ô»‹ò[ùà[àõŸX›[€àBàÀ»ò[Y\›‹ûHôXYÿ[àZŸH›ô\à⁄^ŸX€€ôÀàÿZ][ô»[ù[H\›àÀ»ÀçHŸX€€ô»XZŸ\»[à›\ù⁄\ŸHX[H‹[à⁄]^\ôH[ôô[‹[ãÇàÀ»ôZ]\àH[ô[ô»ô\]Y\›õ‹à]»òZ[\ôH^[ô»H›\úô[ù‹ò[ùÇà€€ú›ô[ô]œJ
+OOû¬àYäX›]ôTôXY⁄[ô›»OO\ôXŸZ\\ÿ[YQX[Ÿ õ›]K›\úô[ùX[Ÿ _ÿ›[Y[ùöY[üZ[ëX[Ÿ‹’öY] 
+_ò]öYÿ]‹ãõ€ì[ôOOOYò[ŸJ\ô]\õé¬à€€ú›ô[XZ[ö[ôœXÿX⁄Kúô[XZ[ö[ô ôXŸZ\
+N¬àYäô[XZ[ö[ôœL
+\ô]\õé»À»H‹öY⁄[ò[^\ûH[Y\àô[XZ[ú»]]‹ö]]]ôKÇàYä[ô[ô—X[Ÿ‘õ›]J^¬àÀ»H‹õ›\€Y\‹ÿYŸHôYúô\⁄X^Hÿÿ›\H\»€›à]ÿ[àòZ[‹àôBàÀ»›\\úŸYY€»»õ›\ÿÿ\ôH€õHô[ô]ÿ[][\\õX[ô[ùKÇàô[ô]‘ôXY[Y\è\Ÿ][Y[›]
+ô[ô]ÀX]õZ[äçLô[XZ[ö[ô JN¬àô]\õé¬àBàõ⁄Y‹[ëX[Ÿ ›\úô[ùX[ŸÀùYK	…À‹ô[ô]‘ôXY⁄[ô›ŒùùYK›\ô\‹‘ôXYùùYKŸY\‹õ›\€›\òŸNùùY_JKòÿ]⁄
+
+
+OOûﬂJKôö[ò[J
+
+OOû¬àÀ»€õHHô]»]]‹ö^ôYôXŸZ\ôX\õ\»HXY[ôKàHòZ[Y‹ÇàÀ»›\\úŸYYôXYX^Hô]ûH⁄][àH›\úô[ù⁄[ô›À€ôH]H[YKÇàYäX›]ôTôXY⁄[ô›»OO\ôXŸZ\
+\ô]\õé¬à€€ú›ô[XZ[ö[ôœXÿX⁄Kúô[XZ[ö[ô ôXŸZ\
+N¬àYäô[XZ[ö[ôœå
+\ô[ô]‘ôXY[Y\è\Ÿ][Y[›]
+ô[ô]ÀX]õZ[äLô[XZ[ö[ô JN¬àJN¬àN¬àô[ô]‘ôXY[Y\è\Ÿ][Y[›]
+ô[ô]ÀX]õX^
+YùMÕL
+JN¬àBàÿ›[Y[ùòY]ô[ù\›[ô\ä	›[ò[ùYX[ŸÀ\ôXY]⁄[ô›ÀY[ôY	À]ô[ùOû¬àYTôXY⁄[ô› ]ô[ùô]Z[ÀúôX\€€äN¬à€€ú›ôX\€€èY]ô[ùô]Z[ÀúôX\€€é¬àYäôX\€€èOOI‹ô]õ⁄ŸY	ﬂôX\€€èOOI‹€›\òŸ\… ^¬à›\‹[ôYõ›]O[ù[‹Ÿ[X›YX[Ÿœ[ù[‹Ÿ[X›YX[Ÿ”›€ô\èI…Œ›öY]‘ô]\õëX[Ÿœ[ù[›öY]‘ô]\õëX[Ÿ”›€ô\èI…Œ¬àX[Ÿ‘YŸPÿX⁄Kò€X\ä
+Nÿ€X\ëX[Ÿ‘ô]öY]–ÿX⁄J
+N¬àÿ›[Y[ùô\‹]⁄]ô[ù
+ô]»›\›€Q]ô[ù
+	›[ò[ùX⁄]Z\›‹ûK\ô\Ÿ]	ÀŸ]Z[ûŸõ‹ÿX⁄NùùY__JJN¬àBàYä
+Ÿ\ùô\ï⁄[ô›‹ﬂ…€Ÿôõ[ôIÀ	‹ô]õ⁄ŸY	À	‹€›\òŸ\…◊Kö[ò€Y\ ôX\€€äJIâñ…‹ô]õ⁄ŸY	À	‹€›\òŸ\…À	€Ÿôõ[ôIÀ	‹õŸö[I◊Kö[ò€Y\ ôX\€€äJ^¬àYäôX\€€àOOI‹€›\òŸ\… ^€\›ô]ö\⁄[€ä Œ€\›õY⁄[ù[ﬂBà\›\›]L¬àYäôX\€€èOOI€Ÿôõ[ôI X€€òŸX[X[Ÿ”\›
+
+N¬à[Ÿ^¬àõ‹ôŸ]X[Ÿ”\›
+
+N‹õ›‹œV◊N€ô^ŸôúŸ][ù[¬à	
+	€‹\ò]‹îõ›‹… OÀúô\XŸP⁄[ô[ä
+N¬àBàòYŸJ
+N¬àBàJN¬àù[ò›[€àô\›[YT›\‹[ôY
+
+^¬à€€ú›ô^\›\‹[ôYõ›]N¬àYä[ô^Z[ëX[Ÿ‹’öY] 
+_ô^õ›€ô\àOOZY[ù]JY[Xô\ä_›\úô[ùX[Ÿﬂ[ô[ô—X[Ÿ‘õ›]_ÿ›[Y[ùöY[üò]öYÿ]‹ãõ€ì[ôOOOYò[Ÿ_Z\‘öY⁄
+	ŸX[Ÿ‹… J\ô]\õé¬à›\‹[ôYõ›]O[ù[¬à€€ú›€\›ŸY[ã\›ŸY[ê]›€ô\ãôXY[ô‘‹⁄][€ã⁄YŸ]ô\›[YKããúõ›]_O[ô^¬àõ⁄Y‹[ëX[Ÿ õ›]KùYK	…À‹›\ô\‹‘ôXYùùYKŸY\‹õ›\€›\òŸNùùYKôXY[ô‘‹⁄][€ã⁄YŸ]ô\›[YKô]ò[Y]PXÿŸ\‹ŒàH]⁄YŸ]ô\›[Y_JKù[ä‹[ôYOû¬àYä‹[ôY	âà]⁄YŸ]ô\›[YIâõ\›ŸY[ââúÿ[YQX[Ÿ õ›]K›\úô[ùX[Ÿ J]õ⁄Yô\›‹ôSZ\‹ŸYYŸ\ õ›]K\›ŸY[ã\›ŸY[ê]
+N¬àJN¬àô]\õàùYN¬àBà\ﬁ[ò»ù[ò›[€àô\›‹ôSZ\‹ŸYYŸ\ õ›]K\›ŸY[ã\›ŸY[ê]
+^¬à€€ú›ô]ö\⁄[€è[‹[îô]ö\⁄[€ã›\ú€‹úœ[ô]»Ÿ]
+
+K›]ŸôèQ]Kú\úŸJ\›ŸY[ê]
+N¬à€€ú›ÿ\^⁄Ÿ^NôX[Ÿ“Ÿ^Jõ›]JKYõ\›ŸY[ã]õ\›ŸY[ê]N¬àô\›‹ö[ô—ÿ\Yÿ\¬àû^¬à⁄[Jô\›‹ö[ô—ÿ\OOYÿ\	âúô]ö\⁄[€èOO[‹[îô]ö\⁄[€ââúÿ[YQX[Ÿ õ›]K›\úô[ùX[Ÿ IâàYÿ›[Y[ùöY[ââõò]öYÿ]‹ãõ€ì[ôHOOYò[ŸJ^¬à€€ú›YŸOX›\úô[ùYŸK›\ú€‹è\YŸOÀõô^ÿôYõ‹ôKôX€‹ôœ\YŸOÀõY\‹ÿYŸ\Àù]€èI
+	€‹\ò]‹ëX\õY\â N¬àYäX›\ú€‹ü›\ú€‹úÀö\ ›\ú€‹ä_\ôX€‹ôœÀõ[ô›Xù]€èÀõ€ò€X⁄ﬂù]€ãô\ÿXõYàôX€‹ôÀú€€YJY\‹ÿYŸOOî›ö[ô Y\‹ÿYŸKöY
+OOOT›ö[ô \›ŸY[äJJ\ô]\õé¬à€€ú›€\›Q]Kú\úŸJôX€‹ô÷ÃKö\[ôYÿ]ôX€‹ô÷ÃKò‹ôX]Yÿ]
+N¬àYäù[Xô\ãö\—ö[ö]J›]ŸôäIâõ€\››]ŸôüSù[Xô\ãö\—ö[ö]J›]ŸôäIâò›\ú€‹úÀú⁄^ôOèLL
+\ô]\õé¬àÀ»\ŸHH^\›[ô»]]‹ö^ôYYŸ\àYù\àZ[ù[ô»H›\úô[ù⁄[ô›ÀÇàÀ»YàHÿ€‹H‹à›\ú€‹à⁄[ôŸ\À]»õ‹õX[ò]öYÿ][€à›X\ô⁄[úÀÇà›\ú€‹úÀòY
+›\ú€‹äN¬à]ÿZ]ù]€ãõ€ò€X⁄ 
+N¬àBàYö[ò[^¬àYäô\›‹ö[ô—ÿ\OOYÿ\
+\ô\›‹ö[ô—ÿ\[ù[¬àBàBàÿ›[Y[ùòY]ô[ù\›[ô\ä	›[ò[ùX]]Z[ùò[Y	À
+
+OOû‹›\‹[ôYõ›]O[ù[‹Ÿ\\ò]TôXYÀò€‹ŸJ
+N‹Ÿ\\ò]TôXY[ù[‹›‹ôXY⁄[ô› 
+NﬂJN¬à\ﬁ[ò»ù[ò›[€àôXY€õ[ôTYŸJ]ÿX⁄Kù[Yò[ŸK⁄Y€ò[
+H¬à⁄X⁄—X[Ÿ“\›‹ûT⁄Y€ò[
+⁄Y€ò[
+N¬à€€ú›ô\ú⁄[€èY\ÿ⁄⁄œZY[ù]JY[Xô\äN¬àYäò]öYÿ]‹ãõ€ì[ôOOOYò[ŸJ]õ›»ô]»\úõ‹ä
+	Ÿ\úõ‹â JN¬à€€ú›‹ô\€›\òŸK]Y\ûWO\]ú‹]
+	œ… K\ò[\œ[ô]»TìŸX\ò⁄\ò[\ ]Y\ûJN¬àÀ»Y\‹ÿYŸW‹ô]ö\⁄[€à\⁄‹»õ‹à^òH[ùô[‹HY]Y]N»õ›‹»]ôHHÿ[YHÿ€‹KÇà\ò[\Àô[]J	€Y\‹ÿYŸW‹ô]ö\⁄[€â N¬à€€ú›Ÿ^O\ôXY⁄[ô›“Ÿ^Jô\€›\òŸK\ò[\ N¬à€€ú›]XÿX⁄KúYZ 	‹YŸIÀŸ^KY[Xô\èÀù[ò[ù⁄YY[Xô\èÀù[Y‹ò[W⁄Y
+_à]ÿZ]ÿX⁄Kõ€⁄›\
+	‹YŸIÀŸ^KY[Xô\èÀù[ò[ù⁄YY[Xô\èÀù[Y‹ò[W⁄Y
+N¬à⁄X⁄—X[Ÿ“\›‹ûT⁄Y€ò[
+⁄Y€ò[
+N¬àYäô\ú⁄[€àOOY\ÿ⁄⁄»OOZY[ù]JY[Xô\äJ]õ›»ô]»\úõ‹ä
+	ÿ€€\[ûP⁄[ôŸY	 JN¬à€€ú›ö\ú›\›‹ûTYŸO\ô\€›\òŸOOOIŸX[Ÿ‹À⁄\›‹ûI…âú\ò[\ÀôŸ]
+	ÿ€€\X›⁄\›‹ûI OOOIÃI…âÇà\\ò[\Àö\ 	ÿôYõ‹ôI Iâà\\ò[\Àö\ 	ÿ[ò⁄‹â N¬à€€ú›Ÿ[X›Y\›‹ûOYö\ú›\›‹ûTYŸIâúÿ[YQX[Ÿ ›\úô[ùX[ŸÀÿöôX›ôúõ€Q[ùöY\ \ò[\ JN¬à€€ú›ô\]Y\›‹[€úœ^ÀããäŸ[X›Y\›‹ûOﬁ‹ö[‹ö]Nâ⁄Y⁄	ﬂNûﬂJKããôX[Ÿ“\›‹ûS‹[€ú ⁄Y€ò[
+_N¬àYäZ]
+\ô]\õà
+]ÿZ]ò]–\J[ô⁄[ù
+‹]ô\]Y\›‹[€ú JKúô\›[¬à€€ú›õ€ŸèYù[€ù[ö]õY]OÀúõ€Ÿã\⁄\œ\õ€ŸèÀúõ›‹ﬂ◊N¬à€€ú››€ê⁄X⁄œXÿX⁄Kú›\ù⁄X⁄ 
+K⁄X⁄œ^Àããõ›€ê⁄X⁄ﬂN¬àÀ»ôXYH€X[\⁄»ò\Ÿ[[ôH€€ò›\úô[ùKà€õHH]]‹ö^ôYŸ\ùô\ÇàÀ»X[öYô\›ô[›»]\õZ[ô\»⁄X⁄û]\ÀYà[ûKX^H[ù\àHöY]ÀÇà€€ú›XYŸ\îôXY[Z]Yö\ú›\›‹ûTYŸOÃLç
+åLçççMLÕé¬à€€ú›\⁄–ò\Ÿ[[ôO\õ€ŸââàZ]úõ›‹…âö]õY]Kòû]\œYXYŸ\îôXY[Z]ÿÿX⁄KúôXY
+]
+Nõù[¬à€€ú›^[ÿYX]ÿZ]ò]–\J[ô⁄[ù
+‹]⁄XY\úŒû…÷QX[ŸÀPÿX⁄IŒâÃIÀ	÷QX[ŸÀTõ›‹…Œö\⁄\Àöõ⁄[ä	À	 K	÷QX[ŸÀP€€ù^	Œúõ€ŸèÀò€€ù^	…ﬂKàããúô\]Y\›‹[€úﬂJN¬à€€ú›\‹›YYZ\›‹ûTô\‹€úŸT›\ùÀôŸ]
+^[ÿY
+N¬àYä\‹›YY
+^ÿ⁄X⁄Àú›\ùSX]õZ[ä⁄X⁄Àú›\ù\‹›YYú›\ù
+Nÿ⁄X⁄Àùÿ[SX]õZ[ä⁄X⁄Àùÿ[\‹›YYùÿ[
+NﬂBà€€ú›ô\›[\^[ÿYúô\›[X[öYô\›\^[ÿYòÿX⁄W‹YŸN¬àYä[X[öYô\›
+\ô]\õàô\›[¬àYäô\€›\òŸOOOIŸX[Ÿ‹……âõX[öYô\›õ€õ[ôW€€õOOO]ùYJ\Ÿ\ùô\ï⁄[ô›‹œ]ùYN¬à€€ú›öY[\ô\€›\òŸOOOIŸX[Ÿ‹…œ…ŸX[Ÿ‹…Œâ€Y\‹ÿYŸ\…ÀôX€‹ôœ\ô\›[ŸöY[N¬àYäX[öYô\›ôöY[OOYöY[P\úò^Kö\–\úò^JôX€‹ô _ôX€‹ôÀõ[ô›OO[X[öYô\›ö\⁄\Àõ[ô›
+Bàõ›»ô]»\úõ‹ä
+	Ÿ\úõ‹â JN¬à€€ú›ôYô\ô[òŸ\œ\ôX€‹ôÀú€€YJù[Xô\ãö\“[ùYŸ\äN¬à€€ú›ö[‹è\ôYô\ô[òŸ\ﬂX[öYô\›úô]\ŸWÿ€€ù^ÿ]ÿZ]
+\⁄–ò\Ÿ[[ô_ÿX⁄KúôXY
+]
+JNõù[¬à€€ú›ô]ö[›\œ\ö[‹èÀñŸöY[N¬à⁄X⁄—X[Ÿ“\›‹ûT⁄Y€ò[
+⁄Y€ò[
+N¬àYäô\ú⁄[€àOOY\ÿ⁄⁄»OOZY[ù]JY[Xô\äJ]õ›»ô]»\úõ‹ä
+	ÿ€€\[ûP⁄[ôŸY	 JN¬àYäX[öYô\›úô]\ŸWÿ€€ù^	âä\ö[‹üõ€ŸèÀò€€ù^OO[X[öYô\›ò€€ù^
+_àôYô\ô[òŸ\…âä\ô]ö[›\ﬂôX€‹ôÀú€€YJ
+õ›ÀJOOìù[Xô\ãö\“[ùYŸ\äõ› Iâä\ô]ö[›\÷‹õ›◊_\⁄\÷‹õ›◊HOO[X[öYô\›ö\⁄\÷⁄WJJJJ^¬àÀ»[õ›\àXàô\XŸYŸ]öX›Y\»^X›ò\Ÿ[[ôH\ö[ô»Hô]€‹ö»ô\]Y\›ÇàYäù[
+]õ›»ô]»\úõ‹ä
+	Ÿ\úõ‹â JN¬àô]\õàôXY€õ[ôTYŸJ]ÿX⁄KùYK⁄Y€ò[
+N¬àBàYäX[öYô\›úô]\ŸWÿ€€ù^
+SÿöôX›ò\‹⁄Y€äô\›[ö[‹äN¬àô\›[ŸöY[O\ôX€‹ôÀõX\
+õ›œOìù[Xô\ãö\“[ùYŸ\äõ› O‹ô]ö[›\÷‹õ›◊Núõ› N¬àYäöY[OOI€Y\‹ÿYŸ\……âõX[öYô\›úôXY›⁄[ô›◊€\œOOLML	âúô\›[ôX[Ÿ…âà\Ÿ\\ò]Qõ‹äÿöôX›ôúõ€Q[ùöY\ \ò[\ JJ^¬àŸ\ùô\ï⁄[ô›‹œ]ùYN¬à€€ú›ô]ö[›\‘ôXŸZ\XÿX⁄Kú\õZ\‹⁄[€ä\›‹ûT\õZ\‹⁄[€íŸ^J\ò[\ JN¬à€€ú›ôXŸZ\XÿX⁄Kô‹ò[ù
+\›‹ûT\õZ\‹⁄[€íŸ^J\ò[\ K⁄X⁄ÀX[öYô\›úôXY›⁄[ô›◊€\ N¬àYä\ôXŸZ\	âàYù[	âö\‹›YY	âö\‹›YYú›\ù›€ê⁄X⁄Àú›\ù	âòÿX⁄Kúô[XZ[ö[ô ›€ê⁄X⁄ JBàô]\õàôXY€õ[ôTYŸJ]ÿX⁄KùYK⁄Y€ò[
+N¬àYä\ôXŸZ\
+]õ›»ô]»\úõ‹ä
+	ÿ€€\[ûP⁄[ôŸY	 JN¬àôXŸZ\ùô\ú⁄[€èV€X[öYô\›ò€€ù^ããõX[öYô\›ö\⁄\◊Köõ⁄[ä	À	 N¬àôXŸZ\ôX[Ÿœ\ô\›[ôX[ŸŒ¬à‹ò[ùYYŸ\ÀúŸ]
+ô\›[ôXŸZ\
+N¬àYäô]ö[›\‘ôXŸZ\Àùò[úÿ‹ö\	âà\ô]ö[›\‘ôXŸZ\ùò[úÿ‹ö\ö\–€€õôX›Y	âõX[öYô\›úô]\ŸWÿ€€ù^	âÇàôX€‹ôÀô]ô\ûJ
+õ›ÀJOOúõ›œOOZJIâúôX€‹ôÀõ[ô›OOZ\⁄\Àõ[ô›
+^¬àôXŸZ\ùò[úÿ‹ö\\ô]ö[›\‘ôXŸZ\ùò[úÿ‹ö\¬àY[ŸHYäôX€‹ôÀõ[ô›LL
+^¬à€€ú›⁄[\O\ô\›[õY\‹ÿYŸ\Àô]ô\ûJY\‹ÿYŸOOõY\‹ÿYŸKõY\‹ÿYŸW›\OOOI›^	…âÇà…⁄[ò€€Z[ô…À	€›]€⁄[ô…◊Kö[ò€Y\ Y\‹ÿYŸKô\ôX›[€äIâà[Y\‹ÿYŸKú][›W€Y\‹ÿYŸW⁄Y	âà[Y\‹ÿYŸKú][›Y€Y\‹ÿYŸIâÇà[Y\‹ÿYŸKú€›\òŸ\œÀõ[ô›	âà[Y\‹ÿYŸKúôXX›[€úœÀõ[ô›	âà[Y\‹ÿYŸKú\ùX⁄\[ù‹€ôJN¬à€€ú›X\ö›\\⁄[\OÿÿX⁄YX[Ÿ”Y\‹ÿYŸSX\ö›\
+ô\›[ôX[ŸÀô\›[
+NÇàY\‹ÿYŸSX\ö›\
+ô\›[õY\‹ÿYŸ\Àô\›[ôX[ŸÀ‹ôXY€õNùùYKÿ[îô\Nä
+OOôò[ŸK][›R][\Œúô\›[õY\‹ÿYŸ\ﬂJN¬àYäX\ö›\õ[ô›MçMLÕä^¬àôXŸZ\ùò[úÿ‹ö\Yÿ›[Y[ùò‹ôX]Q[[Y[ù
+	Ÿ]â N¬àôXŸZ\ùò[úÿ‹ö\ò€\‹”ò[YOI€‹\ò]‹ãX⁄]Z\›‹ûIŒ¬àôXŸZ\ùò[úÿ‹ö\öYIÿ⁄]õ›‹…Œ‹ôXŸZ\ùò[úÿ‹ö\ö[ô\ù]ùYN¬à€€ú››X⁄œYÿ›[Y[ùò‹ôX]Q[[Y[ù
+	Ÿ]â K[\]OYÿ›[Y[ùò‹ôX]Q[[Y[ù
+	›[\]I N¬à[\]Kö[õô\íS[X\ö›\¬à›X⁄Àò\[ô
+[\]Kò€€ù[ù
+N¬àôXŸZ\ùò[úÿ‹ö\ú›[Kô\‹^OIŸõ^	Œ¬àôXŸZ\ùò[úÿ‹ö\ú›[Kôõ^\ôX›[€èIÿ€€[[ã\ô]ô\úŸIŒ¬à›X⁄Àú›[Kôõ^I€õ€ôIŒ¬àôXŸZ\ùò[úÿ‹ö\ò\[ô
+›X⁄ N¬àBàBàBàYäöY[OOI€Y\‹ÿYŸ\……âúôYô\ô[òŸ\ \ô\›‹ôYò[úÿ‹ö\ÀòY
+ô\›[
+N¬àYäô\€›\òŸOOOIŸX[Ÿ‹……âà\\ò[\ÀôŸ]
+	€ÿúŸ\ùôY€‹\ò]‹ó⁄Y	 Iâú\ò[\ÀôŸ]
+	€ŸôúŸ]	 OOOIÃ	…âà\ô\›[ô‹õ›\◊‹[ô[ô Bà]ÿZ]ÿX⁄KõÿúŸ\ùôT€›\òŸ\ ]ô\›[ò⁄[õô[ N¬àYäZ]õY]_X[öYô\›ò€€ù^OO\õ€ŸèÀò€€ù^\⁄\Àõ[ô›OO[X[öYô\›ö\⁄\Àõ[ô›\⁄\Àú€€YJ
+\⁄JOOö\⁄OO[X[öYô\›ö\⁄\÷⁄WJJ^¬à€€ú›€ò\⁄›Rî””ãú›ö[ô⁄YûJô\›[
+N¬àõ⁄YÿX⁄Kù‹ö]J]‹õ›‹ŒõX[öYô\›ö\⁄\À€€ù^õX[öYô\›ò€€ù^Kî””ãú\úŸJ€ò\⁄›
+K€ò\⁄›õ[ô›
+åäÃçMäN¬àBàô]\õàô\›[¬àBà€€ú›ô\]Y\›\OX\ﬁ[ò ]Y]Ÿ]K⁄Y€ò[
+OOû¬à⁄X⁄—X[Ÿ“\›‹ûT⁄Y€ò[
+⁄Y€ò[
+N¬àYäY]ŸOOI——U	…âö[ù[ùôXYÀú]OO\]
+^¬à€€ú›[ô[ôœZ[ù[ùôXY¬àYä\⁄Y€ò[[ô[ôÀò€€ùõ€\ä^¬à€€ú›ÿ[òŸ[J
+OOú[ô[ôÀò€€ùõ€\ãòXõ‹ù
+
+N¬àYä⁄Y€ò[
+^¬à⁄Y€ò[òY]ô[ù\›[ô\ä	ÿXõ‹ù	Àÿ[òŸ[€€òŸNùùY_JN¬à€€ú›ô[X\ŸOJ
+OOú⁄Y€ò[úô[[›ôQ]ô[ù\›[ô\ä	ÿXõ‹ù	Àÿ[òŸ[
+N¬àõ⁄Y[ô[ôÀúõ€Z\ŸKù[äô[X\ŸKô[X\ŸJN¬àBàô]\õà[ô[ôÀúõ€Z\ŸN¬àBàBàYäY]ŸOOI——U	…âù⁄[ô›Àù[ò[ùX[Ÿ”€õ[ôPÿX⁄Iâã◊äX[Ÿ‹ﬂX[Ÿ‹◊⁄\›‹ûJWÀÀù\›
+]
+JBàô]\õàôXY€õ[ôTYŸJ]⁄[ô›Àù[ò[ùX[Ÿ”€õ[ôPÿX⁄Kò[ŸK⁄Y€ò[
+N¬àô]\õà
+]ÿZ]ò]–\J[ô⁄[ù
+‹]€Y]ŸããôX[Ÿ“\›‹ûS‹[€ú ⁄Y€ò[
+Kããä]OﬁÿõŸNíî””ãú›ö[ô⁄YûJÀããô]K^X›Y›[ò[ù⁄YõY[Xô\èÀù[ò[ù⁄Y^X›Y›\Ÿ\ó⁄YõY[Xô\èÀù[Y‹ò[W⁄YJ_NûﬂJ_JJKúô\›[¬àN¬à€€ú›\OX\ﬁ[ò ]Y]ŸI——U	À]K⁄Y€ò[
+OOû¬à€€ú›ÿ€‹OXX›]ôR\›‹ûTôXY¬àYäY]ŸOOI——U	ﬂ\⁄Y€ò[ÿ€‹OÀò€€ùõ€\ãú⁄Y€ò[OO\⁄Y€ò[
+\ô]\õàô\]Y\›\J]Y]Ÿ]K⁄Y€ò[
+N¬àÀ»^\›[ô»ô\]Y\›⁄\ö[ô»[ô»]XY\úÀàŸY\\»^X›]]‹ö^ôYàÀ»õ›]HôX€€ú›ùX›[€à⁄\ôYõ›Y⁄õŸH[ôÿX⁄HôXŸZ\õÿŸ\‹⁄[ôÀÇàÀ»H€€‹ô[ò]‹àô\ú⁄[€à⁄[ôŸ\»€à]]][€ú»[ôôX]]‹ö^ò][€ãÇà€€ú›Ÿ^OV›⁄[ô›Àù[ò[ùô\]Y\›€€‹ô[ò]‹èÀúôXYô]ö\⁄[€èÀä
+_]Köõ⁄[ä	◊â N¬à]õY⁄\ÿ€‹KúYŸ\ÀôŸ]
+Ÿ^JN¬àYäYõY⁄
+^¬àõY⁄^‹ô\›[úô\]Y\›\J]Y]Ÿ]K⁄Y€ò[
+K€€ú›[Y\úŒåN¬àÿ€‹KúYŸ\ÀúŸ]
+Ÿ^KõY⁄
+N¬à€€ú›€X\èJ
+OOû⁄Yäÿ€‹KúYŸ\ÀôŸ]
+Ÿ^JOOOYõY⁄
+\ÿ€‹KúYŸ\Àô[]JŸ^JNﬂN¬àõ⁄YõY⁄úô\›[ù[ä€X\ã€X\äN¬àBàõY⁄ò€€ú›[Y\ú œLN¬à€€ú›YŸOX]ÿZ]õY⁄úô\›[¬à⁄X⁄—X[Ÿ“\›‹ûT⁄Y€ò[
+⁄Y€ò[
+N¬àYäõY⁄ò€€ú›[Y\úœOOL_\YŸ_\[ŸàYŸHOOI€ÿöôX›	 \ô]\õàYŸN¬àÀ»ô[ô\ö[ô»[ôY⁄[ò][€à]]]HYŸHõ›‹Àà⁄]ôH[ô\[ô[ùÿ[\ú¬àÀ»Z\à›€àYŸH]Kù]ô\Ÿ\ùôHHÿ[YHŸ\ùô\ãZ\‹›YY\õZ\‹⁄[€ãÇà€€ú›€‹ORî””ãú\úŸJî””ãú›ö[ô⁄YûJYŸJJN¬à€€ú›ôXŸZ\Y‹ò[ùYYŸ\ÀôŸ]
+YŸJN¬àYäôXŸZ\
+Y‹ò[ùYYŸ\ÀúŸ]
+€‹KôXŸZ\
+N¬àYäô\›‹ôYò[úÿ‹ö\Àö\ YŸJJ\ô\›‹ôYò[úÿ‹ö\ÀòY
+€‹JN¬àô]\õà€‹N¬àN¬à€€ú›ôXYŸ[X›Y\›‹ûOJ]õ›]JOOò\J]	——U	À[ôYö[ôYX[Ÿ“\›‹ûT⁄Y€ò[
+õ›]JJN¬à€€ú›ô\Ÿ]\›‹ûU⁄[ô›‹œ[ô]»ŸXZ‘Ÿ]
+
+N¬à\ﬁ[ò»ù[ò›[€àúöYŸR\›‹ûU⁄[ô› õ›]Kö[‹ã]\››[›\úô[ù⁄Y€ò[
+^¬àYä\ö[‹èÀõY\‹ÿYŸ\œÀõ[ô›[]\›ÀõY\‹ÿYŸ\œÀõ[ô›[]\›õô^ÿôYõ‹ô_\ÿ[YQX[Ÿ ]\›ôX[ŸÀõ›]J_àö[‹ãò[ò⁄‹ó€Y\‹ÿYŸW⁄Y]\›ò[ò⁄‹ó€Y\‹ÿYŸW⁄Y\›‹ûSY\ôŸP⁄[ôŸY
+ö[‹ã]\›
+_àX[Ÿ‘ô[ô\îÿ€‹Jö[‹ãôX[Ÿ HOOYX[Ÿ‘ô[ô\îÿ€‹J]\›ôX[Ÿ J\ô]\õà]\›¬à€€ú›€õ›€è[ô]»Ÿ]
+ö[‹ãõY\‹ÿYŸ\ÀõX\
+õ›œOî›ö[ô õ›ÀöY
+JJN¬à€€ú››ô\õ\œ\YŸOOúYŸKõY\‹ÿYŸ\Àú€€YJõ›œOö€õ›€ãö\ ›ö[ô õ›ÀöY
+JJN¬àYä›ô\õ\ ]\›
+J\ô]\õà]\›¬à€€ú›YŸ\œV◊K›\ú€‹úœ[ô]»Ÿ]
+
+N¬à]YŸO[]\›¬àÀ»Hô\ûH€öY]»ô\›\ù»]H]]‹ö]]]ôH]\›⁄[ô›»⁄]]»›€ÇàÀ»Y⁄[ô»›\ú€‹ãàô]ô\à‹XŸH€»\ÿ€€õôX›Y\ù»ŸàH€€ùô\úÿ][€ãÇà⁄[JYŸKõô^ÿôYõ‹ôIâà[›ô\õ\ YŸJIâúYŸ\Àõ[ô›L	âú›[›\úô[ù
+
+J^¬àYä›\ú€‹úÀö\ YŸKõô^ÿôYõ‹ôJJXúôXZŒ¬à›\ú€‹úÀòY
+YŸKõô^ÿôYõ‹ôJN¬à€€ú›]Y\ûO][Y[[ôR\›‹ûT]Y\ûJõ›]JN¬à]Y\ûKúŸ]
+	ÿôYõ‹ôIÀYŸKõô^ÿôYõ‹ôJN¬à€€ú›€\èX]ÿZ]\J	ŸX[Ÿ‹À⁄\›‹ûO… ‹]Y\ûK	——U	À[ôYö[ôY⁄Y€ò[
+N¬àYäP\úò^Kö\–\úò^J€\èÀõY\‹ÿYŸ\ _\ÿ[YQX[Ÿ €\ãôX[ŸÀõ›]J_à\›‹ûSY\ôŸP⁄[ôŸY
+]\›€\ä_X[Ÿ‘ô[ô\îÿ€‹J€\ãôX[Ÿ HOOYX[Ÿ‘ô[ô\îÿ€‹J]\›ôX[Ÿ JXúôXZŒ¬àYŸ\Àú\⁄
+€\äN‹YŸO[€\é¬àBàYä[›ô\õ\ YŸJJ^‹ô\Ÿ]\›‹ûU⁄[ô›‹ÀòY
+]\›
+N‹ô]\õà]\›ﬂBà€€ú›ŸY[è[ô]»Ÿ]
+
+N¬à]\›õY\‹ÿYŸ\œ\YŸ\Àúô]ô\úŸJ
+Kò€€òÿ]
+]\›
+Kôõ]X\
+\ùOú\ùõY\‹ÿYŸ\ Kôö[\äõ›œOû¬à€€ú›Ÿ^OT›ö[ô õ›ÀöY
+N⁄YäŸY[ãö\ Ÿ^JJ\ô]\õàò[ŸN‹ŸY[ãòY
+Ÿ^JN‹ô]\õàùYN¬àJN¬à]\›õô^ÿôYõ‹ôO\YŸKõô^ÿôYõ‹ôN¬àõ‹ä€€ú›€\àŸàYŸ\ \ô]Z[ì‹\ò]‹ë]ô[ù ]\›€\ã€€\éùùY_JN¬àô]\õà]\›¬àBà\ﬁ[ò»ù[ò›[€àô\›‹ôTôXY[ô’⁄[ô› õ›]KYŸK⁄Y€\›YÿYY€›[ùK›[›\úô[ùYZ]YJ
+OOùùYJ^¬à€€ú›õ›[ô\ûO[€\›YY¬à€€ú›€€ùZ[úœ\\ùOú\ùõY\‹ÿYŸ\œÀú€€YJY\‹ÿYŸOOî›ö[ô Y\‹ÿYŸKöY
+OOOXõ›[ô\ûJN¬àYäXõ›[ô\û_€€ùZ[ú YŸJ_\YŸKõô^ÿôYõ‹ô_YŸKò[ò⁄‹ó€Y\‹ÿYŸW⁄Y
+\ô]\õé¬à€€ú›ô]ö[›\œV◊K›\ú€‹úœ[ô]»Ÿ]
+
+N¬à]\ù\YŸN¬àÀ»ôK\ôXYH€\à⁄[ô›»\⁄[ô»Hô]»\õZ\‹⁄[€ú»ôYõ‹ôHHôYò]ÀÇàÀ»»õ›úö[ô»€\àõ›‹»úõ€HHô]ö[›\»\õZ\‹⁄[€àÿ€‹H[ù»]Çà€€ú›X^YŸ\œSX]òŸZ[
+ÿYY€›[ùÕL
+JÃN¬à⁄[J\ùõô^ÿôYõ‹ôIâúô]ö[›\Àõ[ô›X^YŸ\…âàX€€ùZ[ú \ù
+Iâú›[›\úô[ù
+
+J^¬à€€ú››\ú€‹è\\ùõô^ÿôYõ‹ôN¬àYä›\ú€‹úÀö\ ›\ú€‹äJXúôXZŒ¬à›\ú€‹úÀòY
+›\ú€‹äN¬à€€ú›]Y\ûO][Y[[ôR\›‹ûT]Y\ûJõ›]JN¬à]Y\ûKô[]J	ÿ€€\X›⁄\›‹ûI N¬à]Y\ûKúŸ]
+	ÿôYõ‹ôIÀ›\ú€‹äN¬à€€ú›€\èX]ÿZ]ôXYŸ[X›Y\›‹ûJ	ŸX[Ÿ‹À⁄\›‹ûO… ‹]Y\ûKõ›]JN¬àYä\›[›\úô[ù
+
+_XYZ]Y
+€\ä_P\úò^Kö\–\úò^J€\èÀõY\‹ÿYŸ\ _\ÿ[YQX[Ÿ €\ãôX[ŸÀYŸKôX[Ÿ _à\›‹ûSY\ôŸP⁄[ôŸY
+YŸK€\ä_€\ãôX[ŸÀö\›‹ûW‹Z\ó⁄YOO\YŸKôX[ŸÀö\›‹ûW‹Z\ó⁄Yà€\ãôX[ŸÀò\ò⁄]ôW‹ôXY€€õHOO\YŸKôX[ŸÀò\ò⁄]ôW‹ôXY€€õ_à€\ãôX[ŸÀõ›€ô\ó€›ô\ùöY]◊‹ôXY€€õHOO\YŸKôX[ŸÀõ›€ô\ó€›ô\ùöY]◊‹ôXY€€õ_à€\ãôX[ŸÀúŸX\ò⁄€›ô\ùöY]◊‹ôXY€€õHOO\YŸKôX[ŸÀúŸX\ò⁄€›ô\ùöY]◊‹ôXY€€õJ\ô]\õé¬àô]ö[›\Àù[ú⁄Yù
+€\äN¬à\ù[€\é¬àBàYä\›[›\úô[ù
+
+_\ô]ö[›\Àõ[ô›
+\ô]\õé¬àYäX€€ùZ[ú \ù
+Iâà\ô]ö[›\Àú€€YJŸY€Y[ùOúŸY€Y[ùõY\‹ÿYŸ\Àú€€YJY\‹ÿYŸOOî›ö[ô Y\‹ÿYŸKöY
+OOOZY
+JJ\ô]\õé¬à€€ú›õ›[ô\ûR[ô^\\ùõY\‹ÿYŸ\Àôö[ô[ô^
+Y\‹ÿYŸOOî›ö[ô Y\‹ÿYŸKöY
+OOOXõ›[ô\ûJN¬àYäõ›[ô\ûR[ô^å
+\ô]ö[›\÷ÃO^Àããú\ùY\‹ÿYŸ\Œú\ùõY\‹ÿYŸ\Àú€XŸJõ›[ô\ûR[ô^
+_N¬à€€ú›ŸY[è[ô]»Ÿ]
+
+N¬àYŸKõY\‹ÿYŸ\œ\ô]ö[›\Àò€€òÿ]
+YŸJKôõ]X\
+ŸY€Y[ùOúŸY€Y[ùõY\‹ÿYŸ\ Kôö[\äY\‹ÿYŸOOû¬à€€ú›Ÿ^OT›ö[ô Y\‹ÿYŸKöY
+N¬àYäŸY[ãö\ Ÿ^JJ\ô]\õàò[ŸN¬àŸY[ãòY
+Ÿ^JN¬àô]\õàùYN¬àJN¬àYŸKõô^ÿôYõ‹ôOXõ›[ô\ûR[ô^åÿõ›[ô\ûNú\ùõô^ÿôYõ‹ôN¬àõ‹ä€€ú›€\àŸàô]ö[›\ \ô]Z[ì‹\ò]‹ë]ô[ù YŸK€\ã€€\éùùY_JN¬àô]\õàùYN¬àBà\ﬁ[ò»ù[ò›[€àôXYX[Ÿ“\›‹ûJõ›]KYŸK‹õ›\€‹ö‘ôYúô\⁄‹[€ò[‹õ›\€›\òŸOYò[ŸJ^¬à€€ú›]IŸX[Ÿ‹À⁄\›‹ûO… ›[Y[[ôR\›‹ûT]Y\ûJõ›]KYŸK‹õ›\€‹ö‘ôYúô\⁄
+N¬à€€ú›Ÿ\‹⁄[€èY[XôYY€€ùô\úÿ][€é¬àYä\Ÿ\‹⁄[€ââà[‹[€ò[‹õ›\€›\òŸJ^¬à€€ú›öY]œ[‹[îô]ö\⁄[€ãô\ú⁄[€èY\ÿ⁄⁄Y€ò[Y‹õ›\€‹ö‘ôYúô\⁄€ù[ôX[Ÿ“\›‹ûT⁄Y€ò[
+õ›]JN¬à€€ú›]\›X]ÿZ]\J]	——U	À[ôYö[ôY⁄Y€ò[
+N¬àô]\õàúöYŸR\›‹ûU⁄[ô› õ›]KYŸK]\›
+
+OOùöY]œOO[‹[îô]ö\⁄[€ââùô\ú⁄[€èOOY\ÿ⁄	âúÿ[YQX[Ÿ õ›]K›\úô[ùX[Ÿ K⁄Y€ò[
+N¬àBà€€ú›⁄Y€ò[\Ÿ\‹⁄[€èÀò€€ùõ€\ãú⁄Y€ò[¬à€€ú›ôXY\]Oúò]–\J[ô⁄[ù
+‹]‹⁄Y€ò[K€‹[€ò[ÿ€‹YôXYùùY_JN¬àû^‹ô]\õà
+]ÿZ]ôXY
+]
+JKúô\›[ﬂBàÿ]⁄
+\úõ‹ä^¬àÀ»ô]\ŸHHõ‹õX[‹õ‹‹À[›€ô\àŸX\ò⁄]öY]»ÿ]H€àH^X›[öŸYàÀ»õ›]Kà‹[ö[ô»H›\‹ùÿ\ŸH\»õ›Hô]»ò[úÿ‹ö\\õZ\‹⁄[€ãÇàYä\úõ‹ãú›]\»OOM\Ÿ\‹⁄[€èÀú›\‹ùÿ\Ÿ_[XôYY€€ùô\úÿ][€àOO\Ÿ\‹⁄[€ü⁄Y€ò[ÀòXõ‹ùYàõ›]Kúõ›öY\àOOIÿ€€õôX›	ﬂ\õ›]Kò⁄[õô[⁄Y\õ›]KõXY⁄Y\õ›]Kò€€ùô\úÿ][€ó⁄Yàõ›]KúŸX\ò⁄€›ô\ùöY]◊‹ôXY€€õ_õ›]Kòÿ\ŸWÿ]X⁄Y[ùõ›]Kú€›\òŸW€Y\‹ÿYŸW⁄Y‹[€ò[‹õ›\€›\òŸJ]õ›»\úõ‹é¬à€€ú›ô]öY]œ^Àããúõ›]KŸX\ò⁄€›ô\ùöY]◊‹ôXY€€õNùùYKŸX\ò⁄€›ô\ùöY]◊‹]Y\ûNúõ›]Kò€€ùô\úÿ][€ó⁄YN¬à€€ú›‹ô\›[OX]ÿZ]ôXY
+	ŸX[Ÿ‹À⁄\›‹ûO… ›[Y[[ôR\›‹ûT]Y\ûJô]öY]Àù[ò[ŸJJN¬àYä\ÿ[YQX[Ÿ ô\›[ÀôX[ŸÀõ›]J_ô\›[ôX[ŸÀúŸX\ò⁄€›ô\ùöY]◊‹ôXY€€õHOO]ùY_ô\›[ôX[ŸÀòÿ[ó‹Ÿ[ôOOYò[ŸJ]õ›»\úõ‹é¬àô\›[ôX[ŸÀúŸX\ò⁄€›ô\ùöY]◊‹]Y\ûO\ô]öY]ÀúŸX\ò⁄€›ô\ùöY]◊‹]Y\ûN¬àô]\õàô\›[¬àBàBà€€ú›\Xÿ]P€‹OJŸ^JOOä¬àùNû›]NâÙ'Ù/¥.4`t.à4-4`Ù,t.Ù-t.IÀ€ôNâÙ'Ù/à4/t/¥/4-t`4`…Àò[YNâÙ'Ù/à4.4/4-t/t.	ÀZ\‹⁄[ôŒâÙ%4.4,4.Ù/¥,Ù.4,t-t-»4/t/¥/4-t`4,	ÀŸX\ò⁄âÙ't,4.t`¥.	À]Y\ûNâÙ&4/4c»4.4.Ù.4/Ù/¥`t.Ù-t-4/t.4-H»4a¥.4a4`4/t/¥/4-t`4,	À€‹ŸNâÙ%Ù,4.¥`4bÙ`¥c	À‹[éâÙ'¥`¥.¥`4bÙ`¥c	Àô]éâÙ'Ù`4-t-4bÙ-4`Ùbt,4c…Àô^âÙ(t.Ù-t-4`Ùc¥bt,4c…À€›[ùâﬁ⁄[ô^H4.4-»››[IÀ[‹ôNâÙ%tbtdIÀ[\NâÙ%4.4,4.Ù/¥,Ù.4/t-H4/t,4.t-4-t/tbÀâÀ[ò]òZ[XõNâÙ'¥,tb¥-t-4.4/t-t/t.4-H4/Ù/¥.¥,4/t-t-4/¥`t`¥`Ù/Ù/t/âÀõ‘€ôNâÙ't-t`à4/Ù/¥-4`¥,¥-t`4-¥-4dt/t/t/¥,Ù/à4/t/¥/4-t`4,	Àõ”ò[YNâÙ$t-t-»4.4/4-t/t.	ÀòZ[YâÙ't-H4`Ù-4,4.Ù/¥`tc4,¥bÙ/Ù/¥.Ù/t.4`¥c4-4-t.t`t`¥,¥.4-Kà4'¥,t/t/¥,¥.4`¥-H4/Ù/¥.4`t.à4.4/Ù/¥/Ù`4/¥,t`Ù.t`¥-H4`t/t/¥,¥,âÀù\ﬁNâÙ%Ù,4,Ù`4`Ù-Ù.¥,8†)âÀX[ùX[âÙ(Ù.¥,4-Ù,4`¥c4/t/¥/4-t`4-4.Ùc»4/¥`¥/¥,t`4,4-¥-t/t.4c…Àÿ]ôNâÙ(t/¥at`4,4/t.4`¥c	ﬂKà^éû›]Nâ’2fZ‹ò\àX[‹[\±,H\	À€ôNâ”∞Ìõ\≤f^rfHÌú≤fIÀò[YNâ–YHÌú≤fIÀZ\‹⁄[ôŒâ”∞Ìõ\≤f\⁄^àX[‹[\âÀŸX\ò⁄â–^\âÀ]Y\ûNâ–Y≤fHXH∞Ìõ\≤f[ö[à€€à»≤f\rf[ZIÀ€‹ŸNâ–òq'€IÀ‹[éâ–pÈ…Àô]éâÒ£›ù≤f[⁄IÀô^â”∞Ìùò≤f]IÀ€›[ùâﬁ⁄[ô^H»››[IÀ[‹ôNâ—ZH0È€ﬁ	À[\Nâ—X[‹H\1,[XY1,KâÀ[ò]òZ[XõNâ–ö\õ2fqgŸ\õrfH2f[2fHpÔZÔà^Z[	Àõ‘€ôNâ’2f\Ÿ\[2f[õZqg»∞Ìõ\≤fH[ﬁ\âÀõ”ò[YNâ–YÒ,^âÀòZ[YâÒ£€rf[^^X]òqg»]XY1,Kà^\±,qgÒ,HY[ö[2f^ZXà2fZ‹ò\à[ﬁ^q,[ãâÀù\ﬁNâ÷pÔ€2f[ö\∏†)âÀX[ùX[â—Ìú›2f\ö[2fXÚfZ»∞Ìõ\≤fIÀÿ]ôNâ÷XYHÿ^IﬂKà[éû›]Nâ—ö[ô\Xÿ]\…À€ôNâ–ûH€ôIÀò[YNâ–ûHò[YIÀZ\‹⁄[ôŒâ—X[Ÿ‹»⁄]›]H€ôIÀŸX\ò⁄â‘ŸX\ò⁄	À]Y\ûNâ”ò[YH‹à\›»Y⁄]…À€‹ŸNâ–€‹ŸIÀ‹[éâ”‹[âÀô]éâ‘ô]ö[›\…Àô^â”ô^	À€›[ùâﬁ⁄[ô^HŸà››[IÀ[‹ôNâ”[‹ôIÀ[\Nâ”õ»X[Ÿ‹»õ›[ôâÀ[ò]òZ[XõNâ”Y\ô⁄[ô»\»õ›]òZ[XõHY]	Àõ‘€ôNâ”õ»ô\öYöYY€ôIÀõ”ò[YNâ”õ»ò[YIÀòZ[Yâ–€›[õ›€€\]HHX›[€ãàôYúô\⁄HŸX\ò⁄[ôûHYÿZ[ãâÀù\ﬁNâ”ÿY[ô¯†)âÀX[ùX[â‘Ÿ]\‹^H€ôIÀÿ]ôNâ‘ÿ]ôIﬂBàV⁄LNãõ[ô›XYŸW_ﬂJV⁄Ÿ^W_
+›]Nâ—ö[ô\Xÿ]\…À€‹ŸNâ–€‹ŸIﬂV⁄Ÿ^W_Ÿ^JN¬à€€ú›ÿ[ï\ŸQ\Xÿ]TŸX\ò⁄J
+OOõY[Xô\èÀúõ€OOOI€›€ô\â…âö\‘öY⁄
+	ŸX[Ÿ‹… N¬à€€ú›Y\ôŸP€‹OZŸ^OOä¬àùNû‹›\ùâÙ'¥,tb¥-t-4.4/t.4`¥c	À›]\ŒâÙ(t`¥,4`¥`Ù`H4/¥,tb¥-t-4.4/t-t/t.4c…Àù[õö[ôŒâÙ$¥bÙ/Ù/¥.Ù/tcÙ-t`¥`tc»4/¥,tb¥-t-4.4/t-t/t.4-IÀ€ôNâÙ%4.4,4.Ù/¥,Ù.4/¥,tb¥-t-4.4/t-t/tb…À›\ŒâÙ'Ù`4/¥a¥-t/t`¥b»4/Ù/¥.¥,4-ÙbÙ,¥,4c¥`à4ct`¥,4/Ùb»4/¥,tb¥-t-4.4/t-t/t.4cÀà4(t/¥/¥,tbt-t/t.4c»4-Ù,4,Ù`4`Ù-ÙcÙ`¥`tc»4/Ù/à4/4-t`4-H4/Ù`4/¥`t/4/¥`¥`4,âÀôXYNâÙ(t/¥/¥,tbt-t/t.4c»4-Ù,4,Ù`4`Ù-¥,4c¥`¥`tc»4/Ù/à4/4-t`4-H4/Ù`4/¥`t/4/¥`¥`4,âÀ]Y]YNâÙ'¥-¥.4-4,4/t.4-H4/¥,t`4,4,t/¥`¥.¥.	Àÿ[òŸ[âÙ'¥`¥/4-t/t.4`¥c4/¥,tb¥-t-4.4/t-t/t.4-IÀÿ[òŸ[YâÙ'¥,tb¥-t-4.4/t-t/t.4-H4/¥`¥/4-t/t-t/t/âÀõÿ⁄ŸYâÙ+t`¥.4-4.4,4.Ù/¥,Ù.4/t-t.Ùc4-Ùc»4,t-t-Ù/¥/Ù,4`t/t/à4/¥,tb¥-t-4.4/t.4`¥câÀòZ[YâÙ't-H4`Ù-4,4.Ù/¥`tc4/Ù`4/¥,¥-t`4.4`¥c4/¥,tb¥-t-4.4/t-t/t.4-Kà4'¥`¥.¥`4/¥.t`¥-H4`t`¥,4`¥`Ù`H4-tbtdH4`4,4-ÀâÀ[\NâÙ%4.Ùc»4ct`¥/¥.H4/Ù,4`4b»4/Ù/¥.¥,4/t-t`à4-Ù,4-4,4/t.4cÀâÀõÿŸ\‹ŸYâÙ'Ù`4/¥,¥-t`4-t/t/éà€üIÀYùâÙ'Ù-t`4,¥bÙ.H4-4.4,4.Ù/¥,…ÀöY⁄âÙ$¥`¥/¥`4/¥.H4-4.4,4.Ù/¥,…ﬂKà^éû‹›\ùâ–ö\õ2fqgŸ\âÀ›]\Œâ–ö\õ2fqgŸ\õrfH≤f^ö^^rf]IÀù[õö[ôŒâ–ö\õ2fqgŸ\õrfH]ò[HY\âÀ€ôNâ—X[‹[\àö\õ2fqgŸ\ö[IÀ›\Œâ—òZ^àö\õ2fqgŸ\õrfHrf\ö2f[2f[2f\ö[öHÌú›2f\ö\ãàY\ÿZõ\àò^1,\XÿHpÔ€2f[ö\ãâÀôXYNâ”Y\ÿZõ\àò^1,\XÿHpÔ€2f[ö\ãâÀ]Y]YNâ—[X[Ìûõ2f[ö[\âÀÿ[òŸ[â–ö\õ2fqgŸ\õrf[öH2fq'›à]	Àÿ[òŸ[Yâ–ö\õ2fqgŸ\õrfH2fq'›àY[IÀõÿ⁄ŸYâ–ùHX[‹[\±,H2fZ0ÔÚf\⁄^àö\õ2fqgŸ\õrfZ»€]\ãâÀòZ[Yâ–ö\õ2fqgŸ\õrf[öH[ﬁ[X\H€XY1,Kà≤f^ö^^rf]HY[öY2f[àpÈÒ,[ãâÀ[\Nâ–ùHÔ0Ô»0Ô0ÈÔà2f[2fH\1gÒ,\±,\H[ﬁ\ãâÀõÿŸ\‹ŸYâ÷[ﬁ[±,[1,Xéà€üIÀYùâ–ö\ö[ò⁄HX[‹IÀöY⁄âÒ,⁄[ò⁄HX[‹IﬂKà[éû‹›\ùâ”Y\ôŸIÀ›]\Œâ”Y\ôŸH›]\…Àù[õö[ôŒâ”Y\ô⁄[ô»X[Ÿ‹…À€ôNâ—X[Ÿ‹»Y\ôŸY	À›\Œâ‘õŸ‹ô\‹»òX⁄‹»Y\ôŸH›\ÀàY\‹ÿYŸ\»ÿY\»[›HöY]»[KâÀôXYNâ”Y\‹ÿYŸ\»ÿY\»[›HöY]»[KâÀ]Y]YNâ’ÿZ][ô»»ôHõÿŸ\‹ŸY	Àÿ[òŸ[â–ÿ[òŸ[Y\ôŸIÀÿ[òŸ[Yâ”Y\ôŸHÿ[òŸ[Y	Àõÿ⁄ŸYâ’\ŸHX[Ÿ‹»ÿ[õõ›ôHÿYô[HY\ôŸYâÀòZ[Yâ–€›[õ›⁄X⁄»HY\ôŸKà‹[àH›]\»YÿZ[ãâÀ[\Nâ”õ»õÿà^\›»õ‹à\»Z\àY]âÀõÿŸ\‹ŸYâ–⁄X⁄ŸYà€üIÀYùâ—ö\ú›X[Ÿ…ÀöY⁄â‘ŸX€€ôX[Ÿ…ﬂBàV⁄LNãõ[ô›XYŸW_ﬂJV⁄Ÿ^W_Ÿ^N¬àù[ò›[€àY\ôŸPõÿ⁄ŸY
+€ŸJ^¬à€€ú›Y\‹ÿYŸ\œ^¬àùNûŸ\‹^Wÿ⁄[ôŸYâÙ&4/4c»4.4.Ù.4/t/¥/4-t`4.4-Ù/4-t/t.4.Ù.4`tcà4(t`4,4,¥/t.4`¥-H4-4.4,4.Ù/¥,Ù.4-Ù,4/t/¥,¥/ãâÀÿ\X⁄]W‹ôXX⁄YâÙ%4/¥`t`¥.4,Ù/t`Ù`à4.Ù.4/4.4`à4,4.¥`¥.4,¥/tbÙaH4/¥,tb¥-t-4.4/t-t/t.4.H4-4.Ùc»4ct`¥/¥,Ù/à4.4`t`¥/¥aÙ/t.4.¥,âÀYôXﬁX€W⁄[ó›\ŸNâÙ(»4/¥-4/t/¥,Ù/à4.4-»4-4.4,4.Ù/¥,Ù/¥,à4-t`t`¥c4.4`t`¥/¥`4.4c»4`4,4,t/¥`¥bÀà4(¥,4.¥.4-H4-4.4,4.Ù/¥,Ù.4/Ù/¥.¥,4/t-H4/¥,tb¥-t-4.4/tcÙc¥`¥`tcÀâÀY[ù]W›[úõ›ô[éâÙ't-H4`Ù-4,4.Ù/¥`tc4/Ù/¥-4`¥,¥-t`4-4.4`¥c4aÙ`¥/à4ct`¥/à4/¥-4.4/H4.¥/¥/t`¥,4.¥`à⁄]–\âÀÿ€‹Wÿ⁄[ôŸYâÙ%4/¥`t`¥`Ù/»4.4.Ù.4.4`t`¥/¥aÙ/t.4.à4.4-Ù/4-t/t.4.Ù`tcÀà4'Ù`4/¥,¥-t`4c4`¥-H4-4.4,4.Ù/¥,Ù.4`t/t/¥,¥,âÀ›[W‹õ€ŸéâÙ%4,4/t/tbÙ-H4/Ù/¥-4.¥.Ùc¥aÙ-t/t.4c»4.4-Ù/4-t/t.4.Ù.4`tcà4'Ù`4/¥,¥-t`4c4`¥-H4-4.4,4.Ù/¥,Ù.4`t/t/¥,¥,âﬂKà^éûŸ\‹^Wÿ⁄[ôŸYâ–Y≤fHXH∞Ìõ\≤fH2f^Zqg⁄XãàX[‹[\±,HY[öY2f[àpÔX^Z\ÚfHY[ãâÀÿ\X⁄]W‹ôXX⁄Yâ–ùHrf[ò≤fH0Ôú≤fHZ›]àö\õ2fqgŸ\õrfH2fY[≤fH0Èÿ]1,[1,XãâÀYôXﬁX€W⁄[ó›\ŸNâ—X[‹[\ô[àö\ö[ö[àqg»\ö^0ÈÚf\⁄Hò\ãàô[2fHX[‹[\à2f[2fHö\õ2fqgŸ\ö[Z\ãâÀY[ù]W›[úõ›ô[éâ–ù[ù[à^[öH⁄]–\€€ùZ›1,H€q'›H2f\Ÿ\[2f[õrfYKâÀÿ€‹Wÿ⁄[ôŸYâ—⁄\öqg»≤fHXHrf[ò≤fH2f^ZqgŸKàX[‹[\±,HY[öY2f[à[ﬁ^q,[ãâÀ›[W‹õ€Ÿéâ–òq'€[ù1,Hrf[[X]\±,H2f^ZqgŸKàX[‹[\±,HY[öY2f[à[ﬁ^q,[ãâﬂKà[éûŸ\‹^Wÿ⁄[ôŸYâ’H\‹^Hò[YH‹àù[Xô\à\»⁄[ôŸYà€€\\ôHHX[Ÿ‹»YÿZ[ãâÀÿ\X⁄]W‹ôXX⁄Yâ’\»€›\òŸH\»ôXX⁄YHX›]ôHY\ôŸH[Z]âÀYôXﬁX€W⁄[ó›\ŸNâ”€ôHX[Ÿ»\»€‹öŸõ›»\›‹ûH[ôÿ[õõ››\úô[ùHôHY\ôŸYâÀY[ù]W›[úõ›ô[éâ’H€»X[Ÿ‹»€›[õ›ôHô\öYöYY\»Hÿ[YH⁄]–\€€ùX›âÀÿ€‹Wÿ⁄[ôŸYâ–XÿŸ\‹»‹àH€›\òŸH⁄[ôŸYà⁄X⁄»HX[Ÿ‹»YÿZ[ãâÀ›[W‹õ€Ÿéâ’H€€õôX›[€à]Z[»⁄[ôŸYà⁄X⁄»HX[Ÿ‹»YÿZ[ãâﬂBàN¬àô]\õàY\‹ÿYŸ\÷⁄LNãõ[ô›XYŸWOÀñÿ€ŸW_Y\ôŸP€‹J	ÿõÿ⁄ŸY	 N¬àBà€€ú›ÿ[ï\ŸR\›‹ûSY\ôŸO\€›\òŸOOòÿ[ï\ŸQ\Xÿ]TŸX\ò⁄
+
+Iâòÿ\Xö[]Y\ÀôX[Ÿ◊⁄\›‹ûW€Y\ôŸOOO]ùYIâÇà\[Ÿàÿ\Xö[]Y\ÀôX[Ÿ◊⁄\›‹ûW€Y\ôŸW‹€›\òŸW⁄YOOI‹›ö[ô……âàHXÿ\Xö[]Y\ÀôX[Ÿ◊⁄\›‹ûW€Y\ôŸW‹€›\òŸW⁄Y	âÇà
+€›\òŸOOO][ôYö[ôY€›\òŸOOOXÿ\Xö[]Y\ÀôX[Ÿ◊⁄\›‹ûW€Y\ôŸW‹€›\òŸW⁄Y
+N¬à]Y\ôŸQX[Ÿœ[ù[¬à€€ú›Y\ôŸTô\]Y\›œ[ô]»X\
+
+N¬à€€ú›Y\ôŸR[îõŸ‹ô\‹œZõÿèOñ…‹]Y]YY	À	‹ù[õö[ô…À	‹õÿŸ\‹⁄[ô…◊Kö[ò€Y\ õÿèÀú›]JN¬à€€ú›Y\ôŸTÿ€‹P›\úô[ù\›]OOú›]Kô\ÿ⁄OOY\ÿ⁄	âú›]Kõ›€ô\èOOZY[ù]JY[Xô\äIâòÿ[ï\ŸR\›‹ûSY\ôŸJ›]Kú€›\òŸJN¬à€€ú›Y\ôŸP›\úô[ù\›]OOú›]OOO[Y\ôŸQX[Ÿ…âõY\ôŸTÿ€‹P›\úô[ù
+›]JN¬àù[ò›[€à€‹ŸSY\ôŸQX[Ÿ 
+^¬à€€ú››]O[Y\ôŸQX[ŸŒ⁄Yä\›]J\ô]\õé¬àY\ôŸQX[Ÿœ[ù[¬à€X\ï[Y[›]
+›]Kù[Y\äN¬àYä›]KõõŸKõ‹[ââù\[Ÿà›]KõõŸKò€‹ŸOOOIŸù[ò›[€â \›]KõõŸKò€‹ŸJ
+N¬à›]KõõŸKúô[[›ôJ
+N¬àYä\Xÿ]QX[Ÿ…âòÿ[ï\ŸR\›‹ûSY\ôŸJ
+JY\Xÿ]QX[ŸÀõõŸKú]Y\ûTŸ[X›‹ä	÷Ÿ]KY\K[Y\ôŸK\›]\◊I OÀôõÿ›\ 
+N¬àBàù[ò›[€àô[ô\ìY\ôŸQX[Ÿ ›]J^¬àYä[Y\ôŸP›\úô[ù
+›]JJ\ô]\õé¬à€€ú›€õŸKõÿüO\›]N¬à€€ú›õŸ‹ô\‹œ[õŸKú]Y\ûTŸ[X›‹ä	‹õŸ‹ô\‹… K^[õŸKú]Y\ûTŸ[X›‹ä	÷Ÿ]KY\K[Y\ôŸK\õŸ‹ô\‹◊I N¬à€€ú›€ôOZõÿèÀú›]OOOIÿ€€\]Y	À\úŸYZõÿèÀúõÿŸ\‹ŸY›[ZõÿèÀù›[¬à€€ú›€›[ùSù[Xô\ãö\‘ÿYôR[ùYŸ\ä\úŸY
+Iâú\úŸYèL‹\úŸYõù[¬à€€ú›€õ›€èSù[Xô\ãö\‘ÿYôR[ùYŸ\ä›[
+Iâù›[å	âò€›[ùOO[ù[	âò€›[ù]›[¬à€€ú›\òŸ[ùY€ôOÃLö€õ›€ââò€›[ù›[”X]ôõ€‹ä€›[ù
+åL››[
+Nõù[¬àõŸKú]Y\ûTŸ[X›‹ä	⁄â Kù^€€ù[ù[Y\ôŸP€‹J€ôO…Ÿ€ôIŒõY\ôŸR[îõŸ‹ô\‹ õÿä_›]KõÿY[ôœ…‹ù[õö[ô…Œâ‹›]\… N¬àõŸ‹ô\‹ÀöY[èHY€ôIâà[Y\ôŸR[îõŸ‹ô\‹ õÿäIâú›]KõÿY[ô»OO]ùYN¬à€€ú›õ›O[õŸKú]Y\ûTŸ[X›‹ä	÷Ÿ]KY\K[Y\ôŸK[õ›WI N¬àõ›KöY[èHY€ôIâà[Y\ôŸR[îõŸ‹ô\‹ õÿäN¬àõ›Kù^€€ù[ùY€ôO€Y\ôŸP€‹J	‹ôXYI NõY\ôŸP€‹J	‹›\… N¬àYä\òŸ[ùOO[ù[
+\õŸ‹ô\‹Àúô[[›ôP]öXù]J	›ò[YI NŸ[ŸHõŸ‹ô\‹Àùò[YO\\òŸ[ù¬à^ù^€€ù[ù\›]Kô\úõ‹è€Y\ôŸP€‹J	ŸòZ[Y	 NÇàZõÿè ›]KõÿY[ôœŸ\Xÿ]P€‹J	ÿù\ﬁI NõY\ôŸP€‹J	Ÿ[\I JNöõÿãú›]OOOIÿõÿ⁄ŸY	œ€Y\ôŸPõÿ⁄ŸY
+õÿãò€ŸJNÇàõÿãú›]OOOIŸòZ[Y	œ€Y\ôŸP€‹J	ŸòZ[Y	 Nñ…ÿÿ[òŸ[Y	À	ÿÿ[òŸ[Y	◊Kö[ò€Y\ õÿãú›]JO€Y\ôŸP€‹J	ÿÿ[òŸ[Y	 NÇà\òŸ[ùOO[ù[‹\òŸ[ù
+……IŒò€›[ùOO[ù[	âò€›[ùå€Y\ôŸP€‹J	‹õÿŸ\‹ŸY	 Kúô\XŸJ	ﬁ€üIÀ›ö[ô €›[ù
+JNÇàõÿãú›]OOOI‹]Y]YY	œ€Y\ôŸP€‹J	‹]Y]YI Nô\Xÿ]P€‹J	ÿù\ﬁI N¬à€€ú›ÿ[òŸ[[õŸKú]Y\ûTŸ[X›‹ä	÷Ÿ]KY\K[Y\ôŸKXÿ[òŸ[I N¬àÿ[òŸ[öY[èH[Y\ôŸR[îõŸ‹ô\‹ õÿä_ZõÿãöY¬àÿ[òŸ[ô\ÿXõY\›]KõÿY[ôŒ¬àBàù[ò›[€àÿ⁄Y[SY\ôŸT€
+›]J^¬àYä[Y\ôŸP›\úô[ù
+›]J_[Y\ôŸR[îõŸ‹ô\‹ ›]Köõÿä_\›]KöõÿãöY
+\ô]\õé¬à€X\ï[Y[›]
+›]Kù[Y\äN¬à›]Kù[Y\è\Ÿ][Y[›]
+
+
+OOû¬àYä[Y\ôŸP›\úô[ù
+›]JJ\ô]\õé¬àYäÿ›[Y[ùöY[ä^‹ÿ⁄Y[SY\ôŸT€
+›]JN‹ô]\õéﬂBàõ⁄YY\ôŸT›]\‘ô\]Y\›
+›]K	‹›]\…À⁄õÿó⁄Yú›]KöõÿãöYJN¬àKçL
+N¬àBà\ﬁ[ò»ù[ò›[€àY\ôŸT›]\‘ô\]Y\›
+›]K‹\ò][€ãöY[ ^¬àYä[Y\ôŸP›\úô[ù
+›]J_›]KõÿY[ô \ô]\õé¬à€X\ï[Y[›]
+›]Kù[Y\äN¬à›]KõÿY[ôœ]ùYN‹ô[ô\ìY\ôŸQX[Ÿ ›]JN¬àû^¬à€€ú›ô\›[X]ÿZ]\J	ŸX[Ÿ‹À⁄\›‹ûK[Y\ôŸ\…À	‘‘’	À€‹\ò][€ãããôöY[ﬂJN¬àYä[Y\ôŸP›\úô[ù
+›]JJ\ô]\õé¬à€€ú›õÿè\ô\›[	âìÿöôX›ö\”›€äô\›[	⁄õÿâ O‹ô\›[öõÿéúô\›[¬àYäõÿèO[ù[	âõ‹\ò][€àOOI€]\›	 ]õ›»\úõ‹ä	”Z\‹⁄[ô»õÿâ N¬àYäõÿàO[ù[	âäZõÿãöYV…‹]Y]YY	À	‹ù[õö[ô…À	‹õÿŸ\‹⁄[ô…À	ÿ€€\]Y	À	ÿÿ[òŸ[Y	À	ÿÿ[òŸ[Y	À	ÿõÿ⁄ŸY	À	ŸòZ[Y	◊Kö[ò€Y\ õÿãú›]JJJ]õ›»\úõ‹ä	’[ö€õ›€àõÿà›]I N¬àYä›]Köõÿââöõÿââú›]KöõÿãöYOOZõÿãöY
+]õ›»\úõ‹ä	“õÿà⁄[ôŸY	 N¬àYäõÿèÀú›]OOOIÿ€€\]Y	…âú›]KöõÿèÀú›]HOOIÿ€€\]Y	 ^¬àõ⁄YôYúô\⁄
+ò[ŸKò[ŸJN¬àYä\Xÿ]P›\úô[ù
+›]KúŸX\ò⁄
+J]õ⁄YŸX\ò⁄\Xÿ]QX[Ÿ‹ ›]KúŸX\ò⁄›]KúŸX\ò⁄õ[ŸJN¬àBà›]KöõÿèZõÿé¬àXÿ]⁄¬àYäY\ôŸP›\úô[ù
+›]JJ\›]Kô\úõ‹è]ùYN¬àYö[ò[^¬àYäY\ôŸP›\úô[ù
+›]JJ^¬à›]KõÿY[ôœYò[ŸN‹ô[ô\ìY\ôŸQX[Ÿ ›]JN¬àYä\›]Kô\úõ‹ä\ÿ⁄Y[SY\ôŸT€
+›]JN¬àBàBàBà€€ú›Y\ôŸQ\‹^P€‹OJ
+OOä¬àùNû€ò[YNâÙ&4/4c»4,à4/¥,tbt-t.H4.¥,4`4`¥/¥aÙ.¥-IÀ€ôNâÙ(¥-t.Ù-ta4/¥/H4,à4/¥,tbt-t.H4.¥,4`4`¥/¥aÙ.¥-IÀ€›\òŸNâÙ%4.4,4.Ù/¥,…À⁄€‹ŸNâÙ$¥bÙ,t-t`4.4`¥-H4,¥,4`4.4,4/t`âÀõ€ôNâÙ't-t`à4-4/¥`t`¥`Ù/Ù/t/¥,Ù/à4,¥,4`4.4,4/t`¥,	ÀÿYâÙ%Ù,4,Ù`4`Ù-¥,4-t/4,¥,4`4.4,4/t`¥b»4.4/4-t/t.4.4`¥-t.Ù-ta4/¥/t,8†)âÀòZ[YâÙ't-H4`Ù-4,4.Ù/¥`tc4/Ù`4/¥,¥-t`4.4`¥c4,¥,4`4.4,4/t`¥bÀâÀô]ûNâÙ'Ù/¥,¥`¥/¥`4.4`¥c	ﬂKà^éû€ò[YNâÁ][ZHÿ\ùZÒ,HY	À€ôNâÁ][ZHÿ\ùZÒ,H[Yõ€âÀ€›\òŸNâ—X[‹IÀ⁄€‹ŸNâ’ò\öX[ùŸpÈ⁄[âÀõ€ôNâ’ò\öX[ùpÌùò›Y^Z[	ÀÿYâ–Y≤fH[Yõ€àò\öX[ù\±,HpÔ€2f[ö\∏†)âÀòZ[Yâ’ò\öX[ù\±,H[ﬁ[X\HpÔZÔà€XY1,KâÀô]ûNâ÷Y[öY2f[à[ﬁIﬂKà[éû€ò[YNâ—\‹^Hò[YH€àH€€Xö[ôYÿ\ô	À€ôNâ‘€ôH€àH€€Xö[ôYÿ\ô	À€›\òŸNâ—X[Ÿ›YIÀ⁄€‹ŸNâ–⁄€‹ŸH[à‹[€âÀõ€ôNâ”õ»‹[€à]òZ[XõIÀÿYâ”ÿY[ô»ò[YH[ô€ôH‹[€ú¯†)âÀòZ[Yâ–€›[õ›ô\öYûH\‹^H‹[€úÀâÀô]ûNâ‘ô]ûIﬂKàJV⁄LNãõ[ô›XYŸW_€ò[YNâ—\‹^Hò[YIÀ€ôNâ—\‹^H€ôIÀ€›\òŸNâ—X[Ÿ›YIÀ⁄€‹ŸNâ–⁄€‹ŸH[à‹[€âÀõ€ôNâ”õ»‹[€à]òZ[XõIÀÿYâ”ÿY[ô»\‹^H‹[€ú¯†)âÀòZ[Yâ–€›[õ›ô\öYûH\‹^H‹[€úÀâÀô]ûNâ‘ô]ûIﬂN¬à€€ú›Y\ôŸP€€\\ôTZ\èJ‹õ›\[ô[
+OOû¬à€€ú›X⁄‹œVÀããú[ô[ú]Y\ûTŸ[X›‹ê[
+	÷Ÿ]KY\K[Y\ôŸK\X⁄◊I WN¬à€€ú›€YùöY⁄OJ‹õ›\õ[ô›OOLè÷ÃWNúX⁄‹ÀõX\
+[ú]Oìù[Xô\ä[ú]ùò[YJJJKõX\
+OOô‹õ›\⁄WJN¬àYä[Yù\öY⁄Yùò⁄[õô[⁄YOO\öY⁄ò⁄[õô[⁄YYùõXY⁄YOO\öY⁄õXY⁄YYùò€€ùô\úÿ][€ó⁄YOO\öY⁄ò€€ùô\úÿ][€ó⁄YàV€YùöY⁄Kô]ô\ûJõ›œOúõ›Àúõ›öY\èOOIÿ€€õôX›	…âìù[Xô\ãö\‘ÿYôR[ùYŸ\äõ›ÀõXY⁄Y
+Iâúõ›ÀõXY⁄Yå	âù\[Ÿàõ›Àò€€ùô\úÿ][€ó⁄YOOI‹›ö[ô……âàH\õ›Àò€€ùô\úÿ][€ó⁄Y
+_àXÿ[ï\ŸR\›‹ûSY\ôŸJYùò⁄[õô[⁄Y
+J\ô]\õàù[¬àô]\õà€YùöY⁄Ÿ^Níî””ãú›ö[ô⁄YûJŸX[Ÿ“Ÿ^JYù
+KX[Ÿ“Ÿ^JöY⁄
+WKú€‹ù
+
+J_N¬àN¬àù[ò›[€àY\ôŸQ\‹^S‹[€ú ô\›[Z\ä^¬à€€ú›öY[Jõ›‹ÀŸ^JOOû¬àYäP\úò^Kö\–\úò^Jõ›‹ _õ›‹Àõ[ô›åä]õ›»\úõ‹ä	“[ùò[Y\‹^H‹[€ú… N¬à€€ú›õ›[ô[ô]»X\
+
+N¬àõ‹ä€€ú›][HŸàõ›‹ ^¬àYäV‹Z\ãõYùõXY⁄YZ\ãúöY⁄õXY⁄YKö[ò€Y\ ][OÀõXY⁄Y
+_\[Ÿà][V⁄Ÿ^WHOOI‹›ö[ô… ]õ›»\úõ‹ä	”›][Ÿã\Z\à\‹^H‹[€â N¬à€€ú›Xô[Z][V⁄Ÿ^WKùö[J
+N¬àYä[Xô[Xô[õ[ô›åN÷◊WYóŸóKÀù\›
+Xô[
+_
+Ÿ^OOOIŸ\‹^W‹€ôI…âà]ô\öYöYYX[Ÿ‘€ôJ‹€ôNõXô[JJJ]õ›»\úõ‹ä	“[ùò[Y\‹^H‹[€â N¬àYäõ›[ôö\ ][KõXY⁄Y
+J]õ›»\úõ‹ä	–[XöY›[›\»\‹^H‹[€â N¬àõ›[ôúŸ]
+][KõXY⁄YXô[
+N¬àBàô]\õàÀããôõ›[ôKõX\
+
+€XY⁄YXô[JOOä€XY⁄YXô[JJN¬àN¬àYä\[Ÿàô\›[Àô\‹^W‹ô]ö\⁄[€àOOI‹›ö[ô…ﬂK◊ñÿKYåNW^ÕçIÀù\›
+ô\›[ô\‹^W‹ô]ö\⁄[€äJ]õ›»\úõ‹ä	“[ùò[Y\‹^Hô]ö\⁄[€â N¬àô]\õà‹ô]ö\⁄[€éúô\›[ô\‹^W‹ô]ö\⁄[€ãò[YNôöY[
+ô\›[õò[YWÿ⁄⁄XŸ\À	Ÿ\‹^W€ò[YI K€ôNôöY[
+ô\›[ú€ôWÿ⁄⁄XŸ\À	Ÿ\‹^W‹€ôI _N¬àBàù[ò›[€à⁄\ôSY\ôŸQ\‹^P⁄⁄XŸ\ ŸX\ò⁄‹õ›\[ô[›\ù›]\–ù]€ãù\ﬁJ^¬à€€ú›€›\[ô[ú]Y\ûTŸ[X›‹ä	÷Ÿ]KY\KY\‹^WI KX⁄‹œVÀããú[ô[ú]Y\ûTŸ[X›‹ê[
+	÷Ÿ]KY\K[Y\ôŸK\X⁄◊I WN¬à€€ú›€‹O[Y\ôŸQ\‹^P€‹J
+N¬à]ÿYŸ[ô\ò][€èL¬à€€ú››\úô[ùJZ\ãŸ[ô\ò][€äOOô\Xÿ]P›\úô[ù
+ŸX\ò⁄
+IâôŸ[ô\ò][€èOO[ÿYŸ[ô\ò][€ââú€›ö\–€€õôX›Y	âõY\ôŸP€€\\ôTZ\ä‹õ›\[ô[
+OÀöŸ^OOO\Z\ãöŸ^N¬à€€ú›\ÿXõOJ
+OOû‹›\ùô\ÿXõY]ùYN‹›\ùõ€ò€X⁄œ[ù[‹€›úô\XŸP⁄[ô[ä
+NﬂN¬à€€ú›ÿYJ
+OOû¬à€€ú›Ÿ[ô\ò][€èJ €ÿYŸ[ô\ò][€éŸ\ÿXõJ
+N¬à€€ú›Z\è[Y\ôŸP€€\\ôTZ\ä‹õ›\[ô[
+N¬à›]\–ù]€ãô\ÿXõYXù\ﬁ_\Z\é¬àYäù\ﬁ_\Z\ä\ô]\õé¬à€€ú›ô]öY]‹œ\ŸX\ò⁄õY\ôŸTô]öY]‹Œ¬à]ô]öY]œ\ô]öY]‹ÀôŸ]
+Z\ãöŸ^JN¬àYä\ô]öY] ^¬àYäô]öY]‹Àú⁄^ôOèN
+\ô]öY]‹Àô[]Jô]öY]‹ÀöŸ^\ 
+Kõô^
+
+Kùò[YJN¬àô]öY]œX\J	ŸX[Ÿ‹ÀŸ\Xÿ]\À‹ô]öY]…À	‘‘’	À€Yùô\Xÿ]Tõ›]JZ\ãõYù
+KöY⁄ô\Xÿ]Tõ›]JZ\ãúöY⁄
+_JBàù[äô\›[OõY\ôŸQ\‹^S‹[€ú ô\›[Z\äJN¬àô]öY]‹ÀúŸ]
+Z\ãöŸ^Kô]öY] N¬àBà€€ú›õ›OYÿ›[Y[ùò‹ôX]Q[[Y[ù
+	‹	 N€õ›KúŸ]]öXù]J	‹õ€IÀ	‹›]\… N€õ›Kù^€€ù[ùX€‹KõÿY‹€›ò\[ô
+õ›JN¬àô]öY]Àù[ä⁄⁄XŸ\œOû¬àYäX›\úô[ù
+Z\ãŸ[ô\ò][€äJ\ô]\õé¬à€›úô\XŸP⁄[ô[ä
+N¬à€€ú›öY[œ^ﬂN¬àõ‹ä€€ú›Ÿ^HŸà…€ò[YIÀ	‹€ôI◊J^¬à€€ú›Xô[Yÿ›[Y[ùò‹ôX]Q[[Y[ù
+	€Xô[	 KŸ[X›Yÿ›[Y[ùò‹ôX]Q[[Y[ù
+	‹Ÿ[X›	 N¬à€€ú›‹[€úœX⁄⁄XŸ\÷⁄Ÿ^WN¬àXô[ù^€€ù[ùX€‹V⁄Ÿ^WN‹Ÿ[X›ô]\Ÿ]ô\Q\‹^QöY[ZŸ^NŸöY[÷⁄Ÿ^WO\Ÿ[X›¬àŸ[X›òY
+ô]»‹[€ä‹[€úÀõ[ô›ÿ€‹Kò⁄€‹ŸNò€‹Kõõ€ôK	… JN¬àõ‹ä€€ú›⁄[ô^‹[€óHŸà‹[€úÀô[ùöY\ 
+J^¬à€€ú›€›\òŸO[‹[€ãõXY⁄YOO\Z\ãõYùõXY⁄YÃNåé¬àŸ[X›òY
+ô]»‹[€ä‹[€ãõXô[
+…»0≠»	 ÿ€‹Kú€›\òŸJ…»	 ‹€›\òŸK›ö[ô [ô^
+JJN¬àBàŸ[X›ô\ÿXõYH[‹[€úÀõ[ô›€Xô[ò\[ô
+Ÿ[X›
+N‹€›ò\[ô
+Xô[
+N¬àBàù[ò›[€à\‹^J
+^¬à€€ú›X⁄ŸY^‹ô]ö\⁄[€éò⁄⁄XŸ\Àúô]ö\⁄[€üN¬àõ‹ä€€ú›Ÿ^HŸà…€ò[YIÀ	‹€ôI◊J^¬à€€ú›‹[€úœX⁄⁄XŸ\÷⁄Ÿ^WKò[YOYöY[÷⁄Ÿ^WKùò[YN¬àYä[‹[€úÀõ[ô›
+\X⁄ŸY⁄Ÿ^J…◊€XY⁄Y	◊O[ù[¬à[ŸHYäK◊ó
+…Àù\›
+ò[YJ_[‹[€ú÷”ù[Xô\äò[YJWJ\ô]\õàù[¬à[ŸHX⁄ŸY⁄Ÿ^J…◊€XY⁄Y	◊O[‹[€ú÷”ù[Xô\äò[YJWKõXY⁄Y¬àBàô]\õàX⁄ŸY¬àBàõ‹ä€€ú›Ÿ[X›ŸàÿöôX›ùò[Y\ öY[ J\Ÿ[X›õ€ò⁄[ôŸOJ
+OOû‹›\ùô\ÿXõYHX›\úô[ù
+Z\ãŸ[ô\ò][€ä_Y\‹^J
+NﬂN¬à›\ùõ€ò€X⁄œJ
+OOûÿ€€ú›Ÿ[X›YY\‹^J
+N⁄Yä›\úô[ù
+Z\ãŸ[ô\ò][€äIâúŸ[X›Y
+[‹[ìY\ôŸQX[Ÿ ŸX\ò⁄‹õ›\	ÿ‹ôX]IÀŸ[X›Y
+NﬂN¬à›\ùô\ÿXõYHY\‹^J
+N¬àK
+
+OOû¬àYäX›\úô[ù
+Z\ãŸ[ô\ò][€äJ\ô]\õé¬àõ›Kù^€€ù[ùX€‹KôòZ[Y¬à€€ú›ô]ûOYÿ›[Y[ùò‹ôX]Q[[Y[ù
+	ÿù]€â N‹ô]ûKù\OIÿù]€âŒ‹ô]ûKò€\‹”ò[YOI€›][ôIŒ‹ô]ûKù^€€ù[ùX€‹Kúô]ûN¬àô]ûKõ€ò€X⁄œJ
+OOû⁄YäX›\úô[ù
+Z\ãŸ[ô\ò][€äJ\ô]\õé‹ô]öY]‹Àô[]JZ\ãöŸ^JN€ÿY
+
+NﬂN¬à€›ò\[ô
+ô]ûJN¬àJN¬àN¬àõ‹ä€€ú›Ÿ[X›ŸàX⁄‹ \Ÿ[X›õ€ò⁄[ôŸO[ÿY¬àÿY
+
+N¬àBàù[ò›[€à‹[ìY\ôŸQX[Ÿ ŸX\ò⁄‹õ›\‹\ò][€ã\‹^O[ù[
+^¬àYäY\Xÿ]P›\úô[ù
+ŸX\ò⁄
+_Xÿ[ï\ŸR\›‹ûSY\ôŸJ
+_Y\ôŸQX[Ÿﬂ‹õ›\õ[ô›ä\ô]\õé¬à€€ú›[ô[\ŸX\ò⁄õõŸKú]Y\ûTŸ[X›‹ä	÷Ÿ]KY\K\ô\›[◊I N¬à€€ú›Z\è[Y\ôŸP€€\\ôTZ\ä‹õ›\[ô[
+N¬àYä\Z\ü
+‹\ò][€èOOIÿ‹ôX]I…âàY\‹^JJ\ô]\õé¬à€€ú›€YùöY⁄O\Z\é¬à€€ú›ÿKóOV€YùöY⁄Kú€‹ù
+
+KäOOôX[Ÿ“Ÿ^JJKõÿÿ[P€€\\ôJX[Ÿ“Ÿ^JäJJN¬àı◊my⁄⁄$z{-ÆÈ‹j◊ùection id="operatorSidebarTransfer"><strong>${esc(clientCardText('dialog'))}</strong>${handlerRow}<details><summary data-operator-lifecycle="transfer">${esc(lifecycleText('transfer'))}</summary><div data-transfer-targets></div><p role="status"></p><button type="button" data-transfer-retry hidden>${esc(transferSidebarText('retry'))}</button></details></section>`:`<section id="operatorSidebarDialogInfo" hidden><strong>${esc(clientCardText('dialog'))}</strong>${handlerRow}</section>`}`);
       companyPanelResize.id='operatorCompanyPanelResize';companyPanelResize.type='button';companyPanelResize.setAttribute('role','separator');companyPanelResize.setAttribute('aria-orientation','vertical');companyPanelResize.setAttribute('aria-label',clientCardText('resize'));companyPanelResize.setAttribute('aria-controls',companyPanel.id);companyPanelResize.setAttribute('tabindex','0');
       layout.append(companyPanelResize,companyPanel);
       if(hasGroupOperators()){

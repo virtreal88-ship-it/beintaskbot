@@ -135,6 +135,8 @@ def finish_event(body, *, expected_account_id, expected_digest, presented_token,
     answered = _number(event.get("answered"), maximum=1)
     duration = _number(event.get("duration"), maximum=86400)
     employee = webhook.get("user_id")
+    label = event.get("client_name")
+    label = "".join(ch for ch in label[:400] if ch.isprintable()).strip()[:180] if isinstance(label,str) else ""
     return CallEvent(
         external_id="db:" + _id(event.get("db_call_id")),
         customer_phone=normalize_phone(event.get("client_number"), azerbaijan=azerbaijan),
@@ -143,6 +145,7 @@ def finish_event(body, *, expected_account_id, expected_digest, presented_token,
         status="answered" if answered else "missed",
         duration_seconds=duration,
         employee_ref="user:" + _id(employee) if employee not in (None, "") else None,
+        customer_name=label or None,
         # Never store the callback's URL. Playback may later resolve the
         # authoritative provider row by db_call_id after authorizing the viewer.
         recording_available=bool(answered and _https_url(event.get("recording"))),
