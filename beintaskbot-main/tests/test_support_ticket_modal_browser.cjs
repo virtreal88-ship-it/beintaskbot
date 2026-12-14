@@ -417,7 +417,7 @@ function installCardFixture(){
    const supportUrl=page.url();
    await caseCrm.getByRole('button',{name:/Permitted CRM contact/}).click();
    const contactCard=page.locator('#nativeEntityCard[data-type=contact]');
-   await contactCard.getByText(/\+994500000000/).waitFor();
+   assert.match(await contactCard.locator('#nativeContactPhone').inputValue(), /\+994500000000/);
    assert.equal(page.url(),supportUrl);
    assert.equal(await page.locator('#supportDetail').isVisible(),true);
    assert.equal(await contactCard.locator('[data-native-card-edit]').isVisible(),false);

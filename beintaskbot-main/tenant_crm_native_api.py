@@ -1,10 +1,11 @@
 """Authenticated HTTP boundary for tenant-native CRM contacts."""
 import asyncio
+import json
 from datetime import date, datetime
 from uuid import UUID
 from aiohttp import web
 from worker_crm_capacity import CapacityUnavailable, record_read_io, session_io, with_capacity_response
-from tenant_crm_native_contacts import create_contact, get_contact, list_contacts, update_contact, archive_contact, set_contact_deal_link, set_contact_company_link
+from tenant_crm_native_contacts import create_contact, get_contact, list_contacts, update_contact, archive_contact, set_contact_deal_link, set_contact_company_link, change_contact_company_membership
 from tenant_request_origin import require_json_post
 from tenant_linear_policy import TenantLinearError
 from tenant_policy import TenantPolicy
@@ -21,7 +22,7 @@ def _listing_query(request):
         raise ContactsDirectoryError('contacts_invalid_query')
     if request.query.get('listing') != '1':
         raise ContactsDirectoryError('contacts_invalid_query')
-    if ('source' in request.query and request.query['source'] not in {'native', 'kommo'}
+    if ('source' in request.query and request.query['source'] not in {'native', 'kommo', 'all'}
             or any(key in request.query and not request.query[key] for key in ('row_key', 'legacy_deal_id'))):
         raise ContactsDirectoryError('contacts_invalid_query')
     return {key: request.query[key] for key in ('source', 'search', 'limit', 'offset', 'row_key', 'legacy_deal_id')
@@ -70,7 +71,32 @@ def handler(member_from_request, origin, logger):
                 if not policy.allows_action('customers','view'):
                     return web.json_response({'success':False,'error':'forbidden'},status=403,headers={'Cache-Control':'no-store'})
                 if contact_id:
-                    result = await record_read_io.run(get_contact, tenant_id, contact_id, actor_id=actor)
+                    section = request.query.get('section')
+                    if section not in (None, 'main', 'dialogs', 'deals'):
+                        raise ValueError('invalid contact section')
+                    options = {'section': section} if section else {}
+                    cursor = request.query.get('tiktok_before')
+                    if cursor is not None:
+                        if section != 'dialogs' or len(cursor) > 1024:
+                            raise ValueError('invalid TikTok cursor')
+                        before = json.loads(cursor)
+                        if not isinstance(before, dict) or set(before) != {'revision','at','id'}:
+                            raise ValueError('invalid TikTok cursor')
+                        options['tiktok_before'] = before
+                    result = await record_read_io.run(get_contact, tenant_id, contact_id, actor_id=actor, **options)
+                    if result is not None and section == 'dialogs' and cursor is None:
+                        from tenant_instagram_document_origins import origins
+                        from tenant_instagram_source import allowed
+                        if allowed(profile):
+                            try:
+                                instagram = await origins(profile, {'kind':'contact','id':contact_id})
+                            except (TenantLinearError, CRMAccessError):
+                                instagram = {'routes': []}
+                            result['data'].extend({**route,'channel_name':'Instagram','relation':'contact'}
+                                                  for route in instagram['routes'])
+                    if result is not None and section in ('dialogs', 'deals'):
+                        return web.json_response({'success': True, **_jsonable(result)},
+                                                 headers={'Cache-Control': 'no-store', 'Vary': 'Cookie'})
                 else:
                     result = await record_read_io.run(list_contacts, tenant_id,
                         request.query.get('search', ''), 50, actor_id=actor)
@@ -107,6 +133,11 @@ def handler(member_from_request, origin, logger):
                         raise ValueError('invalid relation fields')
                     result = await asyncio.to_thread(set_contact_company_link, tenant_id, contact_id,
                         body['company_id'], unlink=body['action'] == 'unlink_company', actor_id=actor)
+                elif request.method == 'POST' and contact_id and body.get('action') in {'attach_company', 'detach_company'}:
+                    if set(body) != {'action', 'company_id'}:
+                        raise ValueError('invalid relation fields')
+                    result = await asyncio.to_thread(change_contact_company_membership, tenant_id, contact_id,
+                        body['company_id'], unlink=body['action'] == 'detach_company', actor_id=actor)
                 elif request.method == 'POST' and contact_id and body.get('action') == 'archive':
                     if body != {'action': 'archive'}:
                         raise ValueError('invalid archive action')

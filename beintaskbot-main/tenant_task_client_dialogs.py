@@ -6,7 +6,7 @@ from tenant_linear_policy import TenantLinearError
 from tenant_operator_access import assert_route
 
 
-def routes(cur, tenant, policy, contact_id, task_key):
+def routes(cur, tenant, policy, contact_id, task_key, *, limit=30):
     from tenant_dialog_compose_api import _display_route
     if not contact_id:
         return []
@@ -61,8 +61,7 @@ def routes(cur, tenant, policy, contact_id, task_key):
         AND EXISTS(SELECT 1 FROM saas_crm_messages m WHERE m.tenant_id=c.tenant_id
           AND m.channel='connect:'||c.connect_channel_id::text AND m.kommo_lead_id=c.lead_id
           AND m.direction IN ('incoming','outgoing'))
-      ORDER BY (coalesce(d.contact_id,s.contact_id) IS NOT NULL) DESC,c.last_message_at DESC NULLS LAST,c.lead_id
-      LIMIT 30""", (tenant,contact_id,tenant,contact_id,tenant,aliases,tenant,contact_id,contact_id,aliases))
+      ORDER BY (coalesce(d.contact_id,s.contact_id) IS NOT NULL) DESC,c.last_message_at DESC NULLS LAST,c.lead_id""", (tenant,contact_id,tenant,contact_id,tenant,aliases,tenant,contact_id,contact_id,aliases))
     rows = cur.fetchall()
     token = digest([str(tenant), *task_key, contact_id, canonical or ''])
     result=[]
@@ -86,6 +85,8 @@ def routes(cur, tenant, policy, contact_id, task_key):
               or _verified_phone(cur,tenant,{**route,'conversation_kind':'contact'})!=canonical[1:]):
             continue
         result.append({**route,'relation':'contact','task_client_history_key':token})
+        if limit is not None and len(result) >= limit:
+            break
     return result
 
 

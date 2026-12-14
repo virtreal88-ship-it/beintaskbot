@@ -345,7 +345,7 @@ def test_primary_contact_selection_and_explicit_nonkommo_provider_override_preve
 
 
 @pytest.mark.parametrize('invalid', [
-    {'source': 'all'}, {'source': 'external'}, {'limit': '-1'}, {'offset': '-1'},
+    {'source': 'ALL'}, {'source': 'external'}, {'limit': '-1'}, {'offset': '-1'},
     {'limit': 'not-a-number'}, {'row_key': 'kommo:100:501', 'legacy_deal_id': '101'},
     {'source': ''}, {'row_key': ''}, {'legacy_deal_id': ''},
 ])
@@ -402,6 +402,56 @@ def test_directory_pagination_and_literal_search_share_the_same_stable_selection
             assert '%_\\' in literal['data'][0]['display_name']
     asyncio.run(scenario())
     assert _state(f) == before
+
+
+def test_all_sources_search_and_company_priority_before_pagination(directory):
+    from tenant_crm_native_companies import create_company
+    from tenant_kommo_board_provenance import digest
+    from tenant_new_company_priority import KEY
+
+    f = directory
+    with f['factory']() as conn:
+        today = conn.execute("SELECT (CURRENT_TIMESTAMP AT TIME ZONE 'UTC')::date::text AS day").fetchone()['day']
+    company = create_company(A, 'Recently started', work_started_on=today)
+    _lead(f, 180, 'Priority Kommo customer', contact='180',
+          updated='2026-01-01T00:00:00+00:00', raw_extra={'company_id': 901})
+    generation = 'kommo:2026-04-28T00:00:00+00:00'
+    with f['factory']() as conn:
+        conn.execute("""INSERT INTO saas_tenant_workflow_policies(tenant_id,policy_key,value,updated_by)
+          VALUES(%s::uuid,%s,'{"enabled":true,"days":30,"queues":["customers"]}'::jsonb,11)""", (A, KEY))
+        conn.execute("""UPDATE saas_crm_native_contacts SET company_id=%s,updated_at='2026-01-01'
+          WHERE tenant_id=%s AND id=%s""", (company['id'], A, NATIVE[0]))
+        raw = conn.execute("SELECT raw FROM saas_crm_deals WHERE tenant_id=%s AND kommo_lead_id=180", (A,)).fetchone()['raw']
+        conn.execute("""INSERT INTO saas_crm_board_provenance
+          (tenant_id,resource,external_id,account_id,connection_generation,raw_digest,source_revision)
+          VALUES(%s,'leads',180,'verified.kommo.com',%s,%s,'test')""", (A, generation, digest(raw)))
+        conn.execute("""INSERT INTO saas_crm_relation_identities
+          (tenant_id,provider,account_id,connection_generation,entity_type,internal_id,external_id,provenance,evidence_id)
+          VALUES(%s,'kommo','verified.kommo.com',%s,'company',%s,'901','imported','test')""",
+          (A, generation, company['id']))
+    cookie = f['session'].issue(A, 11)
+
+    async def scenario():
+        async with TestClient(TestServer(_app(f))) as http:
+            status, mixed = await _get(http, cookie, source='all', query={'limit': '2'})
+            assert status == 200, mixed
+            assert {row['key'] for row in mixed['data']} == {'native:' + NATIVE[0], 'kommo:100:180'}
+            assert all(row['new_companies'][0]['name'] == company['name'] for row in mixed['data'])
+            assert mixed['next_offset'] == 2
+            for source, key in [('native', 'native:' + NATIVE[0]), ('kommo', 'kommo:100:180')]:
+                status, page = await _get(http, cookie, source=source, query={'limit': '1'})
+                assert status == 200 and page['data'][0]['key'] == key, page
+            for needle, key in [('tiVe alp', 'native:' + NATIVE[0]), ('alpha@native.example', 'native:' + NATIVE[0]),
+                                ('ority kommo', 'kommo:100:180')]:
+                status, matched = await _get(http, cookie, source='all', query={'search': needle, 'limit': '1'})
+                assert status == 200 and [row['key'] for row in matched['data']] == [key], matched
+            status, matching_number = await _get(http, cookie, source='all',
+                                                 query={'search': '+994 (50) 111-00-01'})
+            assert status == 200
+            assert {'native:' + NATIVE[0], 'kommo:100:180'} <= {row['key'] for row in matching_number['data']}
+            assert FOREIGN_NATIVE not in {row.get('id') for row in matching_number['data']}
+
+    asyncio.run(scenario())
 
 
 @pytest.mark.parametrize('change', ['permissions', 'membership', 'pipeline_policy', 'stage_policy'])

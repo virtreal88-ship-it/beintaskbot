@@ -100,7 +100,15 @@ def _queue_states(queue):
     return {"active": ["accepted"], "completed": ["closed","dismissed"]}.get(queue)
 
 
-def list_dialogs(cur,profile,source,account,incarnation,*,limit=30,before=None,fresh_scope=None,queue=None):
+def _contact_filter(alias):
+    # Contact links refer to the current incarnation and a hash of the provider conversation ID.
+    return f"""EXISTS(SELECT 1 FROM saas_crm_native_contact_conversations link
+      WHERE link.tenant_id={alias}.tenant_id AND link.channel_id={alias}.source_id
+        AND link.provider='tiktok' AND link.contact_id=%s::uuid
+        AND link.conversation_id='zernio:'||%s::text||':'||
+          encode(sha256(convert_to({alias}.conversation_id,'UTF8')),'hex'))"""
+
+def list_dialogs(cur,profile,source,account,incarnation,*,limit=30,before=None,fresh_scope=None,queue=None,contact_id=None):
     """Owner pilot list only until authoritative employee queue visibility is wired."""
     scope,inc,current=_context(cur,profile,source,account,incarnation,fresh_scope=fresh_scope)
     if current["role"]!="owner":
@@ -112,6 +120,9 @@ def list_dialogs(cur,profile,source,account,incarnation,*,limit=30,before=None,f
         stamp,ident=_cursor(before,_rev(scope,inc,None))
         clause="AND (last_message_at,conversation_id)<(%s,%s)"
         params=(stamp,ident)
+    if contact_id:
+        clause+=' AND '+_contact_filter('c')
+        params+=(contact_id,inc)
     if states:=_queue_states(queue):
         from tenant_zernio_direct_work import TABLE, ready
         if not ready(cur):
@@ -263,13 +274,16 @@ def _staff(cur, profile, receiver):
     return subject
 
 
-def staff_list_dialogs(cur, profile, receiver, *, limit=30, before=None, queue=None):
+def staff_list_dialogs(cur, profile, receiver, *, limit=30, before=None, queue=None, contact_id=None):
     """Texts, status and ordering come only from the current eligible queue."""
     from tenant_zernio_staff_access import list_visibility
     subject = _staff(cur, profile, receiver)
     limit = _limit(limit)
     revision = _rev(subject.route[:3], subject.incarnation, ["staff-read-queue", subject.actor])
     visibility, visibility_params = list_visibility(subject)
+    if contact_id:
+        visibility = f'({visibility}) AND '+_contact_filter('w')
+        visibility_params = (*visibility_params,contact_id,subject.incarnation)
     if states:=_queue_states(queue):
         visibility=f"({visibility}) AND w.state=ANY(%s::text[])"
         visibility_params=(*visibility_params,states)
