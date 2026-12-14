@@ -236,3 +236,96 @@ def test_cached_kommo_company_needs_exact_identity_and_source_proof(company_db):
     db.commit()
     with db.cursor() as cur:
         assert deal_badges(cur, profile) == {}
+
+
+def test_operator_catalogue_creates_regular_link_and_reuses_company_date(company_db, monkeypatch):
+    from tenant_dialog_company_operator import _ensure_catalogue_company
+
+    db = company_db
+    monkeypatch.setenv('BEINSYSTEMS_OPERATOR_TENANT_ID', A)
+    monkeypatch.setenv('BEINSYSTEMS_DIALOG_OPERATOR_CHOOSER_ENABLED', 'true')
+    credentials = {'generation': 'current', 'connection_instance_id': str(uuid.uuid4()),
+                   'company_start_date': operator_start_date({'registermoment': '2025-02-10 09:40:56'})}
+    with db.cursor() as cur:
+        assert _ensure_catalogue_company(cur, A, 11, 'test-company', credentials, confirm_link=True) == 'create'
+        cur.execute("""SELECT l.local_entity_id::text AS company_id,l.verification_basis,c.work_started_on::text
+          FROM saas_beinsystems_operator_links l
+          JOIN saas_crm_native_companies c ON c.tenant_id=l.tenant_id AND c.id=l.local_entity_id
+          WHERE l.tenant_id=%s AND l.external_id='test-company' AND l.revoked_at IS NULL""", (A,))
+        first = cur.fetchone()
+        assert first['work_started_on'] == '2025-02-10'
+        assert first['verification_basis'] == 'operator_dialogue_exact_account'
+    db.commit()
+    ident = first['company_id']
+    assert get_company(A, ident)['operator_account'] == 'test-company'
+    with db.cursor() as cur:
+        assert _ensure_catalogue_company(cur, A, 11, 'test-company', credentials, confirm_link=True) == 'reuse'
+    db.commit()
+    assert len(list_companies(A, 'test-company')) == 1
+
+    for value in ('2025-03-14', ''):
+        update_company(A, ident, 'test-company', work_started_on=value)
+        with db.cursor() as cur:
+            _ensure_catalogue_company(cur, A, 11, 'test-company', credentials, confirm_link=True)
+            cur.execute("SELECT work_started_on::text AS started FROM saas_crm_native_companies WHERE id=%s", (ident,))
+            assert cur.fetchone()['started'] == (value or None)
+        db.commit()
+
+    ordinary = create_company(A, 'Existing name')
+    with db.cursor() as cur:
+        assert _ensure_catalogue_company(cur, A, 11, 'Existing name', credentials, confirm_link=True) == 'manual_review'
+        cur.execute("SELECT count(*) AS n FROM saas_beinsystems_operator_links WHERE tenant_id=%s", (A,))
+        assert cur.fetchone()['n'] == 1
+    assert get_company(A, ordinary['id'])['work_started_on'] is None
+
+
+def test_date_backfill_preview_apply_and_retry_use_current_exact_links(company_db):
+    from tenant_beinsystems_operator import OperatorError
+    from tenant_operator_company_date_backfill import apply, preview
+
+    db = company_db
+    instance = str(uuid.uuid4())
+    credentials = {'generation': 'current', 'connection_instance_id': instance}
+    def company(name, *, linked=True, generation='current'):
+        result = create_company(A, name)
+        if linked:
+            db.execute("""INSERT INTO saas_beinsystems_operator_links
+              (id,tenant_id,connection_instance_id,connection_generation,local_entity_type,local_entity_id,
+               external_entity_type,external_id,verification_basis,evidence_summary,verified_by)
+              VALUES(%s,%s,%s,%s,'company',%s,'account',%s,'test','Confirmed fixture account',11)""",
+              (str(uuid.uuid4()), A, instance, generation, result['id'], name))
+        return result
+
+    first = company('eligible')
+    corrected = company('corrected')
+    cleared = company('cleared')
+    company('invalid')
+    company('missing')
+    company('ambiguous')
+    unlinked = company('unlinked', linked=False)
+    stale = company('stale', generation='previous')
+    db.commit()
+    update_company(A, corrected['id'], corrected['name'], work_started_on='2025-03-14')
+    update_company(A, cleared['id'], cleared['name'], work_started_on='')
+    listed = {'status': 'success', 'data': [
+        {'account': name, 'registermoment': '2025-02-10 09:40:56'}
+        for name in ('eligible', 'corrected', 'cleared', 'ambiguous', 'AMBIGUOUS', 'unlinked', 'stale')
+    ] + [{'account': 'invalid', 'registermoment': 'invalid'}]}
+    with db.cursor() as cur:
+        summary, changes = preview(cur, A, credentials, listed)
+        assert (summary['confirmed_companies'], summary['eligible'], summary['already_set'],
+                summary['already_cleared'], summary['no_reliable_date']) == (6, 1, 1, 1, 3)
+        assert (summary['ambiguous'], summary['invalid_date'], summary['not_in_list']) == (1, 1, 1)
+        assert changes == [(str(first['id']), 'eligible', '2025-02-10')]
+    assert get_company(A, first['id'])['work_started_on'] is None
+    with db.cursor() as cur:
+        assert apply(cur, A, credentials, listed, summary['preview_id'])['written'] == 1
+    db.commit()
+    with db.cursor() as cur:
+        with pytest.raises(OperatorError, match='План заполнения изменился'):
+            apply(cur, A, credentials, listed, summary['preview_id'])
+        again, _ = preview(cur, A, credentials, listed)
+        assert apply(cur, A, credentials, listed, again['preview_id'])['written'] == 0
+    assert str(get_company(A, corrected['id'])['work_started_on'])[:10] == '2025-03-14'
+    for row in (cleared, unlinked, stale):
+        assert get_company(A, row['id'])['work_started_on'] is None

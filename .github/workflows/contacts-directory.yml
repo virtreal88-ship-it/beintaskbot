@@ -22,6 +22,8 @@ on:
       - 'beintaskbot-main/tests/test_crm_native_deal_api.py'
       - 'beintaskbot-main/tests/test_crm_native_companies.py'
       - 'beintaskbot-main/tenant_new_company_priority.py'
+      - 'beintaskbot-main/tenant_operator_company_date_backfill.py'
+      - 'beintaskbot-main/scripts/operator_company_start_dates.py'
       - 'beintaskbot-main/tenant_kommo_company_priority.py'
       - 'beintaskbot-main/tests/test_new_company_priority.py'
       - 'beintaskbot-main/tests/test_tenant_web_routes.py'
