@@ -4,7 +4,7 @@ The eventual authenticated adapter owns provider field mapping, tenant/connectio
 resolution and access policy. Never pass an unverified webhook body to this store.
 Callers own the PostgreSQL transaction; cursors use dict rows.
 """
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
 import re
 from uuid import UUID, uuid4
@@ -74,6 +74,7 @@ class CallEvent:
     duration_seconds: int | None = None
     employee_ref: str | None = None
     recording_available: bool = False
+    customer_name: str | None = field(default=None, compare=False)
 
     def __post_init__(self):
         _key(self.external_id)
@@ -88,6 +89,9 @@ class CallEvent:
             raise CallEventError("invalid_call_duration")
         if self.employee_ref is not None:
             _key(self.employee_ref)
+        if self.customer_name is not None:
+            if not isinstance(self.customer_name, str) or not 0<len(self.customer_name)<=180 or not self.customer_name.isprintable():
+                raise CallEventError("invalid_customer_name")
         if type(self.recording_available) is not bool:
             raise CallEventError("invalid_recording_state")
         if self.status == "missed" and self.recording_available:
@@ -144,17 +148,38 @@ def migrate(cur):
         WHERE contact_id IS NOT NULL""")
 
 
-def _match_contact(cur, tenant, phone, *, azerbaijan):
+def _contact_candidates(cur, tenant, phone, *, azerbaijan):
     digits = phone[1:]
     variants = [digits, "00" + digits]
     if azerbaijan and digits.startswith("994"):
-        variants.append("0" + digits[3:])
+        variants.extend(("0" + digits[3:], digits[3:]))
     cur.execute("""SELECT id FROM saas_crm_native_contacts
         WHERE tenant_id=%s::uuid AND archived_at IS NULL AND phone<>''
           AND regexp_replace(phone,'[^0-9]','','g')=ANY(%s::text[])
         ORDER BY id LIMIT 2 FOR SHARE""", (tenant, variants))
-    rows = cur.fetchall()
+    return cur.fetchall()
+
+
+def _match_contact(cur, tenant, phone, *, azerbaijan):
+    rows = _contact_candidates(cur, tenant, phone, azerbaijan=azerbaijan)
     return str(rows[0]["id"]) if len(rows) == 1 else None
+
+
+def _resolve_call_contact(cur, tenant, phone, *, azerbaijan, create, display_name=None):
+    if not create:
+        return _match_contact(cur, tenant, phone, azerbaijan=azerbaijan)
+    # Use the same lock as native WhatsApp: independent deliveries for a
+    # single tenant/phone must complete lookup and creation in sequence.
+    cur.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s,0))",
+                (tenant + ":wa:" + phone[1:],))
+    rows = _contact_candidates(cur, tenant, phone, azerbaijan=azerbaijan)
+    if rows:
+        return str(rows[0]["id"]) if len(rows) == 1 else None
+    contact_id = str(uuid4())
+    cur.execute("""INSERT INTO saas_crm_native_contacts
+        (tenant_id,id,display_name,phone) VALUES (%s::uuid,%s::uuid,%s,%s)""",
+        (tenant, contact_id, display_name or phone, phone))
+    return contact_id
 
 
 def _event_from_row(row):
@@ -166,7 +191,7 @@ def _event_from_row(row):
     })
 
 
-def ingest(cur, *, tenant_id, connection_id, event, azerbaijan=False):
+def ingest(cur, *, tenant_id, connection_id, event, azerbaijan=False, create_contact=False):
     """Persist a validated call once per connection. No raw body, URL or audio."""
     if not isinstance(event, CallEvent):
         raise CallEventError("normalized_event_required")
@@ -181,7 +206,8 @@ def ingest(cur, *, tenant_id, connection_id, event, azerbaijan=False):
         FOR UPDATE""", key)
     row = cur.fetchone()
     if row is None:
-        contact = _match_contact(cur, tenant, event.customer_phone, azerbaijan=azerbaijan)
+        contact = _resolve_call_contact(cur, tenant, event.customer_phone, azerbaijan=azerbaijan,
+                                        create=create_contact, display_name=event.customer_name)
         call_id = str(uuid4())
         cur.execute("""INSERT INTO saas_moizvonki_calls
             (id,tenant_id,connection_id,external_id,contact_id,customer_phone,
