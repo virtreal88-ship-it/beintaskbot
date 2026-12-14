@@ -36,6 +36,8 @@ def public_row(row: dict, policy: HotOrderPolicy | None = None) -> dict:
     result = {key: (value.isoformat() if hasattr(value, 'isoformat') else str(value) if isinstance(value, uuid.UUID) else value)
             for key, value in row.items() if key not in {'fingerprint','request_id','archived_at',
                 'price_minor','contact_id','company_id','operator_company_ref','edit_request_id','edit_fingerprint'}}
+    if row.get('responsible_id') is not None:
+        result['responsible_id'] = str(row['responsible_id'])
     if row.get('due_date') is not None:
         result['due_date'] = str(result['due_date'])[:10]
     if row.get('price_minor') is not None:
@@ -86,6 +88,9 @@ def create_order(profile: dict, data: dict) -> dict:
     if 'due_date' in data:
         from tenant_hot_order_card import due_date
         payload['due_date'] = due_date(data['due_date'])
+    if 'responsible_id' in data:
+        from tenant_hot_order_card import responsible_id
+        payload['responsible_id'] = responsible_id(data['responsible_id'])
     if payload['priority'] not in ('normal', 'urgent'):
         raise TenantHotOrderError('Prioritet düzgün deyil.')
     if payload['service_id'] not in {row['id'] for row in policy.services()}:
@@ -96,7 +101,7 @@ def create_order(profile: dict, data: dict) -> dict:
     with _connect() as conn:
         ensure_hot_order_schema(conn)
         with conn.cursor() as cur:
-            if deal or linked_customer or 'price_minor' in payload:
+            if deal or linked_customer or 'price_minor' in payload or 'responsible_id' in payload:
                 from tenant_order_deal_links import current, require_deal
                 fresh, policy = current(cur, profile)
                 if not policy.allowed('create'):
@@ -107,6 +112,9 @@ def create_order(profile: dict, data: dict) -> dict:
                         raise TenantHotOrderError('İcazə yoxdur.',403)
                 if payload['service_id'] not in {item['id'] for item in policy.services()}:
                     raise TenantHotOrderError('Aktiv xidmət seçin.')
+            if 'responsible_id' in payload:
+                from tenant_hot_order_card import verify_responsible
+                verify_responsible(cur,tenant,payload['responsible_id'])
             customer = {}
             if linked_customer:
                 from tenant_hot_order_card import resolve_customer
@@ -119,14 +127,14 @@ def create_order(profile: dict, data: dict) -> dict:
                     order_price=price_minor(deal_budget(deal_row))
             cur.execute('''INSERT INTO saas_hot_orders
                 (tenant_id,id,request_id,fingerprint,status,service_id,client_name,description,phone,address,priority,
-                 reward_minor,created_by,price_minor,contact_id,company_id,due_date)
-                VALUES (%s::uuid,%s::uuid,%s::uuid,%s,'open',%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)
+                 reward_minor,created_by,price_minor,contact_id,company_id,due_date,responsible_id)
+                VALUES (%s::uuid,%s::uuid,%s::uuid,%s,'open',%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)
                 ON CONFLICT (tenant_id,created_by,request_id) DO NOTHING RETURNING *''',
                 (tenant, order_id, request_id, fingerprint, payload['service_id'],
                  customer.get('label') or payload['client_name'] or f'Sifariş #{order_id[:8]}',
                  payload['description'], payload['phone'], payload['address'], payload['priority'],
                  service_reward(policy.settings, payload['service_id']), user,order_price,
-                 customer.get('contact_id'),customer.get('company_id'),payload.get('due_date')))
+                 customer.get('contact_id'),customer.get('company_id'),payload.get('due_date'),payload.get('responsible_id')))
             row = cur.fetchone()
             if row:
                 if deal:
@@ -159,8 +167,8 @@ def list_orders(profile: dict, *, limit: int = 50, offset: int = 0, approvals_on
         where += " AND status='submitted'"
     if not policy.policy.privileged:
         services = [row['id'] for row in policy.services() if policy.allowed('claim') and policy.matches_service(row['id'])]
-        where += " AND (created_by=%s OR claimed_by=%s OR (status='open' AND service_id=ANY(%s)))"
-        values += [user, user, services]
+        where += " AND (created_by=%s OR claimed_by=%s OR responsible_id=%s OR (status='open' AND responsible_id IS NULL AND service_id=ANY(%s)))"
+        values += [user, user, user, services]
     with _connect() as conn:
         ensure_hot_order_schema(conn)
         with conn.cursor() as cur:
@@ -233,9 +241,10 @@ def change_order(profile: dict, *, order_id: str, action: str) -> dict:
             if not permitted:
                 raise TenantHotOrderError('Sifariş dəyişib və ya əməliyyat üçün icazəniz yoxdur.', 409)
             cur.execute('''UPDATE saas_hot_orders SET status=%s,claimed_by=%s,
+                responsible_id=CASE WHEN %s='claimed' THEN COALESCE(responsible_id,%s) ELSE responsible_id END,
                 claimed_at=CASE WHEN %s='claimed' THEN now() ELSE NULL END,updated_at=now()
                 WHERE tenant_id=%s::uuid AND id=%s::uuid AND status=%s RETURNING *''',
-                (target,claimant,target,tenant,order_id,row['status']))
+                (target,claimant,target,claimant,target,tenant,order_id,row['status']))
             result = cur.fetchone()
             if not result:
                 raise TenantHotOrderError('Sifariş artıq dəyişib.', 409)

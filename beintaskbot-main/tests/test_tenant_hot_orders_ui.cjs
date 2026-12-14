@@ -6,7 +6,7 @@ const dom=new JSDOM(`<button data-view="hot_orders"></button><main id="view-hot_
 }</main>`,{url:'https://crm.example/app',runScripts:'outside-only'});
 const {window}=dom,{document}=window,$=id=>document.getElementById(id);
 const nav=document.querySelector('[data-view="hot_orders"]'), form=()=>document.querySelector('#hotOrderEdit');
-const input=name=>form().querySelector(`[name=${name}]`), save=()=>document.querySelector('[data-crm-header-save]');
+const input=name=>form().elements.namedItem(name), save=()=>document.querySelector('[data-crm-header-save]');
 const submit=()=>form().onsubmit({preventDefault(){}});
 const requests=[],posts=[];
 function me(tenant='company-a',enabled=true) {return {success:true,member:{tenant_id:tenant,telegram_id:20,role:'owner',active:true,permissions:['hot_orders']},capabilities:{modules:{hot_orders:enabled},hot_orders:{can_create:enabled,can_claim:false,services:[{id:'repair',name:'Təmir'}]}}};}

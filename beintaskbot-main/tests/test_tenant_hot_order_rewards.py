@@ -89,6 +89,11 @@ class AccrualTests(unittest.TestCase):
         self.assertEqual(calls[3].args[1],(entry,'company-a',self.row['id']))
         self.assertIn('finance_hot_order_reward',calls[4].args[0])
 
+    def test_uses_assigned_executor_for_final_reward(self):
+        self.cur.fetchone.side_effect = [{'active':True},None]
+        accrue_reward(self.cur,self.profile,{**self.row,'responsible_id':21})
+        self.assertEqual(self.cur.execute.call_args_list[0].args[1],('company-a',21))
+
     def test_missing_member_and_duplicate_credit_fail(self):
         for answers in ([None], [{'active':True},{'id':'existing'}]):
             self.cur.reset_mock(); self.cur.fetchone.side_effect = answers

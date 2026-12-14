@@ -153,3 +153,20 @@ def test_order_links_operator_account_without_creating_crm_company(deal_workspac
     with pytest.raises(company.operator.OperatorError):
         company.select(PROFILE,route,term='other',choice=True,expected=None)
     assert company.unlink(PROFILE,route,saved['company_id'])['binding']['company_id'] is None
+
+def test_responsible_choice_persists_and_rejects_foreign_member(deal_workspace, db, monkeypatch):
+    monkeypatch.setattr(card,'_connect',lambda:db)
+    owner, _, _ = records(db)
+    order = orders.create_order(owner,command(responsible_id='11'))
+    assert order['responsible_id']=='11'
+    assert card.detail(PROFILE,order['id'])['order']['responsible_id']=='11'
+    assert any(person['id']=='11' for person in card.assignees(PROFILE,order['id']))
+    data={'order_id':order['id'],'request_id':str(uuid4()),'expected_updated_at':order['updated_at'],
+          'description':'Assignment update','address':'','price':'','responsible_id':'22'}
+    with pytest.raises(orders.TenantHotOrderError) as foreign:
+        card.update(PROFILE,data)
+    assert foreign.value.status==409
+    assert card.detail(PROFILE,order['id'])['order']['responsible_id']=='11'
+    saved = card.update(PROFILE,{**data,'responsible_id':''})
+    assert saved['responsible_id'] is None
+    assert saved['priority']==order['priority']

@@ -34,6 +34,40 @@ def due_date(value):
     raise TenantHotOrderError('İcra tarixi düzgün deyil.')
 
 
+def responsible_id(value):
+    if value is None or value == '':
+        return None
+    if type(value) in (str,int) and re.fullmatch(r'[1-9][0-9]{0,18}',str(value)) and int(value)<2**63:
+        return int(value)
+    raise TenantHotOrderError('İcraçı düzgün seçilməyib.')
+
+
+def verify_responsible(cur, tenant, ident):
+    if ident is None:
+        return
+    cur.execute("""SELECT 1 FROM saas_tenant_members
+        WHERE tenant_id=%s::uuid AND telegram_id=%s AND active FOR SHARE""",(tenant,ident))
+    if not cur.fetchone():
+        raise TenantHotOrderError('İcraçı əlçatan deyil.',409)
+
+
+def assignees(profile, order_id=None):
+    with _connect() as conn:
+        ensure_hot_order_schema(conn)
+        with conn.cursor() as cur:
+            fresh,policy=current(cur,profile)
+            if order_id:
+                row=_visible(cur,policy,identity(order_id))
+                if row['status']!='open' or not _editable(policy,row):
+                    return []
+            elif not policy.allowed('create'):
+                raise TenantHotOrderError('İcazə yoxdur.',403)
+            cur.execute("""SELECT telegram_id::text AS id,display_name AS label
+                FROM saas_tenant_members WHERE tenant_id=%s::uuid AND active
+                ORDER BY lower(display_name),telegram_id""",(fresh['tenant_id'],))
+            return cur.fetchall()
+
+
 def deal_budget(deal_row):
     raw=deal_row.get('raw') or {}
     value=deal_row.get('budget')
@@ -180,6 +214,12 @@ def detail(profile, order_id):
                     refs[kind]=inherited[kind]
             phone = refs.get('contact', {}).pop('phone','') or ''
             order = {**public_row(row,policy),'phone':phone}
+            responsible = row.get('responsible_id') or row.get('claimed_by')
+            if responsible:
+                cur.execute('SELECT display_name FROM saas_tenant_members WHERE tenant_id=%s::uuid AND telegram_id=%s',
+                            (fresh['tenant_id'],responsible))
+                order['responsible_name'] = (cur.fetchone() or {}).get('display_name') or ''
+                order['responsible_id'] = str(responsible)
             return {'order':order,'deal':deal,'contact':refs.get('contact'),
                     'company':refs.get('company'),'editable':_editable(policy,row),
                     'has_deal':relation is not None}
@@ -225,8 +265,11 @@ def update(profile, data):
         fields[key]=value.strip()
     if 'due_date' in data:
         fields['due_date'] = due_date(data['due_date'])
-    fields['priority'] = data.get('priority')
-    if fields['priority'] not in ('normal','urgent'):
+    if 'responsible_id' in data:
+        fields['responsible_id'] = responsible_id(data['responsible_id'])
+    if 'priority' in data:
+        fields['priority'] = data['priority']
+    if 'priority' in fields and fields['priority'] not in ('normal','urgent'):
         raise TenantHotOrderError('Prioritet düzgün deyil.')
     fields['price_minor'] = price_minor(data.get('price'))
     if 'customer' in data:
@@ -255,6 +298,10 @@ def update(profile, data):
                 return public_row(row,policy)
             if public_row(row)['updated_at']!=version:
                 raise TenantHotOrderError('Sifariş dəyişib. Səhifəni yeniləyin.',409)
+            if 'responsible_id' in fields:
+                if row['status']!='open':
+                    raise TenantHotOrderError('Sifariş artıq icradadır.',409)
+                verify_responsible(cur,fresh['tenant_id'],fields['responsible_id'])
             inherited = {}
             if 'deal' in fields:
                 linked = _linked(cur,fresh['tenant_id'],ident)
@@ -265,11 +312,11 @@ def update(profile, data):
                     inherited = deal_customer(cur,fresh,deal_row)
             if customer is not None:
                 add_missing_customer(customer,inherited)
-            cur.execute("""UPDATE saas_hot_orders SET description=%s,address=%s,phone=%s,priority=%s,price_minor=%s,due_date=%s,
+            cur.execute("""UPDATE saas_hot_orders SET description=%s,address=%s,phone=%s,priority=%s,price_minor=%s,due_date=%s,responsible_id=%s,
                 client_name=%s,contact_id=%s,company_id=%s,updated_at=clock_timestamp(),
                 edit_request_id=%s,edit_fingerprint=%s WHERE tenant_id=%s AND id=%s RETURNING *""",
-                (fields['description'],fields['address'],fields.get('phone',row['phone']),fields['priority'],fields['price_minor'],
-                 fields.get('due_date',row.get('due_date')),
+                (fields['description'],fields['address'],fields.get('phone',row['phone']),fields.get('priority',row['priority']),fields['price_minor'],
+                 fields.get('due_date',row.get('due_date')),fields.get('responsible_id',row.get('responsible_id')),
                  customer['label'] if customer else row['client_name'],
                  customer.get('contact_id') if customer else row.get('contact_id') or inherited.get('contact_id'),
                  customer.get('company_id') if customer else row.get('company_id') or inherited.get('company_id'),

@@ -66,6 +66,7 @@ def ensure_hot_order_schema(conn) -> None:
                 ADD COLUMN IF NOT EXISTS contact_id UUID,
                 ADD COLUMN IF NOT EXISTS company_id UUID,
                 ADD COLUMN IF NOT EXISTS due_date DATE,
+                ADD COLUMN IF NOT EXISTS responsible_id BIGINT,
                 ADD COLUMN IF NOT EXISTS operator_company_ref JSONB,
                 ADD COLUMN IF NOT EXISTS edit_request_id UUID,
                 ADD COLUMN IF NOT EXISTS edit_fingerprint TEXT""")
