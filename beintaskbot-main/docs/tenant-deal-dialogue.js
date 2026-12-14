@@ -1,11 +1,12 @@
 /* The deal owns selection and visibility. The operator pane owns the conversation. */
 (() => {
-  function mount({panel,chat,modal,source,id,member,api,current,legacyChat,openLegacyChat,selectDialog,crmContact}){
+  function mount({panel,chat,modal,source,id,member,api,current,legacyChat,openLegacyChat,selectDialog,crmContact,loadRelated}){
     const c=({
       ru:{title:'Диалоги',loading:'Загружаем диалог…',empty:'К сделке не привязан доступный диалог.',error:'Не удалось загрузить диалог.',retry:'Повторить',choose:'Выберите диалог',back:'К выбору диалога',direct:'Напрямую',contact:'По контакту',company:'По компании',relationshipError:'Часть связей CRM временно недоступна.',responsible:'Ответственный'},
       az:{title:'Dialoqlar',loading:'Dialoq yüklənir…',empty:'Sövdələşməyə əlçatan dialoq bağlanmayıb.',error:'Dialoqu yükləmək mümkün olmadı.',retry:'Təkrar et',choose:'Dialoq seçin',back:'Dialoq seçiminə qayıt',direct:'Birbaşa',contact:'Əlaqəyə görə',company:'Şirkətə görə',relationshipError:'CRM əlaqələrinin bir qismi müvəqqəti əlçatan deyil.',responsible:'Məsul şəxs'},
       en:{title:'Conversations',loading:'Loading conversation…',empty:'There is no accessible conversation linked to this lead.',error:'Could not load conversation.',retry:'Retry',choose:'Choose a conversation',back:'Choose another conversation',direct:'Direct',contact:'By contact',company:'By company',relationshipError:'Some CRM relationships are temporarily unavailable.',responsible:'Responsible'}
     })[window.tenantI18n?.language||'az'];
+    if(loadRelated)c.empty=({ru:'Нет доступных диалогов заказа.',az:'Sifarişə bağlı əlçatan dialoq yoxdur.',en:'No conversations available for this order.'})[window.tenantI18n?.language||'az'];
     const linkedCopy=({
       ru:{full:'Более ранние сообщения',scoped:'К переписке по сделке',earlier:'Более ранние сообщения',empty:'В сделке пока нет сообщений этого чата.'},
       az:{full:'Əvvəlki mesajlar',scoped:'Sövdələşmənin yazışmasına qayıt',earlier:'Əvvəlki mesajlar',empty:'Bu sövdələşmədə hələ mesaj yoxdur.'},
@@ -174,7 +175,7 @@
       if(previous!==route){
         const support=route?.provider==='connect'&&route.channel_id&&route.conversation_id
           ?{provider:'connect',lead_id:route.lead_id,channel_id:route.channel_id,conversation_id:route.conversation_id}:null;
-        document.dispatchEvent(new CustomEvent('tenant-deal-support-route',{detail:{host:modal,source:support,picker:selectDialog,current:()=>current()&&selection===route&&panel.isConnected}}));
+        if(!loadRelated)document.dispatchEvent(new CustomEvent('tenant-deal-support-route',{detail:{host:modal,source:support,picker:selectDialog,current:()=>current()&&selection===route&&panel.isConnected}}));
       }
       const selected=route?routeKey(route):null;
       panel.dataset.dialogSelected=String(Boolean(route));
@@ -184,7 +185,7 @@
     function renderChoices(){
       routeButtons.clear();
       choices.replaceChildren();
-      compose.hidden=offlineReadOnly||!window.tenantDialogNewChat?.openForDeal||!member||!window.tenantOperator?.hasRight?.('dialogs');
+      compose.hidden=!!loadRelated||offlineReadOnly||!window.tenantDialogNewChat?.openForDeal||!member||!window.tenantOperator?.hasRight?.('dialogs');
       sidebar.hidden=!routes?.length&&compose.hidden;
       for(const route of routes||[]){
         const key=routeKey(route);
@@ -622,7 +623,7 @@
       },10000);
       try{
         const [linked,archive]=await Promise.allSettled([
-          mayList?api('/api/platform/ai/dialogs/for-deal?'+query,{signal:controller.signal}):Promise.resolve(null),
+          mayList?(loadRelated?loadRelated(controller.signal).then(result=>({result})):api('/api/platform/ai/dialogs/for-deal?'+query,{signal:controller.signal})):Promise.resolve(null),
           legacy?.savedKommo?readSavedKommo(controller.signal):Promise.resolve(null)
         ]);
         if(!visible()||controller.signal.aborted)return;
@@ -640,7 +641,7 @@
         routes=offlineReadOnly&&!verifiedArchive?(related?.dialogs||[]):mergeLegacy(related?.dialogs||[]);
         renderChoices();
         relationshipError=!!Object.keys(related?.source_errors||{}).length;
-        canFindWhatsApp=related?.can_find_whatsapp===true;
+        canFindWhatsApp=!loadRelated&&related?.can_find_whatsapp===true;
         autoSettings=related?.auto_whatsapp;
         renderSource();
         const selected=(typeof preferredLink==='string'&&routes.find(route=>route.deal_link_id===preferredLink))||
@@ -697,7 +698,7 @@
     const observer=new MutationObserver(()=>{if(!panel.isConnected||!current()&&modal.dataset.dealTaskCover!=='true')dispose();});
     observer.observe(modal,{attributes:true,attributeFilter:['class','data-revision','data-type'],subtree:true,childList:true});
     panel.addEventListener('deal-pane-changed',changePane);
-    document.dispatchEvent(new CustomEvent('tenant-deal-support-route',{detail:{host:modal,picker:selectDialog,current}}));
+    if(!loadRelated)document.dispatchEvent(new CustomEvent('tenant-deal-support-route',{detail:{host:modal,picker:selectDialog,current}}));
     if(!panel.hidden){active=true;void resolve();}
     return {dispose};
   }

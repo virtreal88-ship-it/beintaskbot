@@ -17,6 +17,9 @@ async function fetch(url,options={}) {
   requests.push(url);
   if(url.endsWith('/me'))return reply(current);
   if(options.body) {const body=JSON.parse(options.body);posts.push(body);if(body.action==='delete'){removed=true;return reply({success:true,order:{id:body.order_id,deleted:true}});}return reply(postFails ? {success:false,error:'Network problem'} : {success:true,order:row(current.member.tenant_id)},postFails ? 503 : 200);}
+  if(new URL(url,window.location.href).searchParams.get('relation')==='detail')return reply({
+    success:true,order:row(current.member.tenant_id),editable:true,has_deal:false
+  });
   if(deferred) {const wait=deferred;deferred=null;return wait;}
   return reply({success:true,orders:removed?[]:[row(current.member.tenant_id,'<Client>')],total:removed?0:75});
 }
@@ -30,10 +33,10 @@ const flush=()=>new Promise(resolve=>setImmediate(resolve));
   await flush();assert.equal($('hotOrderCreate').hidden,false);
   nav.click();await flush();
   assert.equal($('hotOrderList').querySelector('.hot-order-title').textContent,'<Client>');
-  assert.ok($('hotOrderList').innerHTML.includes('&lt;script&gt;unsafe&lt;/script&gt;'));
+  assert.ok(!$('hotOrderList').textContent.includes('unsafe'));
   assert.ok(!$('hotOrderList').innerHTML.includes('data-hot-action="claim"'));
   assert.equal($('hotOrderNext').disabled,false);await $('hotOrderNext').onclick();
-  assert.ok(requests.at(-1).endsWith('offset=50'));
+  assert.equal(new URL(requests.at(-1),window.location.href).searchParams.get('offset'),'50');
   $('hotOrderCreate').click();input('description').value='Printer repair';
   assert.equal(document.querySelector('#hotOrderModal'),null);
   await submit();
@@ -50,11 +53,13 @@ const flush=()=>new Promise(resolve=>setImmediate(resolve));
   current=me('company-b');$('view-hot_orders').classList.add('active');apply(current);await flush();
   resolveOld(reply({success:true,orders:[row('company-a','OLD SECRET')],total:999}));await oldLoad;
   assert.ok(!$('hotOrderList').innerHTML.includes('OLD SECRET'));assert.equal($('hotOrderCount').textContent,'75 sifariş');
-  assert.equal($('hotOrderList').querySelector('[data-hot-action=delete]').textContent,'Удалить');
-  const removal=document.createElement('button');Object.assign(removal.dataset,{hotAction:'delete',hotId:row('company-b').id});
-  const gesture={target:{closest:()=>removal}};
-  confirmed=false;await $('hotOrderList').onclick(gesture);assert.equal(posts.length,2);
-  confirmed=true;await Promise.all([$('hotOrderList').onclick(gesture),$('hotOrderList').onclick(gesture)]);
+  assert.equal($('hotOrderList').querySelector('[data-hot-action=delete],[data-hot-action=cancel]'),null);
+  $('hotOrderList').querySelector('.hot-order-title').click();await flush();
+  assert.equal(input('description').value,'<script>unsafe</script>');
+  const removal=[...$('hotOrderCard').querySelectorAll('details button')].find(item=>item.textContent==='Удалить');
+  assert.ok(removal);
+  confirmed=false;removal.click();await flush();assert.equal(posts.length,2);
+  confirmed=true;removal.click();removal.click();await flush();
   assert.equal(posts.length,3);assert.equal(posts.at(-1).action,'delete');assert.equal(posts.at(-1).expected_tenant_id,'company-b');
   assert.equal($('hotOrderCount').textContent,'0 sifariş');assert.ok(!$('hotOrderList').innerHTML.includes('data-hot-action="delete"'));
   apply(me('company-b',false));

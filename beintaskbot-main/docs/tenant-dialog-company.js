@@ -4,6 +4,7 @@
   const endpoint='/api/platform/operator/dialog-company';
   const zernioEndpoint='/api/platform/integrations/tiktok/zernio/dialogs/company';
   const dealEndpoint='/api/platform/operator/deal-company';
+  const orderEndpoint='/api/platform/operator/order-company';
   const taskEndpoint='/api/platform/operator/task-company';
   const labels={
     ru:{label:'Компания',unknown:'Компания не выбрана',unavailable:'Недоступна',loading:'Загрузка…',search:'Найти компанию',restricted:'Нет доступа к выбору компании',remove:'Снять связь',confirm:'Снять привязку компании с этого диалога?',error:'Не удалось получить или изменить компанию.'},
@@ -95,7 +96,7 @@
     if(s.linkAnchor){s.linkAnchor.hidden=true;s.linkAnchor.removeAttribute('href');s.linkAnchor.textContent='';}
   }
   function syncPublicLink(s,force=false){
-    if(!s.bindingEnabled||s.selectionOnly||s.task)return;
+    if(!s.bindingEnabled||s.selectionOnly||s.task||s.order)return;
     if(s.caseRead){clearPublicLink(s);return;}
     const company=s.binding?.company_id;
     if(force||s.linkCompany!==company||!company||!linkCurrent(s,company))clearPublicLink(s);
@@ -1270,14 +1271,14 @@
 
   function mount({host,nameHost,partnerHost,route,member,isCurrent,onChanged,deal=false,onClear,caseId=null,
       embedded=false,visible=true,crmEnabled=false,casesEnabled=false,bindingEnabled=true,multiCompany=false,
-      selectionOnly=false,zernio=false,task=false,onCrmOpen,onCrmClear,onCompanySetChanged}){
+      selectionOnly=false,zernio=false,task=false,order=false,onCrmOpen,onCrmClear,onCompanySetChanged}){
     const existing=task?taskState:embedded?embeddedState:state;
-    const validRoute=task?['native','kommo'].includes(route?.source)&&route.task_id:deal?['native','kommo'].includes(route?.source)&&route.deal_id
+    const validRoute=order?route?.order_id:task?['native','kommo'].includes(route?.source)&&route.task_id:deal?['native','kommo'].includes(route?.source)&&route.deal_id
       :route?.provider&&route.lead_id&&typeof route.conversation_id==='string'&&typeof route.channel_id==='string'
         &&(route.provider!=='connect'||route.channel_id&&route.conversation_id);
     if(!host?.isConnected||!validRoute||zernio&&(!selectionOnly||deal||route.provider!=='tiktok')
         ||!member?.tenant_id||member?.telegram_id==null||!isCurrent()){if(existing)clear(existing);return;}
-    const exact=task?{source:route.source,task_id:String(route.task_id)}:deal?{source:route.source,deal_id:String(route.deal_id)}:{provider:String(route.provider),lead_id:String(route.lead_id),
+    const exact=order?{order_id:String(route.order_id)}:task?{source:route.source,task_id:String(route.task_id)}:deal?{source:route.source,deal_id:String(route.deal_id)}:{provider:String(route.provider),lead_id:String(route.lead_id),
       channel_id:route.channel_id,conversation_id:route.conversation_id};
     const multi=multiCompany&&bindingEnabled&&!deal;
     const key=JSON.stringify([String(member.tenant_id),String(member.telegram_id),exact,embedded,crmEnabled,casesEnabled,bindingEnabled,multi,caseId,selectionOnly,zernio]);
@@ -1302,8 +1303,8 @@
     value.dataset.companyValue='';value.setAttribute('role','status');value.setAttribute('aria-live','polite');
     status.className='operator-company-link-status';status.setAttribute('role','status');
     const initialCompanyName=String(route.dialog_company_name||'').trim();
-    const s={section,value,status,member,isCurrent,onChanged,onClear,deal,task,embedded,crmEnabled,casesEnabled,bindingEnabled,multi,selectionOnly,
-      onCrmOpen,onCrmClear,onCompanySetChanged,endpoint:task?taskEndpoint:zernio?zernioEndpoint:deal?dealEndpoint:endpoint,
+    const s={section,value,status,member,isCurrent,onChanged,onClear,deal,task,order,embedded,crmEnabled,casesEnabled,bindingEnabled,multi,selectionOnly,
+      onCrmOpen,onCrmClear,onCompanySetChanged,endpoint:order?orderEndpoint:task?taskEndpoint:zernio?zernioEndpoint:deal?dealEndpoint:endpoint,
       route:exact,key,snapshot,lifecycle,caseId,caseRead:false,initialCompanyName,read:null,panelEpoch:0};
     if(task){
       taskState=s;
@@ -1328,22 +1329,22 @@
     mountOperatorTabs(s);s.main.append(value,status);
     if(bindingEnabled){
       if(multi)mountCompanySet(s);else mountEditor(s);
-      if(!selectionOnly){mountProfile(s);if(!task)mountPublicLink(s);}
+      if(!selectionOnly){mountProfile(s);if(!task&&!order)mountPublicLink(s);}
     }
     if(casesEnabled)mountCases(s);
     paintHeader(s);
     if(bindingEnabled){if(snapshot!==undefined)paint(s,snapshot);else refresh(s);}
     return s.handle;
   }
-  function attachDeal({host,source,id,member,isCurrent}){
+  function attachDeal({host,source,id,member,isCurrent,order=false,onChanged}){
     const card=host?.closest('.modal');
     if(!card||!host.isConnected||!member?.tenant_id||member.telegram_id==null)return;
     const lang=window.tenantI18n?.language;
     const title=({ru:'Компания Operator',en:'Operator company',az:'Operator şirkəti'}[lang]||'Operator şirkəti');
     const closeText=({ru:'Закрыть',en:'Close',az:'Bağla'}[lang]||'Bağla');
-    const route={source,deal_id:String(id)};
+    const route=order?{order_id:String(id)}:{source,deal_id:String(id)};
     const trigger=button(title,open);
-    trigger.className='outline';trigger.dataset.dealOperatorCompany='';
+    trigger.className='outline';trigger.dataset[order?'orderOperatorCompany':'dealOperatorCompany']='';
     trigger.setAttribute('aria-haspopup','dialog');
     host.append(trigger);
     let panel=null;
@@ -1362,7 +1363,7 @@
       if(panel?.contains(state?.section))clear();else closePanel();
     });
     watch.observe(card,{attributes:true,attributeFilter:['class','data-revision','data-type'],childList:true,subtree:true});
-    void request(dealEndpoint,member,route,false,read.signal).then(({binding})=>{
+    void request(order?orderEndpoint:dealEndpoint,member,route,false,read.signal).then(({binding})=>{
       if(!read.signal.aborted&&isCurrent())showName(binding);
     }).catch(()=>{});
     function open(){
@@ -1377,8 +1378,13 @@
       const active=panel;
       active.addEventListener('close',()=>{if(active.contains(state?.section))clear();else if(panel===active)closePanel();});
       active.showModal();
-      mount({host:content,route,member,isCurrent:()=>active.open&&isCurrent(),deal:true,onClear:closePanel,onChanged:showName});
+      mount({host:content,route,member,isCurrent:()=>active.open&&isCurrent(),deal:!order,order,onClear:closePanel,onChanged:binding=>{showName(binding);onChanged?.(binding);}});
     }
+    return {destroy(){
+      read.abort();watch.disconnect();
+      if(panel?.contains(state?.section))clear();else closePanel();
+      trigger.remove();
+    }};
   }
   const style=node('style');
   style.textContent=`
@@ -1550,7 +1556,7 @@
   document.addEventListener('tenant-profile',event=>{
     const next=event.detail?.member,caps=event.detail?.capabilities;
     for(const s of [state,embeddedState,taskState].filter(Boolean)){
-      if((s.bindingEnabled&&!s.task&&caps?.[s.deal?'deal_operator_company':'dialog_company_binding']!==true)||
+      if((s.bindingEnabled&&!s.task&&!s.order&&caps?.[s.deal?'deal_operator_company':'dialog_company_binding']!==true)||
           (s.multi&&caps?.dialog_company_set!==true)||
           (s.casesEnabled&&(caps?.support?.view??caps?.modules?.support)!==true)||!next?.active||
           String(next.tenant_id)!==String(s.member.tenant_id)||String(next.telegram_id)!==String(s.member.telegram_id))clear(s);

@@ -36,7 +36,7 @@ class QueueTests(unittest.TestCase):
         self.cur.fetchone.return_value=self.order
         result=self.service.create_order(self.profile,{**self.data,'tenant_id':'foreign','created_by':999})
         insert=self.cur.execute.call_args_list[0]
-        self.assertEqual(insert.args[1][0],'company-a');self.assertEqual(insert.args[1][-4],20)
+        self.assertEqual(insert.args[1][0],'company-a');self.assertEqual(insert.args[1][11],20)
         self.assertIn('ON CONFLICT (tenant_id,created_by,request_id) DO NOTHING',insert.args[0])
         self.assertIn('saas_tenant_audit_events',self.cur.execute.call_args_list[1].args[0])
         self.assertIn('saas_hot_order_events',self.cur.execute.call_args.args[0])
@@ -103,13 +103,20 @@ class QueueTests(unittest.TestCase):
         self.assertEqual(result['actions'],{'claim':True,'cancel':False,'release':False,'complete':False,'approve':False,'reject':False,'delete':False})
         self.assertEqual(result['service_name'],'Təmir')
         result=self.service.public_row({**self.order,'status':'claimed','claimed_by':20},policy)
-        self.assertEqual(result['actions'],{'claim':False,'cancel':False,'release':True,'complete':True,'approve':False,'reject':False,'delete':False})
+        self.assertEqual(result['actions'],{'claim':False,'cancel':True,'release':True,'complete':True,'approve':False,'reject':False,'delete':False})
 
     def test_creator_cannot_cancel_or_release_order_accepted_by_another_employee(self):
         self.cur.fetchone.return_value={**self.order,'created_by':20,'status':'claimed','claimed_by':21}
         for action in ('cancel','release'):
             with self.assertRaises(ValueError):self.service.change_order(self.profile,order_id=self.order['id'],action=action)
         self.assertFalse(any('UPDATE saas_hot_orders' in c.args[0] for c in self.cur.execute.call_args_list))
+
+    def test_accepting_worker_can_cancel(self):
+        claimed = {**self.order,'status':'claimed','claimed_by':20}
+        self.cur.fetchone.side_effect = [claimed,{**claimed,'status':'cancelled','claimed_by':None}]
+        result = self.service.change_order(fixtures.person(),order_id=self.order['id'],action='cancel')
+        self.assertEqual(result['status'],'cancelled')
+        self.assertEqual(self.cur.execute.call_args_list[1].args[1][:3],('cancelled',None,'cancelled'))
 
     def test_accepting_worker_can_release(self):
         self.cur.fetchone.side_effect=[{**self.order,'status':'claimed','claimed_by':20},self.order]

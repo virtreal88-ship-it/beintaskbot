@@ -30,6 +30,17 @@ def _target(source, task_id):
 
 def _eligible(cur, profile, route, *, write=False):
     source, task_id = route
+    if source == 'order':
+        from tenant_hot_order_card import _editable, _visible
+        from tenant_order_deal_links import current
+        fresh, order_policy = current(cur,profile)
+        tenant, actor = operator._tenant(fresh), int(fresh['telegram_id'])
+        policy = TenantPolicy(fresh)
+        if (not dialogue_chooser_enabled(tenant) or fresh.get('active') is not True
+                or fresh.get('tenant_status') != 'active' or not policy.allows_action('operator_data','view')):
+            raise operator.OperatorError('Данные компании недоступны.',403)
+        row = _visible(cur,order_policy,task_id,lock=write)
+        return tenant, actor, policy, row, _editable(order_policy,row)
     if source == 'kommo':
         from tenant_task_operator_kommo import eligible
         return eligible(cur,profile,task_id,write=write)
@@ -97,6 +108,14 @@ def _check(cur, tenant, policy, task_id, row, expected):
 
 def _save(cur,tenant,actor,route,row,value):
     source,task_id=route
+    if source=='order':
+        from tenant_hot_orders import audit as audit_order
+        cur.execute("""UPDATE saas_hot_orders SET operator_company_ref=%s::jsonb
+            WHERE tenant_id=%s::uuid AND id=%s::uuid AND archived_at IS NULL""",
+            (json.dumps(value) if value else None,tenant,task_id))
+        audit_order(cur,{'tenant_id':tenant,'telegram_id':actor},task_id,
+                    'operator_company_selected' if value else 'operator_company_removed')
+        return
     if source=='kommo':
         from tenant_task_operator_kommo import save
         return save(cur,tenant,actor,task_id,row,value)
@@ -199,10 +218,21 @@ def read(profile,route,expected,action):
     return {'state':'available',**value} if value is not None else {'state':'not_found'}
 
 
-def handler(member,origin,logger):
+def handler(member,origin,logger,*,order=False):
     from tenant_beinsystems_operator_api import _profile,_context,_body,_json_response
     from tenant_linear_policy import TenantLinearError
     from tenant_crm_native_tasks import NativeTaskAccessError
+
+    from tenant_hot_orders import TenantHotOrderError
+
+    def target(data):
+        if not order:
+            return _target(data.get('source'),data.get('task_id'))
+        ident = _target('native',data.get('order_id'))[1]
+        from tenant_hot_order_schema import ensure_hot_order_schema
+        with operator._connect() as conn:
+            ensure_hot_order_schema(conn)
+        return 'order',ident
 
     @with_capacity_response
     async def endpoint(request):
@@ -211,17 +241,17 @@ def handler(member,origin,logger):
             profile = await session_io.run(_profile,member,request)
             if not profile:
                 raise operator.OperatorError('Интеграция недоступна.',404)
-            fields = {'source','task_id'}
+            fields = {'order_id'} if order else {'source','task_id'}
             if request.method=='GET':
                 query = request.query
                 _context(query,profile)
                 exact=fields|{'expected_tenant_id','expected_user_id'}
                 if set(query)!=exact or len(query)!=len(exact):
                     raise operator.OperatorError('Поля привязки задачи некорректны.')
-                task_id=_target(query['source'],query['task_id'])
+                task_id=await asyncio.to_thread(target,query)
                 return _json_response({'binding':await asyncio.to_thread(binding,profile,task_id)})
             data = await _body(request,profile,origin)
-            task_id = _target(data.get('source'),data.get('task_id'))
+            task_id = await asyncio.to_thread(target,data)
             keys=set(data)-fields
             if keys=={'action','expected_company_id'} and data['action'] in (
                 'company_profile','company_tasks','company_modules','company_history'):
@@ -237,7 +267,7 @@ def handler(member,origin,logger):
             if keys=={'company_id','expected_company_id'} and data['company_id'] is None:
                 return _json_response(await asyncio.to_thread(unlink,profile,task_id,data['expected_company_id']))
             raise operator.OperatorError('Поля привязки задачи некорректны.')
-        except (operator.OperatorError,TenantLinearError,NativeTaskAccessError) as error:
+        except (operator.OperatorError,TenantLinearError,NativeTaskAccessError,TenantHotOrderError) as error:
             return web.json_response({'success':False,'error':str(error)},status=error.status,headers=headers)
         except LockNotAvailable:
             return web.json_response({'success':False,'error':'Привязка обновляется. Повторите запрос.'},status=409,headers=headers)
