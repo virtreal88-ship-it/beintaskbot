@@ -63,9 +63,19 @@
     [data-zernio-direct] #operatorCompanyPanel [data-zernio-create-actions]{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
     [data-zernio-direct] #operatorCompanyPanel [data-zernio-create-actions] button{margin:0}
     [data-zernio-direct] .zernio-internal-comment{display:flex;align-items:flex-end;gap:7px;padding:6px 10px;border-top:1px solid var(--line);background:var(--card)}
+    [data-zernio-direct] [data-zernio-compose-footer] .operator-accept-action,
+    [data-zernio-direct] [data-zernio-compose-footer] .operator-accept-action>button{
+      background:transparent;box-shadow:none
+    }
     [data-zernio-direct] .zernio-internal-comment[hidden]{display:none}
     [data-zernio-direct] .operator-compose-modes{display:flex;gap:6px;padding:4px 10px}
-    [data-zernio-direct] .operator-compose-modes [aria-pressed=true]{border-bottom:2px solid currentColor}
+    [data-zernio-direct] [data-zernio-compose-footer] .operator-compose-modes>button{
+      background:transparent;box-shadow:none;border:0;border-radius:0;border-bottom:2px solid transparent;
+      color:var(--muted);padding:4px 2px;min-height:36px
+    }
+    [data-zernio-direct] [data-zernio-compose-footer] .operator-compose-modes>button[aria-pressed=true]{
+      color:var(--brand);border-bottom-color:currentColor
+    }
     [data-zernio-direct] .zernio-internal-comment textarea{flex:1;min-width:0;min-height:34px;max-height:96px;resize:vertical;border:0!important;outline:0!important;box-shadow:none!important;background:transparent}
     [data-zernio-direct] .zernio-internal-comment [role=status]{margin:0;font-size:12px;color:var(--muted)}
     [data-zernio-direct] .zernio-system-event{align-self:center;max-width:92%;margin:5px auto;padding:3px 9px;border-radius:8px;background:color-mix(in srgb,var(--paper) 82%,transparent);color:var(--muted);font-size:12px;text-align:center}

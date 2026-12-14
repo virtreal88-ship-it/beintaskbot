@@ -633,7 +633,10 @@ def test_staff_work_hints_and_revocation(width,offer):
             await inbox.get_by_text("Read-only staff detail").wait_for()
             assert not await inbox.locator("[data-zernio-test-send]").is_visible()
             if offer:
-                await inbox.get_by_role("button",name="Принять диалог").click()
+                accept=inbox.get_by_role("button",name="Принять диалог")
+                await accept.wait_for()
+                assert await accept.evaluate("el=>getComputedStyle(el.parentElement).backgroundColor")=="rgba(0, 0, 0, 0)"
+                await accept.click()
                 await inbox.get_by_role("button",name="Завершить диалог").wait_for()
                 assert writes==[{"expected_tenant_id":TENANT,"expected_user_id":"31","channel_id":SOURCE,
                     "thread":THREAD,"expected_source_revision":REV,"expected_work_revision":1,"action":"accept"}]
@@ -643,6 +646,9 @@ def test_staff_work_hints_and_revocation(width,offer):
             assert await row.get_attribute('aria-pressed')=='true'
             assert await row.evaluate("el=>getComputedStyle(el).backgroundColor!=='rgba(0, 0, 0, 0)'")
             if offer=='reply':
+                active_tab=inbox.locator('.operator-compose-modes button[aria-pressed=true]')
+                assert await active_tab.evaluate("el=>{const css=getComputedStyle(el);return css.backgroundColor==='rgba(0, 0, 0, 0)'&&css.borderBottomColor===css.color;}")
+                assert await inbox.locator('.operator-composer').evaluate("el=>getComputedStyle(el).backgroundColor!=='rgba(0, 0, 0, 0)'")
                 list_reads=lambda:len([entry for entry in seen if entry[1]==TRIAL+'dialogs/staff' and 'thread' not in entry[2]])
                 before_return=list_reads()
                 history_reads=lambda:len([entry for entry in seen if entry[1]==TRIAL+'dialogs/staff' and 'thread' in entry[2]])
