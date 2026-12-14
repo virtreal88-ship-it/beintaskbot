@@ -200,11 +200,17 @@ def _authorize(cur, profile, permission):
     return tenant, actor, current
 
 
-def _operator_row(cur, tenant, *, lock=False):
+def _operator_row(cur, tenant, *, lock=False, read_only=False):
+    if lock:
+        row_lock = " FOR UPDATE"
+    elif read_only:
+        row_lock = ""
+    else:
+        row_lock = " FOR SHARE"
     cur.execute(
         """SELECT status,metadata,secrets,connected_at,updated_at
         FROM saas_tenant_integrations
-        WHERE tenant_id=%s::uuid AND provider=%s""" + (" FOR UPDATE" if lock else " FOR SHARE"),
+        WHERE tenant_id=%s::uuid AND provider=%s""" + row_lock,
         (tenant, PROVIDER),
     )
     return cur.fetchone()
@@ -632,9 +638,11 @@ def _credentials(tenant, *, allow_configured=False, ensure_schema=True):
         if ensure_schema:
             _ensure_schema(conn)
         with conn.cursor() as cur:
-            if not ensure_schema:
+            if ensure_schema:
+                row = _operator_row(cur, tenant)
+            else:
                 cur.execute("SET TRANSACTION READ ONLY")
-            row = _operator_row(cur, tenant)
+                row = _operator_row(cur, tenant, read_only=True)
     allowed_status = {"connected", "configured"} if allow_configured else {"connected"}
     if not row or row.get("status") not in allowed_status or not row.get("secrets"):
         raise OperatorError("Operator ещё не подключён.")
