@@ -3289,6 +3289,15 @@ html[data-app-theme=dark] :is(#taskFlowCard #taskFlowCardBody .task-detail-compl
 #taskFlowCard .modal-head:has(>.crm-header-actions)>.task-card-heading{align-self:center;margin-block-start:var(--task-header-actions-offset)}
 #taskFlowCard .task-card-heading{display:flex;align-items:baseline;gap:10px;flex-wrap:wrap;min-width:0}
 #taskFlowCard .task-card-heading h2{margin:0}
+.task-priority-badge {
+  display:inline-flex; flex:none; align-items:center; padding:2px 8px;
+  border-radius:999px; font-size:12px; font-weight:650; line-height:1.5; white-space:nowrap;
+  color:var(--muted); background:color-mix(in srgb, currentColor 10%, transparent);
+}
+.task-priority-badge[data-task-priority=low]{color:var(--brand-deep)}
+.task-priority-badge[data-task-priority=high]{color:#914c08}
+.task-priority-badge[data-task-priority=urgent]{color:var(--danger)}
+html[data-app-theme=dark] .task-priority-badge[data-task-priority=high]{color:#ffc772}
 #taskFlowCard #taskFlowCardPriority{color:var(--muted);font-size:13px;font-weight:650;white-space:nowrap}
 #taskFlowCard #taskFlowCardPriority[hidden],#taskFlowCard [data-task-linked-deal-stage][hidden]{display:none}
 #taskFlowCard #taskFlowCardPriority[data-priority=high]{color:#914c08}
