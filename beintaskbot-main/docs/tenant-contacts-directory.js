@@ -522,7 +522,10 @@ async function proveAccess(rejected){
   if(accessProof!==token||epoch!==token.epoch)return false;if(fingerprint(profile)!==verifiedKey)throw Error('Contact proof context changed');
   const oldCard=token.card;
 
-  if(oldCard&&ownedCard()&&card===oldCard){
+  if(oldCard&&ownedCard()&&card===oldCard&&token.form?.newCard&&token.form.previousCard===oldCard){
+   token.cardResult=metadata.actions?.create===true?oldCard.row:null;
+  }
+  else if(oldCard&&ownedCard()&&card===oldCard){
    try{const result=oldCard.row.kind==='native_contact'?await proofRead('/api/platform/crm/native/contacts/'+oldCard.row.id,data):await proofRead('/api/platform/crm/native/contacts?'+new URLSearchParams({listing:'1',source:'kommo',...(oldCard.legacyDealId?{legacy_deal_id:oldCard.legacyDealId}:{row_key:oldCard.row.key})}),data);
     if(accessProof!==token||epoch!==token.epoch)return false;if(fingerprint(profile)!==verifiedKey)throw Error('Contact proof context changed');
     token.cardResult=oldCard.row.kind==='native_contact'?{...result.data,key:oldCard.row.key,kind:'native_contact',source:'native',actions:metadata.actions}:result.data?.[0];
