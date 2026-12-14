@@ -88,6 +88,11 @@ def _read_live(profile, route, term, *, choice, selection_search=None, authorize
     accounts=_enumerate(response,_LIMIT)
     if choice and term not in accounts:
         raise operator.OperatorError('Operator не подтвердил точное совпадение выбранного аккаунта.',409)
+    if choice:
+        from tenant_new_company_priority import operator_start_date
+        exact = [item for item in response['data'] if item['account'] == term]
+        if len(exact) == 1:
+            credentials = {**credentials, 'company_start_date': operator_start_date(exact[0])}
     return tenant,actor,source,credentials,accounts
 
 
@@ -143,8 +148,14 @@ def _ensure_catalogue_company(cur, tenant, actor, account, credentials):
         except CRMAccessError:
             return 'manual_review'
         if account in mappings:
-            return 'reuse'
-        return 'bind' if imports._put_mapping(cur, tenant, account, company_id, actor, credentials) else 'manual_review'
+            result = 'reuse'
+        elif imports._put_mapping(cur, tenant, account, company_id, actor, credentials):
+            result = 'bind'
+        else:
+            return 'manual_review'
+        from tenant_new_company_priority import initialize_operator_date
+        initialize_operator_date(cur, tenant, company_id, credentials.get('company_start_date'))
+        return result
 
     cur.execute("""SELECT id FROM saas_crm_native_companies
       WHERE tenant_id=%s::uuid AND lower(name)=lower(%s) LIMIT 1""", (tenant, account))
@@ -164,6 +175,8 @@ def _ensure_catalogue_company(cur, tenant, actor, account, credentials):
             cur.execute("ROLLBACK TO SAVEPOINT operator_dialogue_company")
             cur.execute("RELEASE SAVEPOINT operator_dialogue_company")
             return 'manual_review'
+        from tenant_new_company_priority import initialize_operator_date
+        initialize_operator_date(cur, tenant, company_id, credentials.get('company_start_date'))
         cur.execute("RELEASE SAVEPOINT operator_dialogue_company")
         return 'create'
     except operator.OperatorError as error:

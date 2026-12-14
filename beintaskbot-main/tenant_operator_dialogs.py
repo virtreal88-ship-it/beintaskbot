@@ -1699,6 +1699,13 @@ def listing(profile,search='',channel='',agent='',state='',offset=0,*,all_rows=F
                 rows = merge_order(rows)
             if not all_rows and not completion_preview and not search_overview:
                 rows = _fold_verified_splits(cur, tenant, rows)
+            from tenant_new_company_priority import settings as new_company_priority_settings
+            config = new_company_priority_settings(policy.profile)
+            prioritize_companies = config['enabled'] and 'dialogs' in config['queues']
+            if prioritize_companies and not all_rows and not completion_preview:
+                from tenant_dialog_company_binding import attach_new_company_badges
+                attach_new_company_badges(cur, tenant, rows, policy=policy)
+                rows.sort(key=lambda row: not row.get('new_companies'))
             total_count=len(rows)
             if not all_rows:rows=rows[offset:offset+page_size+1]
             if interactive and rollout.enforced:
@@ -1708,6 +1715,9 @@ def listing(profile,search='',channel='',agent='',state='',offset=0,*,all_rows=F
             if not all_rows and not completion_preview:
                 from tenant_dialog_company_binding import attach_list_company_names
                 cards = rows[:page_size]
+                if config['enabled'] and not prioritize_companies:
+                    from tenant_dialog_company_binding import attach_new_company_badges
+                    attach_new_company_badges(cur, tenant, cards, policy=policy)
                 owner = policy.profile.get('role') == 'owner'
                 contact_cards = cards if owner else [r for r in cards if not r.get('archive_read_only')]
                 _attach_verified_phones(cur,tenant,contact_cards,check_conflicts=True)
@@ -2272,6 +2282,11 @@ def history(profile,provider,lead_id,channel='',conversation='',before=None,anch
                     attach_list_company_names(cur,tenant,[label_card],policy=policy)
                     if 'dialog_company_name' in label_card:
                         dialog['dialog_company_name'] = label_card['dialog_company_name']
+            if before is None and not shared_archive and not colleague:
+                from tenant_dialog_company_binding import attach_new_company_badges
+                from tenant_new_company_priority import settings as new_company_priority_settings
+                if new_company_priority_settings(policy.profile)['enabled']:
+                    attach_new_company_badges(cur, tenant, [dialog], policy=policy)
             if before is None and not colleague:
                 from tenant_shared_dialog_reminders import dialogue_marker
                 reminder=dialogue_marker(cur,tenant,actor,policy,dialog,workflow=workflow,

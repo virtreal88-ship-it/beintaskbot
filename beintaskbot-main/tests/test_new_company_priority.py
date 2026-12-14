@@ -1,0 +1,174 @@
+from datetime import date, timedelta
+import json
+import uuid
+
+import pytest
+
+from tenant_crm_native_companies import create_company, get_company, list_companies, update_company
+from tenant_crm_native_contacts import create_contact
+from tenant_new_company_priority import (
+    KEY, initialize_operator_date, operator_start_date, settings, validate_settings,
+)
+from test_crm_native_companies import company_db
+from test_tenant_support_inbox import A, B, database, db
+
+
+def _configure(db, tenant, queues, days=30):
+    value = {'enabled': True, 'days': days, 'queues': queues}
+    db.execute('''INSERT INTO saas_tenant_workflow_policies(tenant_id,policy_key,value,updated_by)
+      VALUES(%s::uuid,%s,%s::jsonb,11)
+      ON CONFLICT(tenant_id,policy_key) DO UPDATE SET value=EXCLUDED.value''',
+      (tenant, KEY, json.dumps(value)))
+    db.commit()
+
+
+def _today(db):
+    with db.cursor() as cur:
+        cur.execute("SELECT ((CURRENT_TIMESTAMP AT TIME ZONE 'UTC')::date)::text AS today")
+        return date.fromisoformat(cur.fetchone()['today'])
+
+
+def test_priority_configuration_and_explicit_operator_dates():
+    assert settings({}) == {'enabled': False, 'days': 30, 'queues': []}
+    validate_settings({'enabled': True, 'days': 30, 'queues': ['dialogs', 'hot_orders']})
+    for value in (None, {'enabled': True, 'days': True, 'queues': []},
+                  {'enabled': True, 'days': 30, 'queues': ['dialogs', 'dialogs']}):
+        with pytest.raises(ValueError):
+            validate_settings(value)
+    assert operator_start_date({'last_contact': '2026-12-14'}) is None
+    assert operator_start_date({'start_date': 'invalid', 'registered_at': '2026-12-14T20:15:00Z'}) == date(2026, 12, 14)
+
+
+def test_date_manually_corrected_cannot_be_overwritten_or_repopulated(company_db):
+    db = company_db
+    _configure(db, A, ['companies'])
+    item = create_company(A, 'Corrected date')
+    original = date(2026, 12, 14)
+    new = date(2027, 1, 14)
+    with db.cursor() as cur:
+        initialize_operator_date(cur, A, item['id'], original)
+        initialize_operator_date(cur, A, item['id'], original - timedelta(days=1))
+    update_company(A, item['id'], item['name'], work_started_on=new.isoformat())
+    with db.cursor() as cur:
+        initialize_operator_date(cur, A, item['id'], original)
+    update_company(A, item['id'], item['name'], description='An ordinary edit')
+    assert str(get_company(A, item['id'])['work_started_on'])[:10] == new.isoformat()
+    update_company(A, item['id'], item['name'], work_started_on='')
+    with db.cursor() as cur:
+        initialize_operator_date(cur, A, item['id'], original)
+    assert get_company(A, item['id'])['work_started_on'] is None
+
+
+def test_company_queue_ranks_before_limit_and_keeps_tenant_policy_separate(company_db):
+    db = company_db
+    _configure(db, A, ['companies'])
+    today = _today(db)
+    active = create_company(A, 'Z New', work_started_on=today.isoformat())
+    create_company(A, 'A Expired', work_started_on=(today - timedelta(days=30)).isoformat())
+    create_company(A, 'B Future', work_started_on=(today + timedelta(days=1)).isoformat())
+    create_company(A, 'C No date')
+    outside = create_company(B, 'Foreign', work_started_on=today.isoformat())
+
+    first, = list_companies(A, limit=1, actor_id=11)
+    assert str(first['id']) == str(active['id'])
+    assert first['new_companies'][0]['expires_on'] == (today + timedelta(days=30)).isoformat()
+    rest = list_companies(A, offset=1, actor_id=11)
+    assert all(not item['new_companies'] for item in rest)
+    assert get_company(A, outside['id'], actor_id=11) is None
+
+    update_company(A, active['id'], active['name'], work_started_on=(today - timedelta(days=30)).isoformat())
+    assert all(not item['new_companies'] for item in list_companies(A, actor_id=11))
+
+
+def test_exact_company_takes_precedence_over_contact_and_unlink_removes_fallback(company_db):
+    from tenant_crm_native_companies import link_entity, unlink_entity
+    from tenant_crm_native_contacts import get_contact
+    from tenant_crm_native_deals import get_deal
+
+    db = company_db
+    _configure(db, A, ['customers', 'deals'])
+    today = _today(db)
+    old = create_company(A, 'Old', work_started_on=(today - timedelta(days=30)).isoformat())
+    new = create_company(A, 'New', work_started_on=today.isoformat())
+    contact = create_contact(A, 'Customer')
+    link_entity(A, new['id'], 'contact', contact['id'])
+    db.execute("INSERT INTO saas_tenant_pipelines(tenant_id,pipeline_id,name) VALUES(%s,'p1','Sales')", (A,))
+    db.execute("INSERT INTO saas_tenant_pipeline_stages(tenant_id,pipeline_id,stage_id,name) VALUES(%s,'p1','s1','New')", (A,))
+    with db.cursor() as cur:
+        cur.execute('''INSERT INTO saas_crm_native_deals(id,tenant_id,title,pipeline_id,stage_id,contact_id)
+          VALUES(%s,%s,'Deal','p1','s1',%s) RETURNING id::text''', (str(uuid.uuid4()), A, contact['id']))
+        deal = cur.fetchone()['id']
+
+    assert get_contact(A, contact['id'], actor_id=11)['new_companies'][0]['name'] == 'New'
+    assert get_deal(A, deal, actor_id=11)['new_companies'][0]['name'] == 'New'
+    link_entity(A, old['id'], 'deal', deal)
+    assert get_deal(A, deal, actor_id=11)['new_companies'] == []
+    unlink_entity(A, old['id'], 'deal', deal)
+    unlink_entity(A, new['id'], 'contact', contact['id'])
+    assert get_deal(A, deal, actor_id=11)['new_companies'] == []
+
+
+def test_dialog_and_case_use_live_company_memberships(company_db, monkeypatch):
+    from tenant_crm_native_contacts import get_contact
+    from tenant_dialog_company_binding import attach_new_company_badges
+    from tenant_dialog_company_identity import route_subject
+    from tenant_dialog_company_set import migrate
+    from tenant_hot_orders import list_orders
+    from tenant_hot_order_schema import ensure_hot_order_schema
+    from tenant_operator_access import access
+    from tenant_support_inbox_store import create_in_transaction, listing
+    from test_tenant_support_inbox import CA
+
+    db = company_db
+    monkeypatch.delenv('BEINSYSTEMS_OPERATOR_TENANT_ID', raising=False)
+    today = _today(db)
+    old = create_company(A, 'Long-standing company', work_started_on=(today - timedelta(days=31)).isoformat())
+    new = create_company(A, 'Recently launched company', work_started_on=today.isoformat())
+    foreign = create_company(B, 'Other workspace company', work_started_on=today.isoformat())
+    customer = create_contact(A, 'Customer for dialog and case')
+    route = ('connect', 41, CA, 'client')
+    db.execute("""INSERT INTO saas_crm_native_contact_conversations
+      (tenant_id,provider,channel_id,conversation_id,contact_id)
+      VALUES(%s,'connect',%s,'client',%s)""", (A, CA, customer['id']))
+    subject = route_subject(route)
+    _configure(db, A, ['dialogs', 'support', 'hot_orders'])
+    ensure_hot_order_schema(db)
+    from tenant_scoped_access_store import read_access_profile
+    import tenant_hot_orders
+    monkeypatch.setattr(tenant_hot_orders, '_connect', lambda: db)
+    with db.cursor() as cur:
+        order_profile = read_access_profile(cur, A, 11)
+    ordinary, priority = str(uuid.uuid4()), str(uuid.uuid4())
+    for ident, company, age in ((ordinary, old['id'], 0), (priority, None, 1)):
+        db.execute("""INSERT INTO saas_hot_orders
+          (id,tenant_id,request_id,fingerprint,status,service_id,client_name,description,created_by,contact_id,company_id,created_at)
+          VALUES(%s,%s,%s,'test','open','service','Customer','Order',11,%s,%s,now()-make_interval(days=>%s))""",
+          (ident, A, str(uuid.uuid4()), customer['id'], company, age))
+    profile = {'tenant_id': A, 'telegram_id': 11}
+    with db.cursor() as cur:
+        migrate(cur)
+        for company in (old, new, foreign):
+            cur.execute('''INSERT INTO saas_dialog_company_memberships
+              (tenant_id,subject,company_id,origin,linked,revision,updated_by)
+              VALUES(%s,%s,%s,%s,TRUE,%s,11)''', (A, subject, company['id'], subject, str(uuid.uuid4())))
+        create_in_transaction(cur, A, CA, 'client', 'test', 'test:company-priority',
+                              actor=11, lead_id=41, title='Case with two companies')
+        _, _, policy = access(cur, profile)
+        card = dict(zip(('provider','lead_id','channel_id','conversation_id'), route))
+        attach_new_company_badges(cur, A, [card], policy=policy)
+        assert [company['name'] for company in card['new_companies']] == [new['name']]
+    db.commit()
+
+    assert [company['name'] for company in get_contact(A, customer['id'], actor_id=11)['new_companies']] == [new['name']]
+    orders = list_orders(order_profile)['orders']
+    assert [order['id'] for order in orders] == [priority, ordinary]
+    assert [company['name'] for company in orders[0]['new_companies']] == [new['name']]
+    assert not orders[1]['new_companies']
+    ticket, = listing(profile)['tickets']
+    assert [company['name'] for company in ticket['new_companies']] == [new['name']]
+    db.execute("UPDATE saas_dialog_company_memberships SET linked=FALSE WHERE tenant_id=%s AND subject=%s AND company_id=%s",
+               (A, subject, new['id']))
+    db.commit()
+    ticket, = listing(profile)['tickets']
+    assert not ticket.get('new_companies')
+    assert not get_contact(A, customer['id'], actor_id=11)['new_companies']

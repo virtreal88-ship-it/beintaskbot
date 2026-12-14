@@ -147,6 +147,20 @@ def create_order(profile: dict, data: dict) -> dict:
     return public_row(row, policy)
 
 
+def order_company_badge(cur, profile, *, contact_id=None):
+    from tenant_crm_native_access import related_scope_sql
+    from tenant_new_company_priority import badge_join, contact_company_sql, record_company_sql
+
+    contact_access, contact_args = related_scope_sql(profile, 'customers', 'c')
+    linked, linked_args = contact_company_sql(cur, profile, 'c', contact_id=contact_id)
+    company_ref = record_company_sql(profile, 'o', f'''EXISTS (
+      SELECT 1 FROM saas_crm_native_contacts c
+      WHERE c.tenant_id=o.tenant_id AND c.id=o.contact_id AND c.archived_at IS NULL
+        AND ({contact_access}) AND ({linked})
+    )''')
+    return badge_join(profile, 'o.tenant_id', company_ref, [*contact_args, *linked_args])
+
+
 def list_orders(profile: dict, *, limit: int = 50, offset: int = 0, approvals_only: bool = False, order_id=None) -> dict:
     policy = authorize(profile)
     limit, offset = max(1, min(int(limit), 100)), max(0, min(int(offset), 100000))
@@ -160,6 +174,8 @@ def list_orders(profile: dict, *, limit: int = 50, offset: int = 0, approvals_on
             raise TenantHotOrderError('Təsdiq üçün icazəniz yoxdur.', 403)
         where += " AND status='submitted' AND claimed_by IS DISTINCT FROM %s"
         values.append(profile['telegram_id'])
+    from tenant_new_company_priority import priority_order
+    order = priority_order(profile, 'hot_orders', 'priority.companies')
     with _connect() as conn:
         ensure_hot_order_schema(conn)
         with conn.cursor() as cur:
@@ -173,12 +189,13 @@ def list_orders(profile: dict, *, limit: int = 50, offset: int = 0, approvals_on
                     WHERE tenant_id=%s::uuid AND archived_at IS NULL AND status='open' AND claimed_by IS NULL""",
                             (tenant,))
                 open_count = int(cur.fetchone()['open_count'])
+            badge, badge_args = order_company_badge(cur, profile)
             cur.execute('SELECT o.*, EXISTS(SELECT 1 FROM saas_hot_order_deal_links l '
                         'WHERE l.tenant_id=o.tenant_id AND l.order_id=o.id) AS has_deal, '
                         '(SELECT m.display_name FROM saas_tenant_members m '
                         'WHERE m.tenant_id=o.tenant_id AND m.telegram_id=COALESCE(o.responsible_id,o.claimed_by)) '
-                        'AS responsible_name FROM saas_hot_orders o WHERE ' + where +
-                        ' ORDER BY created_at DESC,id DESC LIMIT %s OFFSET %s', [*values,limit,offset])
+                        f'AS responsible_name, priority.companies AS new_companies FROM saas_hot_orders o {badge} WHERE ' + where +
+                        f' ORDER BY {order} o.created_at DESC,o.id DESC LIMIT %s OFFSET %s', [*badge_args,*values,limit,offset])
             rows = cur.fetchall()
     return {'orders':[public_row(row, policy) for row in rows], 'total':total, 'open_count':open_count, 'limit':limit, 'offset':offset}
 

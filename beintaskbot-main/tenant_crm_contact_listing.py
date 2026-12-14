@@ -188,27 +188,31 @@ def _directory_snapshot(profile, *, source=None, search='', limit=50, offset=0, 
             else:
                 native_where, native_args = scoped_sql(policy.profile, 'customers', 'view', 'c')
                 columns, column_args = action_columns(policy.profile, 'customers', 'c')
+                from tenant_new_company_priority import badge_join, contact_company_sql, priority_order
+                companies, company_args = contact_company_sql(cur, policy.profile, 'c')
+                badge, badge_args = badge_join(policy.profile, 'c.tenant_id', companies, company_args)
                 base = f'''SELECT 'native:'||c.id::text AS key,'native_contact'::text AS kind,
                   'native'::text AS source,c.id,c.display_name,c.phone,c.email,c.company_id,
-                  co.name AS company_name,c.created_at,c.updated_at,c.updated_at AS sort_at {columns}
+                  co.name AS company_name,c.created_at,c.updated_at,c.updated_at AS sort_at, priority.companies AS new_companies {columns}
                   FROM saas_crm_native_contacts c LEFT JOIN saas_crm_native_companies co
                     ON co.tenant_id=c.tenant_id AND co.id=c.company_id
-                  WHERE c.tenant_id=%s::uuid AND c.archived_at IS NULL AND ({native_where})'''
-                args.extend([*column_args, tenant, *native_args])
+                  {badge} WHERE c.tenant_id=%s::uuid AND c.archived_at IS NULL AND ({native_where})'''
+                args.extend([*column_args, *badge_args, tenant, *native_args])
             search_columns = ['display_name', 'phone'] + (['email'] if selected == 'native' else ['lead_name', 'stage_name'])
             search_sql='TRUE'
             if not lookup and needle:
                 from tenant_crm_queries import search_predicate
                 search_sql, terms=search_predicate(needle,search_columns,('phone',))
                 args.extend(terms)
+            order = priority_order(policy.profile, 'customers') if selected == 'native' else ''
             page_limit, page_offset = (1, 0) if lookup else (limit, offset)
             args.extend([page_limit, page_offset, tenant])
             cur.execute(f'''WITH {ctes},directory AS MATERIALIZED ({base}),
               matched AS MATERIALIZED (SELECT * FROM directory WHERE {search_sql}),
-              page AS (SELECT * FROM matched ORDER BY sort_at DESC NULLS LAST,key LIMIT %s OFFSET %s)
+              page AS (SELECT * FROM matched ORDER BY {order} sort_at DESC NULLS LAST,key LIMIT %s OFFSET %s)
               SELECT (SELECT count(*) FROM directory) AS source_total,
                 (SELECT count(*) FROM matched) AS total,
-                COALESCE((SELECT jsonb_agg(to_jsonb(p)-'sort_at' ORDER BY sort_at DESC NULLS LAST,key)
+                COALESCE((SELECT jsonb_agg(to_jsonb(p)-'sort_at' ORDER BY {order} sort_at DESC NULLS LAST,key)
                   FROM page p),'[]'::jsonb) AS data,
                 EXISTS(SELECT 1 FROM primary_rows WHERE is_kommo) AS has_external_cache,
                 EXISTS(SELECT 1 FROM saas_tenant_integrations WHERE tenant_id=%s::uuid

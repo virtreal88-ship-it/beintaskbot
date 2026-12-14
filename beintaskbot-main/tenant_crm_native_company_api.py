@@ -64,6 +64,7 @@ def handler(member_from_request,origin,logger):
             require_json_post(request,origin); body=await request.json()
             if not isinstance(body,dict):return web.json_response({'success':False,'error':'invalid_body'},status=400)
             action = body.get('action')
+            dates = {'work_started_on': body['work_started_on']} if 'work_started_on' in body else {}
             # Link/archive operations require an existing company. Otherwise
             # their update/delete permission could authorize a new company.
             allowed_actions = ('update', 'archive', 'link_contact', 'link_deal',
@@ -84,9 +85,9 @@ def handler(member_from_request,origin,logger):
             elif body.get('action') in ('unlink_contact','unlink_deal') and ident:
                 result=await asyncio.to_thread(unlink_entity,tenant,ident,'contact' if body['action']=='unlink_contact' else 'deal',body.get('entity_id'),actor_id=actor)
             elif ident and body.get('action')=='update':
-                result=await asyncio.to_thread(update_company,tenant,ident,body.get('name'),body.get('phone',''),body.get('email',''),body.get('description',''),body.get('responsible_id'),actor_id=actor)
+                result=await asyncio.to_thread(update_company,tenant,ident,body.get('name'),body.get('phone',''),body.get('email',''),body.get('description',''),body.get('responsible_id'),actor_id=actor,**dates)
             elif not ident:
-                result=await asyncio.to_thread(create_company,tenant,body.get('name'),body.get('phone',''),body.get('email',''),body.get('description',''),body.get('responsible_id'),company_id=body.get('id'),actor_id=actor)
+                result=await asyncio.to_thread(create_company,tenant,body.get('name'),body.get('phone',''),body.get('email',''),body.get('description',''),body.get('responsible_id'),company_id=body.get('id'),actor_id=actor,**dates)
             else:return web.json_response({'success':False,'error':'method_not_allowed'},status=405)
             if result is None or result is False:return web.json_response({'success':False,'error':'not_found'},status=404)
             return web.json_response({'success':True,'data':_jsonable(result)},headers={'Cache-Control':'no-store'})

@@ -179,4 +179,9 @@ def detail(cur,profile,tenant,ticket_id,policy):
     else:
         if all(origin.get(key)==current.get(key) for key in BOUND_KEYS):
             ticket['related_deal']={key:current[key] for key in ('source','id')}
+            if current['source'] == 'native':
+                from tenant_crm_native_deals import new_company_badges_for_deals
+                badges = new_company_badges_for_deals(cur, policy.profile, [current['id']])
+                if current['id'] in badges:
+                    ticket['new_companies'] = badges[current['id']]
     return {'ticket':ticket,'messages':[],'next_before':None,'members':eligible_members(cur,tenant) if can_update else []}

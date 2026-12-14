@@ -473,6 +473,73 @@ def active_list_companies(cur, tenant, routes, *, chooser, policy=None):
             if current.active}
 
 
+def new_company_badges(cur, tenant, routes, *, policy, authorized_cases=False, catalogue_ids=False):
+    """Use the same verified company memberships and visible sources as the panel."""
+    from tenant_new_company_priority import settings
+
+    config = settings(policy.profile)
+    if not config['enabled'] or not routes:
+        return {}
+    chooser = dialogue_chooser_enabled(tenant)
+    if chooser and not policy.allows_action('operator_data', 'view'):
+        return {}
+    if authorized_cases:
+        from tenant_beinsystems_operator_access import operator_api_allowed
+        if (str(policy.profile.get('tenant_id')) != str(tenant)
+                or policy.action_scope('support', 'view') != 'all'
+                or not operator_api_allowed(policy.profile)):
+            return {}
+    else:
+        connect = {route for route in routes if route[0] == 'connect'}
+        routes = (routes - connect) | _visible_connect_company_routes(cur, tenant, policy, connect)
+    memberships = {route: {entry.company for entry in current.companies.values()}
+                   for route, current in _listed_sets(
+                       cur, tenant, routes, chooser=chooser, policy=policy,
+                       restrict_sources=True, case_company_read=authorized_cases)}
+    return _priority_for_memberships(cur, tenant, policy, memberships, config['days'], catalogue_ids=catalogue_ids)
+
+
+def _priority_for_memberships(cur, tenant, policy, memberships, days, *, catalogue_ids=False):
+    from tenant_new_company_priority import company_payload, window_sql
+    from tenant_crm_native_access import related_scope_sql
+
+    companies = set().union(*memberships.values())
+    local = [company.id for company in companies if not company.account]
+    external = sorted({(company.account, company.instance, company.generation)
+                       for company in companies if company.account and company.instance and company.generation})
+    if not local and not external:
+        return {}
+    accounts, instances, generations = map(list, zip(*external)) if external else ([], [], [])
+    scope, args = related_scope_sql(policy.profile, 'companies', 'np')
+    cur.execute(f"""WITH exact_accounts AS (
+      SELECT * FROM unnest(%s::text[],%s::uuid[],%s::text[]) r(account,instance,generation)
+    ), company_ids AS (
+      SELECT x.id, NULL::text AS account,NULL::text AS instance,NULL::text AS generation
+      FROM unnest(%s::uuid[]) x(id)
+      UNION ALL
+      SELECT m.company_id,r.account,r.instance::text,r.generation
+      FROM exact_accounts r JOIN saas_beinsystems_operator_company_imports m
+        ON m.tenant_id=%s::uuid AND m.external_account=r.account
+        AND m.last_seen_connection_instance_id=r.instance AND m.last_seen_generation=r.generation
+    )
+    SELECT np.id::text,k.account,k.instance,k.generation,{company_payload('np', days)} AS badge
+    FROM company_ids k JOIN saas_crm_native_companies np ON np.id=k.id
+    WHERE np.tenant_id=%s::uuid AND np.archived_at IS NULL AND ({scope})
+      AND ({window_sql('np', days)})""", (accounts, instances, generations, local, tenant, tenant, *args))
+    by_key = {(row['account'], row['instance'], row['generation']) if row['account'] else row['id']: row['badge']
+              for row in cur.fetchall()}
+    result = {}
+    for route, linked in memberships.items():
+        badges = {}
+        for company in linked:
+            key = (company.account, company.instance, company.generation) if company.account else company.id
+            if badge := by_key.get(key):
+                badges[badge['id']] = {**badge, 'id': badge['id'] if catalogue_ids else company.id, 'name': company.name}
+        if badges:
+            result[route] = sorted(badges.values(), key=lambda badge: (badge['name'].casefold(), badge['id']))
+    return result
+
+
 def list_company_badges(cur, tenant, routes, *, policy, authorized_cases=False):
     """Project labels for visible WhatsApp routes without granting directory access."""
     if authorized_cases:
