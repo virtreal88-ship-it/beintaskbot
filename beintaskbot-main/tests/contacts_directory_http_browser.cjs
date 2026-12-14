@@ -481,6 +481,7 @@ assert(origin && mode && actor && nativeId, 'Required isolated HTTP fixture is m
         const find=page.locator('[data-contact-deal-search]');
         await find.waitFor();
         assert.equal(allRequests.filter(r=>new URL(r.url()).pathname==='/api/platform/crm/native/deals').length,dealReads);
+        await find.locator('input').focus();
         await find.locator('input').fill('Synthetic contact relation');
         assert.equal(allRequests.filter(r=>new URL(r.url()).pathname==='/api/platform/crm/native/deals').length,dealReads);
         await find.locator('button').click();
