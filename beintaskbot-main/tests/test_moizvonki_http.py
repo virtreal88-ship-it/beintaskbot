@@ -103,3 +103,27 @@ class HttpTests(AioHTTPTestCase):
                 self.assertEqual(r.status,200)
                 self.assertFalse(stored.call_args.args[1].recording_available)
                 self.assertEqual(check.call_args.args[1]['from_id'],222)
+
+    async def test_unset_provider_id_is_direct_rest_only(self):
+        raw=json.loads(os.environ['BEINONE_MOIZVONKI_PILOT'])
+        del raw['account']
+        del raw['username']
+        t=int(time.time())
+        row={'event_type':4,'db_call_id':222,'direction':1,'client_number':'+994501234567',
+             'start_time':t-12,'end_time':t,'duration':12,'answered':1}
+        hook={'webhook':{'account_id':'123','user_id':'8','action':'call.finish'},'event':row}
+        with mock.patch.dict(os.environ,{'BEINONE_MOIZVONKI_PILOT':json.dumps(raw),
+                'BEINONE_MOIZVONKI_API_USER':'admin@example.org','BEINONE_MOIZVONKI_DIRECT':'1'}), \
+                mock.patch('tenant_moizvonki_api.provider_action',mock.AsyncMock(return_value={
+                    'results':[{**row,'user_id':8}]})) as provider, \
+                mock.patch('tenant_moizvonki_api.ingest_confirmed') as stored, \
+                mock.patch('tenant_moizvonki_api.ingest_webhook') as relayed:
+            r=await self.client.post('/api/platform/integrations/moizvonki/webhook',
+                json=hook,headers={'X-BeinOne-Moizvonki-Token':self.credential})
+            self.assertEqual(r.status,404)
+            relayed.assert_not_called()
+            r=await self.client.post('/api/platform/integrations/moizvonki/direct-finish',
+                params={'proof':self.credential},json=hook)
+            self.assertEqual(r.status,200)
+            self.assertEqual(provider.await_args.args[0].username,'admin@example.org')
+            stored.assert_called_once()

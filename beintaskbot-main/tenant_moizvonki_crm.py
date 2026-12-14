@@ -34,9 +34,11 @@ def pilot():
         if (not host or not re.fullmatch(r'[a-z0-9-]+\.moizvonki\.ru', host)
                 or api != 'https://' + host + '/api/v1'):
             return None
-        if (not isinstance(raw['account'], str) or not re.fullmatch(r'[1-9][0-9]{0,18}', raw['account'])
+        account=raw.get('account','')
+        username=os.environ.get('BEINONE_MOIZVONKI_API_USER','').strip() or raw.get('username')
+        if (not isinstance(account, str) or (account and not re.fullmatch(r'[1-9][0-9]{0,18}',account))
                 or not isinstance(raw['digest'], str) or not re.fullmatch(r'[0-9a-f]{64}', raw['digest'])
-                or not isinstance(raw['username'], str) or not 0 < len(raw['username']) <= 254
+                or not isinstance(username, str) or not 0 < len(username) <= 254
                 or type(raw.get('az', False)) is not bool
                 or not isinstance(raw.get('recording_hosts', []), list)
                 or len(raw.get('recording_hosts', [])) > 12):
@@ -44,7 +46,7 @@ def pilot():
         hosts = tuple(raw.get('recording_hosts', []))
         if any(not isinstance(h, str) or not re.fullmatch(r'[a-z0-9-]+(?:\.[a-z0-9-]+)+', h) for h in hosts):
             return None
-        return Pilot(tenant, connection, raw['account'], raw['digest'], api, raw['username'], hosts, raw.get('az', False))
+        return Pilot(tenant, connection, account, raw['digest'], api, username, hosts, raw.get('az', False))
     except (ValueError, TypeError, KeyError, AttributeError):
         return None
 
