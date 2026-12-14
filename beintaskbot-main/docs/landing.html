@@ -56,10 +56,11 @@
     :root { --ink:#182136; --muted:#606c7c; --line:#e5e9f0; --mint:#eaf4ff; --accent:#126be9; --accent-dark:#0752c4; --bg:#fff; }
     body { background:#fff; overflow-x:clip; }
     .shell { width:min(1200px,calc(100% - 48px)); }
-    .nav { position:sticky; top:0; z-index:20; min-height:84px; background:#07384a; color:#fff; box-shadow:0 1px 0 #ffffff19; }
-    .nav::before { content:""; position:absolute; z-index:-1; inset:0 50%; width:100vw; transform:translateX(-50%); background:#07384a; box-shadow:0 1px 0 #ffffff19; }
+    .nav { position:sticky; top:0; z-index:20; min-height:84px; background:#071d2a; color:#fff; box-shadow:0 1px 0 #ffffff19; }
+    .nav::before { content:""; position:absolute; z-index:-1; inset:0 50%; width:100vw; transform:translateX(-50%); background:#071d2a; box-shadow:0 1px 0 #ffffff19; }
     section[id] { scroll-margin-top:100px; }
-    .nav-links { color:#e2eff1; }
+    .nav-links { margin-left:clamp(24px,4vw,64px); color:#e2eff1; }
+    .nav-actions { display:flex; align-items:center; justify-content:flex-end; gap:10px; margin-left:auto; }
     .mobile-nav { display:none; position:relative; }
     .mobile-nav summary { list-style:none; cursor:pointer; width:44px; height:44px; display:grid; place-items:center; border:1px solid #2d6878; border-radius:10px; color:#fff; background:#0d4556; font-size:22px; }
     .mobile-nav summary::-webkit-details-marker { display:none; }
@@ -69,37 +70,43 @@
     .mobile-language-options { display:flex; gap:4px; padding:8px 6px 4px; margin-top:5px; border-top:1px solid #e5e9f0; }
     .mobile-language-options a { padding:8px 7px; font-size:13px; }
     .nav-links a:hover,.text-link:hover { color:#57cddf; }
-    .primary { border-radius:8px; box-shadow:none; padding:16px 24px; background:#126be9; }
-    .primary:hover { background:#0752c4; }
+    .primary { border:1px solid #31879a; border-radius:999px; box-shadow:none; padding:13px 21px; background:#176b80; color:#fff; }
+    .primary:hover { background:#1d8095; transform:translateY(-1px); }
     .login { border-radius:8px; background:#174e60; color:#fff; border-color:#326477; }
-    .hero { padding:94px 0 104px; border:0; background:#07384a; color:#fff; }
-    .hero:after { background:radial-gradient(circle,#0d7182 0,transparent 68%); }
-    .hero-grid { grid-template-columns:minmax(0,1.55fr) minmax(0,1fr); gap:48px; }
+    .nav-register { display:inline-flex; align-items:center; justify-content:center; min-height:42px; padding:9px 14px; border:1px solid #31879a; border-radius:8px; background:#176b80; color:#fff; font-weight:750; white-space:nowrap; transition:background .18s ease,transform .18s ease; }
+    .nav-register:hover { background:#1d8095; transform:translateY(-1px); }
+    .hero { padding:94px 0 104px; border:0; background:linear-gradient(90deg,rgba(3,30,44,.86) 0%,rgba(3,30,44,.72) 48%,rgba(3,30,44,.42) 100%),url("assets/beinone-team-wallpaper.webp") center 46%/cover no-repeat; color:#fff; }
+    .hero:after { display:none; }
+    .hero-grid { grid-template-columns:minmax(0,1fr); gap:48px; }
     h1 { font-size:clamp(42px,5vw,66px); letter-spacing:-.055em; line-height:1.06; }
     .lead { color:#d4e7eb; }
-    .eyebrow { background:#0c4354; color:#e0f5f5; border-color:#226579; }
-    .eyebrow i { background:#44c4cc; }
+    .eyebrow { background:#48c4cd; color:#082b38; border-color:#78e0e5; }
+    .eyebrow i { background:#0c4354; }
     .hero .text-link { color:#b9e7ef; }
     .nav, .nav::before { transition:background-color .2s ease, box-shadow .2s ease; }
     .nav.is-scrolled, .nav.is-scrolled::before { background:#fff; box-shadow:0 1px 12px #18213620; }
     .nav.is-scrolled { color:#182136; }
     .nav.is-scrolled .nav-links { color:#182136; }
     .nav.is-scrolled .login, .nav.is-scrolled .language-menu summary { background:#f1f4f7; color:#182136; border-color:#e5e9f0; }
+    .nav.is-scrolled .nav-register { background:#edf6f8; color:#0c4354; border-color:#c7e4e9; }
 
     .language-menu summary { display:flex; align-items:center; justify-content:center; gap:6px; min-width:48px; color:#e2eff1; background:#0d4556; border-color:#2d6878; }
-    .hero-guides { display:grid; gap:12px; }
-    .hero-guides a { display:block; padding:22px; border:1px solid #397082; border-radius:16px; background:#124657; color:white; font-weight:750; }
-    .hero-guides a:hover { background:#215568; }
-    .nav-links [lang], .mobile-nav-panel [lang], :is(.hero-guides, #before-installation, #support, .footer-line) [lang] { display:none; }
+    .feature.kommo-integration { display:flex; flex-direction:column; align-items:flex-start; }
+    .integration-connect { display:inline-flex; align-items:center; justify-content:center; margin-top:auto; padding:10px 14px; border:1px solid #31879a; border-radius:8px; background:#176b80; color:#fff; font-size:13px; font-weight:750; transition:background .18s ease,transform .18s ease; }
+    .integration-connect:hover { background:#1d8095; transform:translateY(-1px); }
+    .integration-connect [lang] { display:none; }
+    html:lang(en) .integration-connect [lang=en],html:lang(az) .integration-connect [lang=az],html:lang(ru) .integration-connect [lang=ru] { display:inline; }
+    .nav-links [lang], .mobile-nav-panel [lang], .nav-actions [lang], :is(#before-installation, #support, .footer-line) [lang] { display:none; }
     html:lang(en) .nav-links [lang=en],html:lang(az) .nav-links [lang=az],html:lang(ru) .nav-links [lang=ru] { display:inline; }
     html:lang(en) .mobile-nav-panel [lang=en],html:lang(az) .mobile-nav-panel [lang=az],html:lang(ru) .mobile-nav-panel [lang=ru] { display:inline; }
-    html:lang(en) :is(.hero-guides, #before-installation, #support, .footer-line) [lang=en],
-    html:lang(az) :is(.hero-guides, #before-installation, #support, .footer-line) [lang=az],
-    html:lang(ru) :is(.hero-guides, #before-installation, #support, .footer-line) [lang=ru] { display:inline; }
+    html:lang(en) .nav-actions [lang=en],html:lang(az) .nav-actions [lang=az],html:lang(ru) .nav-actions [lang=ru] { display:inline; }
+    html:lang(en) :is(#before-installation, #support, .footer-line) [lang=en],
+    html:lang(az) :is(#before-installation, #support, .footer-line) [lang=az],
+    html:lang(ru) :is(#before-installation, #support, .footer-line) [lang=ru] { display:inline; }
     @media(max-width:780px) {
       .nav nav.nav-links { display:none; }
       .mobile-nav { display:block; margin-left:auto; }
-      .nav > .support-link, .nav > .login, .nav > .language-menu { display:none; }
+      .nav-actions .nav-register, .nav-actions .login, .nav-actions .language-menu { display:none; }
       .nav.is-scrolled .mobile-nav summary { color:#182136; background:#f1f4f7; border-color:#e5e9f0; }
       .hero .hero-grid { grid-template-columns:1fr; }
     }
@@ -136,6 +143,16 @@
     .workflow-wrap { background:#182b49; }
     .workflow .section-kicker { color:#92c5ff; }
     .step-no { background:#29466b; color:#b8d8ff; }
+    .steps { grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px; }
+    .step { min-height:168px; display:block; padding:18px; border-color:rgba(255,255,255,.17); border-radius:16px; background:rgba(255,255,255,.09); backdrop-filter:blur(5px); }
+    .step-top { display:flex; justify-content:space-between; align-items:center; margin-bottom:15px; }
+    .step-no { width:34px; height:34px; flex:0 0 34px; border-radius:10px; }
+    .step-kind { color:#a9d5ff; font-size:10px; font-weight:800; letter-spacing:.08em; text-transform:uppercase; }
+    .step b { margin-bottom:6px; font-size:15px; }
+    .step > span { color:#d5e1ef; font-size:13px; line-height:1.5; }
+    .flow-tools { display:flex; flex-wrap:wrap; gap:7px; margin-top:13px; }
+    .flow-tools span { padding:6px 9px; border:1px solid rgba(255,255,255,.18); border-radius:999px; background:rgba(10,29,52,.5); color:#e0ecfa; font-size:11px; font-weight:650; }
+    @media(max-width:780px) { .steps { grid-template-columns:1fr; } .step { min-height:0; } }
     .role .role-icon { color:var(--accent); }
     .cta { background:#edf5ff; border-color:#dceafd; }
     @media (prefers-reduced-motion:reduce) { html { scroll-behavior:auto; } *,*::before,*::after { animation-duration:.01ms!important; animation-iteration-count:1!important; transition-duration:.01ms!important; } }
@@ -145,11 +162,13 @@
 <body>
   <header class="shell nav">
      <a class="brand" href="/"><span class="brand-wordmark">Bein<span>One</span></span></a>
-    <nav class="nav-links"><a href="#capabilities"><span lang="en">Features</span><span lang="az">İmkanlar</span><span lang="ru">Возможности</span></a><a href="#nece-isleyir"><span lang="en">How it works</span><span lang="az">Necə işləyir</span><span lang="ru">Как это работает</span></a><a href="#before-installation"><span lang="en">Setup guide</span><span lang="az">Quraşdırma təlimatı</span><span lang="ru">Инструкция по подключению</span></a><a class="login" href="/setup?lang=en"><span lang="en">Connect Kommo</span><span lang="az">Kommo-nu qoş</span><span lang="ru">Подключить Kommo</span></a><a href="#integrations"><span lang="en">Integrations</span><span lang="az">İnteqrasiyalar</span><span lang="ru">Интеграции</span></a></nav>
-    <details class="mobile-nav"><summary aria-label="Open menu">☰</summary><nav class="mobile-nav-panel" aria-label="Site navigation"><a href="#capabilities"><span lang="en">Features</span><span lang="az">İmkanlar</span><span lang="ru">Возможности</span></a><a href="#nece-isleyir"><span lang="en">How it works</span><span lang="az">Necə işləyir</span><span lang="ru">Как это работает</span></a><a href="#before-installation"><span lang="en">Setup guide</span><span lang="az">Quraşdırma təlimatı</span><span lang="ru">Инструкция по подключению</span></a><a class="login" href="/setup?lang=en"><span lang="en">Connect Kommo</span><span lang="az">Kommo-nu qoş</span><span lang="ru">Подключить Kommo</span></a><a href="#integrations"><span lang="en">Integrations</span><span lang="az">İnteqrasiyalar</span><span lang="ru">Интеграции</span></a><a href="/support?lang=en" data-public-page="support" data-copy="support"><span lang="en">Support</span><span lang="az">Dəstək</span><span lang="ru">Поддержка</span></a><a href="/login"><span lang="en">Sign in</span><span lang="az">Daxil ol</span><span lang="ru">Войти</span></a><div class="mobile-language-options"><a href="/?site_lang=en" data-site-language="en">English</a><a href="/?site_lang=az" data-site-language="az">Azərbaycan</a><a href="/?site_lang=ru" data-site-language="ru">Русский</a></div></nav></details>
-    <a class="nav-links support-link" href="/support?lang=en" data-public-page="support" data-copy="support">Support</a>
-    <details class="language-menu"><summary aria-label="Choose language"><svg class="language-globe" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="12" cy="12" r="9"/><ellipse cx="12" cy="12" rx="4" ry="9"/><path d="M3 12h18"/></svg><span class="language-current">English</span></summary><div class="language-options" aria-label="Choose language"><a href="/?site_lang=en" data-site-language="en">English</a><a href="/?site_lang=az" data-site-language="az">Azərbaycan</a><a href="/?site_lang=ru" data-site-language="ru">Русский</a></div></details>
-    <a class="login" href="/login" data-copy="login">Sign in <span>→</span></a>
+    <nav class="nav-links"><a href="#capabilities"><span lang="en">Features</span><span lang="az">İmkanlar</span><span lang="ru">Возможности</span></a><a href="#nece-isleyir"><span lang="en">How it works</span><span lang="az">Necə işləyir</span><span lang="ru">Как это работает</span></a><a href="#before-installation"><span lang="en">Setup guide</span><span lang="az">Quraşdırma təlimatı</span><span lang="ru">Инструкция по подключению</span></a><a href="#integrations"><span lang="en">Integrations</span><span lang="az">İnteqrasiyalar</span><span lang="ru">Интеграции</span></a><a class="support-link" href="/support?lang=en" data-public-page="support" data-copy="support">Support</a></nav>
+    <details class="mobile-nav"><summary aria-label="Open menu">☰</summary><nav class="mobile-nav-panel" aria-label="Site navigation"><a href="#capabilities"><span lang="en">Features</span><span lang="az">İmkanlar</span><span lang="ru">Возможности</span></a><a href="#nece-isleyir"><span lang="en">How it works</span><span lang="az">Necə işləyir</span><span lang="ru">Как это работает</span></a><a href="#before-installation"><span lang="en">Setup guide</span><span lang="az">Quraşdırma təlimatı</span><span lang="ru">Инструкция по подключению</span></a><a href="#integrations"><span lang="en">Integrations</span><span lang="az">İnteqrasiyalar</span><span lang="ru">Интеграции</span></a><a href="/support?lang=en" data-public-page="support" data-copy="support"><span lang="en">Support</span><span lang="az">Dəstək</span><span lang="ru">Поддержка</span></a><a href="/register"><span lang="en">Register</span><span lang="az">Qeydiyyat</span><span lang="ru">Регистрация</span></a><a href="/login"><span lang="en">Sign in</span><span lang="az">Daxil ol</span><span lang="ru">Войти</span></a><div class="mobile-language-options"><a href="/?site_lang=en" data-site-language="en">English</a><a href="/?site_lang=az" data-site-language="az">Azərbaycan</a><a href="/?site_lang=ru" data-site-language="ru">Русский</a></div></nav></details>
+    <div class="nav-actions">
+      <details class="language-menu"><summary aria-label="Choose language"><svg class="language-globe" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="12" cy="12" r="9"/><ellipse cx="12" cy="12" rx="4" ry="9"/><path d="M3 12h18"/></svg><span class="language-current">English</span></summary><div class="language-options" aria-label="Choose language"><a href="/?site_lang=en" data-site-language="en">English</a><a href="/?site_lang=az" data-site-language="az">Azərbaycan</a><a href="/?site_lang=ru" data-site-language="ru">Русский</a></div></details>
+      <a class="nav-register" href="/register"><span lang="en">Register</span><span lang="az">Qeydiyyat</span><span lang="ru">Регистрация</span></a>
+      <a class="login" href="/login" data-copy="login">Sign in</a>
+    </div>
   </header>
 
   <main>
@@ -161,9 +180,6 @@
           <p class="lead">WhatsApp, TikTok və qoşulmuş sayt çatlarından gələn mesajları bir növbədə toplayın. Dialoqdan əməkdaş təyin edin, sövdələşmə əlaqələndirin və ya müraciət yaradın.</p>
           <div class="hero-actions"><a class="primary" href="/register">Pulsuz başla <span>→</span></a></div>
         </div>
-        <aside class="hero-guides">
-          <a href="#nece-isleyir"><span lang="en">How to use BeinOne</span><span lang="az">BeinOne-dan necə istifadə etməli</span><span lang="ru">Как пользоваться</span></a>
-        </aside>
       </div>
     </section>
 
@@ -185,16 +201,20 @@
     <section class="product-extra" id="integrations"><div class="shell"><div class="section-title"><h2 lang="en">Integrations</h2><h2 lang="az">İnteqrasiyalar</h2><h2 lang="ru">Интеграции</h2></div><div class="features">
       <article class="feature"><h3>WhatsApp</h3><p lang="en">Messages and media on connected numbers.</p><p lang="az">Qoşulmuş nömrələrdə mesajlar və media.</p><p lang="ru">Сообщения и вложения на подключённых номерах.</p></article>
       <article class="feature"><h3>TikTok</h3><p lang="en">Conversations from connected accounts.</p><p lang="az">Qoşulmuş hesablardan dialoqlar.</p><p lang="ru">Диалоги подключённых аккаунтов.</p></article>
-      <article class="feature"><h3>Kommo</h3><p lang="en">Sync leads and work with sales pipelines.</p><p lang="az">Sövdələşmələri sinxronlaşdırın və satış mərhələlərini idarə edin.</p><p lang="ru">Синхронизация сделок и работа с воронками.</p></article>
+      <article class="feature kommo-integration"><h3>Kommo</h3><p lang="en">Sync leads and work with sales pipelines.</p><p lang="az">Sövdələşmələri sinxronlaşdırın və satış mərhələlərini idarə edin.</p><p lang="ru">Синхронизация сделок и работа с воронками.</p><a class="integration-connect" href="/setup?lang=en"><span lang="en">Connect Kommo</span><span lang="az">Kommo-nu qoş</span><span lang="ru">Подключить Kommo</span></a></article>
       <article class="feature"><h3>Linear</h3><p lang="en">Review selected tasks and coordinate approvals.</p><p lang="az">Seçilmiş tapşırıqlara baxın və onları təsdiqləyin.</p><p lang="ru">Просмотр и согласование выбранных задач.</p></article>
       <article class="feature"><h3>BeinSystems ERP</h3><p lang="en">Warehouse accounting links stock levels and operations to customer and sales workflows.</p><p lang="az">Anbar uçotu: qalıqlar və əməliyyatlar müştəri və satış prosesləri ilə əlaqələndirilir.</p><p lang="ru">Складской учёт: остатки и операции связаны с клиентами и продажами.</p></article>
     </div></div></section>
     <section id="nece-isleyir" class="workflow-wrap"><div class="shell workflow">
-      <div><span class="section-kicker">Sadə proses</span><h2>Müraciətdən nəticəyə qədər aydın yol</h2><p>BeinOne komandanın kimin nə etdiyini, növbəti addımın nə olduğunu və heç bir müraciətin unudulmamasını təmin edir.</p></div>
-      <div class="steps">
-        <div class="step"><div class="step-no">01</div><div><b>Müraciət sistemə düşür</b><span>Yeni müştəri və ya sifariş qeyd olunur, lazımi mərhələyə yönləndirilir.</span></div></div>
-        <div class="step"><div class="step-no">02</div><div><b>İş düzgün əməkdaşa keçir</b><span>Məsul şəxs tapşırığı və bütün müştəri kontekstini bir yerdə görür.</span></div></div>
-        <div class="step"><div class="step-no">03</div><div><b>Nəticə və nəzarət</b><span>İcra, mərhələ, qeydlər və ödəniş məlumatı sistemdə saxlanılır.</span></div></div>
+      <div><span class="section-kicker">Bütün iş axını</span><h2>Biznesin bütün işi vahid iş axınında</h2><p>BeinOne müştəri ünsiyyətini, CRM məlumatlarını, satış prosesini, komanda işini və maliyyə nəzarətini bir məkanda əlaqələndirir.</p></div>
+      <div>
+        <div class="steps" aria-label="Şirkətin iş axını">
+          <article class="step"><div class="step-top"><span class="step-no">01</span><span class="step-kind">Müştəri</span></div><b>Kanallar və müştəri kartı</b><span>WhatsApp, TikTok və sayt çatından yazışmalar, müştərinin əlaqə məlumatları və ümumi konteksti.</span></article>
+          <article class="step"><div class="step-top"><span class="step-no">02</span><span class="step-kind">Satış</span></div><b>CRM və satış mərhələləri</b><span>Şirkət və kontaktları sövdələşmələrə bağlayın, mərhələni və növbəti addımı izləyin.</span></article>
+          <article class="step"><div class="step-top"><span class="step-no">03</span><span class="step-kind">Komanda</span></div><b>Tapşırıqlar və məsuliyyət</b><span>İşləri əməkdaşlara verin, rollara görə giriş hüquqlarını və gündəlik prioritetləri idarə edin.</span></article>
+          <article class="step"><div class="step-top"><span class="step-no">04</span><span class="step-kind">Nəticə</span></div><b>İcra və nəticəyə nəzarət</b><span>Razılaşdırmaları, maliyyə nəticələrini və bildirişləri izləyin; AI qaralamaları və xülasələri yoxlayın.</span></article>
+        </div>
+        <div class="flow-tools" aria-label="Platforma modulları"><span>Dialoqlar</span><span>Satış hunisi</span><span>Tapşırıqlar</span><span>İsti sifarişlər</span><span>Maliyyə</span><span>AI dəstəyi</span><span>Bildirişlər</span></div>
       </div>
     </div></section>
 
