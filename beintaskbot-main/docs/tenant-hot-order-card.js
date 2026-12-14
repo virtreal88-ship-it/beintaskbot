@@ -240,7 +240,10 @@
     let detail, relations, page='main', pending=creation?.pending, dialogue, isDirty=()=>false, readVersion=0;
     lifetime.signal.addEventListener('abort',()=>dialogue?.dispose(),{once:true});
     const endpoint='/api/platform/hot-orders';
-    function related(kind,row){close();return crmRoute(kind,row);}
+    function related(kind,row){
+      if(kind==='contact')return window.tenantContactsDirectory?.openNative(row.id,{push:false,isCurrent:alive});
+      close();return crmRoute(kind,row);
+    }
     async function loadDialogs(signal){
       const deal=detail.deal;
       const reads=[];

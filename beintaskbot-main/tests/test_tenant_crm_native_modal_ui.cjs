@@ -50,7 +50,11 @@ assert(!view('customers').includes('nativeContactsList')&&!view('customers').inc
 assert(view('companies').includes('companySearch') && view('companies').includes('nativeCompaniesList'));
 assert(!view('companies').includes('nativeCompanyLinkContact') && !view('companies').includes('nativeCompanyLinkDeal'), 'company associations belong inside the company card');
 assert(app.includes('nativeEntityCard') && app.includes('data-company-tab=\"contacts\"') && app.includes('data-company-tab=\"deals\"'), 'company card exposes relationship tabs');
-assert(contacts.includes("['general','companies','deals','dialogs']") && contacts.includes('data-contact-panel="companies"') && contacts.includes('data-contact-panel="deals"') && contacts.includes('data-contact-panel="dialogs"') && contacts.includes("t('dialogsHelp')"), 'the current contact card retains company/deal relations and explains its dialog limitation');
+assert(contacts.includes("['general','companies','deals','dialogs']") &&
+       contacts.includes("loadTab(token,token.tab)") &&
+       contacts.includes("section:'dialogs'") &&
+       contacts.includes('search.dataset.contactDealSearch'),
+       'the contact card loads its own records on tab activation and searches for deals only from the search form');
 assert(app.includes('card.mountDealLinks(editor') && app.includes('card.showReadOnlyCompany(') && app.includes("key:'tasks'"), 'deal card manages the contact, reads its company, and exposes the task link');
 assert(app.includes('data-task-tab=\"related\"') && app.includes('başqa sövdələşməyə keçirmək hazırkı API-də mövcud deyil'), 'task card shows its real links and reports that reassignment is unsupported');
 assert(app.includes('.top{align-items:center;flex-wrap:wrap}') && app.includes('.crm-toolbar-actions{width:100%;justify-content:flex-start;flex-wrap:wrap}'), 'CRM action rows wrap at mobile widths without horizontal overflow');

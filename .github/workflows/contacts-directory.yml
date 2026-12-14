@@ -84,6 +84,8 @@ jobs:
         run: >-
           python -m pytest -q -rs
           tests/test_contacts_directory_postgres.py
+          tests/test_task_client_dialogs_pglite.py
+          tests/test_tenant_zernio_dialog_read.py
           tests/test_crm_native_api.py
           tests/test_crm_native_contacts.py
           tests/test_crm_native_deal_api.py
