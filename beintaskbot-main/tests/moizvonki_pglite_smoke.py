@@ -211,11 +211,34 @@ def run(cur):
         authority.locked_resource = lambda *args: None
         assert timeline(cur,cfg,7,route)==[]
 
+    # The shared support identity appears on one channel only and requires
+    # a current source grant plus membership in the explicit two-person list.
+    support=str(uuid4())
+    cur.execute("INSERT INTO saas_connect_channels VALUES (%s::uuid,%s::uuid,true)",(tenant_a,support))
+    support_event=put(tenant_a,fixture(external_id="team-call",employee_ref="user:3",recording_available=True))
+    for actor in (41,42,43):
+        cur.execute("INSERT INTO saas_tenant_members VALUES (%s::uuid,%s,true)",(tenant_a,actor))
+        cur.execute("INSERT INTO saas_dialog_source_members VALUES (%s::uuid,%s,%s::uuid,'connect')",(tenant_a,actor,support))
+    team_mapping=json.dumps({**json.loads(mapping),"user:3":{"employees":[41,42],"channel":support}})
+    authority.locked_resource=lambda *args: {"id":contact_a,"phone":"0501234567"}
+    support_route={**route,"channel_id":support}
+    with patch.dict(os.environ,{"BEINONE_MOIZVONKI_EMPLOYEE_ROUTES":team_mapping}), patch.dict(
+        sys.modules,{authority.__name__:authority,relations.__name__:relations,core.__name__:core}
+    ):
+        for actor in (41,42):
+            assert [x['id'] for x in timeline(cur,cfg,actor,support_route)]==[support_event['id']]
+            assert not timeline(cur,cfg,actor,other_route)
+            assert _contact_read(cfg,{'tenant_id':tenant_a,'telegram_id':actor},contact_a,support_event['id'])=="team-call"
+        assert not timeline(cur,cfg,43,support_route)
+        cur.execute("DELETE FROM saas_dialog_source_members WHERE tenant_id=%s::uuid AND employee_id=41",(tenant_a,))
+        assert not timeline(cur,cfg,41,support_route)
+        assert [x['id'] for x in timeline(cur,cfg,42,support_route)]==[support_event['id']]
+
     cur.execute("DELETE FROM saas_crm_native_contacts WHERE id=%s::uuid", (contact_a,))
     cur.execute("SELECT tenant_id,contact_id FROM saas_moizvonki_calls WHERE id=%s::uuid", (first["id"],))
     assert cur.fetchone() == {"tenant_id": tenant_a, "contact_id": None}
     cur.execute("SELECT count(*)::int AS count FROM saas_moizvonki_calls")
-    assert cur.fetchone()["count"] == 8
+    assert cur.fetchone()["count"] == 9
 
 
 if __name__ == "__main__":
