@@ -36,7 +36,7 @@ window.fetch=async (url,opts={})=>{
     return reply({order:recent});
   }
   if(query.get('relation')==='deal')return reply({orders:linked,candidates:query.has('search')?[existing]:[],
-    can_link:true,can_create:true,budget:'70.00',contact:{id:'attached-client',label:'Client'}});
+    can_link:true,can_create:true,budget:'70.00',contact:{id:'attached-client',label:'Client',phone:'+12025550147'}});
   if(query.get('relation')==='order')return reply({deal});
   if(query.get('relation')==='detail')return reply({order:recent,deal,has_deal:true});
   if(!query.has('order_id'))return reply({orders:[],total:0});
@@ -67,13 +67,15 @@ const flush=()=>new Promise(resolve=>setImmediate(resolve));
   tap('Создать заказ');
   const card=field('hotOrderCard');
   assert.match(card.textContent,/Client/);
-  assert.equal(card.querySelector('[name=phone]').value,'+12025550146');
+  assert.equal(card.querySelector('input[type=tel]').value,'+12025550147');
+  assert.equal(card.querySelector('input[type=tel]').readOnly,true);
   assert.equal(card.querySelector('[name=order_price]').value,'70.00');
   card.querySelector('[name=description]').value='Synthetic order';
   const submit=()=>field('hotOrderEdit').dispatchEvent(new window.Event('submit',{cancelable:true}));
   submit();await flush();submit();await flush();
   assert.deepEqual(sent[0], sent[1]);
   assert.deepEqual(sent[0].deal,deal);
+  assert.equal('phone' in sent[0],false);
   assert.deepEqual(sent[0].customer,{contact_id:'attached-client'});
   tap('Привязать существующий заказ');await flush();
   const select=field('card').querySelector('select');

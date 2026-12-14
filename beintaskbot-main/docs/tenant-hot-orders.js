@@ -173,7 +173,7 @@
       order:{status:'open',...pending},deal:pending.deal,
       contact:pending.customer?.contact_id?{id:pending.customer.contact_id,label:pending.client_name}:null,
       company:pending.customer?.company_id?{id:pending.customer.company_id,label:pending.client_name}:null
-    }:{order:{status:'open',phone:context?.phone.slice(0,80),price:context?.price},deal:context?.ref,
+    }:{order:{status:'open',price:context?.price},deal:context?.ref,
        contact:context?.contact,company:context?.company};
     return window.tenantHotOrderCard?.open(null,{
       fields:contextFields(),member:profile,capabilities,current:()=>epoch===version,changed:()=>{
@@ -261,8 +261,7 @@
         }
         if(result.can_create){
           const create=dealButton(copy.create,()=>open({ref:{...ref,label:deal.title||deal.name},status,refresh,closeCard,
-            contact:result.contact,company:result.company,price:result.budget,
-            phone:String(deal.client_phone_override||deal.contact_phone||deal.dialog_phone||deal.phone||'')}));
+            contact:result.contact,company:result.company,price:result.budget}));
           create.classList.add('deal-order-create');create.dataset.compactLabel=copy.createCompact;
           create.setAttribute('aria-label',copy.create);tools.append(create);
         }

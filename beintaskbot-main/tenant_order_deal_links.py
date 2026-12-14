@@ -152,7 +152,7 @@ def read_relation(profile, query):
                     (tenant,policy.policy.privileged,actor,search,search,search,search))
                 candidates = [dict(row,id=str(row['id']),created_at=row['created_at'].isoformat()) for row in cur.fetchall()]
             from tenant_hot_order_card import deal_budget, deal_customer
-            customer = deal_customer(cur,fresh,deal_row)
+            customer = deal_customer(cur,fresh,deal_row,include_phone=True)
             return {'orders': orders, 'candidates': candidates, 'can_link': writable,
                     'contact':customer.get('contact'),'company':customer.get('company'),
                     'budget':deal_budget(deal_row),
