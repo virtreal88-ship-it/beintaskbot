@@ -1922,6 +1922,7 @@ def history(profile,provider,lead_id,channel='',conversation='',before=None,anch
     lead_id=int(lead_id)
     requested_route={'provider':provider,'lead_id':lead_id,'channel_id':str(channel),'conversation_id':str(conversation)}
     operator_timeline={}
+    moizvonki_timeline={}
     shared_reminder_timeline={}
     internal_comment_timeline={}
     case_timeline={}
@@ -2319,6 +2320,20 @@ def history(profile,provider,lead_id,channel='',conversation='',before=None,anch
                     group_actor=actor if group_dialog else None,group_acceptance=group_acceptance)
                 if 'operator_events' in operator_timeline:
                     operator_timeline['operator_events_revision']=lifecycle['revision']
+            from tenant_moizvonki_crm import pilot as moizvonki_pilot, timeline as moizvonki_page
+            cfg = moizvonki_pilot() if provider=='connect' else None
+            if cfg and str(tenant)==cfg.tenant:
+                moizvonki_timeline={'moizvonki_calls':[]}
+                if (not (shared_archive or anchor or group_jid(conversation) or history_merge or paired_history)
+                        and requested_route==history_scope['canonical_route'] and len(history_members)==1
+                        and dialog.get('customer_kind') in ('contact','')):
+                    from tenant_dialog_operator_timeline import history_window
+                    window=history_window(cur,tenant,conversation,messages=timeline_messages,
+                        before=identifier(before) if before else None,history_leads=history_leads,
+                        history_channel=row['history_channel'])
+                    if window is not None:
+                        low=(messages[-1].get('happened_at') or messages[-1].get('created_at')) if has_more and messages else None
+                        moizvonki_timeline['moizvonki_calls']=moizvonki_page(cur,cfg,actor,requested_route,low=low,high=window[1])
             if (include_shared_reminder_events and not shared_archive and provider=='connect' and not anchor
                     and requested_route==history_scope['canonical_route']):
                 from tenant_shared_dialog_reminders import timeline_page
@@ -2365,7 +2380,7 @@ def history(profile,provider,lead_id,channel='',conversation='',before=None,anch
     # Opening through the owner's overview does not make a personal active
     # group route an observer view. The effective shared_archive boundary above
     # still excludes actual observer/archive transcripts from ordinary proofs.
-    if (provider=='connect' and not anchor and not shared_archive and not search_overview
+    if (provider=='connect' and not moizvonki_timeline and not anchor and not shared_archive and not search_overview
             and not history_merge and not paired_history and len(history_members)==1
             and (group_jid(conversation) or dialog.get('customer_kind') in ('contact',''))
             and requested_route==history_scope['canonical_route']):
@@ -2375,7 +2390,7 @@ def history(profile,provider,lead_id,channel='',conversation='',before=None,anch
                 fast_scope['independent_read_scope']=group_scope_key(tenant,requested_route,group_channels)
         elif 'connect' in enabled_providers(profile):
             fast_scope['independent_read_scope']=scope_key(tenant,requested_route)
-    return {**fast_scope,**operator_timeline,**shared_reminder_timeline,**internal_comment_timeline,**case_timeline,**ai_activity,
+    return {**fast_scope,**operator_timeline,**moizvonki_timeline,**shared_reminder_timeline,**internal_comment_timeline,**case_timeline,**ai_activity,
             **({'group_read_targets':group_read_targets} if group_read_targets else {}),
             'dialog':dialog,'history_scope':history_scope,'anchor_message_id':anchor_target,'read_through_message_id':str(read_through['id']) if read_through else None,'messages':[_message(r, group=dialog.get('customer_kind') == 'group', participant_names=participant_names,employee_participants=employee_participants,
                                          contact_name=dialog.get('customer_name') if dialog.get('customer_kind') == 'contact' else '',
