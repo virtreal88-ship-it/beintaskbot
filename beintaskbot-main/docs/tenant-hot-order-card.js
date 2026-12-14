@@ -226,7 +226,7 @@
     const stateBadge=node('span',undefined,'order-status');
     stateBadge.classList.add('task-priority-badge');
     stateBadge.append(statusSelect);
-    heading.append(node('h2',title),stateBadge);actions.append(save,menu,dismiss);head.append(heading,actions);
+    heading.append(node('h2',title),stateBadge);actions.append(menu,save,dismiss);head.append(heading,actions);
     const tabs=node('div',undefined,'task-detail-tabs'), main=node('div',undefined,'order-panel'),
       panel=node('div',undefined,'order-panel'),products=node('div',c.productsPending,'order-panel'), status=node('p',c.loading,'notice show');
     main.tabIndex=0;
@@ -292,7 +292,9 @@
         }),null,{signal}):null;
         dialogue=window.tenantDealDialogue?.mount({panel,chat:node('div'),modal,source:detail.deal?.source,
           id:detail.deal?.id,member:options.member,current:alive,api:(url,opts)=>request(url,null,opts),loadRelated:loadDialogs,
-          legacyChat,readDirectHistory});
+          legacyChat,readDirectHistory,crmContact:()=>detail.contact&&{
+            name:detail.contact.label,phone:detail.order.phone
+          }});
         if(!dialogue)panel.replaceChildren(node('p',c.noDialogs));
       }else panel.dispatchEvent(new CustomEvent('deal-pane-changed',{detail:{selected:page}}));
     }
