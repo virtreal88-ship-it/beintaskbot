@@ -1,5 +1,6 @@
 """Fail-closed deployment-managed connector, scoped to one pilot workspace."""
 from dataclasses import dataclass
+from functools import lru_cache
 import json
 import os
 import re
@@ -22,6 +23,28 @@ class Pilot:
     az: bool
 
 
+def operator_secret():
+    ciphertext=os.environ.get('BEINONE_MOIZVONKI_SECRET','')
+    if not ciphertext:
+        return {}
+    return _open_operator_secret(ciphertext)
+
+
+@lru_cache(maxsize=1)
+def _open_operator_secret(ciphertext):
+    # Fail closed for an installed but malformed sealed envelope. Never log
+    # this object, its encoding, or the secret used to decrypt it.
+    from tenant_platform_core import _fernet
+    try:
+        reply=json.loads(_fernet().decrypt(ciphertext.encode()))
+        if (set(reply)=={'username','api_key','proof'}
+                and all(isinstance(v,str) and 0<len(v)<=254 for v in reply.values())):
+            return reply
+    except Exception:
+        pass
+    return None
+
+
 def pilot():
     try:
         raw = json.loads(os.environ.get('BEINONE_MOIZVONKI_PILOT', 'null'))
@@ -35,7 +58,10 @@ def pilot():
                 or api != 'https://' + host + '/api/v1'):
             return None
         account=raw.get('account','')
-        username=os.environ.get('BEINONE_MOIZVONKI_API_USER','').strip() or raw.get('username')
+        secret=operator_secret()
+        if secret is None:
+            return None
+        username=secret.get('username') or os.environ.get('BEINONE_MOIZVONKI_API_USER','').strip() or raw.get('username')
         if (not isinstance(account, str) or (account and not re.fullmatch(r'[1-9][0-9]{0,18}',account))
                 or not isinstance(raw['digest'], str) or not re.fullmatch(r'[0-9a-f]{64}', raw['digest'])
                 or not isinstance(username, str) or not 0 < len(username) <= 254
