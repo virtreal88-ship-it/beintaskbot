@@ -64,7 +64,7 @@
     [data-zernio-direct] #operatorCompanyPanel [data-zernio-create-actions] button{margin:0}
     [data-zernio-direct] .zernio-internal-comment{display:flex;align-items:flex-end;gap:7px;padding:6px 10px;border-top:1px solid var(--line);background:var(--card)}
     [data-zernio-direct] [data-zernio-compose-footer] .operator-accept-action,
-    [data-zernio-direct] [data-zernio-compose-footer] .operator-accept-action>button{
+    [data-zernio-direct] [data-zernio-compose-footer] .operator-accept-action>button:not(.primary){
       background:transparent;box-shadow:none
     }
     [data-zernio-direct] .zernio-internal-comment[hidden]{display:none}
@@ -731,6 +731,7 @@
       view.selectComment(false);
     }
     view.workButton.hidden=!view.action;
+    view.workButton.classList.toggle('primary',view.action==='start');
     view.workButton.disabled=!!(view.pending||view.mutating);
     view.workBar.hidden=!view.action;
     view.workBar.style.display=view.action?'':'none';
