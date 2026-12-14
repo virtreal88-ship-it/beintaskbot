@@ -87,8 +87,11 @@ class TenantPolicyTests(unittest.TestCase):
         self.assertTrue(policy.allows('employees'))
         self.assertTrue(policy.allows_action('employees','manage'))
 
-    def test_master_only_has_hot_orders_and_worker_no_deals(self):
-        policy=TenantPolicy(profile('master'))
+    def test_master_needs_order_view_grant_and_worker_has_no_deals(self):
+        master = profile('master')
+        self.assertFalse(TenantPolicy(master).allows('hot_orders'))
+        master['workflow']['policies'][0]['value']['20']['native_crm_actions'] = {'hot_orders': {'view': True}}
+        policy = TenantPolicy(master)
         self.assertTrue(policy.allows('hot_orders'))
         self.assertFalse(policy.allows('deals'))
         self.assertFalse(policy.allows('tasks'))

@@ -18,7 +18,7 @@
   const labels=()=>completionLabels[window.tenantI18n?.language]||completionLabels.az;
   const key=()=>`crm-hot-completion:${profile.tenant_id}:${profile.telegram_id}`;
   const notice=(id,text)=>{$(id).textContent=text||'';$(id).classList.toggle('show',!!text);};
-  const canReview=()=>capabilities.modules?.hot_orders&&['owner','admin'].includes(profile?.role);
+  const canReview=()=>capabilities.modules?.hot_orders&&capabilities.actions?.hot_orders?.update===true;
   async function api(url,data) {
     const response=await fetch(url,{credentials:'same-origin',cache:'no-store',...(data?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)}:{})});
     const body=await response.json();if(!response.ok||!body.success){const error=Error(body.error||'Sorğu alınmadı.');error.status=response.status;throw error;}return body;

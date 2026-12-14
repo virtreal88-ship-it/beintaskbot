@@ -5,7 +5,7 @@ import json
 from pathlib import Path
 from types import SimpleNamespace
 import unittest
-from unittest.mock import Mock, MagicMock
+from unittest.mock import Mock, MagicMock, patch
 
 from tenant_policy import TenantPolicy
 import tenant_hot_order_api as hot_order_api
@@ -23,6 +23,10 @@ def load(name, namespace, exclude):
 
 class QueueTests(unittest.TestCase):
     def setUp(self):
+        import tenant_order_deal_links
+        recheck = patch.object(tenant_order_deal_links, 'read_access_profile')
+        self.addCleanup(recheck.stop)
+        recheck.start().side_effect = lambda cur, tenant, actor, lock: self.profile
         self.connect=MagicMock();self.conn=self.connect.return_value.__enter__.return_value
         self.cur=self.conn.cursor.return_value.__enter__.return_value
         self.service=load('tenant_hot_orders',{'_connect':self.connect,'ensure_hot_order_schema':Mock()},
@@ -73,11 +77,12 @@ class QueueTests(unittest.TestCase):
         self.service.list_orders(fixtures.person(),limit=9999,offset=-1)
         calls=self.cur.execute.call_args_list
         for call in calls:
-            self.assertIn('tenant_id=%s::uuid',call.args[0]);self.assertIn('service_id=ANY(%s)',call.args[0])
-            self.assertEqual(call.args[1][:5],['company-a',20,20,20,['repair']])
+            self.assertIn('tenant_id=%s::uuid',call.args[0]);self.assertNotIn('service_id=ANY(%s)',call.args[0])
+            self.assertEqual(call.args[1][:1],['company-a'])
         self.assertEqual(calls[-1].args[1][-2:],[100,0])
 
     def test_claim_locks_and_updates_tenant_and_prior_status(self):
+        self.profile=fixtures.person()
         claimed={**self.order,'status':'claimed','claimed_by':20}
         self.cur.fetchone.side_effect=[self.order,claimed]
         result=self.service.change_order(fixtures.person(),order_id=self.order['id'],action='claim')
@@ -101,7 +106,7 @@ class QueueTests(unittest.TestCase):
     def test_server_actions_follow_status_and_rights(self):
         policy=self.service.authorize(fixtures.person())
         result=self.service.public_row(self.order,policy)
-        self.assertEqual(result['actions'],{'claim':True,'cancel':False,'release':False,'complete':False,'approve':False,'reject':False,'delete':False})
+        self.assertEqual(result['actions'],{'claim':True,'cancel':True,'release':False,'complete':False,'approve':False,'reject':False,'delete':False})
         self.assertEqual(result['service_name'],'Təmir')
         result=self.service.public_row({**self.order,'status':'claimed','claimed_by':20},policy)
         self.assertEqual(result['actions'],{'claim':False,'cancel':True,'release':True,'complete':True,'approve':False,'reject':False,'delete':False})
@@ -190,7 +195,7 @@ class ApiTests(unittest.IsolatedAsyncioTestCase):
         self.create.assert_called_once_with(self.profile,data)
 
     async def test_closed_page_rejects_even_get(self):
-        self.profile=fixtures.person();self.profile['permissions']=[]
+        self.profile=fixtures.person();self.profile['workflow']['policies']['members'].clear()
         self.assertEqual((await self.request(method='GET'))['status'],403);self.list.assert_not_called()
 
     async def test_storage_failure_is_generic_and_no_customer_details_are_logged(self):

@@ -77,6 +77,8 @@ class TenantPolicy:
         return allows_owned_resource(actor, resource_metadata(resource), scope)
 
     def allows(self, module: str) -> bool:
+        if module == 'hot_orders':
+            return HotOrderPolicy(self).allowed('view')
         # Coarse callers cannot establish row/source scope. A module using the
         # matrix must go through resource-aware routes, never a legacy shortcut.
         if self.profile.get('role') != 'owner' and self.has_scoped_access(module):
@@ -99,7 +101,7 @@ class TenantPolicy:
             return self.profile.get('role') != 'master' and ('night_report' in set(self.profile.get('permissions') or []) or self.legacy_allows('ai_agents'))
         if module == 'ai_agents':
             return self.profile.get('role') == 'admin' and self.member_settings.get('ai_agents_manage') is True
-        if self.profile.get('role') == 'master' and module != 'hot_orders':
+        if module == 'hot_orders' or self.profile.get('role') == 'master':
             return False
         if self.profile.get('role') in {'worker', 'operator'} and module in {'deals', 'customers'}:
             return False
@@ -140,12 +142,15 @@ class TenantPolicy:
         # Native CRM CRUD overrides are independent of legacy module grants.
         # In particular, changing native delete must not revoke Kommo access or
         # convert a broad membership grant. Explicit false wins over :manage.
-        if module in {'tasks', 'deals', 'customers'} and action in {'view', 'create', 'update', 'delete'}:
+        if module in {'tasks', 'deals', 'customers', 'hot_orders'} and action in {'view', 'create', 'update', 'delete'}:
             native = self.member_settings.get('native_crm_actions', {})
             values = native.get(module, {}) if isinstance(native, dict) else {}
             override = values.get(action) if isinstance(values, dict) else None
             if type(override) is bool:
                 return override
+        if module == 'hot_orders':
+            # A historical order module/role grant never implied tenant-wide CRUD.
+            return False
         permissions = set(self.profile.get('permissions') or [])
         action_grants = {f'{module}:{item}' for item in allowed_actions}
         if module in permissions and not (permissions & action_grants):
@@ -327,6 +332,7 @@ class TenantPolicy:
     def public_capabilities(self) -> dict:
         from tenant_member_access import page_capabilities, action_capabilities
         modules = {key: self.allows(key) for key in ROLE_PERMISSIONS['owner']}
+        modules['hot_orders'] = self.allows_action('hot_orders', 'view')
         finance_scope = self.action_scope('finance', 'view')
         if finance_scope is not None:
             modules['finance'] = finance_scope != 'none'

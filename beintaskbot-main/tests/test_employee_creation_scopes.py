@@ -138,7 +138,7 @@ def test_ai_inheritance_is_evaluated_without_copying_creator_admin_flags(monkeyp
     assert not TenantPolicy(fresh).legacy_allows('ai_agents')
 
 
-def test_hot_order_defaults_and_approval_bypass_cannot_be_delegated(monkeypatch):
+def test_legacy_order_defaults_do_not_grant_or_delegate_crud(monkeypatch):
     from tenant_employee_policy import delegated_permissions_allowed
     from tenant_hot_order_policy import HotOrderPolicy
     monkeypatch.setenv('TENANT_SCOPED_ACCESS_ENABLED','true')
@@ -146,7 +146,7 @@ def test_hot_order_defaults_and_approval_bypass_cannot_be_delegated(monkeypatch)
     settings=p['workflow']['policies'][0]['value']['2'];settings['hot_order_create']=False
     p['workflow']['policies'].append({'policy_key':'hot_orders','value':{'create_roles':['manager']}})
     assert not HotOrderPolicy(TenantPolicy(p)).allowed('create')
-    assert HotOrderPolicy(TenantPolicy({**p,'telegram_id':3})).allowed('create')
+    assert not HotOrderPolicy(TenantPolicy({**p,'telegram_id':3})).allowed('create')
     assert not delegated_permissions_allowed(p,['hot_orders'],role='manager')
     settings['hot_order_create']=True;settings['hot_order_completion_requires_admin']=True
     p['workflow']['policies'][-1]['value']['completion_requires_admin']=False

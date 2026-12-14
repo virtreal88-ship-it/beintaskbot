@@ -31,7 +31,7 @@ def _target(source, task_id):
 def _eligible(cur, profile, route, *, write=False):
     source, task_id = route
     if source == 'order':
-        from tenant_hot_order_card import _editable, _visible
+        from tenant_hot_order_card import _visible
         from tenant_order_deal_links import current
         fresh, order_policy = current(cur,profile)
         tenant, actor = operator._tenant(fresh), int(fresh['telegram_id'])
@@ -40,7 +40,7 @@ def _eligible(cur, profile, route, *, write=False):
                 or fresh.get('tenant_status') != 'active' or not policy.allows_action('operator_data','view')):
             raise operator.OperatorError('Данные компании недоступны.',403)
         row = _visible(cur,order_policy,task_id,lock=write)
-        return tenant, actor, policy, row, _editable(order_policy,row)
+        return tenant, actor, policy, row, order_policy.can_edit(row)
     if source == 'kommo':
         from tenant_task_operator_kommo import eligible
         return eligible(cur,profile,task_id,write=write)

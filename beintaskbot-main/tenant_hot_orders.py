@@ -25,9 +25,9 @@ def identity(value: object) -> str:
         raise TenantHotOrderError('Sorğu ID-si düzgün deyil.') from None
 
 
-def authorize(profile: dict) -> HotOrderPolicy:
+def authorize(profile: dict, action='view') -> HotOrderPolicy:
     policy = HotOrderPolicy(TenantPolicy(profile))
-    if not profile.get('tenant_id') or not profile.get('telegram_id') or not policy.policy.allows('hot_orders'):
+    if not profile.get('tenant_id') or not profile.get('telegram_id') or not policy.allowed(action):
         raise TenantHotOrderError('İsti sifarişlər üçün icazəniz yoxdur.', 403)
     return policy
 
@@ -46,8 +46,7 @@ def public_row(row: dict, policy: HotOrderPolicy | None = None) -> dict:
         result['actions'] = {'claim':policy.can_claim(row), 'cancel':policy.can_cancel(row),
             'complete':policy.can_complete(row),'approve':policy.can_review(row),'reject':policy.can_review(row),
             'delete':policy.can_delete(row),
-            'release':bool(policy.owns_tenant(row) and row.get('status') == 'claimed' and
-                           row.get('claimed_by') == policy.policy.profile.get('telegram_id'))}
+            'release':policy.can_release(row)}
         result['service_name'] = next((service['name'] for service in policy.settings.get('services', [])
                                        if service['id'] == row.get('service_id')), row.get('service_id',''))
     result['reward_amount'] = format(Decimal(int(result.pop('reward_minor', 0)))/100, '.2f')
@@ -64,9 +63,7 @@ def audit(cur, profile: dict, order_id: str, action: str) -> None:
 
 
 def create_order(profile: dict, data: dict) -> dict:
-    policy = authorize(profile)
-    if not policy.allowed('create'):
-        raise TenantHotOrderError('Sifariş yaratmaq üçün icazəniz yoxdur.', 403)
+    policy = authorize(profile, 'create')
     payload = {}
     linked_customer = 'customer' in data
     for key, maximum, required in [('service_id',80,True),('client_name',120,not linked_customer),('description',8000,True),
@@ -101,20 +98,17 @@ def create_order(profile: dict, data: dict) -> dict:
     with _connect() as conn:
         ensure_hot_order_schema(conn)
         with conn.cursor() as cur:
-            if deal or linked_customer or 'price_minor' in payload or 'responsible_id' in payload:
-                from tenant_order_deal_links import current, require_deal
-                fresh, policy = current(cur, profile)
-                if not policy.allowed('create'):
-                    raise TenantHotOrderError('Sifariş yaratmaq üçün icazəniz yoxdur.',403)
-                if deal:
-                    deal_row, writable = require_deal(cur, fresh, deal, update=True)
-                    if not writable:
-                        raise TenantHotOrderError('İcazə yoxdur.',403)
-                if payload['service_id'] not in {item['id'] for item in policy.services()}:
-                    raise TenantHotOrderError('Aktiv xidmət seçin.')
+            from tenant_order_deal_links import current, require_deal
+            fresh, policy = current(cur, profile, action='create')
+            if deal:
+                deal_row, writable = require_deal(cur, fresh, deal, update=True)
+                if not writable:
+                    raise TenantHotOrderError('İcazə yoxdur.', 403)
+            if payload['service_id'] not in {item['id'] for item in policy.services()}:
+                raise TenantHotOrderError('Aktiv xidmət seçin.')
             if 'responsible_id' in payload:
                 from tenant_hot_order_card import verify_responsible
-                verify_responsible(cur,tenant,payload['responsible_id'])
+                verify_responsible(cur, tenant, payload['responsible_id'])
             customer = {}
             if linked_customer:
                 from tenant_hot_order_card import resolve_customer
@@ -156,19 +150,16 @@ def create_order(profile: dict, data: dict) -> dict:
 def list_orders(profile: dict, *, limit: int = 50, offset: int = 0, approvals_only: bool = False, order_id=None) -> dict:
     policy = authorize(profile)
     limit, offset = max(1, min(int(limit), 100)), max(0, min(int(offset), 100000))
-    tenant, user = str(profile['tenant_id']), int(profile['telegram_id'])
+    tenant = str(profile['tenant_id'])
     where, values = 'tenant_id=%s::uuid AND archived_at IS NULL', [tenant]
     if order_id is not None:
         where += ' AND id=%s::uuid'
         values.append(identity(order_id))
     if approvals_only:
-        if not policy.policy.privileged:
-            raise TenantHotOrderError('Təsdiq üçün icazəniz yoxdur.',403)
-        where += " AND status='submitted'"
-    if not policy.policy.privileged:
-        services = [row['id'] for row in policy.services() if policy.allowed('claim') and policy.matches_service(row['id'])]
-        where += " AND (created_by=%s OR claimed_by=%s OR responsible_id=%s OR (status='open' AND responsible_id IS NULL AND service_id=ANY(%s)))"
-        values += [user, user, user, services]
+        if not policy.allowed('update'):
+            raise TenantHotOrderError('Təsdiq üçün icazəniz yoxdur.', 403)
+        where += " AND status='submitted' AND claimed_by IS DISTINCT FROM %s"
+        values.append(profile['telegram_id'])
     with _connect() as conn:
         ensure_hot_order_schema(conn)
         with conn.cursor() as cur:
@@ -192,9 +183,7 @@ def delete_order(profile: dict, order_id: str) -> dict:
             fresh = read_access_profile(cur, tenant, actor, lock=True)
             if not fresh:
                 raise TenantHotOrderError('Sifarişi silmək üçün icazəniz yoxdur.', 403)
-            policy = authorize(fresh)
-            if not policy.can_delete({'tenant_id':tenant}):
-                raise TenantHotOrderError('Sifarişi yalnız şirkətin sahibi silə bilər.', 403)
+            authorize(fresh, 'delete')
             cur.execute('''SELECT archived_at FROM saas_hot_orders
                 WHERE tenant_id=%s::uuid AND id=%s::uuid FOR UPDATE''', (tenant,order_id))
             row = cur.fetchone()
@@ -210,21 +199,23 @@ def delete_order(profile: dict, order_id: str) -> dict:
 
 
 def change_order(profile: dict, *, order_id: str, action: str) -> dict:
-    policy = authorize(profile)
     if action not in {'claim','release','cancel','delete'}:
         raise TenantHotOrderError('Əməliyyat düzgün deyil.')
     order_id = identity(order_id)
     if action == 'delete':
         return delete_order(profile, order_id)
     tenant, user = str(profile['tenant_id']), int(profile['telegram_id'])
+    from tenant_order_deal_links import current
+
     with _connect() as conn:
         ensure_hot_order_schema(conn)
         with conn.cursor() as cur:
+            fresh, policy = current(cur, profile, action='update')
             # Serializes claims. A second employee sees the committed status,
             # not a stale pre-check. All checks/writes remain in this tenant.
             cur.execute('SELECT * FROM saas_hot_orders WHERE tenant_id=%s::uuid AND id=%s::uuid FOR UPDATE', (tenant,order_id))
             row = cur.fetchone()
-            if not row or not policy.can_view(row):
+            if not row or not policy.owns_tenant(row):
                 raise TenantHotOrderError('Sifariş tapılmadı.', 404)
             if action == 'claim' and row['status'] == 'claimed' and row['claimed_by'] == user:
                 return public_row(row, policy)
@@ -232,8 +223,7 @@ def change_order(profile: dict, *, order_id: str, action: str) -> dict:
                 permitted = policy.can_claim(row)
                 target, claimant = 'claimed', user
             elif action == 'release':
-                # Creator cannot force an accepted order back to the queue.
-                permitted = row['status'] == 'claimed' and row['claimed_by'] == user
+                permitted = policy.can_release(row)
                 target, claimant = 'open', None
             else:
                 permitted = policy.can_cancel(row)
@@ -248,6 +238,6 @@ def change_order(profile: dict, *, order_id: str, action: str) -> dict:
             result = cur.fetchone()
             if not result:
                 raise TenantHotOrderError('Sifariş artıq dəyişib.', 409)
-            audit(cur, profile, order_id, action)
+            audit(cur, fresh, order_id, action)
         conn.commit()
     return public_row(result, policy)

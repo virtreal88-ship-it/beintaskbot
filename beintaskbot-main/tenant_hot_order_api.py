@@ -24,10 +24,13 @@ def handler(context: HotOrderApiContext) -> Callable:
         headers = {"Cache-Control": "no-store"}
         try:
             profile = context.member(request)
-            if not profile or not context.policy(profile).allows("hot_orders"):
+            if not profile:
                 return web.json_response(
                     {"success": False, "error": "İcazə yoxdur."}, status=403, headers=headers)
+            policy = context.policy(profile)
             if request.method == "GET":
+                if not policy.allows("hot_orders"):
+                    raise context.hot_order_error("İcazə yoxdur.", 403)
                 query = request.rel_url.query
                 if query.get("relation") or any(key in query for key in ("order_id","expected_tenant_id","expected_user_id")):
                     if (query.get("expected_tenant_id") != str(profile["tenant_id"])
@@ -71,6 +74,9 @@ def handler(context: HotOrderApiContext) -> Callable:
                     {"success": False, "error": "Kabinet dəyişib. Səhifəni yeniləyin."},
                     status=409, headers=headers)
             action = data.get("action")
+            required = {"create": "create", "delete": "delete"}.get(action, "update") if isinstance(action, str) else "update"
+            if not policy.allows_action("hot_orders", required):
+                raise context.hot_order_error("İcazə yoxdur.", 403)
             if action == "create":
                 order = await asyncio.to_thread(context.create_order, profile, data)
             elif action == "link_deal":

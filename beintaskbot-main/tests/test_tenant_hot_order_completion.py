@@ -2,13 +2,17 @@
 import hashlib
 import json
 import unittest
-from unittest.mock import Mock,MagicMock
+from unittest.mock import Mock,MagicMock,patch
 import test_tenant_hot_orders as loaders
 import test_tenant_hot_order_policy as fixtures
 
 
 class CompletionTests(unittest.TestCase):
     def setUp(self):
+        import tenant_order_deal_links
+        recheck = patch.object(tenant_order_deal_links, 'read_access_profile')
+        self.addCleanup(recheck.stop)
+        recheck.start().side_effect = lambda cur, tenant, actor, lock: self.profile
         self.connect=MagicMock();self.conn=self.connect.return_value.__enter__.return_value
         self.cur=self.conn.cursor.return_value.__enter__.return_value
         base=loaders.load('tenant_hot_orders',{'_connect':self.connect,'ensure_hot_order_schema':Mock()},
@@ -38,10 +42,10 @@ class CompletionTests(unittest.TestCase):
         self.profile['workflow']['policies']['hot_orders']['completion_requires_admin']=False
         self.command('completed');self.assertEqual(self.cur.execute.call_args_list[3].args[1][0],'completed')
 
-    def test_member_override_wins(self):
+    def test_retired_member_override_has_no_effect(self):
         self.profile['workflow']['policies']['hot_orders']['completion_requires_admin']=False
         self.profile['workflow']['policies']['members']['20']['hot_order_completion_requires_admin']=True
-        self.command();self.assertEqual(self.cur.execute.call_args_list[3].args[1][0],'submitted')
+        self.command('completed');self.assertEqual(self.cur.execute.call_args_list[3].args[1][0],'completed')
 
     def test_empty_result_and_rejection_reason_fail_before_database(self):
         self.profile=fixtures.person('owner')
@@ -58,11 +62,12 @@ class CompletionTests(unittest.TestCase):
     def test_foreign_company_and_employee_review_denied(self):
         self.cur.fetchone.side_effect=[{**self.row,'tenant_id':'foreign'}]
         with self.assertRaises(ValueError):self.module.completion_command(self.profile,self.data)
+        self.cur.fetchone.side_effect=[{**self.row,'status':'submitted'},None]
         with self.assertRaises(ValueError):self.module.completion_command(self.profile,{**self.data,'action':'approve'})
         self.conn.commit.assert_not_called()
 
     def test_approve_and_return_preserve_claimant_and_result(self):
-        self.profile=fixtures.person('owner');self.row['status']='submitted';self.row['result_text']='Result'
+        self.profile=fixtures.person('owner');self.row['status']='submitted';self.row['claimed_by']=21;self.row['result_text']='Result'
         for action,status in [('approve','completed'),('reject','claimed')]:
             self.data.update(action=action,reason='Rework')
             self.cur.fetchone.side_effect=[self.row,None,{**self.row,'status':status}]
@@ -89,9 +94,10 @@ class CompletionTests(unittest.TestCase):
         with self.assertRaises(RuntimeError):self.module.completion_command(self.profile,self.data)
         self.conn.commit.assert_not_called()
 
-    def test_approval_listing_is_admin_only_and_scoped_before_pagination(self):
+    def test_approval_listing_requires_update_and_scoped_before_pagination(self):
         base=loaders.load('tenant_hot_orders',{'_connect':self.connect,'ensure_hot_order_schema':Mock()},
                           {'tenant_platform','tenant_hot_order_schema'})
+        self.profile['workflow']['policies']['members']['20']['native_crm_actions']['hot_orders']['update']=False
         with self.assertRaises(ValueError):base.list_orders(self.profile,approvals_only=True)
         self.cur.fetchone.return_value={'total':0};self.cur.fetchall.return_value=[]
         base.list_orders(fixtures.person('owner'),approvals_only=True)
