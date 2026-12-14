@@ -163,8 +163,16 @@ def list_orders(profile: dict, *, limit: int = 50, offset: int = 0, approvals_on
     with _connect() as conn:
         ensure_hot_order_schema(conn)
         with conn.cursor() as cur:
-            cur.execute('SELECT count(*) AS total FROM saas_hot_orders WHERE ' + where, values)
-            total = int(cur.fetchone()['total'])
+            cur.execute("SELECT count(*) AS total, count(*) FILTER (WHERE status='open' "
+                        "AND claimed_by IS NULL) AS open_count FROM saas_hot_orders WHERE " + where, values)
+            counts = cur.fetchone()
+            total = int(counts['total'])
+            open_count = int(counts.get('open_count', 0))
+            if order_id is not None and not approvals_only:
+                cur.execute("""SELECT count(*) AS open_count FROM saas_hot_orders
+                    WHERE tenant_id=%s::uuid AND archived_at IS NULL AND status='open' AND claimed_by IS NULL""",
+                            (tenant,))
+                open_count = int(cur.fetchone()['open_count'])
             cur.execute('SELECT o.*, EXISTS(SELECT 1 FROM saas_hot_order_deal_links l '
                         'WHERE l.tenant_id=o.tenant_id AND l.order_id=o.id) AS has_deal, '
                         '(SELECT m.display_name FROM saas_tenant_members m '
@@ -172,7 +180,7 @@ def list_orders(profile: dict, *, limit: int = 50, offset: int = 0, approvals_on
                         'AS responsible_name FROM saas_hot_orders o WHERE ' + where +
                         ' ORDER BY created_at DESC,id DESC LIMIT %s OFFSET %s', [*values,limit,offset])
             rows = cur.fetchall()
-    return {'orders':[public_row(row, policy) for row in rows], 'total':total, 'limit':limit, 'offset':offset}
+    return {'orders':[public_row(row, policy) for row in rows], 'total':total, 'open_count':open_count, 'limit':limit, 'offset':offset}
 
 
 def delete_order(profile: dict, order_id: str) -> dict:

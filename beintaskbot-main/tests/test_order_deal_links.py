@@ -83,7 +83,14 @@ def test_create_and_replay_follow_exact_deal(deal_workspace, db):
     assert [r['id'] for r in read_deal(PROFILE,deal)['orders']] == [first['id']]
     relation = {'relation':'order','order_id':first['id']}
     assert links.read_relation(PROFILE,relation)['deal'] == deal
-    assert orders.list_orders(owner,order_id=first['id'])['orders'][0]['has_deal'] is True
+    another = orders.create_order(owner,command())
+    db.execute("UPDATE saas_hot_orders SET status='claimed',claimed_by=11 WHERE tenant_id=%s AND id=%s",
+               (A, another['id']))
+    db.commit()
+    page = orders.list_orders(owner,limit=1)
+    assert page['open_count'] == 1 and page['total'] == 2
+    focused = orders.list_orders(owner,order_id=first['id'])
+    assert focused['orders'][0]['has_deal'] is True and focused['open_count'] == 1
     with pytest.raises(orders.TenantHotOrderError,match='başqa sifariş') as conflict:
         orders.create_order(owner,{**data,'deal':other})
     assert conflict.value.status == 409
