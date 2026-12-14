@@ -8,7 +8,7 @@ function control(properties){
   const attributes=new Map();
   return {...properties,setAttribute(name,value){attributes.set(name,String(value));},getAttribute(name){return attributes.get(name)??null;}};
 }
-function fixture({provisional=false,automaticPhoto=false}={}){
+function fixture({provisional=false,automaticPhoto=false,linked=false}={}){
   const events={},calls=[],revoked=[],hosts=[],controls=new Map();let response,downloadClicks=0;
   const attachmentSelector='#chatRows [data-chat-attachment], [data-learning-chat] [data-chat-attachment], [data-support-dialog-history] [data-chat-attachment], .task-chat-transcript [data-linked-task-id][data-chat-attachment]';
   const rect=()=>({top:10,bottom:110,left:0,right:300,width:300,height:100});
@@ -31,7 +31,7 @@ function fixture({provisional=false,automaticPhoto=false}={}){
   class LocalURL extends URL{}LocalURL.createObjectURL=()=> 'blob:local';LocalURL.revokeObjectURL=url=>revoked.push(url);
   const env={Set,URL:LocalURL,URLSearchParams,Blob,AbortController,setTimeout,clearTimeout,innerWidth:390,innerHeight:780,
     document:{hidden:false,addEventListener:(name,fn)=>events[name]=fn,getElementById:id=>nodes[id],
-      querySelectorAll:selector=>{const live=hosts.filter(host=>host.isConnected);return selector==='[data-media-download]'?live.map(host=>controls.get(host).downloadButton):[attachmentSelector,'[data-chat-attachment]','#chatRows [data-chat-attachment]'].includes(selector)?live:[];},createElement:tag=>({tagName:tag.toUpperCase(),dataset:{},remove(){this.removed=true;},click(){downloadClicks++;}})},
+      querySelectorAll:selector=>{const live=hosts.filter(host=>host.isConnected);return selector==='[data-media-download]'?live.map(host=>controls.get(host).downloadButton):(selector===(linked?'.deal-linked-transcript [data-chat-attachment]':attachmentSelector)||['[data-chat-attachment]','#chatRows [data-chat-attachment]'].includes(selector))?live:[];},createElement:tag=>({tagName:tag.toUpperCase(),dataset:{},remove(){this.removed=true;},click(){downloadClicks++;}})},
     window:{addEventListener:(name,fn)=>events['window:'+name]=fn,tenantI18n:{t:key=>key==='mediaRetryAfter'?'Try again in {seconds} seconds.':key==='mediaBusy'?'Other attachments are loading. Try again when they finish.':''}},
     fetch:async(url,options)=>{if(url==='/api/platform/me')return {ok:true,json:async()=>({member:{tenant_id:'company',telegram_id:20}})};calls.push({url,options});return response();}};
   vm.runInNewContext(source,env);
@@ -44,6 +44,10 @@ function fixture({provisional=false,automaticPhoto=false}={}){
 }
 const flush=()=>new Promise(resolve=>setImmediate(resolve));
 (async()=>{
+  const linked=fixture({linked:true});
+  await linked.button.onclick();
+  assert.equal(linked.host.children[0].tagName,'IMG','linked deal transcript binds the existing media loader');
+  assert.match(linked.calls[0].url,/lead_id=1002.*channel_id=channel.*conversation_id=conversation/);
   let f=fixture();f.host.dataset.attachmentLeadId='1002';assert.equal(f.calls.length,0);await f.button.onclick();
   assert.equal(f.calls.length,1);assert.equal(f.calls[0].options.credentials,'same-origin');assert.equal(f.calls[0].options.cache,'no-store');assert.ok(f.calls[0].url.includes('message_id=message-id'));assert.ok(f.calls[0].url.includes('lead_id=1002'));
   assert.ok(!f.calls[0].url.includes('drive-'));assert.equal(f.host.children[0].tagName,'IMG');

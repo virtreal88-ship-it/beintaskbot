@@ -34,7 +34,7 @@ window.fetch=async(url,opts={})=>{
     payload={source:'cache',archive_key:'a'.repeat(64),archive_channel:'Old Kommo',
       messages:[{channel:'Old Kommo',direction:'incoming',external_id:'archive-message',body:'Saved Kommo history'}]};
   } else if(path.searchParams.get('relation')==='customer_dialogs'&&kommo){
-    payload={dialogs:[{provider:'connect',lead_id:42,channel_id:'channel',conversation_id:'chat',customer_name:'WhatsApp client'}]};
+    payload={dialogs:[{provider:'connect',lead_id:42,channel_id:'channel',conversation_id:'12025550123@s.whatsapp.net',customer_name:'WhatsApp client'}]};
   } else if(path.searchParams.get('relation')==='assignees'){
     payload={assignees:[{id:'17',label:'Executor'}]};
   } else if(path.pathname===apiPath) {
@@ -42,7 +42,8 @@ window.fetch=async(url,opts={})=>{
       contact:customer,company,editable:order.status==='open',has_deal:true};
   } else if(path.pathname.endsWith('/for-deal')){
     assert.equal(path.searchParams.get('deal_id'),kommo?'1234':deal.id);
-    const chat={provider:'connect',lead_id:42,channel_id:'channel',conversation_id:'chat',customer_name:'WhatsApp client'};
+    const chat={provider:'connect',lead_id:42,channel_id:'channel',conversation_id:kommo?'12025550123@s.whatsapp.net':'chat',
+      channel_name:'Support channel',customer_name:'WhatsApp client'};
     payload={result:{offline_read_only:kommo,dialogs:[chat,...(!kommo||duplicateKommo?
       [{provider:'kommo',lead_id:kommo?'1234':'3',channel_id:'',conversation_id:''}]:[])]}};
   }
@@ -128,7 +129,8 @@ const flush=()=>new Promise(resolve=>setImmediate(resolve));
   assert.match(document.querySelector('[data-order-dialog-pane]').textContent,/Saved Kommo history/);
   assert.equal(document.querySelector('[data-order-dialog-pane] textarea'),null);
   cards().find(item=>item.textContent.includes('WhatsApp')).click();await flush();
-  assert.equal(opened.conversation_id,'chat');
+  assert.equal(opened.conversation_id,'12025550123@s.whatsapp.net');
+  assert.match(cards().find(item=>item.textContent.includes('WhatsApp')).textContent,/Support channel.*\+12025550123/);
 
   historyDenied=true;
   await reopen();
