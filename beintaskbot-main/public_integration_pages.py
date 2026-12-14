@@ -14,6 +14,7 @@ def localized_page(request: web.Request, kind: str) -> web.FileResponse | None:
         ("site", "az"): "landing.html",
         ("site", "en"): "landing.html",
         ("site", "ru"): "landing.html",
+        ("privacy", "az"): "privacy-policy-az.html",
         ("privacy", "en"): "privacy-policy-en.html",
         ("privacy", "ru"): "privacy-policy.html",
     }
