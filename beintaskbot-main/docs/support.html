@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Support — BeinOne</title>
+  <link rel="icon" href="/app/favicon.ico?v=beinone" sizes="any">
+  <style>
+    body { margin: 0; background: #f1f6fb; color: #182136; font: 17px/1.7 system-ui, sans-serif; }
+    main { max-width: 860px; margin: 32px auto; padding: 32px; background: white; border-radius: 18px; }
+    h1 { line-height: 1.3; }
+    a { color: #126be9; }
+    [data-language] { display: none; }
+    html:lang(en) [data-language="en"], html:lang(az) [data-language="az"], html:lang(ru) [data-language="ru"] { display: block; }
+    @media (max-width: 600px) { main { margin: 0; padding: 22px; } }
+  </style>
+  <script>
+    const language = new URLSearchParams(location.search).get('lang');
+    const titles = { en: 'Support', az: 'Dəstək', ru: 'Поддержка' };
+    if (Object.hasOwn(titles, language)) {
+      document.documentElement.lang = language;
+      document.title = titles[language] + ' — BeinOne';
+    }
+  </script>
+</head>
+<body>
+  <main>
+    <div lang="en" data-language="en">
+      <a href="/?lang=en">BeinOne home</a>
+      <h1>Support</h1>
+      <p>Contact BeinSystems for help with BeinOne or the Kommo integration.</p>
+    </div>
+    <div lang="az" data-language="az">
+      <a href="/?lang=az">BeinOne ana səhifəsi</a>
+      <h1>Dəstək</h1>
+      <p>BeinOne və ya Kommo inteqrasiyası ilə bağlı kömək üçün BeinSystems ilə əlaqə saxlayın.</p>
+    </div>
+    <div lang="ru" data-language="ru">
+      <a href="/?lang=ru">На главную BeinOne</a>
+      <h1>Поддержка</h1>
+      <p>Обратитесь в BeinSystems за помощью с BeinOne или интеграцией Kommo.</p>
+    </div>
+    <ul>
+      <li><a href="mailto:n.qasimov@bein.az">n.qasimov@bein.az</a></li>
+      <li><a href="tel:+994502072240">+994 50 207 22 40</a></li>
+    </ul>
+  </main>
+</body>
+</html>

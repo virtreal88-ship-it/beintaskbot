@@ -28,7 +28,7 @@ class PublicIntegrationPagesTests(unittest.TestCase):
         self.assertIn('data-language="en"', connector)
         self.assertIn('href="#integrations"', crm)
         self.assertIn('data-i18n="crmFooter"', connector)
-        self.assertIn('href="/?lang=en" data-copy="support">Support</a>', crm)
+        self.assertIn('href="/support?lang=en" data-public-page="support"', crm)
         self.assertIn('data-site-language="en"', crm)
         self.assertIn('data-site-language="az"', crm)
         self.assertIn('data-site-language="ru"', crm)
@@ -57,6 +57,7 @@ class PublicIntegrationPagesTests(unittest.TestCase):
             ("site", "en", "landing.html"),
             ("site", "ru", "landing.html"),
             ("privacy", "en", "privacy-policy-en.html"),
+            ("support", "en", "support.html"),
             ("privacy", "ru", "privacy-policy.html"),
         ):
             with self.subTest(kind=kind, language=language):
