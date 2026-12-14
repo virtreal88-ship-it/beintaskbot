@@ -131,10 +131,12 @@ def get_contact(tenant_id: str, contact_id: str, *, actor_id=None, section=None,
                 from tenant_hot_order_policy import HotOrderPolicy
                 orders = []
                 if HotOrderPolicy(policy).allowed('view'):
-                    cur.execute("""SELECT id::text, 'order' AS kind, COALESCE(NULLIF(client_name,''), id::text) AS title
-                      FROM saas_hot_orders WHERE tenant_id=%s::uuid AND contact_id=%s::uuid
-                        AND archived_at IS NULL ORDER BY created_at DESC, id DESC""", (tenant_id,row['id']))
-                    orders = cur.fetchall()
+                    cur.execute("SELECT to_regclass('saas_hot_orders') IS NOT NULL AS available")
+                    if cur.fetchone()['available']:
+                        cur.execute("""SELECT id::text, 'order' AS kind, COALESCE(NULLIF(client_name,''), id::text) AS title
+                          FROM saas_hot_orders WHERE tenant_id=%s::uuid AND contact_id=%s::uuid
+                            AND archived_at IS NULL ORDER BY created_at DESC, id DESC""", (tenant_id,row['id']))
+                        orders = cur.fetchall()
                 return {'data': deals, 'tasks': tasks, 'orders': orders}
             if profile is not None:
                 policy = TenantPolicy(profile)
