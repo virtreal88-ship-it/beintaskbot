@@ -12,7 +12,7 @@ import aiohttp
 from aiohttp import web
 
 from tenant_moizvonki_calls import CallEventError, ingest
-from tenant_moizvonki_crm import pilot, playback_authority
+from tenant_moizvonki_crm import pilot, playback_authority, _contact_read
 from tenant_moizvonki_media import MediaUnavailable, RecordingCache, provider_action
 from tenant_moizvonki_provider import (ProviderAccessError, receive_finish, verify_callback, finish_event,
     recording_lookup_plan, verified_rest_finish, _read_json)
@@ -36,7 +36,8 @@ def ingest_confirmed(cfg,event):
     with _connect() as conn:
         _ensure_schema(conn)
         with conn.cursor() as cur:
-            return ingest(cur,tenant_id=cfg.tenant,connection_id=cfg.connection,event=event,azerbaijan=cfg.az)
+            return ingest(cur,tenant_id=cfg.tenant,connection_id=cfg.connection,event=event,azerbaijan=cfg.az,
+                          create_contact=True)
 
 
 def routes(member,logger):
@@ -113,6 +114,31 @@ def routes(member,logger):
             logger.error('Moizvonki webhook unavailable')
             return web.Response(status=503)
 
+    async def contact_calls(request):
+        cfg=pilot()
+        headers={'Cache-Control':'private, no-store'}
+        try:
+            if not cfg:
+                raise ProviderAccessError('not_available')
+            session=await asyncio.to_thread(require_read_session,request,member)
+            contact_id=str(UUID(request.match_info['contact_id']))
+            q=request.query
+            before=None
+            if 'before_at' in q or 'before_id' in q:
+                at=datetime.fromisoformat(q['before_at'])
+                if at.utcoffset() is None:
+                    raise ValueError('invalid cursor')
+                before=at,str(UUID(q['before_id']))
+            data=await asyncio.to_thread(_contact_read,cfg,session,contact_id,None,before)
+            if pilot()!=cfg:
+                raise ProviderAccessError('not_available')
+            return web.json_response({'success':True,**data},headers=headers)
+        except (ProviderAccessError,TenantLinearError,KeyError,ValueError,TypeError):
+            return web.Response(status=404,headers=headers)
+        except Exception:
+            logger.error('Moizvonki contact timeline unavailable')
+            return web.Response(status=503,headers=headers)
+
     async def audio(request):
         cfg=pilot()
         unavailable={'Cache-Control':'no-store'}
@@ -121,16 +147,22 @@ def routes(member,logger):
         try:
             session=await asyncio.to_thread(require_read_session,request,member)
             q=request.query
-            lead=int(q['lead_id'])
-            conversation=q['conversation_id']
-            if not 0<lead<2**63 or not 0<len(conversation)<=160:
-                return web.Response(status=404,headers=unavailable)
-            route={'provider':'connect','channel_id':str(UUID(q['channel_id'])),
-                   'conversation_id':conversation,'lead_id':lead}
             call_id=str(UUID(request.match_info['call_id']))
-            target=await asyncio.to_thread(playback_authority,cfg,session,route,call_id)
+            if 'contact_id' in q:
+                if any(k in q for k in ('lead_id','channel_id','conversation_id')):
+                    raise ProviderAccessError('not_available')
+                authorize,args=_contact_read,(cfg,session,str(UUID(q['contact_id'])),call_id)
+            else:
+                lead=int(q['lead_id'])
+                conversation=q['conversation_id']
+                if not 0<lead<2**63 or not 0<len(conversation)<=160:
+                    raise ProviderAccessError('not_available')
+                route={'provider':'connect','channel_id':str(UUID(q['channel_id'])),
+                       'conversation_id':conversation,'lead_id':lead}
+                authorize,args=playback_authority,(cfg,session,route,call_id)
+            target=await asyncio.to_thread(authorize,*args)
             item=await cache.get(cfg,target)
-            if (pilot()!=cfg or target!=await asyncio.to_thread(playback_authority,cfg,session,route,call_id)):
+            if (pilot()!=cfg or target!=await asyncio.to_thread(authorize,*args)):
                 return web.Response(status=404,headers=unavailable)
             if item is None:
                 return web.Response(status=404,headers=unavailable)
@@ -164,5 +196,6 @@ def routes(member,logger):
     return [
         ('POST','/api/platform/integrations/moizvonki/webhook',webhook),
         ('POST','/api/platform/integrations/moizvonki/direct-finish',direct),
+        ('GET','/api/platform/moizvonki/contacts/{contact_id:[0-9a-fA-F-]{36}}/calls',contact_calls),
         ('GET','/api/platform/moizvonki/calls/{call_id:[0-9a-fA-F-]{36}}/audio',audio),
     ]

@@ -77,6 +77,10 @@ def get_contact(tenant_id: str, contact_id: str, *, actor_id=None):
             if row:
                 from tenant_native_task_context import related_tasks
                 row['tasks']=related_tasks(cur,profile,contact_id=row['id'])
+                from tenant_moizvonki_crm import pilot
+                cfg=pilot()
+                if cfg and cfg.tenant==str(tenant_id):
+                    row['moizvonki_enabled']=True
             return row
 
 
@@ -282,8 +286,19 @@ def upsert_whatsapp_contact(cur, tenant_id: str, channel_id: str, conversation_i
               AND regexp_replace(phone,'[^0-9]','','g')=ANY(%s::text[])
             ORDER BY created_at,id LIMIT 2 FOR UPDATE""", (tenant_id, labels))
         matches = cur.fetchall()
-        if len(matches) > 1 or (matches and not adopt_by_phone):
+        if len(matches) > 1:
             return None
+        if matches and not adopt_by_phone:
+            # A previous verified call can establish this contact before a
+            # personal chat arrives. Do not relax other CRM link rules.
+            cur.execute("SELECT to_regclass('saas_moizvonki_calls') AS call_store")
+            if not (cur.fetchone() or {}).get('call_store'):
+                return None
+            cur.execute("""SELECT 1 FROM saas_moizvonki_calls
+                WHERE tenant_id=%s::uuid AND contact_id=%s::uuid AND customer_phone=%s LIMIT 1""",
+                (tenant_id, matches[0]['id'], '+' + number))
+            if not cur.fetchone():
+                return None
         row = matches[0] if matches else None
     if row is None:
         name = str(display_name or '').strip()[:180] or number

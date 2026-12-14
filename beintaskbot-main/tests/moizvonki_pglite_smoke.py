@@ -3,6 +3,7 @@
 Install @electric-sql/pglite in a temporary directory, then run:
 PGLITE_NODE_MODULES=/tmp/moiz-test/node_modules python tests/moizvonki_pglite_smoke.py
 """
+from contextlib import nullcontext
 import json
 import os
 from pathlib import Path
@@ -16,7 +17,8 @@ from uuid import uuid4
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from tenant_moizvonki_calls import CallEvent, contact_timeline, ingest, migrate
 from tenant_moizvonki_provider import callback_digest, receive_finish
-from tenant_moizvonki_crm import Pilot, timeline
+from tenant_moizvonki_crm import Pilot, timeline, _contact_read
+from tenant_moizvonki_provider import ProviderAccessError
 
 NOW = datetime(2026, 1, 5, 8, tzinfo=timezone.utc)
 
@@ -81,21 +83,35 @@ def run(cur):
         cur.execute("""INSERT INTO saas_crm_native_contacts(id,tenant_id,display_name,phone)
             VALUES (%s::uuid,%s::uuid,'fixture','050 123 45 67')""", (contact, tenant))
 
-    def put(tenant, event, source=connection):
+    def put(tenant, event, source=connection, *, create=False):
         cur.execute("BEGIN")
         try:
-            row = ingest(cur, tenant_id=tenant, connection_id=source, event=event, azerbaijan=True)
+            row = ingest(cur, tenant_id=tenant, connection_id=source, event=event, azerbaijan=True, create_contact=create)
         except BaseException:
             cur.execute("ROLLBACK")
             raise
         cur.execute("COMMIT")
         return row
 
-    first = put(tenant_a, fixture())
+    first = put(tenant_a, fixture(employee_ref="user:1"))
     second = put(tenant_b, fixture())
     from_other_connection = put(tenant_a, fixture(), other_connection)
     assert len({first["id"], second["id"], from_other_connection["id"]}) == 3
     assert first["matched"] and second["matched"]
+
+    new_phone = "+994501234569"
+    starter = fixture(external_id="new-call-customer", customer_phone=new_phone, customer_name="Synthetic Caller")
+    assert put(tenant_a, starter, create=True)["matched"]
+    assert not put(tenant_a, starter, create=True)["changed"]
+    assert put(tenant_a, fixture(external_id="second-call-customer", customer_phone=new_phone),
+               other_connection, create=True)["matched"]
+    cur.execute("SELECT count(*) AS n FROM saas_crm_native_contacts WHERE tenant_id=%s::uuid AND phone=%s",
+                (tenant_a, new_phone))
+    assert int(cur.fetchone()["n"]) == 1
+    cur.execute("SELECT display_name FROM saas_crm_native_contacts WHERE tenant_id=%s::uuid AND phone=%s", (tenant_a,new_phone))
+    assert cur.fetchone()["display_name"]=="Synthetic Caller"
+    cur.execute("DELETE FROM saas_moizvonki_calls WHERE customer_phone=%s", (new_phone,))
+    cur.execute("DELETE FROM saas_crm_native_contacts WHERE phone=%s", (new_phone,))
 
     # The documented webhook arrives without a preceding call.start.
     token = "isolated_test_callback_credential_only"
@@ -125,7 +141,7 @@ def run(cur):
     repeat = put(tenant_a, fixture())
     assert late == {"id": first["id"], "matched": True, "changed": True}
     assert repeat == {"id": first["id"], "matched": True, "changed": False}
-    assert not put(tenant_a, fixture(external_id="ambiguous"))["matched"]
+    assert not put(tenant_a, fixture(external_id="ambiguous"), create=True)["matched"]
     assert not put(tenant_a, fixture(external_id="unknown", customer_phone="+994501234568"))["matched"]
     cur.execute("DELETE FROM saas_crm_native_contacts WHERE id=%s::uuid", (duplicate,))
     older = put(tenant_a, fixture(external_id="delayed-older", occurred_at=NOW - timedelta(days=1)))
@@ -146,14 +162,50 @@ def run(cur):
     assert all("external_id" not in row and "customer_phone" not in row for row in p1["calls"])
 
     relations = ModuleType("tenant_dialog_crm_relations")
-    route = {"provider": "connect", "conversation_id": "test@s.whatsapp.net"}
+    ch1,ch2=str(uuid4()),str(uuid4())
+    route = {"provider": "connect", "conversation_id": "test@s.whatsapp.net", "channel_id":ch1}
+    other_route = {**route,"channel_id":ch2}
+    cur.execute("CREATE TABLE saas_dialog_source_members(tenant_id uuid,employee_id bigint,source_id uuid,provider text)")
+    cur.execute("CREATE TABLE saas_tenant_members(tenant_id uuid,telegram_id bigint,active boolean)")
+    cur.execute("CREATE TABLE saas_connect_channels(tenant_id uuid,connect_channel_id uuid,active boolean)")
+    for actor,channel in ((7,ch1),(8,ch2)):
+        cur.execute("INSERT INTO saas_dialog_source_members VALUES (%s::uuid,%s,%s::uuid,'connect')",(tenant_a,actor,channel))
+        cur.execute("INSERT INTO saas_tenant_members VALUES (%s::uuid,%s,true)",(tenant_a,actor))
+        cur.execute("INSERT INTO saas_connect_channels VALUES (%s::uuid,%s::uuid,true)",(tenant_a,channel))
+    other_call=put(tenant_a,fixture(external_id="colleague",employee_ref="user:2",recording_available=True))
+    mapping=json.dumps({"user:1":{"employee":7,"channel":ch1},"user:2":{"employee":8,"channel":ch2}})
+    core=ModuleType("tenant_platform_core")
+    class Connection:
+        def cursor(self):
+            return nullcontext(cur)
+    core._connect=lambda: nullcontext(Connection())
     relations._saved_dialog_contact = lambda *args: {"contact_id": contact_a}
     authority.locked_resource = lambda *args: {"id": contact_a, "phone":"050 123 45 67"}
     cfg = Pilot(tenant_a, connection, "999", "", "", "", ("test.example",), True)
-    with patch.dict(sys.modules, {authority.__name__: authority, relations.__name__: relations}):
+    authority.current_access=lambda _cur,_tenant,actor,*args: {"role":"owner" if actor==9 else "operator"}
+    with patch.dict(os.environ,{"BEINONE_MOIZVONKI_EMPLOYEE_ROUTES":mapping}), patch.dict(
+        sys.modules, {authority.__name__: authority, relations.__name__: relations, core.__name__:core}
+    ):
         visible = timeline(cur, cfg, 7, route, low=NOW, high=NOW+timedelta(hours=1))
         assert len(visible)==1 and visible[0]["id"]==first["id"]
-        assert len(timeline(cur,cfg,7,route,high=NOW))==1
+        assert timeline(cur,cfg,7,route,high=NOW)==[]
+        assert [x['id'] for x in timeline(cur,cfg,8,other_route)]==[other_call['id']]
+        assert timeline(cur,cfg,7,other_route)==[]
+        assert timeline(cur,cfg,8,route)==[]
+        owner={'tenant_id':tenant_a,'telegram_id':9}
+        employee={**owner,'telegram_id':7}
+        assert {x['id'] for x in _contact_read(cfg,owner,contact_a)['calls']} >= {first['id'],other_call['id']}
+        assert [x['id'] for x in _contact_read(cfg,employee,contact_a)['calls']]==[first['id']]
+        assert _contact_read(cfg,employee,contact_a,first['id'])=="fixture-1"
+        try:
+            _contact_read(cfg,employee,contact_a,other_call['id'])
+        except ProviderAccessError:
+            pass
+        else:
+            raise AssertionError("other employee playback was allowed")
+        cur.execute("UPDATE saas_tenant_members SET active=false WHERE telegram_id=7")
+        assert timeline(cur,cfg,7,route)==[]
+        assert _contact_read(cfg,employee,contact_a)['calls']==[]
         assert all(x["moizvonki_call"]["recording_available"] for x in visible)
         assert timeline(cur,cfg,7,dict(route,conversation_id="test@g.us"))==[]
         authority.locked_resource = lambda *args: None
@@ -163,7 +215,7 @@ def run(cur):
     cur.execute("SELECT tenant_id,contact_id FROM saas_moizvonki_calls WHERE id=%s::uuid", (first["id"],))
     assert cur.fetchone() == {"tenant_id": tenant_a, "contact_id": None}
     cur.execute("SELECT count(*)::int AS count FROM saas_moizvonki_calls")
-    assert cur.fetchone()["count"] == 7
+    assert cur.fetchone()["count"] == 8
 
 
 if __name__ == "__main__":
