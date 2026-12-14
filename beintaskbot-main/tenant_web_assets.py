@@ -5,6 +5,7 @@ from aiohttp import web
 
 ASSETS = (
     ('/assets/beinone-team-wallpaper.webp', 'assets/beinone-team-wallpaper.webp', 'public, max-age=604800, immutable'),
+    ('/assets/beinone-five-groups.webp', 'assets/beinone-five-groups.webp', 'public, max-age=604800, immutable'),
     ('/assets/tenant-search-inputs.js', 'tenant-search-inputs.js', 'no-cache'),
     ('/app/manifest.webmanifest', 'tenant-app.webmanifest', 'no-cache, no-store, must-revalidate, max-age=0'),
     ('/app/pwa-sw.js', 'tenant-app-pwa-sw.js', 'no-cache, no-store, must-revalidate, max-age=0'),
