@@ -298,6 +298,10 @@ class Routes(unittest.IsolatedAsyncioTestCase):
         expected |= {('HEAD', path) for method, path in EXPECTED_API if method == 'GET'}
         expected |= set(AI_API)
         expected.add(('POST','/api/platform/ai/support-tickets/description'))
+        expected |= {('POST','/api/platform/integrations/moizvonki/webhook'),
+                     ('POST','/api/platform/integrations/moizvonki/direct-finish'),
+                     ('GET','/api/platform/moizvonki/calls/{call_id}/audio'),
+                     ('HEAD','/api/platform/moizvonki/calls/{call_id}/audio')}
         expected |= set(MCP_API)
         expected |= {('HEAD',path) for method,path in MCP_API if method=='GET'}
         expected |= {('HEAD', path) for method, path in AI_API if method == 'GET'}

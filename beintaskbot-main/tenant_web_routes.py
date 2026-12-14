@@ -225,6 +225,8 @@ def feature_routes(context: TenantWebContext) -> list[tuple[str, str, Handler]]:
                     routes.append(public_reply)
     routes.extend(ai_agent_routes(context,message_updates=message_updates))
     routes.extend(learning_mcp_routes(context.member))
+    from tenant_moizvonki_api import routes as moizvonki_routes
+    routes.extend(moizvonki_routes(member, logger))
     return routes
 
 

@@ -3039,7 +3039,7 @@
         patchDirectDialogNames(latest,page,chat);
         let placed=false;
         const activityChanged=retainAiActivity(page,latest);
-        if(activityChanged||Array.isArray(latest.shared_reminder_events)||Array.isArray(latest.internal_comments)||Array.isArray(latest.case_created_events)){
+        if(retainMoizvonki(page,latest)||activityChanged||Array.isArray(latest.shared_reminder_events)||Array.isArray(latest.internal_comments)||Array.isArray(latest.case_created_events)){
           retainInternalComments(page,latest);
           retainSharedReminderEvents(page,latest);
           retainCaseCreatedEvents(page,latest);
@@ -3062,7 +3062,7 @@
       window.tenantChatSend?.reconcilePreview(chat,latest.messages||[]);
       if(Array.isArray(latest.group_read_targets))currentPage.group_read_targets=latest.group_read_targets;
       else delete currentPage.group_read_targets;
-      if(!added.length){const follow=atBottom(chat),top=chat.scrollTop;if(Array.isArray(latest.operator_events)||Array.isArray(latest.shared_reminder_events)||Array.isArray(latest.internal_comments)||Array.isArray(latest.case_created_events)||activityChanged){const anchor=follow?null:timelineViewportAnchor(chat),placed=placeOperatorEvents(chat,currentPage);setTimelineScroll(chat,follow?chat.scrollHeight:timelineScrollTop(top,anchor),placed);}if(Object.prototype.hasOwnProperty.call(latest,'read_through_message_id'))currentPage.read_through_message_id=latest.read_through_message_id;else delete currentPage.read_through_message_id;currentPage.dialog=latest.dialog||currentPage.dialog;rememberDialogPage(route,currentPage);if(!suppressRead&&atBottom(chat))void markDialogReadIfVisible(currentPage);return true;}
+      if(!added.length){const follow=atBottom(chat),top=chat.scrollTop;if(Array.isArray(latest.moizvonki_calls)||Array.isArray(latest.operator_events)||Array.isArray(latest.shared_reminder_events)||Array.isArray(latest.internal_comments)||Array.isArray(latest.case_created_events)||activityChanged){const anchor=follow?null:timelineViewportAnchor(chat),placed=placeOperatorEvents(chat,currentPage);setTimelineScroll(chat,follow?chat.scrollHeight:timelineScrollTop(top,anchor),placed);}if(Object.prototype.hasOwnProperty.call(latest,'read_through_message_id'))currentPage.read_through_message_id=latest.read_through_message_id;else delete currentPage.read_through_message_id;currentPage.dialog=latest.dialog||currentPage.dialog;rememberDialogPage(route,currentPage);if(!suppressRead&&atBottom(chat))void markDialogReadIfVisible(currentPage);return true;}
       const follow=atBottom(chat),oldTop=chat.scrollTop,anchor=follow?null:timelineViewportAnchor(chat);
       const empty=chat.textContent.trim()===t('emptyHistory');if(empty)chat.replaceChildren();
       chat.insertAdjacentHTML('beforeend',dialogMessageMarkup(added,route));
@@ -3653,7 +3653,44 @@
     page.ai_activity_events=next;
     return true;
   }
+  function retainMoizvonki(page,fresh,older=false){
+    if(!Array.isArray(fresh.moizvonki_calls))return false;
+    const rows=fresh.moizvonki_calls.filter(item=>/^[0-9a-f-]{36}$/i.test(item?.id||'')&&
+      Number.isFinite(timelineStamp(item.happened_at))&&['incoming','outgoing'].includes(item.moizvonki_call?.direction))
+      .map(item=>({id:'moizvonki:'+item.id,callId:item.id,kind:'moizvonki_call',at:item.happened_at,...item.moizvonki_call}));
+    const upperPageOldest=timelineStamp(fresh.messages?.[0]?.happened_at||fresh.messages?.[0]?.created_at);
+    const prior=page.moizvonkiTimeline||[];
+    const keep=older?prior:(rows.length?prior.filter(event=>fresh.next_before&&timelineStamp(event.at)<upperPageOldest):[]);
+    page.moizvonkiTimeline=[...new Map([...keep,...rows].map(event=>[event.id,event])).values()]
+      .sort(operatorEventOrder).slice(-500);
+    return Boolean(prior.length||rows.length);
+  }
+  function renderMoizvonkiCall(node,event,route){
+    const copies={ru:['Входящий звонок','Исходящий звонок','Пропущенный звонок','Запись','Запись недоступна'],
+      az:['Daxil olan zəng','Gedən zəng','Cavabsız zəng','Səs yazısı','Səs yazısı əlçatan deyil'],
+      en:['Incoming call','Outgoing call','Missed call','Recording','Recording unavailable']};
+    const copy=copies[i18n.language]||copies.en;
+    const seconds=Number.isInteger(event.duration_seconds)?event.duration_seconds:null;
+    node.firstElementChild.textContent=(event.status==='missed'&&event.direction==='incoming'?copy[2]:
+      (copy[event.direction==='outgoing'?1:0]+(event.status==='missed'?' · '+({ru:'без ответа',az:'cavab verilmədi',en:'unanswered'}[i18n.language]||'unanswered'):'')))+
+      (seconds>0?' · '+Math.floor(seconds/60)+':'+String(seconds%60).padStart(2,'0'):'')+' · Мои Звонки';
+    if(!event.recording_available){node.querySelector('[data-moiz-audio]')?.remove();return;}
+    if(node.querySelector('[data-moiz-audio]'))return;
+    const box=document.createElement('div'),button=document.createElement('button');
+    box.dataset.moizAudio='';button.type='button';button.textContent=copy[3];
+    box.append(button);node.insertBefore(box,node.lastElementChild);
+    button.addEventListener('click',()=>{
+      const q=new URLSearchParams({expected_tenant_id:String(member?.tenant_id||''),
+        expected_user_id:String(member?.telegram_id||''),channel_id:route.channel_id,
+        lead_id:route.lead_id,conversation_id:route.conversation_id});
+      const audio=document.createElement('audio');audio.controls=true;audio.preload='none';
+      audio.src='/api/platform/moizvonki/calls/'+encodeURIComponent(event.callId)+'/audio?'+q;
+      audio.addEventListener('error',()=>{box.textContent=copy[4];},{once:true});
+      box.replaceChildren(audio);void audio.play().catch(()=>{});
+    },{once:true});
+  }
   function retainOperatorEvents(page,fresh,{older=false}={}){
+    retainMoizvonki(page,fresh,older);
     retainAiActivity(page,fresh);
     retainInternalComments(page,fresh);
     retainSharedReminderEvents(page,fresh);
@@ -3718,6 +3755,7 @@
 
   function placeOperatorEvents(chat,page){
     retainAiActivity(page,page);
+    retainMoizvonki(page,page);delete page.moizvonki_calls;
     page.operator_events=boundedOperatorEvents(page,page.operator_events||[]);
     retainCaseCreatedEvents(page,page);
     delete page.case_created_events;delete page.case_created_events_omitted_at;
@@ -3731,7 +3769,7 @@
       delete page.internal_comments;delete page.internal_comments_omitted_at;
     }
     const comments=(page.internalCommentTimeline||[]).map(item=>({...item,id:'internal-comment:'+item.id,kind:'internal_comment'}));
-    const events=[...page.operator_events,...(page.ai_activity_events||[]),...(page.caseCreatedTimeline||[]),...(page.sharedReminderTimeline||[]),...comments].sort(operatorEventOrder);
+    const events=[...page.operator_events,...(page.ai_activity_events||[]),...(page.caseCreatedTimeline||[]),...(page.sharedReminderTimeline||[]),...(page.moizvonkiTimeline||[]),...comments].sort(operatorEventOrder);
     const omissions=[page.operator_events_omitted_at,page.sharedReminderOmission].map(timelineStamp).filter(Number.isFinite);
     const omission=omissions.length?Math.max(...omissions):NaN;
     if(!events.length&&!Number.isFinite(omission)&&!chat.querySelector('[data-operator-timeline-event]')){syncMessageDays(chat);return false;}
@@ -3764,7 +3802,9 @@
         close:{ru:'Диалог завершён',az:'Dialoq tamamlandı',en:'Dialog completed'},
         case_created:{ru:'Создано обращение',az:'Müraciət yaradıldı',en:'Support case created'}
       }[event.kind];
-      if(Object.hasOwn(aiActivityLabels,event.kind)){
+      if(event.kind==='moizvonki_call'){
+        renderMoizvonkiCall(node,event,page.dialog);
+      }else if(Object.hasOwn(aiActivityLabels,event.kind)){
         node.firstElementChild.textContent=aiActivityLabels[event.kind][({ru:0,az:1,en:2})[i18n.language]??2];
       }else if(event.kind==='internal_comment'){
         node.classList.add('operator-internal-comment');
@@ -3814,7 +3854,7 @@
     renderDialog(page,{suppressRead:true,replaceMergedHistory:true});
     return true;
   }
-  function cloneDialogPage(page){try{const {operator_events,operator_events_revision,operator_events_omitted_at,operator_events_retry_after_ms,operatorEventsRetryAt,shared_reminder_events,shared_reminder_events_omitted_at,sharedReminderTimeline,sharedReminderOmission,case_created_events,case_created_events_omitted_at,caseCreatedTimeline,...cacheable}=page;return JSON.parse(JSON.stringify(cacheable));}catch{return null;}}
+  function cloneDialogPage(page){try{const {moizvonki_calls,moizvonkiTimeline,operator_events,operator_events_revision,operator_events_omitted_at,operator_events_retry_after_ms,operatorEventsRetryAt,shared_reminder_events,shared_reminder_events_omitted_at,sharedReminderTimeline,sharedReminderOmission,case_created_events,case_created_events_omitted_at,caseCreatedTimeline,...cacheable}=page;return JSON.parse(JSON.stringify(cacheable));}catch{return null;}}
   function forgetDialogPreviewKey(key){const entry=dialogPreviewCache.get(key);if(!entry)return;dialogPreviewCacheBytes=Math.max(0,dialogPreviewCacheBytes-entry.bytes);dialogPreviewCache.delete(key);}
   function forgetDialogPreview(route){if(route)forgetDialogPreviewKey(pageCacheKey(route));}
   function clearDialogPreviewCache(){dialogPreviewCache.clear();dialogPreviewCacheBytes=0;}
@@ -6288,7 +6328,7 @@
     }
     window.tenantChatSend?.reconcilePreview(chat,latest.messages||[]);
     retainOperatorEvents(old,latest);const timelinePlaced=placeOperatorEvents(chat,old);
-    for(const [key,value] of Object.entries(latest))if(!['messages','next_before','anchor_message_id','operator_events','operator_events_revision','operator_events_omitted_at','operator_events_retry_after_ms','operatorEventsRetryAt','shared_reminder_events','shared_reminder_events_omitted_at','sharedReminderTimeline','sharedReminderOmission','internal_comments','internal_comments_omitted_at','internalCommentTimeline','case_created_events','case_created_events_omitted_at','caseCreatedTimeline'].includes(key))old[key]=value;
+    for(const [key,value] of Object.entries(latest))if(!['messages','next_before','anchor_message_id','moizvonki_calls','moizvonkiTimeline','operator_events','operator_events_revision','operator_events_omitted_at','operator_events_retry_after_ms','operatorEventsRetryAt','shared_reminder_events','shared_reminder_events_omitted_at','sharedReminderTimeline','sharedReminderOmission','internal_comments','internal_comments_omitted_at','internalCommentTimeline','case_created_events','case_created_events_omitted_at','caseCreatedTimeline'].includes(key))old[key]=value;
     updateLatestIncomingShortcut(chat,old);
     currentDialog=old.dialog;displayedPage=old;renderHistoryMergeReadPicker();if(historyMergeId(old)||$('operatorComposerSource')?.dataset.mergeActionScope)renderComposerSourcePicker();updateDialogueAcceptor(currentDialog);mountDialogCompany(currentDialog);rememberDialogPage(old.dialog,old);restoreCaseDraft(old.dialog,$('chatText'));
     renderDealProposal(currentDialog);
