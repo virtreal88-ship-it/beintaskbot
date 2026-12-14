@@ -4,7 +4,12 @@
   const nav=document.querySelector('[data-view="hot_orders"]');
   const esc=value=>String(value ?? '').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
   let profile, capabilities={}, scope='', epoch=0, offset=0, total=0, openCount=0, loading=false, busy=false, rows=[], lastRead=0;
-  const PAGE=50, labels={open:'Açıq',claimed:'Qəbul edilib',cancelled:'Ləğv edilib',submitted:'Təsdiq gözləyir',completed:'Tamamlanıb'};
+  const PAGE=50, orderStatus={
+    az:{open:'Açıq',claimed:'İcradadır',cancelled:'Ləğv edilib',submitted:'Təsdiq gözləyir',completed:'Tamamlanıb'},
+    ru:{open:'Открыт',claimed:'В работе',cancelled:'Отменён',submitted:'На согласовании',completed:'Завершён'},
+    en:{open:'Open',claimed:'In progress',cancelled:'Cancelled',submitted:'Pending approval',completed:'Completed'}
+  };
+  const statusLabel=status=>(orderStatus[window.tenantI18n?.language]||orderStatus.az)[status]||status;
   let linkOpened=false;
   let focusedOrder='', navigationPending=false;
   const dealLabels={
@@ -54,12 +59,12 @@
     .hot-order-nav-count[hidden]{display:none!important}
     .hot-order-nav-count{margin-inline-start:auto}
     html[data-app-theme=dark] #view-hot_orders .badge{color-scheme:dark}
-    #view-hot_orders .badge{--order-tone:var(--brand-deep);color:var(--order-tone);background:color-mix(in srgb,var(--order-tone) 14%,var(--card))}
+    #view-hot_orders :is([data-order-status],[data-order-deadline]){--order-tone:var(--brand-deep);color:var(--order-tone);background:color-mix(in srgb,var(--order-tone) 14%,var(--card))}
     #view-hot_orders [data-order-status="claimed"]{--order-tone:light-dark(#005da0,#87cbff)}
     #view-hot_orders [data-order-status="submitted"],#view-hot_orders [data-order-deadline]{--order-tone:light-dark(#805300,#f6c66c)}
     #view-hot_orders [data-order-status="completed"]{--order-tone:light-dark(#176134,#89dea4)}
     #view-hot_orders [data-order-status="cancelled"]{--order-tone:var(--danger)}
-    #view-hot_orders .hot-service{--order-tone:light-dark(#6846a2,#c9aaff)}
+    #view-hot_orders [data-order-status="open"]{--order-tone:light-dark(#7c5100,#ffcd70)}
     #view-hot_orders .hot-assignee{margin-inline-start:auto;text-align:end;color:var(--muted);font-size:13px;overflow-wrap:anywhere}
   `;
   style.textContent+=`
@@ -121,7 +126,7 @@
     const responsible=row=>row.responsible_name||row.responsible_id||row.claimed_by||responsibleText[1];
     const action=(row,type,label)=>row.actions?.[type] ? `<button class="outline " data-hot-action="${type}" data-hot-id="${esc(row.id)}" ${busy ? 'disabled' : ''}>${label}</button>` : '';
     const reward=row=>window.tenantHotOrderCard?'':`<span class="badge">Xidmət haqqı: ${esc(row.reward_amount || '0.00')} AZN${row.reward_entry_id ? ' · Balansa yazılıb' : ''}</span>`;
-    $('hotOrderList').innerHTML=rows.map(row=>`<article class="hot-card"><header><h2>${esc(row.client_name)}</h2><span class="badge" data-order-status="${esc(row.status)}">${esc(labels[row.status] || row.status)}</span></header><div class="hot-actions"><span class="badge hot-service">${esc(row.service_name || row.service_id)}</span>${reward(row)}${deadline(row)?`<span class="badge" data-order-deadline>${esc(deadline(row))}</span>`:''}</div>${row.result_text?`<p class="hot-text"><strong>Nəticə:</strong> ${esc(row.result_text)}</p>`:''}${row.review_reason?`<p class="hot-text"><strong>Düzəliş səbəbi:</strong> ${esc(row.review_reason)}</p>`:''}<div class="hot-details">${row.address ? `<span>Ünvan: ${esc(row.address)}</span>` : ''}<span>Yaradılıb: ${esc(date(row.created_at))}</span></div><div class="hot-actions">${action(row,'claim','Qəbul et')}${action(row,'release','Geri qaytar')}${action(row,'complete','Tamamla')}${action(row,'approve','Təsdiq et')}${action(row,'reject','Düzəlişə qaytar')}<span class="hot-assignee">${esc(responsibleText[0])} · ${esc(responsible(row))}</span></div></article>`).join('') || '<div class="panel empty">Sifariş yoxdur.</div>';
+    $('hotOrderList').innerHTML=rows.map(row=>`<article class="hot-card"><header><h2>${esc(row.client_name)}</h2><span class="badge" data-order-status="${esc(row.status)}">${esc(statusLabel(row.status))}</span></header><div class="hot-actions"><span class="badge">${esc(row.service_name || row.service_id)}</span>${reward(row)}${deadline(row)?`<span class="badge" data-order-deadline>${esc(deadline(row))}</span>`:''}</div>${row.result_text?`<p class="hot-text"><strong>Nəticə:</strong> ${esc(row.result_text)}</p>`:''}${row.review_reason?`<p class="hot-text"><strong>Düzəliş səbəbi:</strong> ${esc(row.review_reason)}</p>`:''}<div class="hot-details">${row.address ? `<span>Ünvan: ${esc(row.address)}</span>` : ''}<span>Yaradılıb: ${esc(date(row.created_at))}</span></div><div class="hot-actions">${action(row,'claim','Qəbul et')}${action(row,'release','Geri qaytar')}${action(row,'complete','Tamamla')}${action(row,'approve','Təsdiq et')}${action(row,'reject','Düzəlişə qaytar')}<span class="hot-assignee">${esc(responsibleText[0])} · ${esc(responsible(row))}</span></div></article>`).join('') || '<div class="panel empty">Sifariş yoxdur.</div>';
     rows.forEach((row,index)=>{
       const card=$('hotOrderList').children?.[index];
       const orderUI=window.tenantHotOrderCard;
@@ -276,7 +281,7 @@
         if(!valid() || request!==revision)return;
         items.replaceChildren();tools.replaceChildren();status.textContent='';
         for(const order of result.orders) {
-          const label=[copy.order,order.id.slice(0,8),order.client_name,labels[order.status]||order.status].filter(Boolean).join(' · ');
+          const label=[copy.order,order.id.slice(0,8),order.client_name,statusLabel(order.status)].filter(Boolean).join(' · ');
           items.append(dealButton(label,()=>{if(closeCard()!==false)showOrder(order.id);}));
         }
         if(result.can_create){
@@ -319,7 +324,7 @@
           if(!valid() || !panel.isConnected || request!==sequence)return;
           select.append(new Option(copy.choose,''));
           for(const item of result.candidates)select.append(new Option(
-            [item.id.slice(0,8),item.client_name,item.created_at.slice(0,10),labels[item.status]||item.status,
+            [item.id.slice(0,8),item.client_name,item.created_at.slice(0,10),statusLabel(item.status),
              item.description.slice(0,80)].join(' · '),item.id));
         } catch(error) {if(valid() && panel.isConnected && request===sequence)status.textContent=error.message;}
       });

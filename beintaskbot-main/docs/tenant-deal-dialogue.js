@@ -130,8 +130,12 @@
       return 'WhatsApp';
     }
     const routeChannel=route=>cleanName(route.channel_name)||(route.provider==='connect'?'WhatsApp':route.provider==='kommo'?'Kommo':'');
-    const routeMeta=(route,name)=>[route.customer_phone,route.assignee_name].map(cleanName)
-      .filter((part,index,all)=>part&&!sameName(part,name)&&!sameName(part,routeChannel(route))&&all.indexOf(part)===index).join(' · ');
+    function routeMeta(route,name){
+      const connect=route.provider==='connect';
+      const phone=connect?exactConnectPhone(route):cleanName(route.customer_phone);
+      return [connect&&phone?'+'+phone:phone,cleanName(route.assignee_name)]
+        .filter((part,index,all)=>part&&!sameName(part,name)&&!sameName(part,routeChannel(route))&&all.indexOf(part)===index).join(' · ');
+    }
     function routeIdentity(route){
       const name=routeName(route), avatar=document.createElement('span'), content=document.createElement('span'),
         title=document.createElement('strong'),meta=document.createElement('small');
@@ -149,7 +153,11 @@
       }
       return {avatar,content};
     }
-    const headerSource=route=>({connect:'WhatsApp',kommo:'Kommo',tiktok:'TikTok',instagram:'Instagram',operator_widget:'Operator'})[route?.provider]||'';
+    function headerSource(route){
+      const provider=({connect:'WhatsApp',kommo:'Kommo',tiktok:'TikTok',instagram:'Instagram',operator_widget:'Operator'})[route?.provider]||'';
+      const channel=cleanName(route?.channel_name);
+      return loadRelated&&channel&&!sameName(channel,provider)?[provider,channel].filter(Boolean).join(' · '):provider;
+    }
     function showHeader(route){
       const {avatar,content}=routeIdentity(route);
       const channel=content.querySelector('[data-deal-dialogue-channel]');

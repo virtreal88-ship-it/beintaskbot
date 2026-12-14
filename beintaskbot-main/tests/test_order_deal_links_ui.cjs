@@ -84,7 +84,7 @@ const flush=()=>new Promise(resolve=>setImmediate(resolve));
   tap('Связать');await flush();
   assert.deepEqual(sent[2],{expected_tenant_id:'tenant',expected_user_id:11,action:'link_deal',
     order_id:existing.id,deal});
-  tap('Открыть заказ · 22222222 · Client · Açıq');await flush();
+  tap('Открыть заказ · 22222222 · Client · Открыт');await flush();
   tap('Открыть сделку');await flush();
   assert.deepEqual(opened,[['deal',deal.id]]);
   dom.window.close();
