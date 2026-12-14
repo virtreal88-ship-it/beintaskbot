@@ -1011,3 +1011,29 @@ def test_active_operator_pick_commits_canonical_link_and_rolls_back_conflict(fix
         chooser.chooser(actor(f), **f['routes']['first'], term='Existing name', choice=True, company_set=True)
     assert conflict.value.status == 409
     assert companies(f, 'first') == before
+
+
+def test_operator_start_date_preview_reads_credentials_in_read_only_transaction(fixture, monkeypatch):
+    from tenant_operator_company_date_backfill import run
+
+    f = fixture
+    account = 'Preview Operator start date'
+    chooser.chooser(actor(f), **f['routes']['first'], term=account, choice=True, company_set=True)
+    catalogue_calls = []
+
+    def account_list(endpoint_name, data, **credentials):
+        assert endpoint_name == 'accounts'
+        catalogue_calls.append(data)
+        assert credentials['first_batch_accounts'] is True
+        return {'status': 'success', 'data': [{'account': account, 'registermoment': '2025-02-10 09:40:56'}]}
+
+    monkeypatch.setattr(operator, '_request_operator', account_list)
+    report = run(f['tenant'], OWNER)
+    assert catalogue_calls == [{'search': '', 'limit': operator.ACCOUNTS_REQUEST_LIMIT}]
+    assert report['confirmed_companies'] == 1
+    assert report['eligible'] == 1
+
+    with f['connect']() as conn, conn.cursor() as cur:
+        cur.execute("""SELECT work_started_on,work_started_on_set FROM saas_crm_native_companies
+          WHERE tenant_id=%s AND name=%s""", (f['tenant'], account))
+        assert cur.fetchone() == {'work_started_on': None, 'work_started_on_set': False}
