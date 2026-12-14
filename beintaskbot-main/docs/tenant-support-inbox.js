@@ -850,7 +850,7 @@
         const label=caseQueueLabel(ticket,status);
         const companies=ticket.dialog_companies||(ticket.dialog_company_name?[{name:ticket.dialog_company_name,active:true}]:[]);
         return `<article class="support-row"${ticket.priority==='urgent'?' data-urgent':''}>
-          <div class="support-case-cell"><button type="button" class="support-case-link" data-support-id="${esc(ticket.id)}" title="#${esc(ticket.id.slice(0,8).toUpperCase())}" aria-label="${esc(t('open')+': '+displayName(ticket))}" data-user-content>${esc(displayName(ticket))}</button>${verifiedCasePhone(ticket)?`<small class="support-customer-phone" data-user-content>${esc(verifiedCasePhone(ticket))}</small>`:''}${ticket.title?`<strong class="support-case-title" data-user-content>${esc(ticket.title)}</strong>`:''}<p class="support-excerpt" data-user-content>${esc(ticket.description)}</p><small class="support-source" data-user-content>${esc(ticket.channel_name||ticket.channel_id)}${ticket.source==='ai_handoff'?' · '+t('human'):''}</small></div>
+          <div class="support-case-cell"><button type="button" class="support-case-link" data-support-id="${esc(ticket.id)}" title="#${esc(ticket.id.slice(0,8).toUpperCase())}" aria-label="${esc(t('open')+': '+displayName(ticket))}" data-user-content>${esc(displayName(ticket))}</button>${window.tenantCompanyPriorityBadge?.(ticket.new_companies)||''}${verifiedCasePhone(ticket)?`<small class="support-customer-phone" data-user-content>${esc(verifiedCasePhone(ticket))}</small>`:''}${ticket.title?`<strong class="support-case-title" data-user-content>${esc(ticket.title)}</strong>`:''}<p class="support-excerpt" data-user-content>${esc(ticket.description)}</p><small class="support-source" data-user-content>${esc(ticket.channel_name||ticket.channel_id)}${ticket.source==='ai_handoff'?' · '+t('human'):''}</small></div>
           <div class="support-company-cell"><span class="support-cell-label">${t('supportCompanies')}</span>
             ${companies.length?`<ul class="support-company-list" role="list">${companies.map(company=>`<li class="support-company-chip"${company.active?' data-active':''}><span data-user-content>${esc(company.name)}</span>${company.active?`<span class="support-visually-hidden"> · ${workspaceText('activeCompany')}</span>`:''}</li>`).join('')}</ul>`:'<span class="support-company-empty">—</span>'}
           </div>
@@ -980,7 +980,12 @@
     });
     if(ticket.channel_name==='Instagram')void window.tenantInstagramCrm?.origins($('supportCaseOverviewTitle')?.parentElement,'ticket',ticket.id,()=>activeTicket(state),closeTicketModal);
     const overviewTitle=$('supportCaseOverviewTitle'),storedTitle=String(ticket.title||'').trim();
-    if(storedTitle){overviewTitle.textContent=storedTitle;overviewTitle.hidden=false;}
+    const companyPriority=window.tenantCompanyPriorityBadge?.(ticket.new_companies)||'';
+    if(storedTitle||companyPriority){
+      overviewTitle.textContent=storedTitle;
+      overviewTitle.insertAdjacentHTML('beforeend',companyPriority);
+      overviewTitle.hidden=false;
+    }
     updateOriginalDescription(ticket);
     if(result.history_context?.boundary_status==='boundary_unknown')$('supportDialogueNotice').textContent=tabText('noAcceptedHistory');
     $('supportClose').onclick=()=>closeTicketModal();

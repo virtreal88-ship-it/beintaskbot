@@ -315,6 +315,8 @@
       finally{if(alive()){saving=false;syncActions();}}
     }
     function renderEditor(order){
+      heading.querySelector('[data-new-company-badge]')?.remove();
+      heading.insertAdjacentHTML('beforeend', window.tenantCompanyPriorityBadge?.(order.new_companies)||'');
       const editable=detail.editable,form=node('form');
       form.id='hotOrderEdit';
       const state=order.status||'open';

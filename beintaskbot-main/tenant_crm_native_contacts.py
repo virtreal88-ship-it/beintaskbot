@@ -64,12 +64,15 @@ def get_contact(tenant_id: str, contact_id: str, *, actor_id=None, section=None,
             profile = current_access(cur, tenant_id, actor_id, 'customers', 'view')
             where, params = scoped_sql(profile, 'customers', 'view', 'c')
             columns, action_params = action_columns(profile, 'customers', 'c')
+            from tenant_new_company_priority import badge_join, contact_company_sql, priority_order
+            companies, company_args = contact_company_sql(cur, profile, 'c', contact_id=_valid_id(contact_id))
+            badge, badge_args = badge_join(profile, 'c.tenant_id', companies, company_args)
             cur.execute(f"""SELECT c.id, c.display_name, c.phone, c.email, c.company_id,
-                co.name AS company_name, c.created_at, c.updated_at {columns}
+                co.name AS company_name, c.created_at, c.updated_at, priority.companies AS new_companies {columns}
                 FROM saas_crm_native_contacts c
                 LEFT JOIN saas_crm_native_companies co ON co.tenant_id=c.tenant_id AND co.id=c.company_id
-                WHERE c.tenant_id=%s::uuid AND c.id=%s::uuid AND c.archived_at IS NULL
-                AND ({where})""", [*action_params, tenant_id, _valid_id(contact_id), *params])
+                {badge} WHERE c.tenant_id=%s::uuid AND c.id=%s::uuid AND c.archived_at IS NULL
+                AND ({where})""", [*action_params, *badge_args, tenant_id, _valid_id(contact_id), *params])
             row=public_row(cur.fetchone())
             if not row:
                 return None
@@ -162,13 +165,16 @@ def list_contacts(tenant_id: str, search: str = '', limit: int = 50, *, actor_id
             profile = current_access(cur, tenant_id, actor_id, 'customers', 'view')
             where, params = scoped_sql(profile, 'customers', 'view', 'c')
             columns, action_params = action_columns(profile, 'customers', 'c')
+            from tenant_new_company_priority import badge_join, contact_company_sql, priority_order
+            companies, company_args = contact_company_sql(cur, profile, 'c')
+            badge, badge_args = badge_join(profile, 'c.tenant_id', companies, company_args)
             cur.execute(f"""SELECT c.id, c.display_name, c.phone, c.email, c.company_id,
-                co.name AS company_name, c.created_at, c.updated_at {columns}
+                co.name AS company_name, c.created_at, c.updated_at, priority.companies AS new_companies {columns}
                 FROM saas_crm_native_contacts c
                 LEFT JOIN saas_crm_native_companies co ON co.tenant_id=c.tenant_id AND co.id=c.company_id
-                WHERE c.tenant_id=%s::uuid AND c.archived_at IS NULL AND ({where})
+                {badge} WHERE c.tenant_id=%s::uuid AND c.archived_at IS NULL AND ({where})
                 AND ({predicate})
-                ORDER BY c.updated_at DESC, c.id LIMIT %s""", [*action_params, tenant_id, *params, *terms, max(1, min(int(limit), 100))])
+                ORDER BY {priority_order(profile, 'customers', 'priority.companies')} c.updated_at DESC, c.id LIMIT %s""", [*action_params, *badge_args, tenant_id, *params, *terms, max(1, min(int(limit), 100))])
             return [public_row(row) for row in cur.fetchall()]
 
 

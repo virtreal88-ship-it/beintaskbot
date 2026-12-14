@@ -74,7 +74,7 @@ class CRMRepository:
     def list_deals(self, *, tenant_id: str, search: str = '', pipeline_ids: list[int] | None = None,
                    status_ids: list[int] | None = None, limit: int = 100, offset: int = 0,
                    scope: list[dict] | None = None, creator_id: int | None = None,
-                   native_placement_pipeline: str | None = None, search_actor_id=None, lead_id=None) -> tuple[list[dict], int]:
+                   native_placement_pipeline: str | None = None, search_actor_id=None, lead_id=None, priority_actor_id=None) -> tuple[list[dict], int]:
         safe_limit = max(1, min(int(limit or 100), 200))
         safe_offset = max(0, int(offset or 0))
         with self.connect() as conn:
@@ -105,6 +105,16 @@ class CRMRepository:
                     values.append(lead_id)
                 from tenant_kommo_local_state import enabled, join
                 from tenant_crm_relation_identity import current_binding
+                company_badges, priority_args, company_order = {}, [], ''
+                if priority_actor_id is not None:
+                    from tenant_scoped_access_store import read_access_profile
+                    from tenant_kommo_company_priority import deal_badges
+                    from tenant_new_company_priority import settings
+                    fresh = read_access_profile(cur, tenant_id, priority_actor_id)
+                    company_badges = deal_badges(cur, fresh, lead_ids=[lead_id] if lead_id is not None else None)
+                    if company_badges and 'deals' in settings(fresh)['queues']:
+                        company_order = '(kommo_lead_id=ANY(%s::bigint[])) DESC, '
+                        priority_args = [list(map(int, company_badges))]
                 if native_placement_pipeline is not None:
                     from tenant_crm_relation_identity import kommo_connected
                     from tenant_kommo_native_placement import project_rows, ready
@@ -120,7 +130,13 @@ class CRMRepository:
                                  synced_at DESC, kommo_lead_id DESC''', [*values,native_placement_pipeline])
                     placed = [row for row in project_rows(cur,tenant_id,cur.fetchall())
                               if (row.get('native_placement') or {}).get('pipeline_id')==native_placement_pipeline]
-                    return [self.payload(row) for row in placed[safe_offset:safe_offset+safe_limit]], len(placed)
+                    if company_order:
+                        placed.sort(key=lambda row: str(row['kommo_lead_id']) not in company_badges)
+                    page = placed[safe_offset:safe_offset+safe_limit]
+                    for row in page:
+                        if badges := company_badges.get(str(row['kommo_lead_id'])):
+                            row['new_companies'] = badges
+                    return [self.payload(row) for row in page], len(placed)
                 binding = current_binding(cur,tenant_id,lock=False) if enabled(tenant_id) else None
                 table = 'saas_crm_deals'
                 prefix = ''
@@ -143,8 +159,8 @@ class CRMRepository:
                     cur.execute(f'{prefix}SELECT count(*) AS total FROM {table} WHERE {where}', values)
                     total = int((cur.fetchone() or {}).get('total') or 0)
                 cur.execute(f'{prefix}SELECT * FROM {table} WHERE {where} '
-                            'ORDER BY last_message_at DESC NULLS LAST, source_updated_at DESC NULLS LAST, synced_at DESC, kommo_lead_id DESC '
-                            'LIMIT %s OFFSET %s', [*values, safe_limit, safe_offset])
+                            f'ORDER BY {company_order}last_message_at DESC NULLS LAST, source_updated_at DESC NULLS LAST, synced_at DESC, kommo_lead_id DESC '
+                            'LIMIT %s OFFSET %s', [*values, *priority_args, safe_limit, safe_offset])
                 rows = cur.fetchall()
                 if lead_id is not None:
                     total = len(rows)
@@ -159,6 +175,9 @@ class CRMRepository:
                     rows = [{**row,'source_revision':proof.get(str(row['kommo_lead_id']))} for row in rows]
                 from tenant_kommo_native_placement import project_rows
                 rows=project_rows(cur,tenant_id,rows)
+                for row in rows:
+                    if badges := company_badges.get(str(row['kommo_lead_id'])):
+                        row['new_companies'] = badges
         return [self.payload(row) for row in rows], total
 
     def _one(self, sql: str, parameters: tuple) -> dict | None:

@@ -6,6 +6,10 @@ from tenant_policy import TenantPolicy
 from tenant_scoped_access import scoped_access_enabled
 from tenant_operator_company_name_guard import lock_name_writes, require_unreserved_name
 from tenant_crm_native_access import current_access, scoped_sql, authorize_create, locked_resource, action_columns, public_row, CRMAccessError, related_scope_sql, require_defined_relation, require_local_relation
+from tenant_new_company_priority import parse_date, priority_order, scalar_badge
+
+
+_UNSET = object()
 
 
 def _id(value):
@@ -21,8 +25,9 @@ def _fields(name, phone='', email='', description='', responsible_id=None):
     return name,phone,email,description,responsible
 
 
-def create_company(tenant_id,name,phone='',email='',description='',responsible_id=None,*,company_id=None,actor_id=None,connection=None):
+def create_company(tenant_id,name,phone='',email='',description='',responsible_id=None,*,company_id=None,actor_id=None,connection=None,work_started_on=_UNSET):
     values=_fields(name,phone,email,description,responsible_id); ident=_id(company_id) if company_id else str(uuid.uuid4())
+    start = None if work_started_on is _UNSET else parse_date(work_started_on)
     from tenant_crm_transaction import transaction_connection
     with transaction_connection(_connect, connection) as conn:
         _ensure_schema(conn)
@@ -59,8 +64,14 @@ def create_company(tenant_id,name,phone='',email='',description='',responsible_i
             if guarded:
                 require_unreserved_name(cur,tenant_id,values[0],ident)
             cur.execute("""INSERT INTO saas_crm_native_companies(id,tenant_id,name,phone,email,description,responsible_id,access_responsible_id)
-                VALUES(%s::uuid,%s::uuid,%s,%s,%s,%s,%s,%s) ON CONFLICT(id) DO NOTHING RETURNING id,name,phone,email,description,responsible_id""",(ident,tenant_id,*values,actor_id))
+                VALUES(%s::uuid,%s::uuid,%s,%s,%s,%s,%s,%s) ON CONFLICT(id) DO NOTHING
+                RETURNING id,name,phone,email,description,responsible_id""",
+                (ident,tenant_id,*values,actor_id))
             row=cur.fetchone()
+            if row and start is not None:
+                cur.execute("""UPDATE saas_crm_native_companies SET work_started_on=%s, work_started_on_set=TRUE
+                    WHERE tenant_id=%s::uuid AND id=%s::uuid""", (start,tenant_id,ident))
+                row['work_started_on'] = start
             if not row:
                 cur.execute("SELECT id,name,phone,email,description,responsible_id FROM saas_crm_native_companies WHERE tenant_id=%s::uuid AND id=%s::uuid AND archived_at IS NULL",(tenant_id,ident)); row=cur.fetchone()
                 if profile is not None:
@@ -107,13 +118,16 @@ def list_companies(tenant_id,search='',limit=50,*,actor_id=None,offset=0):
             contacts, contact_params = related_scope_sql(profile, 'customers', 'x')
             deals, deal_params = related_scope_sql(profile, 'deals', 'd')
             columns, action_params = action_columns(profile, 'companies', 'c')
-            cur.execute(f"""SELECT c.id,c.name,c.phone,c.email,c.description,c.responsible_id,m.display_name AS responsible_name,
+            badge = scalar_badge(profile, 'c')
+            order = priority_order(profile, 'companies', badge)
+            cur.execute(f"""SELECT c.id,c.name,c.phone,c.email,c.description,c.responsible_id,c.work_started_on,
+                {badge} AS new_companies,m.display_name AS responsible_name,
                 (SELECT count(*) FROM saas_crm_native_contacts x WHERE x.tenant_id=c.tenant_id AND x.company_id=c.id AND x.archived_at IS NULL AND ({contacts})) contact_count,
                 (SELECT count(*) FROM saas_crm_native_deals d WHERE d.tenant_id=c.tenant_id AND d.company_id=c.id AND d.archived_at IS NULL AND ({deals})) deal_count {columns}
                 FROM saas_crm_native_companies c LEFT JOIN saas_tenant_members m ON m.tenant_id=c.tenant_id AND m.telegram_id=c.responsible_id
                 WHERE c.tenant_id=%s::uuid AND c.archived_at IS NULL AND ({where})
                 AND (c.name ILIKE %s ESCAPE '\\' OR c.phone ILIKE %s ESCAPE '\\' OR c.email ILIKE %s ESCAPE '\\')
-                ORDER BY c.updated_at DESC,c.id LIMIT %s OFFSET %s""",
+                ORDER BY {order} c.updated_at DESC,c.id LIMIT %s OFFSET %s""",
                 [*contact_params,*deal_params,*action_params,tenant_id,*params,q,q,q,max(1,min(int(limit),100)),max(0,int(offset))])
             return [public_row(row) for row in cur.fetchall()]
 
@@ -129,6 +143,7 @@ def get_company(tenant_id,company_id,*,actor_id=None):
             # Read the stable identity only on this authorized company detail, never
             # infer it from the editable name or make a request to Operator.
             cur.execute(f"""SELECT c.id,c.name,c.phone,c.email,c.description,c.responsible_id,c.created_at,c.updated_at,
+              c.work_started_on,{scalar_badge(profile, 'c')} AS new_companies,
               (SELECT CASE WHEN count(*)=1 THEN min(account) END FROM (
                 SELECT m.external_account AS account FROM saas_beinsystems_operator_company_imports m
                   WHERE m.tenant_id=c.tenant_id AND m.company_id=c.id
@@ -163,8 +178,10 @@ def get_company(tenant_id,company_id,*,actor_id=None):
             return row
 
 
-def update_company(tenant_id,company_id,name,phone='',email='',description='',responsible_id=None,*,actor_id=None):
+def update_company(tenant_id,company_id,name,phone='',email='',description='',responsible_id=None,*,actor_id=None,work_started_on=_UNSET):
     ident=_id(company_id); values=_fields(name,phone,email,description,responsible_id)
+    set_date = work_started_on is not _UNSET
+    start = parse_date(work_started_on) if set_date else None
     with _connect() as conn:
         _ensure_schema(conn)
         with conn.cursor() as cur:
@@ -178,7 +195,13 @@ def update_company(tenant_id,company_id,name,phone='',email='',description='',re
                 if not cur.fetchone():raise ValueError('responsible unavailable')
             if guarded:
                 require_unreserved_name(cur,tenant_id,values[0],ident)
-            cur.execute("UPDATE saas_crm_native_companies SET name=%s,phone=%s,email=%s,description=%s,responsible_id=%s,updated_at=now() WHERE tenant_id=%s::uuid AND id=%s::uuid AND archived_at IS NULL RETURNING id,name,phone,email,description,responsible_id",(*values,tenant_id,ident)); row=cur.fetchone()
+            cur.execute(f"""UPDATE saas_crm_native_companies c SET name=%s,phone=%s,email=%s,description=%s,responsible_id=%s,
+                work_started_on=CASE WHEN %s THEN %s::date ELSE work_started_on END,
+                work_started_on_set=work_started_on_set OR %s,updated_at=now()
+                WHERE tenant_id=%s::uuid AND id=%s::uuid AND archived_at IS NULL
+                RETURNING id,name,phone,email,description,responsible_id,work_started_on,
+                  {scalar_badge(profile, 'c')} AS new_companies""",
+                (*values,set_date,start,set_date,tenant_id,ident)); row=cur.fetchone()
         conn.commit()
     return row
 

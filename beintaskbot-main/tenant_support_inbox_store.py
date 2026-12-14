@@ -467,6 +467,41 @@ def _case_companies(cur, tenant, policy, tickets):
     return list_company_badges(cur, tenant, routes, policy=policy, authorized_cases=case_read)
 
 
+def _case_new_companies(cur, tenant, policy, tickets):
+    from tenant_dialog_company_set import new_company_badges
+    from tenant_beinsystems_operator_access import operator_api_allowed
+
+    case_read = policy.action_scope('support', 'view') == 'all' and operator_api_allowed(policy.profile)
+    dialog_routes = {str(row['id']): ('connect', row['lead_id'], str(row['channel_id']), row['conversation_id'])
+                     for row in tickets if row.get('lead_id') is not None
+                     and not row.get('external_route_id') and not row.get('deal_origin')}
+    deal_ids = {str(row['id']): origin['id'] for row in tickets
+                if isinstance((origin := row.get('deal_origin')), dict)
+                and origin.get('source') == 'native' and origin.get('id')}
+    by_route = new_company_badges(cur, tenant, set(dialog_routes.values()), policy=policy,
+                                  authorized_cases=case_read)
+    from tenant_crm_native_deals import new_company_badges_for_deals
+    by_deal = new_company_badges_for_deals(cur, policy.profile, set(deal_ids.values()))
+    result = {**{ident: by_route[route] for ident, route in dialog_routes.items() if route in by_route},
+              **{ident: by_deal[deal] for ident, deal in deal_ids.items() if deal in by_deal}}
+    origins = {}
+    cases = {}
+    for ticket in tickets:
+        origin = ticket.get('deal_origin') or {}
+        if origin.get('source') != 'kommo' or not str(origin.get('id', '')).isdigit():
+            continue
+        lead = str(origin['id'])
+        scope = (origin.get('account_id'), origin.get('connection_generation'))
+        origins.setdefault(lead, set()).add(scope)
+        cases[str(ticket['id'])] = lead
+    expected = {lead: next(iter(values)) for lead, values in origins.items() if len(values) == 1}
+    if expected:
+        from tenant_kommo_company_priority import deal_badges
+        kommo = deal_badges(cur, policy.profile, lead_ids=expected, expected_origins=expected)
+        result.update({ident: kommo[lead] for ident, lead in cases.items() if lead in kommo})
+    return result
+
+
 def listing(profile, status='unresolved', assignee='', offset=0, search='', channel_id=''):
     if status not in STATUSES | {'unresolved','all','attention'}:
         raise TenantLinearError('Некорректный статус.')
@@ -496,13 +531,37 @@ def listing(profile, status='unresolved', assignee='', offset=0, search='', chan
                 where.append("concat_ws(' ',t.title,t.customer_display_name,t.customer_phone,t.description,t.id::text) ILIKE %s");args.append('%'+str(search)[:200]+'%')
             if channel_id:
                 where.append('t.channel_id=%s::uuid');args.append(identifier(channel_id))
-            cur.execute(_SELECT + ' WHERE ' + ' AND '.join(where) + ''' ORDER BY
+            from tenant_new_company_priority import settings as new_company_priority_settings
+            config = new_company_priority_settings(policy.profile)
+            filters = ' WHERE ' + ' AND '.join(where)
+            new_companies = {}
+            priority_order = ''
+            priority_args = []
+            if config['enabled'] and 'support' in config['queues']:
+                # Read only exact routes from the existing case ACL before pagination.
+                cur.execute('''SELECT t.id::text,t.channel_id,t.conversation_id,c.lead_id,t.deal_origin,t.external_route_id
+                    FROM saas_support_tickets t
+                    LEFT JOIN saas_connect_conversations c ON c.tenant_id=t.tenant_id
+                      AND c.connect_channel_id=t.channel_id AND c.conversation_id=t.conversation_id
+                    LEFT JOIN saas_connect_channels ch ON ch.tenant_id=t.tenant_id AND ch.connect_channel_id=t.channel_id
+                    LEFT JOIN saas_external_dialog_routes origin ON origin.tenant_id=t.tenant_id AND origin.id=t.external_route_id
+                    LEFT JOIN saas_support_sla_policies sla ON sla.tenant_id=t.tenant_id
+                    ''' + filters + " AND t.external_route_id IS NULL"
+                    " AND (t.deal_origin IS NULL OR t.deal_origin->>'source' IN ('native','kommo'))", args)
+                new_companies = _case_new_companies(cur, tenant, policy, cur.fetchall())
+                ids = list(new_companies)
+                if ids:
+                    priority_order = '(t.id=ANY(%s::uuid[])) DESC,'
+                    priority_args = [ids]
+            cur.execute(_SELECT + filters + ' ORDER BY ' + priority_order + """
               (t.status<>'resolved') DESC,(t.priority='urgent') DESC,(t.priority='high') DESC,
               (CASE WHEN t.response_due_manual THEN t.response_due_at
                     WHEN sla.response_hours ? t.priority THEN t.created_at + make_interval(hours=>(sla.response_hours->>t.priority)::integer)
-                    ELSE NULL END) ASC NULLS LAST,(t.source='ai_handoff') DESC,(t.status='waiting') DESC,t.created_at,t.id LIMIT 51 OFFSET %s''', (*args,offset))
+                    ELSE NULL END) ASC NULLS LAST,(t.source='ai_handoff') DESC,(t.status='waiting') DESC,t.created_at,t.id LIMIT 51 OFFSET %s""", (*args,*priority_args,offset))
             rows = cur.fetchall()
             companies_by_route = _case_companies(cur, tenant, policy, rows[:50])
+            if config['enabled'] and 'support' not in config['queues']:
+                new_companies = _case_new_companies(cur, tenant, policy, rows[:50])
             # Assignee options are mutation context, not a support-read grant
             # to enumerate the company roster. Only expose them when this page
             # contains a currently editable document.
@@ -538,6 +597,8 @@ def listing(profile, status='unresolved', assignee='', offset=0, search='', chan
     ticket_rows=[_ticket_public(row,policy) for row in rows[:50]]
     for row in ticket_rows:
         route = ('connect', row['lead_id'], row['channel_id'], row['conversation_id'])
+        if badges := new_companies.get(str(row['id'])):
+            row['new_companies'] = badges
         if companies := companies_by_route.get(route):
             row['dialog_companies'] = companies
             if companies[0]['active']:
@@ -699,6 +760,11 @@ def detail(profile, ticket_id, before=None, message_id=None, *, notification_id=
                 from tenant_notification_center import case_context
                 notification_context=case_context(cur,profile,notification_id,ticket_id)
             ticket=dict(ticket)
+            from tenant_new_company_priority import settings as new_company_priority_settings
+            if new_company_priority_settings(policy.profile)['enabled']:
+                badges = _case_new_companies(cur, tenant, policy, [ticket])
+                if str(ticket['id']) in badges:
+                    ticket['new_companies'] = badges[str(ticket['id'])]
             from tenant_support_case_context import load_scope, messages, metadata, history_projection, card_history_projection
             activity = None
             display_scope = None

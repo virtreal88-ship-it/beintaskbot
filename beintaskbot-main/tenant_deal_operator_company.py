@@ -179,6 +179,8 @@ def save_created_binding(cur, company, deal_id, *, created):
             raise operator.OperatorError('Компания сделки изменилась. Обновите карточку.', 409)
         return
     _save(cur, tenant, actor, route, '', None, account, generation, instance)
+    from tenant_new_company_priority import seed_bound_operator_date
+    seed_bound_operator_date(cur, tenant, account, credentials)
 
 
 def select(profile, route, *, term, choice=False, selection_search=None, expected_company_id=None):
@@ -209,6 +211,8 @@ def select(profile, route, *, term, choice=False, selection_search=None, expecte
         _expected(row, expected_company_id)
         saved = _save(cur, tenant, actor, route, scopes[0], row, term,
                       credentials['generation'], credentials['connection_instance_id'])
+        from tenant_new_company_priority import seed_bound_operator_date
+        seed_bound_operator_date(cur, tenant, term, credentials)
         conn.commit()
         return {'binding': _projection(saved, True)}
 

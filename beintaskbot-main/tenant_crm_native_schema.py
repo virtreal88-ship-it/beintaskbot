@@ -29,6 +29,11 @@ def migrate_native_contacts(cur):
         FOREIGN KEY (tenant_id,responsible_id) REFERENCES saas_tenant_members(tenant_id,telegram_id)
     )""")
     cur.execute("CREATE UNIQUE INDEX IF NOT EXISTS saas_crm_native_companies_tenant_id_idx ON saas_crm_native_companies(tenant_id,id)")
+    cur.execute("ALTER TABLE saas_crm_native_companies ADD COLUMN IF NOT EXISTS work_started_on DATE")
+    cur.execute("ALTER TABLE saas_crm_native_companies ADD COLUMN IF NOT EXISTS work_started_on_set BOOLEAN NOT NULL DEFAULT FALSE")
+    cur.execute("""CREATE INDEX IF NOT EXISTS saas_crm_native_companies_started_idx
+        ON saas_crm_native_companies(tenant_id, work_started_on)
+        WHERE archived_at IS NULL AND work_started_on IS NOT NULL""")
     cur.execute("""CREATE INDEX IF NOT EXISTS saas_crm_native_companies_phone_exact_idx
         ON saas_crm_native_companies(tenant_id,regexp_replace(phone,'[^0-9]','','g'),id)
         WHERE archived_at IS NULL AND phone<>''""")

@@ -119,7 +119,21 @@
         <label>İcazəli vərəqlər<select multiple data-member-pipelines>${options.map(row => `<option value="${escape(row.pipeline_id)}" ${selected.includes(String(row.pipeline_id)) ? 'selected' : ''}>${escape(row.name)}</option>`).join('')}</select></label></details>`;
     }).join('');
     const defaults={...session.member.modules,...rules.modules};
+    const priority = rules.new_company_priority || {enabled:false,days:30,queues:[]};
+    const priorityCopy = ({
+      ru:['Приоритет новых компаний','Включить','Дней с начала работы','Очереди','Компании','Клиенты','Диалоги','Обращения','Сделки','Задачи','Заказы'],
+      az:['Yeni şirkətlərin prioriteti','Aktiv et','İşə başladıqdan sonra gün sayı','Növbələr','Şirkətlər','Müştərilər','Dialoqlar','Müraciətlər','Sövdələşmələr','Tapşırıqlar','Sifarişlər'],
+      en:['New company priority','Enable','Days from start date','Queues','Companies','Contacts','Conversations','Support cases','Leads','Tasks','Orders']
+    })[window.tenantI18n?.language || 'az'];
+    const priorityQueues = ['companies','customers','dialogs','support','deals','tasks','hot_orders'];
     $('wf-rules').innerHTML=`<h3>Modullar</h3><div class="wf-grid" data-wf-modules>${Object.entries(modules).filter(([key])=>!['settings','employees','integrations'].includes(key)).map(([key,label])=>check(key,label,defaults[key])).join('')}</div>
+      <fieldset data-company-priority-settings>
+        <legend>${escape(priorityCopy[0])}</legend>
+        <label class="wf-check"><input type="checkbox" data-priority-enabled ${priority.enabled?'checked':''}>${escape(priorityCopy[1])}</label>
+        <label>${escape(priorityCopy[2])}<input type="number" data-priority-days min="1" max="3652058" value="${Number(priority.days)}" required></label>
+        <div>${escape(priorityCopy[3])}</div>
+        <div class="wf-grid">${priorityQueues.map((queue,index)=>'<label class="wf-check"><input type="checkbox" data-priority-queue="'+queue+'" '+(priority.queues.includes(queue)?'checked':'')+'>'+escape(priorityCopy[index+4])+'</label>').join('')}</div>
+      </fieldset>
       <h3>Tapşırıq təsdiqləri</h3><div data-task-rules>${check('creation_requires_admin','Yaradılarkən təsdiq tələb olunur',rules.task_approval?.creation_requires_admin)}${check('completion_requires_admin','Tamamlanarkən təsdiq tələb olunur',rules.task_approval?.completion_requires_admin)}${check('self_created_exempt','Özünə yaradılmış tapşırıq təsdiq tələb etmir',rules.task_approval?.self_created_exempt !== false)}</div>
       <h3>Sövdələşmələr</h3><div data-deal-rules>${check('requires_admin','Tamamlanarkən təsdiq tələb olunur',rules.deal_completion?.requires_admin)}</div>
       <div data-hot-rules>${window.tenantHotOrderSettings.render(rules.hot_orders || {})}</div>
@@ -159,6 +173,16 @@
       nextRules.task_approval=flags($('wf-rules').querySelector('[data-task-rules]'));
       nextRules.deal_completion=flags($('wf-rules').querySelector('[data-deal-rules]'));
       nextRules.hot_orders=window.tenantHotOrderSettings.read($('wf-rules').querySelector('[data-hot-rules]'),nextRules.hot_orders || {});
+      const priorityForm = $('wf-rules').querySelector('[data-company-priority-settings]');
+      const priority = {
+        enabled:priorityForm.querySelector('[data-priority-enabled]').checked,
+        days:Number(priorityForm.querySelector('[data-priority-days]').value),
+        queues:[...priorityForm.querySelectorAll('[data-priority-queue]:checked')].map(node=>node.dataset.priorityQueue)
+      };
+      if (!Number.isInteger(priority.days) || priority.days < 1 || priority.days > 3652058) {
+        throw new Error(({ru:'Укажите срок в днях.',en:'Enter a whole number of days.',az:'Müddəti günlə göstərin.'})[window.tenantI18n?.language] || 'Enter a whole number of days.');
+      }
+      if (nextRules.new_company_priority || priority.enabled || priority.days !== 30 || priority.queues.length) nextRules.new_company_priority=priority;
       nextRules.finance={...(nextRules.finance || {}),currency:'AZN',...flags($('wf-rules').querySelector('[data-finance-rules]'))};
       nextRules.notifications=flags($('wf-rules').querySelector('[data-notifications]'));
       const saved=await api('/api/platform/workflow',{pipelines:nextPipelines,stages:nextStages,policies:nextRules,member_pipeline_changes:memberPipelineChanges});
