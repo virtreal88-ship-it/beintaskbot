@@ -173,6 +173,57 @@ function sourceCard(row){return '<p id="contactsCardSource">'+esc(row.kind==='le
 function primaryCard(row){return sourceCard(row)+(window.tenantCompanyPriorityBadge?.(row.new_companies)||'')+'<div class="meta"><div><b>'+t('name')+'</b>'+esc(row.display_name||row.contact_name||row.lead_name||'—')+'</div><div><b>'+t('phone')+'</b>'+esc(row.phone||t('noPhone'))+'</div><div><b>'+t('email')+'</b>'+esc(row.email||t('noEmail'))+'</div><div><b>'+t('company')+'</b>'+esc(row.company_name||t('noCompany'))+'</div></div>'}
 async function openEntry(row,{push=true,legacyDealId=null,isCurrent}={}){if(!row||!active())return false;if(push)routeRevision++;if(row.kind==='native_contact')return openNative(row.id,{push,isCurrent});const token=cardShell(row,push,legacyDealId,isCurrent);if(!token)return false;try{const result=await api(listingPath({source:'kommo',search:'',offset:'0',...(legacyDealId?{legacy_deal_id:legacyDealId}:{row_key:row.key})}),{},token.scope);if(!cardCurrent(token))return false;const saved=result.data?.[0];if(!saved||saved.key!==row.key||!['kommo_contact','legacy_deal_context'].includes(saved.kind))throw Error('Directory target changed');token.row=saved;$('nativeEntityTitle').textContent=saved.display_name||saved.contact_name||saved.lead_name||t('title');$('nativeEntityBody').innerHTML=primaryCard(saved);$('nativeEntityBody').tabIndex=-1;$('nativeEntityBody').focus({preventScroll:true});return true}catch(error){if(cardCurrent(token))$('nativeEntityBody').innerHTML='<p id="contactsCardStatus" role="alert">'+esc(t('cardError'))+'</p>';return false}}
 async function nativeRights(s){const data=await api('/api/platform/crm/native/contacts?listing=1&source=native&limit=1',{},s);return data.actions||{}}
+function mountCallHistory(token){
+ const body=$('nativeEntityBody'),tabs=body?.querySelector('.crm-relation-tabs');
+ if(!body||!tabs||token.row.moizvonki_enabled!==true||tabs.querySelector('[data-contact-tab=calls]'))return;
+ const lang=window.tenantI18n?.language||'en';
+ const l=({ru:['Звонки','Звонков пока нет','Не удалось загрузить звонки','Входящий','Исходящий','Пропущенный','Прослушать','Ещё'],
+   az:['Zənglər','Hələ zəng yoxdur','Zəngləri yükləmək olmadı','Gələn','Gedən','Buraxılmış','Dinlə','Daha çox'],
+   en:['Calls','No calls yet','Could not load calls','Incoming','Outgoing','Missed','Play recording','More']})[lang];
+ const tab=document.createElement('button'),panel=document.createElement('section'),status=document.createElement('p'),list=document.createElement('div'),more=document.createElement('button');
+ tab.dataset.contactTab='calls';tab.type='button';tab.textContent=l[0];panel.dataset.contactPanel='calls';panel.hidden=true;tabs.append(tab);body.append(panel);
+ status.setAttribute('role','status');more.hidden=true;more.className='outline';more.type='button';more.textContent=l[7];panel.append(status,list,more);
+ const seen=new Set();let next=null,busy=false,loaded=false;
+ async function pageCalls(before){
+  if(busy||!cardCurrent(token))return;
+  busy=true;more.disabled=true;status.textContent=t('loading');
+  try{
+   const q=new URLSearchParams(before?{before_at:before[0],before_id:before[1]}:{});
+   const path='/api/platform/moizvonki/contacts/'+encodeURIComponent(token.row.id)+'/calls?'+q;
+   const data=await api(path,{},token.scope);if(!cardCurrent(token))return;
+   if(!before){seen.clear();list.replaceChildren();}
+   for(const call of data.calls||[]){
+    if(!uuid(call.id)||seen.has(call.id)||!['incoming','outgoing'].includes(call.direction))continue;
+    seen.add(call.id);const row=document.createElement('div'),label=document.createElement('p'),when=new Date(call.occurred_at);
+    row.className='crm-relation-row';
+    label.textContent=[call.direction==='incoming'?l[3]:l[4],call.status==='missed'?l[5]:null,
+     Number.isFinite(+when)?when.toLocaleString():null,Number.isInteger(call.duration_seconds)?call.duration_seconds+' s':null].filter(Boolean).join(' · ');
+    row.append(label);
+    if(call.recording_available===true){
+     const play=document.createElement('button');play.type='button';play.className='outline';play.textContent=l[6];
+     play.onclick=()=>{if(!cardCurrent(token))return;const audio=document.createElement('audio');audio.controls=true;audio.preload='none';
+      const q=new URLSearchParams({contact_id:String(token.row.id)});
+      audio.src=scopedURL('/api/platform/moizvonki/calls/'+encodeURIComponent(call.id)+'/audio?'+q,token.scope);
+      play.replaceWith(audio);void audio.play().catch(()=>{});};
+     row.append(play);
+    }
+    list.append(row);
+   }
+   next=Array.isArray(data.next_before)?data.next_before:null;more.hidden=!next;loaded=true;status.textContent=seen.size?'':l[1];
+  }catch(error){if(cardCurrent(token)){if([401,403,404,409].includes(error.status)){list.replaceChildren();seen.clear();next=null;more.hidden=true;}status.textContent=l[2];}}
+  finally{busy=false;more.disabled=false;}
+ }
+ tab.onclick=()=>{
+  if(!cardCurrent(token))return;
+  body.querySelector('[data-contact-sync-panel]')?.remove();
+  token.tab='calls';
+  body.querySelectorAll('[data-contact-tab]').forEach(node=>node.classList.toggle('active',node===tab));
+  body.querySelectorAll('[data-contact-panel]').forEach(node=>node.hidden=node!==panel);
+  body.querySelector('[data-contact-panel=dialogs]')?.dispatchEvent(new CustomEvent('deal-pane-changed',{detail:{selected:'calls'}}));
+  if(!loaded)void pageCalls(null);
+ };
+ more.onclick=()=>{if(next)void pageCalls(next);};
+}
 function renderNativeTabs(token){
  const body=$('nativeEntityBody');
  const badge=token.row.kind==='native_contact' ? window.tenantCompanyPriorityBadge?.(token.row.new_companies) : '';
@@ -202,6 +253,7 @@ function renderNativeTabs(token){
  return body.querySelector('[data-contact-panel=general]');
 }
 function enableRelatedTabs(token){
+ mountCallHistory(token);
  const body=$('nativeEntityBody');
  body.querySelectorAll('[data-contact-tab]').forEach(button=>button.disabled=false);
  renderContactMenu(token);

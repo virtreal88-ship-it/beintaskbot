@@ -300,6 +300,8 @@ class Routes(unittest.IsolatedAsyncioTestCase):
         expected.add(('POST','/api/platform/ai/support-tickets/description'))
         expected |= {('POST','/api/platform/integrations/moizvonki/webhook'),
                      ('POST','/api/platform/integrations/moizvonki/direct-finish'),
+                     ('GET','/api/platform/moizvonki/contacts/{contact_id}/calls'),
+                     ('HEAD','/api/platform/moizvonki/contacts/{contact_id}/calls'),
                      ('GET','/api/platform/moizvonki/calls/{call_id}/audio'),
                      ('HEAD','/api/platform/moizvonki/calls/{call_id}/audio')}
         expected |= set(MCP_API)

@@ -2348,7 +2348,8 @@ def history(profile,provider,lead_id,channel='',conversation='',before=None,anch
                         history_channel=row['history_channel'])
                     if window is not None:
                         low=(messages[-1].get('happened_at') or messages[-1].get('created_at')) if has_more and messages else None
-                        moizvonki_timeline['moizvonki_calls']=moizvonki_page(cur,cfg,actor,requested_route,low=low,high=window[1])
+                        moizvonki_timeline['moizvonki_calls']=moizvonki_page(cur,cfg,actor,requested_route,low=low,high=window[1],
+                            owner=policy.profile.get('role')=='owner')
             if (include_shared_reminder_events and not shared_archive and provider=='connect' and not anchor
                     and requested_route==history_scope['canonical_route']):
                 from tenant_shared_dialog_reminders import timeline_page
