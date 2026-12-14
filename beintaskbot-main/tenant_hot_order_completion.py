@@ -5,19 +5,16 @@ import uuid
 from datetime import datetime
 
 from tenant_platform import _connect
-from tenant_hot_orders import authorize,identity,public_row,TenantHotOrderError
+from tenant_hot_orders import identity,public_row,TenantHotOrderError
 from tenant_hot_order_schema import ensure_hot_order_schema
 from tenant_hot_order_completion_schema import enqueue_completion_notice
 from tenant_hot_order_rewards import accrue_reward
 
 
 def completion_command(profile: dict, data: dict) -> dict:
-    policy = authorize(profile)
     action = data.get('action')
     if action not in {'complete','approve','reject'}:
         raise TenantHotOrderError('Əməliyyat düzgün deyil.')
-    if action!='complete' and not policy.policy.privileged:
-        raise TenantHotOrderError('Təsdiq üçün icazəniz yoxdur.',403)
     order_id,request_id = identity(data.get('order_id')),identity(data.get('request_id'))
     text = data.get('result_text' if action=='complete' else 'reason','')
     if not isinstance(text,str) or len(text.strip())>8000 or (action in {'complete','reject'} and not text.strip()):
@@ -32,14 +29,17 @@ def completion_command(profile: dict, data: dict) -> dict:
     payload = {'order_id':order_id,'action':action,'text':text,'version':version.isoformat()}
     fingerprint = hashlib.sha256(json.dumps(payload,sort_keys=True).encode()).hexdigest()
     tenant,user = str(profile['tenant_id']),int(profile['telegram_id'])
+    from tenant_order_deal_links import current
+
     with _connect() as conn:
         ensure_hot_order_schema(conn)
         with conn.cursor() as cur:
+            _, policy = current(cur, profile, action='update')
             # Actor/request lock prevents reuse across two different orders.
             cur.execute('SELECT pg_advisory_xact_lock(hashtextextended(%s,0))',('hot-command:'+tenant+':'+str(user)+':'+request_id,))
             cur.execute('SELECT * FROM saas_hot_orders WHERE tenant_id=%s::uuid AND id=%s::uuid FOR UPDATE',(tenant,order_id))
             row = cur.fetchone()
-            if not row or not policy.can_view(row):
+            if not row or not policy.owns_tenant(row):
                 raise TenantHotOrderError('Sifariş tapılmadı.',404)
             if action=='complete' and row['claimed_by']!=user:
                 raise TenantHotOrderError('Yalnız sifarişi qəbul edən əməkdaş tamamlaya bilər.',403)
@@ -50,11 +50,11 @@ def completion_command(profile: dict, data: dict) -> dict:
                 if previous['fingerprint']!=fingerprint:
                     raise TenantHotOrderError('Bu sorğu ID-si başqa əməliyyat üçün istifadə edilib.',409)
                 return previous['result']
-            current = row['updated_at']
-            if isinstance(current,str):
-                current = datetime.fromisoformat(current)
+            current_version = row['updated_at']
+            if isinstance(current_version, str):
+                current_version = datetime.fromisoformat(current_version)
             allowed = policy.can_complete(row) if action=='complete' else policy.can_review(row)
-            if not allowed or current!=version:
+            if not allowed or current_version != version:
                 raise TenantHotOrderError('Sifariş dəyişib. Siyahını yeniləyin.',409)
             target = ('submitted' if policy.requires_completion_approval() else 'completed') if action=='complete' else ('completed' if action=='approve' else 'claimed')
             cur.execute('''UPDATE saas_hot_orders SET status=%s,result_text=%s,review_reason=%s,

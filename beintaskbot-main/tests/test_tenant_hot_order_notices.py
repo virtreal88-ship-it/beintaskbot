@@ -32,15 +32,15 @@ class OutboxTests(unittest.TestCase):
     def mocked_profiles(self):
         self.module.claim_delivery.__globals__['profiles']=self.people
 
-    def test_eligibility_requires_service_channel_role_and_same_company(self):
+    def test_eligibility_requires_crud_channel_and_same_company(self):
         p=person();order=fixtures.order()
         self.assertTrue(self.module.eligible(p,order,'telegram'))
-        changes=[('active',False),('permissions',[]),('tenant_id','foreign'),('tenant_status','disabled')]
+        changes=[('active',False),('tenant_id','foreign'),('tenant_status','disabled')]
         for key,value in changes:
             test=copy.deepcopy(p);test[key]=value
             self.assertFalse(self.module.eligible(test,order,'telegram'))
         for service in ('old','unknown'):
-            self.assertFalse(self.module.eligible(p,fixtures.order(service_id=service),'telegram'))
+            self.assertTrue(self.module.eligible(p,fixtures.order(service_id=service),'telegram'))
         p['workflow']['policies']['members']['20']['notifications']['hot_order_available']['telegram']=False
         self.assertFalse(self.module.eligible(p,order,'telegram'));self.assertTrue(self.module.eligible(p,order,'push'))
 
@@ -102,7 +102,7 @@ class OutboxTests(unittest.TestCase):
         p['workflow']['policies']['members']['20']['notifications']['hot_order_completion_requested']={'telegram':True}
         order=fixtures.order(status='submitted',claimed_by=21)
         self.assertTrue(self.module.eligible(p,order,'telegram','hot_order_completion_requested'))
-        p['role']='master';self.assertFalse(self.module.eligible(p,order,'telegram','hot_order_completion_requested'))
+        p['workflow']['policies']['members']['20']['native_crm_actions']['hot_orders']['update']=False;self.assertFalse(self.module.eligible(p,order,'telegram','hot_order_completion_requested'))
 
     def test_completion_decision_only_reaches_target_claimant(self):
         p=person();p['workflow']['policies']['members']['20']['notifications']['hot_order_completion_decided']={'telegram':True}

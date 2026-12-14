@@ -58,7 +58,7 @@ def assignees(profile, order_id=None):
             fresh,policy=current(cur,profile)
             if order_id:
                 row=_visible(cur,policy,identity(order_id))
-                if row['status']!='open' or not _editable(policy,row):
+                if row['status']!='open' or not policy.can_edit(row):
                     return []
             elif not policy.allowed('create'):
                 raise TenantHotOrderError('İcazə yoxdur.',403)
@@ -121,11 +121,6 @@ def resolve_customer(cur, profile, refs, *, required=False, company_from_contact
     if required and 'label' not in result:
         raise TenantHotOrderError('Müştəri və ya şirkət seçin.')
     return result
-
-
-def _editable(policy, row):
-    return row['status'] in ('open','claimed') and (policy.policy.privileged or
-        str(row['created_by'])==str(policy.policy.profile['telegram_id']))
 
 
 def _visible(cur, policy, ident, *, lock=False):
@@ -221,7 +216,7 @@ def detail(profile, order_id):
                 order['responsible_name'] = (cur.fetchone() or {}).get('display_name') or ''
                 order['responsible_id'] = str(responsible)
             return {'order':order,'deal':deal,'contact':refs.get('contact'),
-                    'company':refs.get('company'),'editable':_editable(policy,row),
+                    'company':refs.get('company'),'editable':policy.can_edit(row),
                     'has_deal':relation is not None}
 
 
@@ -283,14 +278,16 @@ def update(profile, data):
     with _connect() as conn:
         ensure_hot_order_schema(conn)
         with conn.cursor() as cur:
-            fresh,policy = current(cur,profile)
+            fresh,policy = current(cur,profile,action='update')
             if 'deal' in fields:
                 deal_row, writable = require_deal(cur,fresh,fields['deal'],update=True)
                 if not writable:
                     raise TenantHotOrderError('İcazə yoxdur.',403)
             customer = resolve_customer(cur,fresh,fields['customer'],required=True) if 'customer' in fields else None
-            row = _visible(cur,policy,ident,lock=True)
-            if not _editable(policy,row):
+            row = _order(cur, fresh['tenant_id'], ident, lock=True)
+            if not row or not policy.owns_tenant(row):
+                raise TenantHotOrderError('Sifariş tapılmadı.', 404)
+            if not policy.can_edit(row):
                 raise TenantHotOrderError('Sifarişi dəyişmək üçün icazəniz yoxdur.',403)
             if str(row.get('edit_request_id'))==request:
                 if row['edit_fingerprint']!=digest:

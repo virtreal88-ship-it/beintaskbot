@@ -68,7 +68,7 @@ CRUD_ACTIONS = ('view', 'create', 'update', 'delete')
 # Only sections with resource-aware API implementations belong in this catalog.
 # Other sections retain their existing domain-specific checks.
 SCOPE_ACTION_CATALOG = {key: CRUD_ACTIONS for key in
-                        ('tasks', 'deals', 'customers', 'companies')}
+                        ('tasks', 'deals', 'customers', 'companies', 'hot_orders')}
 SCOPE_ACTION_CATALOG['dialogs'] = ('view', 'update')
 SCOPE_ACTION_CATALOG['finance'] = ('view',)
 # Read-only report rows; source and ticket responsibility are checked separately.
@@ -90,7 +90,7 @@ def canonical_module(module):
 
 
 def applicable_scope_levels(module, action):
-    if module in {'news', 'instructions'}:
+    if module in {'news', 'instructions', 'hot_orders'}:
         return ('none', 'all')
     return ('none', 'department', 'all') if (module, action) == ('employees', 'create') else ('none', 'self', 'department', 'all')
 

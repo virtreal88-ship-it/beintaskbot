@@ -76,18 +76,10 @@ def _task_scope_contains(container, scope):
 
 def _domain_expansions_allowed(actor, previous, proposed):
     """Domain policies include restrictions not represented by catalog CRUD."""
-    from tenant_hot_order_policy import HotOrderPolicy
     modules = set(ROLE_PERMISSIONS['owner']) | {str(grant).split(':', 1)[0] for grant in proposed.profile.get('permissions', [])}
     if any(proposed.allows(module) and not previous.allows(module) and not _unbounded_module(actor, module) for module in modules):
         return False
     source_actor = _source_policy(actor)
-    source_hot, old_hot, new_hot = map(HotOrderPolicy, (source_actor, previous, proposed))
-    for action in ('create', 'claim'):
-        if new_hot.allowed(action) and not old_hot.allowed(action) and not source_hot.allowed(action):
-            return False
-    hot_added = proposed.allows('hot_orders') and not previous.allows('hot_orders')
-    if hot_added and source_hot.requires_completion_approval() and not new_hot.requires_completion_approval():
-        return False
     old_tasks, new_tasks = previous.task_scope(), proposed.task_scope()
     if not _task_scope_contains(old_tasks, new_tasks) and not _task_scope_contains(source_actor.task_scope(), new_tasks):
         return False

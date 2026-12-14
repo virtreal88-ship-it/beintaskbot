@@ -123,10 +123,11 @@ class AccrualTests(unittest.TestCase):
 class RewardCompletionTests(unittest.TestCase):
     def setUp(self):
         self.fixture = completion.CompletionTests(); self.fixture.setUp()
+        self.addCleanup(self.fixture.doCleanups)
         self.fixture.row['reward_minor'] = 2550
 
     def test_approve_settles_snapshot_in_same_commit_before_command_receipt(self):
-        f = self.fixture; f.profile = queue.fixtures.person('owner'); f.row['status']='submitted'
+        f = self.fixture; f.profile = queue.fixtures.person('owner'); f.row['status']='submitted'; f.row['claimed_by']=21
         f.profile['workflow']['policies']['hot_orders']['services'][0]['reward_amount']='99.00'
         f.data['action']='approve'
         f.cur.fetchone.side_effect=[f.row,None,{**f.row,'status':'completed'},{'active':True},None]
@@ -147,7 +148,8 @@ class RewardCompletionTests(unittest.TestCase):
         f=self.fixture
         for action,status in [('complete','submitted'),('reject','claimed')]:
             f.cur.reset_mock();f.profile=queue.fixtures.person('master' if action=='complete' else 'owner')
-            row={**f.row,'status':'claimed' if action=='complete' else 'submitted'}
+            row={**f.row,'status':'claimed' if action=='complete' else 'submitted',
+                 'claimed_by':20 if action=='complete' else 21}
             f.cur.fetchone.side_effect=[row,None,{**row,'status':status}]
             f.module.completion_command(f.profile,{**f.data,'action':action,'reason':'Rework'})
             self.assertFalse(any('saas_finance_entries' in call.args[0] for call in f.cur.execute.call_args_list))

@@ -96,15 +96,13 @@ def test_concurrent_different_members_preserve_both_patches(cards):
     assert policy(cards)['62']['ai_enabled'] is True
 
 
-def test_retained_missing_services_do_not_block_new_valid_services(cards):
+def test_retired_order_service_grants_are_hidden_and_cannot_be_written(cards):
     with cards['factory']() as conn:
-        conn.execute("INSERT INTO saas_tenant_workflow_policies(tenant_id,policy_key,value) VALUES(%s,'hot_orders',%s::jsonb),(%s,'members',%s::jsonb) ON CONFLICT(tenant_id,policy_key) DO UPDATE SET value=EXCLUDED.value", (A,json.dumps({'services':[{'id':'new','name':'New service','active':True}]}), A,json.dumps({'61':{'hot_order_services':['gone']}})))
+        conn.execute("INSERT INTO saas_tenant_workflow_policies(tenant_id,policy_key,value) VALUES(%s,'members',%s::jsonb) ON CONFLICT(tenant_id,policy_key) DO UPDATE SET value=EXCLUDED.value", (A,json.dumps({'61':{'hot_order_services':['gone']}})))
     row=get(cards)
-    apply(cards,row,{'work_settings':{'expected_version':row['work_settings']['version'],'changes':{'hot_order_services':['gone','new']}}})
-    assert policy(cards)['61']['hot_order_services']==['gone','new']
-    row=get(cards)
+    assert 'hot_order_services' not in row['work_settings']['values']
     with pytest.raises(members.MemberCardError):
-        apply(cards,row,{'work_settings':{'expected_version':row['work_settings']['version'],'changes':{'hot_order_services':['gone','unknown']}}})
+        apply(cards,row,{'work_settings':{'expected_version':row['work_settings']['version'],'changes':{'hot_order_services':['new']}}})
 
 
 def test_settings_only_affect_selected_tenant(cards):

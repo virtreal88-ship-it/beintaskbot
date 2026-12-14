@@ -3,17 +3,15 @@ import hashlib
 import json
 
 from tenant_notifications import notification_catalog, validate_notification_preferences
-from tenant_hot_order_policy import validate_hot_order_settings
 from tenant_policy import policy_values
 
 SETTING_FLAGS = frozenset({'ai_enabled', 'ai_agents_manage', 'creation_requires_admin',
-    'completion_requires_admin', 'deal_completion_requires_admin', 'hot_order_create',
-    'hot_order_claim', 'hot_order_completion_requires_admin'})
-SETTING_FIELDS = SETTING_FLAGS | {'hot_order_services', 'notifications'}
+    'completion_requires_admin', 'deal_completion_requires_admin'})
+SETTING_FIELDS = SETTING_FLAGS | {'notifications'}
 # Provider-specific grants are edited from their integration panel. Resource
 # bindings such as pipeline/team IDs are not part of this employee patch.
 PERMISSION_MODULES = frozenset({'tasks', 'deals', 'customers', 'dialogs', 'support',
-    'hot_orders', 'finance', 'employees', 'integrations', 'settings', 'night_report', 'linear'})
+    'finance', 'employees', 'integrations', 'settings', 'night_report', 'linear'})
 NOTIFICATION_KEYS = frozenset(item['key'] for item in notification_catalog())
 
 
@@ -30,21 +28,16 @@ def settings_snapshot(workflow, target):
     values = {key: value for key, value in settings.items() if key in SETTING_FIELDS}
     if 'notifications' in values:
         values['notifications'] = {k: v for k, v in values['notifications'].items() if k in NOTIFICATION_KEYS}
-    hot = policies.get('hot_orders') or {}
     task = policies.get('task_approval') or {}
     defaults = {'ai_enabled': target.get('role') == 'owner', 'ai_agents_manage': target.get('role') == 'owner',
         'creation_requires_admin': task.get('creation_requires_admin', False),
         'completion_requires_admin': task.get('completion_requires_admin', False),
-        'deal_completion_requires_admin': (policies.get('deal_completion') or {}).get('requires_admin', False),
-        'hot_order_create': target.get('role') in hot.get('create_roles', ['owner', 'admin']),
-        'hot_order_claim': target.get('role') in hot.get('claim_roles', ['master']),
-        'hot_order_completion_requires_admin': hot.get('completion_requires_admin', True)}
-    services = [{key: row.get(key) for key in ('id','name','active')} for row in hot.get('services', [])]
-    version = hashlib.sha256(json.dumps([values, defaults, services], sort_keys=True,
+        'deal_completion_requires_admin': (policies.get('deal_completion') or {}).get('requires_admin', False)}
+    version = hashlib.sha256(json.dumps([values, defaults], sort_keys=True,
         separators=(',', ':'), ensure_ascii=False).encode()).hexdigest()
     events = [item for item in notification_catalog() if item['key'] in NOTIFICATION_KEYS
               and target.get('role') in item['roles']]
-    return {'values': values, 'defaults': defaults, 'services': services,
+    return {'values': values, 'defaults': defaults,
             'notifications': events, 'version': version}
 
 
@@ -70,10 +63,6 @@ def apply_settings_patch(cur, *, tenant_id, owner_id, target, workflow, patch):
                     updated[key] = value
                 else:
                     raise ValueError('invalid flag')
-            elif key == 'hot_order_services':
-                if not isinstance(value, list):
-                    raise ValueError('invalid services')
-                updated[key] = list(dict.fromkeys(value))
             elif key == 'notifications':
                 validate_notification_preferences(value)
                 if set(value) - NOTIFICATION_KEYS:
@@ -84,14 +73,6 @@ def apply_settings_patch(cur, *, tenant_id, owner_id, target, workflow, patch):
                 for event, channels in value.items():
                     notifications[event] = {**notifications.get(event, {}), **channels}
                 updated[key] = notifications
-        changed = {key: value for key, value in updated.items() if key in patch['changes']}
-        if 'hot_order_services' in changed:
-            # Retain historical IDs; only new grants must exist in the current
-            # catalogue. Service matching still requires an active catalogue row.
-            original_ids = set(original.get('hot_order_services') or [])
-            changed['hot_order_services'] = [item for item in changed['hot_order_services'] if item not in original_ids]
-        validate_hot_order_settings(policies.get('hot_orders') or {},
-            {str(target['telegram_id']): changed})
     except (TypeError, ValueError):
         raise MemberCardError('member_card_invalid', fields={'work_settings': 'invalid'}) from None
     cur.execute('''UPDATE saas_tenant_workflow_policies

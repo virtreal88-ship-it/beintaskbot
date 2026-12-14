@@ -24,6 +24,8 @@ def deal_workspace(db, monkeypatch):
     db.execute("""UPDATE saas_tenants SET modules='{"hot_orders":true}' WHERE id=%s""",(A,))
     db.execute("""INSERT INTO saas_tenant_members(tenant_id,telegram_id,role,display_name,permissions)
         VALUES(%s,33,'manager','Viewer','["hot_orders","deals:view"]')""",(A,))
+    db.execute("""INSERT INTO saas_tenant_workflow_policies(tenant_id,policy_key,value)
+        VALUES(%s,'members','{"33":{"native_crm_actions":{"hot_orders":{"view":true}}}}')""",(A,))
     db.execute("""INSERT INTO saas_tenant_pipelines(tenant_id,pipeline_id,name) VALUES(%s,'p','Pipeline')""",(A,))
     db.execute("""INSERT INTO saas_tenant_pipeline_stages(tenant_id,pipeline_id,stage_id,name)
         VALUES(%s,'p','s','Stage')""",(A,))
@@ -42,6 +44,33 @@ def command(**extra):
 
 def read_deal(profile, deal, **extra):
     return links.read_relation(profile,{'relation':'deal','source':deal['source'],'deal_id':deal['id'],**extra})
+
+
+def test_order_crud_rechecks_current_postgres_grants(deal_workspace, db, monkeypatch):
+    monkeypatch.setenv('TENANT_SCOPED_ACCESS_ENABLED', '1')
+    db.execute("""UPDATE saas_tenant_workflow_policies
+        SET value=jsonb_set(value,'{33,access_scopes}',
+          '{"hot_orders":{"view":"all","create":"all","update":"all","delete":"none"}}')
+        WHERE tenant_id=%s AND policy_key='members'""", (A,))
+    db.commit()
+    with db.cursor() as cur:
+        employee = read_access_profile(cur, A, 33)
+    order = orders.create_order(employee, command(responsible_id=33))
+    assert orders.list_orders(employee)['orders'][0]['id'] == order['id']
+    assert orders.change_order(employee, order_id=order['id'], action='claim')['claimed_by'] == 33
+    with pytest.raises(orders.TenantHotOrderError) as denied:
+        orders.change_order(employee, order_id=order['id'], action='delete')
+    assert denied.value.status == 403
+
+    db.execute("""UPDATE saas_tenant_workflow_policies
+        SET value=jsonb_set(value,'{33,access_scopes,hot_orders}',
+          '{"view":"all","create":"all","update":"none","delete":"all"}')
+        WHERE tenant_id=%s AND policy_key='members'""", (A,))
+    db.commit()
+    with pytest.raises(orders.TenantHotOrderError) as revoked:
+        orders.change_order(employee, order_id=order['id'], action='release')
+    assert revoked.value.status == 403
+    assert orders.change_order(employee, order_id=order['id'], action='delete')['deleted']
 
 
 def test_create_and_replay_follow_exact_deal(deal_workspace, db):

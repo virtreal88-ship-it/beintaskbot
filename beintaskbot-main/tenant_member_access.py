@@ -9,7 +9,7 @@ import json
 
 
 CRUD_ACTIONS = ('view', 'create', 'update', 'delete')
-ACTION_MODULES = ('tasks', 'deals', 'customers')
+ACTION_MODULES = ('tasks', 'deals', 'customers', 'hot_orders')
 PAGE_MODULES = {
     'tasks': 'tasks', 'customers': 'customers', 'companies': 'customers',
     'deals': 'deals', 'employees': 'employees', 'dialogs': 'dialogs',
@@ -48,11 +48,14 @@ def page_capabilities(profile):
                               or (external_crm and policy.pipeline_scope()))
     pages['deals'] = bool(policy.allows_action('deals', 'view') or policy.kommo_access())
     pages['tasks'] = bool(policy.allows_action('tasks', 'view') or policy.allows('tasks') or policy.kommo_access())
+    pages['hot_orders'] = policy.allows_action('hot_orders', 'view')
     pages['companies'] = policy.allows_action('customers', 'view')
     from tenant_employee_policy import employee_action_allowed
     pages['employees'] = employee_action_allowed(profile, 'view') or employee_action_allowed(profile, 'create')
     pages['approvals'] = role in {'owner', 'admin'} and any(
-        modules.get(key) for key in ('tasks', 'hot_orders', 'deals'))
+        modules.get(key) for key in ('tasks', 'deals'))
+    pages['approvals'] = pages['approvals'] or (
+        pages['hot_orders'] and policy.allows_action('hot_orders', 'update'))
     pages['ai_administrator'] = role == 'owner' and modules['ai_agents']
     pages['ai_analytics'] = role == 'owner' and modules['ai_agents']
     for page in ('ai_dashboard', 'support_cases'):
