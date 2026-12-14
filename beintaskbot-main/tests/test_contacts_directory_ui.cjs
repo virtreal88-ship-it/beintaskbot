@@ -32,6 +32,7 @@ const submit=b=>b.d.getElementById('nativeContactForm').dispatchEvent(new b.w.Ev
    await until(()=>modal(b)?.querySelector('[data-new-company-badge]'));
    assert.equal(modal(b).querySelector('[data-new-company-badge]').textContent,'New');
    modal(b).querySelector('[data-contact-tab=dialogs]').click();
+   await settle();
    assert.equal(modal(b).querySelectorAll('[data-new-company-badge]').length,1);
   }finally{b.close()}
  }
