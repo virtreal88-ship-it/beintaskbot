@@ -56,6 +56,7 @@ class PublicIntegrationPagesTests(unittest.TestCase):
             ("site", "az", "landing.html"),
             ("site", "en", "landing.html"),
             ("site", "ru", "landing.html"),
+            ("privacy", "az", "privacy-policy-az.html"),
             ("privacy", "en", "privacy-policy-en.html"),
             ("support", "en", "support.html"),
             ("privacy", "ru", "privacy-policy.html"),

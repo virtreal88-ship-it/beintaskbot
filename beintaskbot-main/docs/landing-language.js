@@ -40,8 +40,7 @@
     });
     document.querySelectorAll('[data-public-page]').forEach(link => {
       const page = link.dataset.publicPage;
-      const pageLanguage = page === 'privacy-policy' && language === 'az' ? 'en' : language;
-      link.href = '/' + page + '?lang=' + pageLanguage;
+      link.href = '/' + page + '?lang=' + language;
     });
     const dict = language === 'az' ? null : text[language];
     selectors.forEach(selector => {

@@ -29,7 +29,7 @@
       <label><span data-auth-copy>Ваше имя</span><input name="name" required maxlength="120" autocomplete="name"></label>
       <label><span data-auth-copy>Название компании</span><input name="company_name" required maxlength="120" autocomplete="organization"></label>
       <label><span data-auth-copy>Телефон</span><input name="phone" required placeholder="+994…" autocomplete="tel"></label>
-      <label>Email<input name="email" required type="email" autocomplete="email"></label>
+      <label><span data-auth-copy>Email</span><input name="email" required type="email" autocomplete="email"></label>
       <button id="register-submit" type="submit"><span data-auth-copy>Продолжить</span></button>
     </form>
     <form id="login" hidden>
@@ -46,8 +46,8 @@
   <script>
     const authParams = new URLSearchParams(location.search);
     const authLanguage = authParams.get('lang') || authParams.get('site_lang') || localStorage.getItem('crm.site.language') || navigator.language;
-    const authEnglish = /^en(?:-|$)/i.test(authLanguage);
-    const authMessages = {
+    const authLocale = authLanguage.split('-')[0].toLowerCase();
+    const authEnglish = {
       "BeinOne — вход": "BeinOne — Sign in",
       "Ваше имя": "Your name",
       "Название компании": "Company name",
@@ -71,10 +71,37 @@
       "Входим…": "Signing in…",
       "Выберите компанию и нажмите «Войти» ещё раз.": "Select a company and choose Sign in again.",
       "Если этот email зарегистрирован, ссылка для восстановления отправлена.": "If this email is registered, a password reset link has been sent."
-};
-    function authCopy(text) { return authEnglish ? (authMessages[text] || text) : text; }
-    if (authEnglish) {
-      document.documentElement.lang = 'en';
+    };
+    const authAzerbaijani = {
+      "BeinOne — вход": "BeinOne — Giriş",
+      "Ваше имя": "Adınız",
+      "Название компании": "Şirkətin adı",
+      "Телефон": "Telefon",
+      "Email": "E-poçt",
+      "Продолжить": "Davam et",
+      "Почта или логин": "E-poçt və ya istifadəçi adı",
+      "Пароль": "Şifrə",
+      "Компания": "Şirkət",
+      "Войти": "Daxil ol",
+      "Восстановить пароль": "Şifrəni bərpa et",
+      "У меня уже есть аккаунт": "Artıq hesabım var",
+      "Войти через Telegram": "Telegram ilə daxil ol",
+      "Операция не выполнена": "Əməliyyat yerinə yetirilmədi.",
+      "Создать новый аккаунт": "Yeni hesab yarat",
+      "Войдите в BeinOne, чтобы продолжить в Connect.": "Connect-ə keçmək üçün BeinOne-a daxil olun.",
+      "Создайте аккаунт для BeinOne Connect.": "BeinOne Connect üçün hesab yaradın.",
+      "Войдите в кабинет компании.": "Şirkətinizin iş məkanına daxil olun.",
+      "Создайте рабочее пространство компании.": "Şirkətiniz üçün iş məkanı yaradın.",
+      "Отправляем письмо…": "Məktub göndərilir…",
+      "Проверьте email: мы отправили одноразовую ссылку для создания пароля.": "E-poçtunuzu yoxlayın. Şifrə yaratmaq üçün birdəfəlik keçid göndərdik.",
+      "Входим…": "Giriş edilir…",
+      "Выберите компанию и нажмите «Войти» ещё раз.": "Şirkəti seçin və «Daxil ol» düyməsini yenidən basın.",
+      "Если этот email зарегистрирован, ссылка для восстановления отправлена.": "Bu e-poçt qeydiyyatdan keçibsə, şifrəni bərpa etmək üçün keçid göndərilib."
+    };
+    const authMessages = authLocale === 'az' ? authAzerbaijani : authLocale === 'en' ? authEnglish : null;
+    function authCopy(text) { return authMessages?.[text] || text; }
+    if (authMessages) {
+      document.documentElement.lang = authLocale;
       document.title = authCopy(document.title);
       document.querySelectorAll('[data-auth-copy]').forEach(el => { el.textContent = authCopy(el.textContent); });
     }
