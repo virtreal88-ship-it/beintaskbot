@@ -91,3 +91,20 @@ def test_staff_default_closed_and_exact_acl_for_detail(shadow):
         page=reader.history(cur,STAFF,CA,ACCOUNT,epoch,"one",authorize_thread=lambda c,p,s,a,t,r:
             c is cur and p==STAFF and (s,a,t)==(CA,ACCOUNT,"one") and len(r)==64)
         assert len(page["messages"])==3
+
+
+def test_contact_filter_requires_the_exact_current_incarnation(shadow):
+    from hashlib import sha256
+    db,epoch=shadow
+    contact=str(uuid4())
+    db.execute("INSERT INTO saas_crm_native_contacts(id,tenant_id,display_name) VALUES(%s,%s,'Linked client')",(contact,A))
+    for incarnation, thread in [(epoch, 'one'), (str(uuid4()), 'two')]:
+        key=f"zernio:{incarnation}:{sha256(thread.encode()).hexdigest()}"
+        db.execute("""INSERT INTO saas_crm_native_contact_conversations
+            (tenant_id,provider,channel_id,conversation_id,contact_id)
+            VALUES(%s,'tiktok',%s,%s,%s)""", (A,CA,key,contact))
+    db.commit()
+    with db.cursor() as cur:
+        found=reader.list_dialogs(cur,OWNER,CA,ACCOUNT,epoch,contact_id=contact)
+        assert [r['thread'] for r in found['dialogs']]==['one']
+        assert not reader.list_dialogs(cur,OWNER,CA,ACCOUNT,epoch,contact_id=str(uuid4()))['dialogs']

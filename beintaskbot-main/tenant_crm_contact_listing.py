@@ -50,7 +50,7 @@ def _positive_json(expression):
 
 
 def _parameters(source, search, limit, offset, row_key, legacy_deal_id):
-    if source not in (None, '', 'native', 'kommo'):
+    if source not in (None, '', 'native', 'kommo', 'all'):
         raise ContactsDirectoryError('contacts_invalid_query')
     if type(limit) is bool or type(offset) is bool:
         raise ContactsDirectoryError('contacts_invalid_query')
@@ -66,7 +66,7 @@ def _parameters(source, search, limit, offset, row_key, legacy_deal_id):
         raise ContactsDirectoryError('contacts_invalid_query')
     if legacy_deal_id and not re.fullmatch(r'[1-9][0-9]{0,18}', str(legacy_deal_id)):
         raise ContactsDirectoryError('contacts_invalid_query')
-    if (row_key or legacy_deal_id) and source == 'native':
+    if (row_key or legacy_deal_id) and source not in (None, '', 'kommo'):
         raise ContactsDirectoryError('contacts_invalid_query')
     needle = str(search or '').strip()[:160]
     return source or None, needle, limit, offset
@@ -103,7 +103,9 @@ def _directory_snapshot(profile, *, source=None, search='', limit=50, offset=0, 
             scope = policy.pipeline_scope()
             external_allowed = bool(policy.can_read_legacy_crm('customers') and scope)
             selected = source or ('kommo' if lookup else 'native' if native_allowed else 'kommo')
-            if not (native_allowed if selected == 'native' else external_allowed):
+            allowed = {'native': native_allowed, 'kommo': external_allowed,
+                       'all': native_allowed or external_allowed}
+            if not allowed[selected]:
                 raise ContactsDirectoryError('contacts_forbidden', 403)
             where, scoped_args = deal_filters(tenant_id=tenant, scope=scope if external_allowed else [])
             lead_account = _positive_json("s.raw->'account_id'")
@@ -181,7 +183,7 @@ def _directory_snapshot(profile, *, source=None, search='', limit=50, offset=0, 
                   COALESCE(source_updated_at,synced_at) AS sort_at FROM scoped
                   WHERE kommo_lead_id::text=%s'''
                 args.append(str(legacy_deal_id))
-            elif selected == 'kommo':
+            elif selected == 'kommo' or (selected == 'all' and not native_allowed):
                 base = 'SELECT * FROM external_directory'
                 if row_key:
                     base += ' WHERE key=%s'; args.append(str(row_key))
@@ -195,20 +197,24 @@ def _directory_snapshot(profile, *, source=None, search='', limit=50, offset=0, 
                     ON co.tenant_id=c.tenant_id AND co.id=c.company_id
                   WHERE c.tenant_id=%s::uuid AND c.archived_at IS NULL AND ({native_where})'''
                 args.extend([*column_args, tenant, *native_args])
-            search_columns = ['display_name', 'phone'] + (['email'] if selected == 'native' else ['lead_name', 'stage_name'])
+            directory = f'SELECT to_jsonb(r) AS record, r.key, r.sort_at FROM ({base}) r'
+            if selected == 'all' and native_allowed and external_allowed:
+                directory += ' UNION ALL SELECT to_jsonb(r), r.key, r.sort_at FROM external_directory r'
+            search_columns = [f"(record->>'{field}')" for field in
+                              ('display_name', 'phone', 'email', 'lead_name', 'stage_name')]
             search_sql='TRUE'
             if not lookup and needle:
                 from tenant_crm_queries import search_predicate
-                search_sql, terms=search_predicate(needle,search_columns,('phone',))
+                search_sql, terms=search_predicate(needle, search_columns, ("(record->>'phone')",))
                 args.extend(terms)
             page_limit, page_offset = (1, 0) if lookup else (limit, offset)
             args.extend([page_limit, page_offset, tenant])
-            cur.execute(f'''WITH {ctes},directory AS MATERIALIZED ({base}),
+            cur.execute(f'''WITH {ctes},directory AS MATERIALIZED ({directory}),
               matched AS MATERIALIZED (SELECT * FROM directory WHERE {search_sql}),
               page AS (SELECT * FROM matched ORDER BY sort_at DESC NULLS LAST,key LIMIT %s OFFSET %s)
               SELECT (SELECT count(*) FROM directory) AS source_total,
                 (SELECT count(*) FROM matched) AS total,
-                COALESCE((SELECT jsonb_agg(to_jsonb(p)-'sort_at' ORDER BY sort_at DESC NULLS LAST,key)
+                COALESCE((SELECT jsonb_agg(p.record-'sort_at' ORDER BY sort_at DESC NULLS LAST,key)
                   FROM page p),'[]'::jsonb) AS data,
                 EXISTS(SELECT 1 FROM primary_rows WHERE is_kommo) AS has_external_cache,
                 EXISTS(SELECT 1 FROM saas_tenant_integrations WHERE tenant_id=%s::uuid
@@ -245,4 +251,4 @@ def _directory_snapshot(profile, *, source=None, search='', limit=50, offset=0, 
                 'limit': page_limit, 'offset': page_offset,
                 'next_offset': page_offset + page_limit if page_offset + page_limit < total else None,
                 'source': selected, 'sources': sources, 'state': state,
-                'actions': actions if selected == 'native' else readonly}
+                'actions': actions if native_allowed and selected in ('native', 'all') else readonly}

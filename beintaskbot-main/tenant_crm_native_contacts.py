@@ -57,7 +57,7 @@ def create_contact(tenant_id: str, name: str, phone: str = '', email: str = '', 
     return public_row(row)
 
 
-def get_contact(tenant_id: str, contact_id: str, *, actor_id=None):
+def get_contact(tenant_id: str, contact_id: str, *, actor_id=None, section=None):
     with _connect() as conn:
         _ensure_schema(conn)
         with conn.cursor() as cur:
@@ -71,9 +71,73 @@ def get_contact(tenant_id: str, contact_id: str, *, actor_id=None):
                 WHERE c.tenant_id=%s::uuid AND c.id=%s::uuid AND c.archived_at IS NULL
                 AND ({where})""", [*action_params, tenant_id, _valid_id(contact_id), *params])
             row=public_row(cur.fetchone())
-            if row:
+            if not row:
+                return None
+            policy = TenantPolicy(profile)
+            if section == 'dialogs':
+                from tenant_task_client_dialogs import routes
+                from tenant_dialog_crm_relations import related_dialogs_for_deal, _saved_dialog_contact
+
+                connect = routes(cur, tenant_id, policy, row['id'], ['contact', row['id']])
+                related = related_dialogs_for_deal(cur, tenant_id, policy, 'native', {'contact_id': row['id']})
+                by_route = {(item['provider'], item['channel_id'], item['conversation_id']): item for item in connect}
+                for item in related:
+                    if item['provider'] != 'kommo':
+                        continue
+                    linked = _saved_dialog_contact(cur, tenant_id, item)
+                    if linked and not linked.get('conflict') and str(linked.get('contact_id')) == str(row['id']):
+                        by_route.setdefault((item['provider'], item['channel_id'],
+                                             item['conversation_id'] or item['lead_id']), item)
+                result = list(by_route.values())
+                from os import environ
+                from tenant_zernio_webhook import configured_receiver
+                owner = profile.get('role') == 'owner'
+                flag = 'ZERNIO_TIKTOK_FRESH_READ_ENABLED' if owner else 'ZERNIO_TIKTOK_STAFF_READ_ENABLED'
+                receiver = configured_receiver(environ) if environ.get(flag) == '1' else None
+                if receiver and str(tenant_id) == receiver.tenant_id:
+                    from tenant_linear_policy import TenantLinearError
+                    from tenant_zernio_dialog_read import list_dialogs, staff_list_dialogs
+                    try:
+                        if owner:
+                            page = list_dialogs(cur,profile,receiver.source_id,receiver.account_id,
+                                receiver.incarnation,fresh_scope=receiver,contact_id=row['id'],limit=100)
+                        else:
+                            page = staff_list_dialogs(cur,profile,receiver,contact_id=row['id'],limit=100)
+                    except TenantLinearError as exc:
+                        if exc.status not in (403,404,409):
+                            raise
+                    else:
+                        result.extend({'provider':'tiktok','zernio':True,'lead_id':0,'channel_id':receiver.source_id,
+                            'conversation_id':item['thread'],'source_revision':item['journal_source_revision'],
+                            'channel_name':'TikTok','customer_name':row['display_name'],'relation':'contact'}
+                            for item in page['dialogs'])
+                return {'data': result}
+            if section == 'deals':
+                predicate, args = scoped_sql(profile, 'deals', 'view', 'd')
+                cur.execute(f'''SELECT d.id::text, d.title FROM saas_crm_native_deals d
+                  WHERE d.tenant_id=%s::uuid AND d.contact_id=%s::uuid
+                    AND d.archived_at IS NULL AND ({predicate})
+                  ORDER BY d.updated_at DESC, d.id''', [tenant_id, row['id'], *args])
+                deals = cur.fetchall()
                 from tenant_native_task_context import related_tasks
-                row['tasks']=related_tasks(cur,profile,contact_id=row['id'])
+                tasks = related_tasks(cur, profile, contact_id=row['id'])
+                from tenant_hot_order_policy import HotOrderPolicy
+                orders = []
+                if HotOrderPolicy(policy).allowed('view'):
+                    cur.execute("""SELECT id::text, 'order' AS kind, COALESCE(NULLIF(client_name,''), id::text) AS title
+                      FROM saas_hot_orders WHERE tenant_id=%s::uuid AND contact_id=%s::uuid
+                        AND archived_at IS NULL ORDER BY created_at DESC, id DESC""", (tenant_id,row['id']))
+                    orders = cur.fetchall()
+                return {'data': deals, 'tasks': tasks, 'orders': orders}
+            row.setdefault('actions', {}).update({
+                'assign': policy.allows_action('customers', 'assign'),
+                'scoped_relations': scoped_access_enabled(),
+            })
+            if section == 'main':
+                row['companies'] = _contact_companies(cur, tenant_id, row['id'], row.get('company_id'))
+            if section is None:
+                from tenant_native_task_context import related_tasks
+                row['tasks'] = related_tasks(cur, profile, contact_id=row['id'])
             return row
 
 
@@ -185,6 +249,57 @@ def set_contact_deal_link(tenant_id, contact_id, deal_id, *, unlink=False, actor
         conn.commit()
     return {'id': contact, 'deal_id': deal, 'linked': not unlink}
 
+
+
+def _contact_companies(cur, tenant, contact, primary):
+    cur.execute("""SELECT co.id::text, co.name
+        FROM saas_crm_native_companies co
+        WHERE co.tenant_id=%s::uuid AND co.archived_at IS NULL
+          AND (co.id=%s::uuid OR EXISTS(
+            SELECT 1 FROM saas_crm_native_contact_company_links l
+            WHERE l.tenant_id=co.tenant_id AND l.company_id=co.id AND l.contact_id=%s::uuid))
+        ORDER BY COALESCE(co.id=%s::uuid,FALSE) DESC, co.name, co.id""",
+        (tenant, primary, contact, primary))
+    return cur.fetchall()
+
+
+def change_contact_company_membership(tenant, contact_id, company_id, *, unlink, actor_id):
+    contact, company = _valid_id(contact_id), _valid_id(company_id)
+    with _connect() as conn:
+        _ensure_schema(conn)
+        with conn.cursor() as cur:
+            profile = current_access(cur, tenant, actor_id, 'customers', 'update')
+            row = locked_resource(cur, profile, 'customers', 'update',
+                                  'saas_crm_native_contacts', tenant, contact)
+            if not row:
+                return None
+            cur.execute("""SELECT id FROM saas_crm_native_companies
+                WHERE tenant_id=%s::uuid AND id=%s::uuid AND archived_at IS NULL FOR SHARE""", (tenant, company))
+            if not cur.fetchone():
+                return None
+            require_local_relation(cur, tenant, 'contact')
+            primary = str(row.get('company_id') or '')
+            if unlink:
+                cur.execute("""DELETE FROM saas_crm_native_contact_company_links
+                    WHERE tenant_id=%s::uuid AND contact_id=%s::uuid AND company_id=%s::uuid""",
+                    (tenant, contact, company))
+                if company == primary:
+                    remaining = _contact_companies(cur, tenant, contact, None)
+                    primary = remaining[0]['id'] if remaining else ''
+            elif not primary:
+                primary = company
+            elif primary != company:
+                cur.execute("""INSERT INTO saas_crm_native_contact_company_links(tenant_id,contact_id,company_id)
+                    VALUES(%s::uuid,%s::uuid,%s::uuid) ON CONFLICT DO NOTHING""", (tenant, contact, company))
+            if primary:
+                cur.execute("""DELETE FROM saas_crm_native_contact_company_links
+                    WHERE tenant_id=%s::uuid AND contact_id=%s::uuid AND company_id=%s::uuid""",
+                    (tenant, contact, primary))
+            cur.execute("""UPDATE saas_crm_native_contacts SET company_id=%s::uuid, updated_at=clock_timestamp()
+                WHERE tenant_id=%s::uuid AND id=%s::uuid""", (primary or None, tenant, contact))
+            companies = _contact_companies(cur, tenant, contact, primary or None)
+        conn.commit()
+    return {'id': contact, 'company_id': primary or None, 'companies': companies}
 
 
 def set_contact_company_link(tenant_id, contact_id, company_id, *, unlink=False, actor_id):

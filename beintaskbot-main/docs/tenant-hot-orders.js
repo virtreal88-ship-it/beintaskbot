@@ -258,6 +258,7 @@
     button.type='button';button.className='outline';button.textContent=label;button.onclick=run;
     return button;
   }
+  window.tenantHotOrders={openCard};
   window.tenantOrderDealLinks={mount(container,ref,deal,current,closeCard){
     if(!profile?.tenant_id || !capabilities.modules?.hot_orders || !container) return;
     const actionHost=container.querySelector('[data-deal-tab-actions]');

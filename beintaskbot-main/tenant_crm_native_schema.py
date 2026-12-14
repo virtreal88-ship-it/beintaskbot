@@ -36,6 +36,13 @@ def migrate_native_contacts(cur):
     cur.execute("ALTER TABLE saas_crm_native_contacts ADD COLUMN IF NOT EXISTS company_id UUID NULL")
     cur.execute("ALTER TABLE saas_crm_native_contacts DROP CONSTRAINT IF EXISTS saas_crm_native_contacts_company_fk")
     cur.execute("ALTER TABLE saas_crm_native_contacts ADD CONSTRAINT saas_crm_native_contacts_company_fk FOREIGN KEY(tenant_id,company_id) REFERENCES saas_crm_native_companies(tenant_id,id)")
+    cur.execute("""CREATE TABLE IF NOT EXISTS saas_crm_native_contact_company_links (
+        tenant_id UUID NOT NULL, contact_id UUID NOT NULL, company_id UUID NOT NULL,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+        PRIMARY KEY (tenant_id, contact_id, company_id),
+        FOREIGN KEY (tenant_id, contact_id) REFERENCES saas_crm_native_contacts(tenant_id,id) ON DELETE CASCADE,
+        FOREIGN KEY (tenant_id, company_id) REFERENCES saas_crm_native_companies(tenant_id,id) ON DELETE CASCADE
+    )""")
     # A provider identity is distinct from a display name.  Keep a tenant
     # scoped identity map so the same verified WhatsApp number across channels
     # resolves to one native contact without merging on names.

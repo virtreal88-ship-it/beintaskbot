@@ -79,6 +79,15 @@ def test_current_native_and_retained_customer_scopes_routes(sale, monkeypatch):
         return {'channel_id':route['channel_id'],'conversation_id':route['conversation_id'],
                 'lead_id':str(route['lead_id']),'task_client_history_key':route['task_client_history_key']}
     expected={10001,10002}
+    import tenant_crm_native_contacts as contacts
+    monkeypatch.setattr(contacts,'_connect',lambda:db)
+    db.execute("""INSERT INTO saas_dialog_workflows
+        (tenant_id,channel_id,conversation_id,id,state,operator_id,revision,closed_at)
+        VALUES(%s::uuid,%s::uuid,'15550000123@s.whatsapp.net',%s::uuid,'closed',71,2,now())""",
+        (A,CA,str(uuid4())))
+    db.commit()
+    card_routes=contacts.get_contact(A,CONTACT,actor_id=71,section='dialogs')['data']
+    assert sorted(r['lead_id'] for r in card_routes)==sorted(expected)
     native_routes=api._native_task_customer_dialogs(actor,native)['dialogs']
     old_routes=api._kommo_task_dialogs(actor,requested,include_client=True)['dialogs']
     assert {r['lead_id'] for r in native_routes}==expected
