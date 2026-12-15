@@ -6,6 +6,7 @@ from collections.abc import Callable
 from aiohttp import web
 
 from tenant_bein_integration import credential, save, set_primary, status
+from tenant_bein_crm import BeinCrm
 from tenant_crm_provider import CrmProviderError
 from tenant_platform_core import TenantPlatformError
 from tenant_linear_policy import TenantLinearError
@@ -13,10 +14,39 @@ from tenant_shared_integration_access import operation
 from tenant_bein_integration import _connect, _ensure_schema
 
 
+async def _locations(client):
+    """One bounded page, without assuming a branch or requiring pipeline access."""
+    async def read(path):
+        try:
+            payload = await client.request('GET', path, params={'page': 1, 'per_page': 25})
+        except CrmProviderError:
+            return None
+        records = payload.get('data')
+        if not isinstance(records, list):
+            return None
+        return [str(item['name']).strip()[:120] for item in records[:25]
+                if isinstance(item, dict) and item.get('active') is not False
+                and isinstance(item.get('name'), str) and item['name'].strip()]
+
+    branches, stocks = await asyncio.gather(read('branches'), read('stocks'))
+    return {'branches': branches, 'stocks': stocks}
+
+
 @operation('beinsystems', 'view')
 def _test_connection(profile):
     client = credential(profile['tenant_id'])
-    return asyncio.run(client.list_resource('pipelines', page=1))
+    return asyncio.run(_locations(client))
+
+
+def _location_result(locations):
+    if locations['branches'] is None and locations['stocks'] is None:
+        return 'Filialları və anbarları oxumaq alınmadı. ERP ünvanını, tokeni və oxuma icazələrini yoxlayın.'
+    pieces = []
+    for key, label in [('branches','Filiallar'), ('stocks','Anbarlar')]:
+        rows = locations[key]
+        pieces.append(label + ': ' + (', '.join(rows[:5]) + ('…' if len(rows)>5 else '') if rows
+                                      else 'yoxdur' if rows == [] else 'oxumaq alınmadı'))
+    return ' · '.join(pieces)
 
 
 def _valid_write(request: web.Request, origin: str) -> bool:
@@ -61,17 +91,23 @@ def handler(member: Callable, origin: str, logger) -> Callable:
                     base_url=str(data.get("base_url") or ""), token=str(data.get("token") or ""),
                     branch_id=str(data.get("branch_id") or ""),
                     primary=bool(data.get("primary")), authorization=data)
+                locations = (await _locations(BeinCrm(item['base_url'], str(data.get('token') or '')))
+                             if item.get('api_ready') else None)
+                message = "BeinSystems API tokeni təhlükəsiz saxlanıldı."
+                if locations is not None:
+                    message += " " + _location_result(locations)
                 return web.json_response({"success": True, "integration": item,
-                                          "message": "BeinSystems API tokeni təhlükəsiz saxlanıldı.",
-                                          "catalog_available": False})
+                                          "message": message, "locations": locations})
             if action == "test":
                 if scoped_access_enabled():
                     payload = await asyncio.to_thread(_test_connection, profile)
                 else:
                     client = await asyncio.to_thread(credential, profile['tenant_id'])
-                    payload = await client.list_resource('pipelines', page=1)
-                return web.json_response({"success": True, "message": "BeinSystems ERP bağlantısı işləyir.",
-                                          "catalog_available": bool(payload)})
+                    payload = await _locations(client)
+                ok = payload['branches'] is not None or payload['stocks'] is not None
+                return web.json_response({"success": ok, "message": _location_result(payload),
+                                          "error": None if ok else _location_result(payload),
+                                          "locations": payload}, status=200 if ok else 502)
             if action == "primary":
                 selected = await asyncio.to_thread(set_primary, profile, str(data.get("provider") or ""), authorization=data)
                 return web.json_response({"success": True, **selected})

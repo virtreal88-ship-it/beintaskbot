@@ -1616,21 +1616,6 @@ function LegacyIntegrationMarketplace() {
                             yenidən göstərilmir.
                           </Text>
                         </Box>
-                        <Box>
-                          <Text fontSize="sm" fontWeight="700" mb="1">
-                            Filial ID
-                          </Text>
-                          <Input
-                            placeholder="Filialın UUID-si"
-                            value={beinForm.branch_id}
-                            onChange={(e) =>
-                              setBeinForm({
-                                ...beinForm,
-                                branch_id: e.target.value,
-                              })
-                            }
-                          />
-                        </Box>
                         <Checkbox.Root
                           checked={beinForm.primary}
                           onCheckedChange={(event) =>
@@ -1754,11 +1739,10 @@ function LegacyIntegrationMarketplace() {
                         )}
                         <Button
                           colorPalette="brand"
-                          onClick={() => beinCommand("connect", beinForm)}
+                          onClick={() => beinCommand("connect", {base_url: beinForm.base_url, token: beinForm.token, primary: beinForm.primary})}
                           loading={busy === "connect"}
                           disabled={
                             !beinForm.base_url ||
-                            !beinForm.branch_id ||
                             !beinForm.token
                           }
                         >
@@ -2343,10 +2327,13 @@ function IntegrationMarketplace() {
                               borderRadius="xl"
                               fontSize="sm"
                             >
-                              BeinSystems-in açıq API və Webhook ünvanları hazır
-                              olana qədər yalnız integration tokenini qoşmaq
-                              kifayətdir. API aktivləşəndə əlavə ünvan tələb
-                              olunmadan bağlantı tamamlanacaq.
+Filial və anbar siyahıları ERP-dən avtomatik yüklənir.
+                            </Box>
+                            <Box>
+                              <Text fontSize="sm" fontWeight="700" mb="1">API ünvanı</Text>
+                              <Input type="url" value={beinForm.base_url}
+                                placeholder="https://erp.example.az/api/v1"
+                                onChange={(e) => setBeinForm({...beinForm, base_url:e.target.value})} />
                             </Box>
                             <Box>
                               <Text fontSize="sm" fontWeight="700" mb="1">
@@ -2377,10 +2364,10 @@ function IntegrationMarketplace() {
                               <Button
                                 colorPalette="brand"
                                 onClick={() =>
-                                  command("beinsystems", "connect", beinForm)
+                                  command("beinsystems", "connect", {base_url: beinForm.base_url, token: beinForm.token})
                                 }
                                 loading={busy === "connect"}
-                                disabled={!beinForm.token}
+                                disabled={!beinForm.base_url || !beinForm.token}
                               >
                                 Tokeni qoş
                               </Button>

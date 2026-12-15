@@ -45,12 +45,13 @@
     return body;
   }
   const erpCopy=()=>({
-    ru:{title:'Каталог BeinSystems ERP',retryExpired:'Ответ ERP не подтверждён. Проверьте, появился ли черновик в ERP, прежде чем отправлять заново.',first:'Сначала сохраните заказ в BeinOne.',select:'Выбрать',more:'Ещё',empty:'Ничего не найдено.',goods:'Поиск по каталогу',find:'Найти',again:'Повторить',qty:'Количество',price:'Цена',inStock:'Свободный остаток',remove:'Убрать',add:'Добавить',partner:'Контрагент ERP',stock:'Склад ERP',position:'Позиции заказа',none:'Пока нет позиций.',save:'Сохранить позиции',export:'Передать в ERP',retry:'Проверить отправку',required:'Выберите контрагента и склад, добавьте товары и укажите количество больше нуля.',saveFirst:'Сначала сохраните позиции.',draft:'В ERP создаётся только черновик: без резервирования и проводок.',confirm:'Создать черновик этого заказа в BeinSystems ERP без резерва и проводок?',unavailable:'Каталог и заказ ERP сейчас недоступны.',disconnected:'Подключите BeinSystems ERP в разделе «Интеграции».',integration:'Интеграции',readOnly:'Изменение позиций недоступно.',loaded:'Черновик ERP:',unknown:'ERP ещё не подтвердил результат. «Проверить отправку» повторит тот же запрос, не создавая второй заказ.',rejected:'ERP отклонил запрос.',sending:'Проверяем результат отправки…',saved:'Позиции сохранены.',notPriced:'Нет цены или товар недоступен.',qtyInvalid:'Введите положительное количество.',discard:'В заказе есть несохранённые позиции. Закрыть без сохранения?',changed:'Подключение ERP изменилось. Выберите товар, контрагента и склад заново.',checkOld:'Подключение ERP изменилось, а результат отправки не подтверждён. Сверьте черновик в прежней ERP: повторная отправка в другую систему отключена.'},
-    az:{title:'BeinSystems ERP kataloqu',retryExpired:'ERP cavabı təsdiqlənməyib. Yenidən göndərməzdən əvvəl ERP-də qaralamanı yoxlayın.',first:'Əvvəlcə sifarişi BeinOne-da saxlayın.',select:'Seç',more:'Daha çox',empty:'Heç nə tapılmadı.',goods:'Kataloqda axtarış',find:'Axtar',again:'Yenidən yoxla',qty:'Miqdar',price:'Qiymət',inStock:'Sərbəst qalıq',remove:'Sil',add:'Əlavə et',partner:'ERP tərəf-müqabili',stock:'ERP anbarı',position:'Sifariş mövqeləri',none:'Hələ mövqe yoxdur.',save:'Mövqeləri saxla',export:'ERP-yə ötür',retry:'Göndərişi yoxla',required:'Tərəf-müqabili, anbar və məhsulları seçin. Miqdar sıfırdan böyük olmalıdır.',saveFirst:'Əvvəlcə mövqeləri saxlayın.',draft:'ERP-də yalnız qaralama yaranır: rezerv və mühasibat qeydi yoxdur.',confirm:'Bu sifarişin qaralamasını rezerv və mühasibat qeydi olmadan BeinSystems ERP-də yaradaq?',unavailable:'ERP kataloqu və sifariş hazırda əlçatan deyil.',disconnected:'«İnteqrasiyalar» bölməsində BeinSystems ERP-ni qoşun.',integration:'İnteqrasiyalar',readOnly:'Mövqeləri dəyişmək mümkün deyil.',loaded:'ERP qaralaması:',unknown:'ERP nəticəni hələ təsdiqləməyib. «Göndərişi yoxla» eyni sorğunu ikinci sifariş yaratmadan təkrarlayır.',rejected:'ERP sorğunu rədd etdi.',sending:'Göndərişin nəticəsi yoxlanılır…',saved:'Mövqelər saxlanıldı.',notPriced:'Qiymət yoxdur və ya məhsul əlçatan deyil.',qtyInvalid:'Müsbət miqdar daxil edin.',discard:'Sifarişdə saxlanılmamış mövqelər var. Saxlamadan bağlansın?',changed:'ERP bağlantısı dəyişib. Məhsulu, tərəf-müqabili və anbarı yenidən seçin.',checkOld:'ERP bağlantısı dəyişib, göndərişin nəticəsi təsdiqlənməyib. Qaralamanı əvvəlki ERP-də yoxlayın: başqa sistemə təkrar göndəriş bağlıdır.'},
+    ru:{title:'Каталог BeinSystems ERP',retryExpired:'Ответ ERP не подтверждён. Проверьте, появился ли черновик в ERP, прежде чем отправлять заново.',first:'Сначала сохраните заказ в BeinOne.',select:'Выбрать',more:'Ещё',empty:'Ничего не найдено.',goods:'Поиск по каталогу',find:'Найти',again:'Повторить',qty:'Количество',price:'Цена',inStock:'Свободный остаток',remove:'Убрать',add:'Добавить',partner:'Клиент ERP',stock:'Склад ERP',position:'Позиции заказа',none:'Пока нет позиций.',save:'Сохранить позиции',export:'Передать в ERP',retry:'Проверить отправку',required:'Выберите контрагента и склад, добавьте товары и укажите количество больше нуля.',saveFirst:'Сначала сохраните позиции.',draft:'В ERP создаётся только черновик: без резервирования и проводок.',confirm:'Создать черновик этого заказа в BeinSystems ERP без резерва и проводок?',unavailable:'Каталог и заказ ERP сейчас недоступны.',disconnected:'Подключите BeinSystems ERP в разделе «Интеграции».',integration:'Интеграции',readOnly:'Изменение позиций недоступно.',loaded:'Черновик ERP:',unknown:'ERP ещё не подтвердил результат. «Проверить отправку» повторит тот же запрос, не создавая второй заказ.',rejected:'ERP отклонил запрос.',sending:'Проверяем результат отправки…',saved:'Позиции сохранены.',notPriced:'Нет цены или товар недоступен.',qtyInvalid:'Введите положительное количество.',discard:'В заказе есть несохранённые позиции. Закрыть без сохранения?',changed:'Подключение ERP изменилось. Выберите товар, контрагента и склад заново.',checkOld:'Подключение ERP изменилось, а результат отправки не подтверждён. Сверьте черновик в прежней ERP: повторная отправка в другую систему отключена.'},
+    az:{title:'BeinSystems ERP kataloqu',retryExpired:'ERP cavabı təsdiqlənməyib. Yenidən göndərməzdən əvvəl ERP-də qaralamanı yoxlayın.',first:'Əvvəlcə sifarişi BeinOne-da saxlayın.',select:'Seç',more:'Daha çox',empty:'Heç nə tapılmadı.',goods:'Kataloqda axtarış',find:'Axtar',again:'Yenidən yoxla',qty:'Miqdar',price:'Qiymət',inStock:'Sərbəst qalıq',remove:'Sil',add:'Əlavə et',partner:'ERP müştərisi',stock:'ERP anbarı',position:'Sifariş mövqeləri',none:'Hələ mövqe yoxdur.',save:'Mövqeləri saxla',export:'ERP-yə ötür',retry:'Göndərişi yoxla',required:'Tərəf-müqabili, anbar və məhsulları seçin. Miqdar sıfırdan böyük olmalıdır.',saveFirst:'Əvvəlcə mövqeləri saxlayın.',draft:'ERP-də yalnız qaralama yaranır: rezerv və mühasibat qeydi yoxdur.',confirm:'Bu sifarişin qaralamasını rezerv və mühasibat qeydi olmadan BeinSystems ERP-də yaradaq?',unavailable:'ERP kataloqu və sifariş hazırda əlçatan deyil.',disconnected:'«İnteqrasiyalar» bölməsində BeinSystems ERP-ni qoşun.',integration:'İnteqrasiyalar',readOnly:'Mövqeləri dəyişmək mümkün deyil.',loaded:'ERP qaralaması:',unknown:'ERP nəticəni hələ təsdiqləməyib. «Göndərişi yoxla» eyni sorğunu ikinci sifariş yaratmadan təkrarlayır.',rejected:'ERP sorğunu rədd etdi.',sending:'Göndərişin nəticəsi yoxlanılır…',saved:'Mövqelər saxlanıldı.',notPriced:'Qiymət yoxdur və ya məhsul əlçatan deyil.',qtyInvalid:'Müsbət miqdar daxil edin.',discard:'Sifarişdə saxlanılmamış mövqelər var. Saxlamadan bağlansın?',changed:'ERP bağlantısı dəyişib. Məhsulu, tərəf-müqabili və anbarı yenidən seçin.',checkOld:'ERP bağlantısı dəyişib, göndərişin nəticəsi təsdiqlənməyib. Qaralamanı əvvəlki ERP-də yoxlayın: başqa sistemə təkrar göndəriş bağlıdır.'},
     en:{title:'BeinSystems ERP catalogue',retryExpired:'The ERP reply was not confirmed. Check ERP for the draft before sending again.',first:'Save the order in BeinOne first.',select:'Select',more:'More',empty:'No matches.',goods:'Search the catalogue',find:'Search',again:'Try again',qty:'Quantity',price:'Price',inStock:'Available stock',remove:'Remove',add:'Add',partner:'ERP customer',stock:'ERP stock',position:'Order items',none:'No items yet.',save:'Save items',export:'Send to ERP',retry:'Check the export',required:'Select a customer and stock, add items and enter a positive quantity.',saveFirst:'Save the items first.',draft:'Only an ERP draft is created: no stock reservation or postings.',confirm:'Create a draft in BeinSystems ERP without reserving stock or making postings?',unavailable:'The ERP catalogue and order are unavailable.',disconnected:'Connect BeinSystems ERP in Integrations first.',integration:'Integrations',readOnly:'Items cannot be edited.',loaded:'ERP draft:',unknown:'ERP has not confirmed the result. Checking the export repeats the same request without creating a second order.',rejected:'ERP rejected the request.',sending:'Checking the export…',saved:'Items saved.',notPriced:'No price or unavailable.',qtyInvalid:'Enter a positive quantity.',discard:'The order has unsaved items. Close without saving?',changed:'The ERP connection changed. Select the products, customer and stock again.',checkOld:'The ERP connection changed, but delivery was not confirmed. Check the draft in the original ERP: sending to a different connection is disabled.'}
   })[window.tenantI18n?.language||'az'];
   function mountErpProducts({root,id,fields,endpoint,alive,signal,editable,otherBusy,orderChanged,catalogOnly=false}) {
-    const c=erpCopy(), get=(relation,args={},opts={signal})=>request(contextURL(endpoint,fields,{relation,...args}),null,opts);
+    const c=erpCopy(), stockCopy=({ru:['Выберите склад, чтобы показать цены его филиала.','Смена склада очистит позиции: цены могут отличаться. Сменить склад?'],az:['Filialın qiymətlərini görmək üçün anbarı seçin.','Anbar dəyişdikdə qiymətlər fərqli ola bilər. Mövqeləri silib anbarı dəyişək?'],en:['Select a warehouse to see its branch prices.','Changing warehouses clears items because prices may differ. Change the warehouse?']})[window.tenantI18n?.language]||['Anbarı seçin.','Anbarı dəyişək?'];
+    const get=(relation,args={},opts={signal})=>request(contextURL(endpoint,fields,{relation,...args}),null,opts);
     let loaded=false, loading=false, busy=false, dirty=false, state=null, lines=[], selection={}, rememberedNames=new Map();
     const heading=node('h3',c.title), status=node('p',undefined,'sub'), catalog=node('div'), items=node('div'), targets=node('div'), footer=node('div');
     const form=node('form');form.setAttribute('role','search');
@@ -105,7 +106,7 @@
           if(!validPrice(selected.price)){
             add.dataset.erpEdit='busy';sync();
             try {
-              selected=(await get('erp_product',{product_id:product.id})).product;
+              selected=(await get('erp_product',{order_id:id,product_id:product.id,...(selection.stock_id?{stock_id:selection.stock_id}:{})})).product;
               if(!selected||selected.id!==product.id||!available(selected)||!validPrice(selected.price)){
                 if(alive()&&add.isConnected)notice(c.notPriced);
                 return;
@@ -132,10 +133,14 @@
     async function fetchCatalogue(reset=true){
       if(reset){catalogSearch=search.value.trim();catalogPage=1;catalogRows=[];catalogMore=false;}
       const version=++catalogVersion, page=reset?1:catalogPage+1;
+      if(!catalogOnly&&state?.requires_warehouse&&!selection.stock_id){
+        catalogAbort?.abort();execute.disabled=true;catalog.replaceChildren(node('p',stockCopy[0],'sub'));return;
+      }
+      if(reset)catalog.replaceChildren();
       catalogAbort?.abort();catalogAbort=new AbortController();
       const controller=catalogAbort;execute.disabled=true;catalog.querySelector('button:not([data-erp-edit])')?.setAttribute('disabled','');
       try {
-        const result=await get('erp_catalog',{q:catalogSearch,page},{signal:controller.signal});
+        const result=await get('erp_catalog',{q:catalogSearch,page,...(id?{order_id:id}:{}),...(selection.stock_id?{stock_id:selection.stock_id}:{})},{signal:controller.signal});
         if(!alive()||controller.signal.aborted||version!==catalogVersion)return;
         const found=Array.isArray(result.products)?result.products:[];
         catalogRows=[...new Map([...catalogRows,...found].filter(x=>x?.id&&x.name).map(row=>[row.id,row])).values()];
@@ -166,11 +171,18 @@
           if(!alive()||!editor.isConnected||seq!==read||!canEdit())return;
           page=next;
           rows=[...new Map([...rows,...(Array.isArray(response[plural])?response[plural]:[])].filter(row=>row?.id&&row.name).map(row=>[row.id,row])).values()];
-          for(const row of rows)list.append(button(row.name,()=>{
-            if(!canEdit()||otherBusy())return;
-            selection[key]=row.id;selection[key.replace(/_id$/,'_name')]=row.name;
-            selected.textContent=row.name;editor.hidden=true;pick.hidden=false;dirty=true;sync();pick.focus();
-          }));
+          for(const row of rows){
+            const label=key==='stock_id'&&row.branch_name?row.name+' · '+row.branch_name:row.name;
+            list.append(button(label,()=>{
+              if(!canEdit()||otherBusy())return;
+              const stockChanged=key==='stock_id'&&selection.stock_id!==row.id&&state?.requires_warehouse;
+              if(stockChanged&&lines.length&&!window.confirm(stockCopy[1]))return;
+              selection[key]=row.id;selection[key.replace(/_id$/,'_name')]=row.name;
+              selected.textContent=label;editor.hidden=true;pick.hidden=false;dirty=true;
+              if(stockChanged){lines=[];renderLines();void fetchCatalogue();}
+              sync();pick.focus();
+            }));
+          }
           if(!rows.length)result.textContent=c.empty;
           if(response.has_next===true)list.append(button(c.more,()=>void lookup(false)));
         } catch(error){

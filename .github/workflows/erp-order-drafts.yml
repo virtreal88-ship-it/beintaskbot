@@ -4,6 +4,11 @@ on:
     paths:
       - '.github/workflows/erp-order-drafts.yml'
       - 'beintaskbot-main/tenant_bein_crm.py'
+      - 'beintaskbot-main/tenant_bein_api.py'
+      - 'beintaskbot-main/docs/tenant-hot-order-card.js'
+      - 'beintaskbot-main/docs/tenant-shared-integration-settings.js'
+      - 'beintaskbot-main/tests/test_bein_erp_connection_ui.cjs'
+      - 'beintaskbot-main/tests/test_hot_order_erp_ui.cjs'
       - 'beintaskbot-main/tenant_bein_integration.py'
       - 'beintaskbot-main/tenant_hot_order*.py'
       - 'beintaskbot-main/tests/test_tenant_hot_order*.py'
@@ -26,9 +31,13 @@ jobs:
         with:
           python-version: '3.11'
       - run: python -m pip install -r requirements.txt pytest
-      - run: npm install --prefix .support-test-deps --no-save @electric-sql/pglite@0.5.11
+      - run: npm install --prefix .support-test-deps --no-save @electric-sql/pglite@0.5.11 jsdom@26.1.0
       - name: Isolated ERP order API and provider contract
         run: >-
           python -m pytest -q tests/test_tenant_hot_order_erp.py
           tests/test_tenant_hot_orders.py tests/test_tenant_bein_crm.py
           tests/test_tenant_bein_integration.py
+      - name: ERP connection and order-card UI
+        run: |
+          node tests/test_bein_erp_connection_ui.cjs
+          node tests/test_hot_order_erp_ui.cjs

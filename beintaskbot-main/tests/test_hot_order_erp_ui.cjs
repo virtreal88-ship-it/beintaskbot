@@ -10,7 +10,7 @@ window.tenantI18n={language:'ru'};window.tenantProfileSnapshot={member};
 let confirmation=true;window.confirm=()=>confirmation;
 const orderId='11111111-1111-4111-8111-111111111111';
 const order={id:orderId,status:'open',description:'Synthetic',updated_at:'v1',actions:{}};
-let erp={configured:false,version:0,status:'local',can_edit:true,can_export:false,lines:[]};
+let erp={configured:false,requires_warehouse:true,version:0,status:'local',can_edit:true,can_export:false,lines:[]};
 let disconnected=false, sendAttempts=0, resolveLater=null;
 const calls=[],mutations=[];
 const products=[
@@ -53,17 +53,19 @@ window.fetch=async(url,options={})=>{
     return response({erp_order:erp});
   }
   if(relation==='erp_catalog'){
+    if(params.has('order_id'))assert.equal(params.get('stock_id'),'stock-1');
     if(resolveLater)return new Promise(resolve=>{resolveLater=()=>resolve(response({products,has_next:false}));});
     return response(params.get('page')==='2'?{products:[{id:'fourth',name:'Товар со второй страницы',price:'3.10'}],has_next:false}:{products,has_next:true});
   }
   if(relation==='erp_product'){
     assert.equal(params.get('product_id'),'needs-detail');
+    assert.equal(params.get('stock_id'),'stock-1');
     return response({product:{id:'needs-detail',name:'Товар филиала',price:'4.99',active:true}});
   }
   if(relation==='erp_partners'||relation==='erp_stocks'){
     assert.equal(params.get('order_id'),orderId);
     assert.equal(params.get('page'),'1');
-    return response(relation==='erp_partners'?{partners:[{id:'partner-1',name:'ERP клиент'}]}:{stocks:[{id:'stock-1',name:'ERP склад'}]});
+    return response(relation==='erp_partners'?{partners:[{id:'partner-1',name:'ERP клиент'}]}:{stocks:[{id:'stock-2',name:'ERP склад',branch_name:'Первый филиал'},{id:'stock-1',name:'ERP склад',branch_name:'Второй филиал'}]});
   }
   if(relation==='assignees')return response({assignees:[]});
   assert.equal(relation,'detail');
@@ -88,6 +90,11 @@ function edit(label,value){
   assert(!calls.some(x=>['erp_catalog','erp_partners','erp_stocks'].includes(x.relation)));
   disconnected=false;erp.configured=true;
   press('Повторить');await flush();
+  assert.match(erpUi().textContent,/Выберите склад, чтобы показать цены/);
+  assert(!calls.some(x=>x.relation==='erp_catalog'));
+  press('Выбрать · Склад ERP');await flush();
+  assert(control('ERP склад · Первый филиал'));
+  press('ERP склад · Второй филиал');await flush();
   assert.match(erpUi().textContent,/Свободный остаток: 0/);
   assert.doesNotMatch(erpUi().textContent,/Свободный остаток: null/);
   assert(control('Добавить · Недоступный товар').disabled);
@@ -97,8 +104,7 @@ function edit(label,value){
   assert(calls.some(x=>x.relation==='erp_product'),'missing branch price resolves only on user selection');
   edit('Количество · Товар филиала','0');assert(control('Сохранить позиции').disabled);
   edit('Количество · Товар филиала','2,5');
-  press('Выбрать · Контрагент ERP');await flush();press('ERP клиент');
-  press('Выбрать · Склад ERP');await flush();press('ERP склад');
+  press('Выбрать · Клиент ERP');await flush();press('ERP клиент');
   press('Данные заказа');press('Товары');
   assert.equal(document.querySelector('[aria-label="Количество · Товар филиала"]').value,'2,5');
   assert(control('Передать в ERP').disabled);
