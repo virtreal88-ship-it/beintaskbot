@@ -1325,10 +1325,10 @@ def listing(profile,search='',channel='',agent='',state='',offset=0,*,all_rows=F
     except ValueError as error:
         raise TenantLinearError('Некорректный статус компании.',400) from error
     if company_age!='all':
-        connect_only=(str(channel).startswith('connect:') and source_filter <= {'connect'}
-                      or not channel and source_filter == {'connect'})
-        if not connect_only or all_rows or completion_preview or observed_operator_id is not None:
-            raise TenantLinearError('Фильтр статуса компании доступен в списке WhatsApp.',400)
+        supported=(str(channel).startswith('connect:') and source_filter <= {'connect'}
+                   or not channel and bool(source_filter) and source_filter <= {'connect','tiktok'})
+        if not supported or all_rows or completion_preview or observed_operator_id is not None:
+            raise TenantLinearError('Фильтр статуса компании доступен для WhatsApp и TikTok.',400)
     if lifecycle not in {'active','all','completed'}: raise TenantLinearError('Некорректный режим диалогов.',400)
     if state not in {'','automatic','manual','review','needs_assignment','attention','no_agent'}: raise TenantLinearError('Некорректный статус.')
     if type(page_size) is not int or not 1<=page_size<=50:

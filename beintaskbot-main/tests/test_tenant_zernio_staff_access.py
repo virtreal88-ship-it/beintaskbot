@@ -409,6 +409,13 @@ def test_new_company_badge_projects_authorized_current_routes_only(setup, monkey
         badge, = rows['assigned']['new_companies']
         assert badge['name'] == '' and badge['id'] == 'new-company-status'
         assert 'PRIVATE NEW COMPANY' not in json.dumps(page, default=str)
+        filtered=staff_list_dialogs(cur,profile,receiver,company_age='new')
+        assert [row['thread'] for row in filtered['dialogs']]==['assigned']
+        assert not staff_list_dialogs(cur,profile,receiver,company_age='old')['dialogs']
+        old_cursor=staff_list_dialogs(cur,profile,receiver,limit=1)['next_before']
+        with pytest.raises(TenantLinearError) as changed:
+            staff_list_dialogs(cur,profile,receiver,company_age='new',before=old_cursor)
+        assert changed.value.status==409
         detail = staff_history(cur,profile,receiver,'assigned',
                                expected_revision=rows['assigned']['journal_source_revision'])
         enrich_authorized_result(cur,profile,receiver,detail,detail=True)
@@ -423,3 +430,5 @@ def test_new_company_badge_projects_authorized_current_routes_only(setup, monkey
         current = staff_list_dialogs(cur,profile,receiver)
         enrich_authorized_result(cur,profile,receiver,current,detail=False)
         assert all('new_companies' not in row for row in current['dialogs'])
+        assert not staff_list_dialogs(cur,profile,receiver,company_age='new')['dialogs']
+        assert [row['thread'] for row in staff_list_dialogs(cur,profile,receiver,company_age='old')['dialogs']]==['assigned']

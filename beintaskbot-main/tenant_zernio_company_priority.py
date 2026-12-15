@@ -56,6 +56,37 @@ def _explicit_companies(cur, tenant, routes):
     return result
 
 
+def _contact_company_statuses(cur, receiver, threads, days):
+    if not threads:
+        return {}
+    projection = external_link_company_status_sql(
+        tenant_sql='routes.tenant_id', channel_sql='routes.source_id',
+        exact_thread_sql='routes.thread', provider='tiktok', days=days)
+    cur.execute(f"""SELECT routes.thread, status.company_age, status.badge_expires_on
+      FROM (SELECT %s::uuid AS tenant_id,%s::uuid AS source_id,
+                   unnest(%s::text[]) AS thread) routes
+      JOIN LATERAL ({projection}) status ON status.company_age IS NOT NULL""",
+                (receiver.tenant_id, receiver.source_id, list(threads)))
+    return {row['thread']:row for row in cur.fetchall()}
+
+
+def classify_authorized_threads(cur,profile,receiver,threads):
+    """Classify a bounded list of exact routes already authorized by the reader."""
+    config=settings(profile)
+    if not config['enabled'] or str(profile.get('tenant_id'))!=receiver.tenant_id or not threads:
+        return {}
+    if len(threads)>100:
+        raise ValueError('TikTok company status batch is too large')
+    routes=_current_routes(receiver,[{'thread':thread} for thread in threads])
+    explicit=_explicit_companies(cur,receiver.tenant_id,routes)
+    marked=_priority_for_memberships(cur,receiver.tenant_id,TenantPolicy(profile),explicit,config['days'],
+                                      classify_only=True,current_operator=True) if explicit else {}
+    fallback={route[3]:row['thread'] for route,row in routes.items() if route not in explicit}
+    from_contacts=_contact_company_statuses(cur,receiver,fallback,config['days'])
+    return {**{routes[route]['thread']:status for route,status in marked.items()},
+            **{fallback[key]:row['company_age'] for key,row in from_contacts.items()}}
+
+
 def enrich_authorized_result(cur, profile, receiver, data, *, detail):
     config = settings(profile)
     if not config['enabled'] or str(profile.get('tenant_id')) != receiver.tenant_id:
@@ -71,17 +102,9 @@ def enrich_authorized_result(cur, profile, receiver, data, *, detail):
     explicit = _explicit_companies(cur, tenant, routes)
     cutoffs = _redacted_cutoffs(cur, tenant, policy, explicit, days) if explicit else {}
     fallback = {route[3]: route for route in routes if route not in explicit}
-    if fallback:
-        projection = external_link_company_status_sql(
-            tenant_sql='routes.tenant_id', channel_sql='routes.source_id',
-            exact_thread_sql='routes.thread', provider='tiktok', days=days)
-        cur.execute(f"""SELECT routes.thread, status.badge_expires_on
-          FROM (SELECT %s::uuid AS tenant_id,%s::uuid AS source_id,
-                       unnest(%s::text[]) AS thread) routes
-          JOIN LATERAL ({projection}) status ON status.badge_expires_on IS NOT NULL""",
-                    (tenant, source, list(fallback)))
-        for row in cur.fetchall():
-            cutoffs[fallback[row['thread']]] = row['badge_expires_on']
+    for thread,row in _contact_company_statuses(cur,receiver,fallback,days).items():
+        if row['badge_expires_on']:
+            cutoffs[fallback[thread]]=row['badge_expires_on']
     for route, cutoff in cutoffs.items():
         routes[route]['new_companies'] = [
             {'id': 'new-company-status', 'name': '', 'expires_on': cutoff},

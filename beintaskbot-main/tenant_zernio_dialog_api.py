@@ -29,7 +29,7 @@ def _arguments(query):
     detail="thread" in fields
     allow={"limit","before"} | ({"thread","after","expected_revision"} if detail else set())
     if not detail:
-        allow.add("queue")
+        allow.update(("queue","company_age"))
     if not fields<=allow or {"before","after"}<=fields:
         raise TenantLinearError("invalid_request",400)
     revision=query.get("expected_revision")
@@ -43,6 +43,9 @@ def _arguments(query):
         if query["queue"] not in ("active","completed"):
             raise TenantLinearError("invalid_request",400)
         args["queue"]=query["queue"]
+    if "company_age" in fields:
+        from tenant_dialog_company_status import validate_company_age
+        args["company_age"]=validate_company_age(query["company_age"])
     for key in ("before","after"):
         if key in fields:
             if len(query[key])>1024:

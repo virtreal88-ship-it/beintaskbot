@@ -227,7 +227,10 @@
     });
     const needed=[];
     if(ctx.failed || !visible.length&&!ctx.loading){
-      setText(status,words()[ctx.failed?6:5]); needed.push(status);
+      const anotherPage=ctx.companyAge&&ctx.next&&!ctx.failed
+        ?({ru:'В этой части списка нет совпадений.',az:'Siyahının bu hissəsində uyğun dialoq yoxdur.',en:'No matches on this page.'}[window.tenantI18n?.language]||'No matches on this page.')
+        :null;
+      setText(status,anotherPage||words()[ctx.failed?6:5]); needed.push(status);
     }
     for(const {thread} of visible){
       const row=ctx.rows.get(thread),peer=verifiedPeer(row.peer);
@@ -332,13 +335,13 @@
     if(background&&!host.parentElement?.getClientRects().length){scheduleList(ctx);return;}
     clearTimeout(ctx.listTimer);
     const request=ctx.listRequest=new AbortController();
-    const started=Date.now(), previousProof=ctx.listGrantedUntil||0, queue=ctx.queue;
+    const started=Date.now(), previousProof=ctx.listGrantedUntil||0, queue=ctx.queue, age=ctx.companyAge;
     ctx.alertsStarted??=started;
     ctx.loading=true;
     try {
       const [page,alerts]=await Promise.all([
-        get(ctx,'dialogs',{before,limit:25,queue},request.signal),
-        !before&&queue?get(ctx,'dialogs',{limit:25},request.signal).catch(()=>null):null
+        get(ctx,'dialogs',{before,limit:25,queue,company_age:age},request.signal),
+        !before&&(queue||age)?get(ctx,'dialogs',{limit:25},request.signal).catch(()=>null):null
       ]);
       if(!still(ctx)||request.signal.aborted)return;
       if(ctx.staff&&(Date.now()-started>=15000||page.shadow!==true)){
@@ -346,7 +349,7 @@
       }
       const fresh=scopedRows(page);
       if(!before){
-        if(!queue)observeUnread(ctx,fresh);
+        if(!queue&&!age)observeUnread(ctx,fresh);
         else if(alerts&&(!ctx.staff||alerts.shadow===true))observeUnread(ctx,scopedRows(alerts));
       }
       if(before){
@@ -360,7 +363,7 @@
       }else{
         // Only the owner can retain a tail beyond head revalidation. An
         // employee no longer entitled to a tail row must not keep its preview.
-        if(!ctx.staff&&background&&ctx.paged){
+        if(!age&&!ctx.staff&&background&&ctx.paged){
           const limit=ctx.rows.size;
           for(const [thread,row] of ctx.rows){
             if(fresh.size>=limit)break;
@@ -394,7 +397,7 @@
       }
     }finally{
       if(ctx.listRequest===request)ctx.listRequest=null;
-      ctx.loading=false;draw(ctx);scheduleList(ctx,ctx.queue===queue?listInterval:0);
+      ctx.loading=false;draw(ctx);scheduleList(ctx,ctx.queue===queue&&ctx.companyAge===age?listInterval:0);
     }
   }
   function openDialogPanel(panel) {
@@ -1507,8 +1510,10 @@
     const key=JSON.stringify([member.tenant_id,member.telegram_id,source,staff]);
     if(state?.key!==key){reset();state={member,source,key,staff,rows:new Map(),abort:new AbortController()};}
     const queue=['active','completed'].includes(options.queue)?options.queue:null;
-    if(state.queue!==queue){
-      state.queue=queue;state.rows.clear();state.next=null;state.paged=false;state.failed=false;
+    const age=['new','old'].includes(options.companyAge)?options.companyAge:null;
+    if(state.queue!==queue||state.companyAge!==age){
+      state.queue=queue;state.companyAge=age;state.rows.clear();state.next=null;state.paged=false;state.failed=false;
+      state.listGrantedUntil=0;
       state.listRequest?.abort();
       if(state.started&&!state.loading)scheduleList(state,0);
     }

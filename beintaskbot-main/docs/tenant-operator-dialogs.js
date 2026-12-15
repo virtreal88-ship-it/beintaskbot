@@ -105,15 +105,18 @@
   const providerOf=value=>String(value).split(':')[0];
   const sourceAllows=source=>!selectedSources.length||selectedSources.includes(source);
   const sourceFilterQuery=()=>selectedSources.length?{sources:selectedSources.join(',')}:{};
-  const companyAgeCopy=key=>({label:['Статус компании · WhatsApp','Şirkətin statusu · WhatsApp','Company status · WhatsApp'],
-    hint:['Выберите только WhatsApp, чтобы фильтровать по компании.','Şirkətə görə süzmək üçün yalnız WhatsApp seçin.','Select only WhatsApp to filter by company.'],
+  const companyAgeCopy=key=>({label:['Статус компании','Şirkətin statusu','Company status'],
+    hint:['Для фильтра выберите WhatsApp, TikTok или оба источника.','Süzgəc üçün WhatsApp, TikTok və ya hər iki mənbəni seçin.','Choose WhatsApp, TikTok, or both to use this filter.'],
     all:['Все','Hamısı','All'],new:['Новые','Yeni','New'],old:['Старые','Köhnə','Old']})[key][
       Math.max(0,['ru','az','en'].indexOf(i18n.language))];
   function effectiveCompanyAge(){
     const channel=$('operatorChannel')?.value||'',node=$('operatorCompanyAge');
     const connectOnly=(channel.startsWith('connect:')&&selectedSources.every(value=>value==='connect'))||
       (!channel&&selectedSources.length===1&&selectedSources[0]==='connect');
-    const enabled=connectOnly&&!colleagueId();
+    const zernioAge=!channel&&selectedSources.includes('tiktok')&&
+      selectedSources.every(value=>value==='connect'||value==='tiktok')&&capabilities.tiktok_zernio_read?.dialogs===true&&
+      !ownerWorkFilter()&&!$('operatorAgent')?.value&&!$('operatorState')?.value;
+    const enabled=(connectOnly||zernioAge)&&!colleagueId();
     if(node)node.disabled=!enabled||!!filterPreferencesFlight;
     if($('operatorCompanyAgeHint'))$('operatorCompanyAgeHint').hidden=enabled;
     return enabled&&['new','old'].includes(node?.value)?node.value:'all';
@@ -3472,7 +3475,7 @@
     window.tenantZernioTrial?.mount(member,zernio?.dialogs&&sourceAllows('tiktok')&&!embeddedConversation&&!colleagueId()&&!workScope
       && !channel
       && !$('operatorAgent')?.value&&!$('operatorState')?.value?zernio.source_id:null,
-      searchValue($('operatorSearch')).trim(),{staff:zernio?.staff_read===true,queue:queueMode()});
+      searchValue($('operatorSearch')).trim(),{staff:zernio?.staff_read===true,queue:queueMode(),companyAge:effectiveCompanyAge()});
   }
 
   function renderRows(groupsPending=false,incremental=false){

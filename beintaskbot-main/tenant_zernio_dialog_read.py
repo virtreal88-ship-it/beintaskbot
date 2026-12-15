@@ -108,16 +108,42 @@ def _contact_filter(alias):
         AND link.conversation_id='zernio:'||%s::text||':'||
           encode(sha256(convert_to({alias}.conversation_id,'UTF8')),'hex'))"""
 
-def list_dialogs(cur,profile,source,account,incarnation,*,limit=30,before=None,fresh_scope=None,queue=None,contact_id=None):
+def _age_revision(scope,inc,identity,profile,age,queue,contact_id):
+    if age=='all':
+        return _rev(scope,inc,identity)
+    from tenant_new_company_priority import settings
+    config=settings(profile)
+    return _rev(scope, inc, ['company-age', identity, profile['telegram_id'],
+                              age,config['enabled'],config['days'],queue,contact_id])
+
+
+def _bounded_status_page(cur, profile, receiver, seen, size, limit, age):
+    """Advance the raw cursor even on an empty, bounded matching page."""
+    if age=='all':
+        return seen[:limit], seen[limit-1] if len(seen)>limit else None
+    from tenant_zernio_company_priority import classify_authorized_threads
+    if receiver is None:
+        return _deny()
+    eligible=seen[:size]
+    statuses=classify_authorized_threads(cur,profile,receiver,[r['conversation_id'] for r in eligible])
+    matched=[r for r in eligible if statuses.get(r['conversation_id'])==age]
+    if len(matched)>limit:
+        return matched[:limit],matched[limit-1]
+    return matched,eligible[-1] if len(seen)>size else None
+
+
+def list_dialogs(cur,profile,source,account,incarnation,*,limit=30,before=None,fresh_scope=None,queue=None,contact_id=None,company_age="all"):
     """Owner pilot list only until authoritative employee queue visibility is wired."""
     scope,inc,current=_context(cur,profile,source,account,incarnation,fresh_scope=fresh_scope)
     if current["role"]!="owner":
         return _deny()
     limit=_limit(limit)
+    size=limit if company_age=='all' else 100
+    revision=_age_revision(scope,inc,None,profile,company_age,queue,contact_id)
     clause=""
     params=()
     if before is not None:
-        stamp,ident=_cursor(before,_rev(scope,inc,None))
+        stamp,ident=_cursor(before,revision)
         clause="AND (last_message_at,conversation_id)<(%s,%s)"
         params=(stamp,ident)
     if contact_id:
@@ -134,15 +160,14 @@ def list_dialogs(cur,profile,source,account,incarnation,*,limit=30,before=None,f
         params+=(inc,states)
     cur.execute(f"""SELECT conversation_id,last_message_at FROM saas_zernio_tiktok_conversations c
        WHERE {_SCOPE} {clause} ORDER BY last_message_at DESC,conversation_id DESC LIMIT %s""",
-       (*scope,*params,limit+1))
-    seen=cur.fetchall()
+       (*scope,*params,size+1))
+    selected,last=_bounded_status_page(cur,profile,fresh_scope,cur.fetchall(),size,limit,company_age)
     rows=[{"thread":r["conversation_id"],"title":None,"last_message_at":_time(r["last_message_at"]),
            "journal_source_revision":_rev(scope,inc,r["conversation_id"]),
-           "read_only":True,"can_reply":False} for r in seen[:limit]]
+           "read_only":True,"can_reply":False} for r in selected]
     from tenant_zernio_unread import enrich
     enrich(cur,(*scope,inc),int(profile['telegram_id']),{'dialogs':rows})
-    last=seen[limit-1] if len(seen)>limit else None
-    return {"dialogs":rows,"next_before":_key(_rev(scope,inc,None),last["last_message_at"],last["conversation_id"])
+    return {"dialogs":rows,"next_before":_key(revision,last["last_message_at"],last["conversation_id"])
             if last else None,"shadow":True,"archive":False,"history_complete":False}
 
 
@@ -274,12 +299,14 @@ def _staff(cur, profile, receiver):
     return subject
 
 
-def staff_list_dialogs(cur, profile, receiver, *, limit=30, before=None, queue=None, contact_id=None):
+def staff_list_dialogs(cur, profile, receiver, *, limit=30, before=None, queue=None, contact_id=None, company_age="all"):
     """Texts, status and ordering come only from the current eligible queue."""
     from tenant_zernio_staff_access import list_visibility
     subject = _staff(cur, profile, receiver)
     limit = _limit(limit)
-    revision = _rev(subject.route[:3], subject.incarnation, ["staff-read-queue", subject.actor])
+    size=limit if company_age=='all' else 100
+    revision = _age_revision(subject.route[:3],subject.incarnation,["staff-read-queue",subject.actor],
+                             profile,company_age,queue,contact_id)
     visibility, visibility_params = list_visibility(subject)
     if contact_id:
         visibility = f'({visibility}) AND '+_contact_filter('w')
@@ -306,14 +333,13 @@ def staff_list_dialogs(cur, profile, receiver, *, limit=30, before=None, queue=N
        ) latest ON TRUE
        {before_clause}
        ORDER BY latest.sent_at DESC,w.conversation_id DESC LIMIT %s""",
-       (*subject.route,*visibility_params,*before_params,limit+1))
-    seen = cur.fetchall()
+       (*subject.route,*visibility_params,*before_params,size+1))
+    selected,last=_bounded_status_page(cur,profile,receiver,cur.fetchall(),size,limit,company_age)
     rows = [{"thread":r["conversation_id"],"title":None,"preview":r["preview"],
              "last_message_at":_time(r["sent_at"]),"journal_source_revision":subject.revision(r["conversation_id"]),
-             "read_only":True,"can_reply":False,"work_state":r["state"]} for r in seen[:limit]]
+             "read_only":True,"can_reply":False,"work_state":r["state"]} for r in selected]
     from tenant_zernio_unread import enrich
     enrich(cur,(*subject.route[:3],subject.incarnation),subject.actor,{'dialogs':rows})
-    last = seen[limit-1] if len(seen)>limit else None
     return {"dialogs":rows,"next_before":_key(revision,last["sent_at"],last["conversation_id"]) if last else None,
             "shadow":True,"archive":False,"history_complete":False}
 

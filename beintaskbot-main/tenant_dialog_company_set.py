@@ -526,7 +526,7 @@ def classify_connect_company_routes(cur, tenant, routes, *, policy):
 
 def _priority_for_memberships(cur, tenant, policy, memberships, days, *, catalogue_ids=False,
                               status_only_fallback=False, operator_allowed=True, classify_only=False,
-                              generic_providers=('connect',)):
+                              generic_providers=('connect',), current_operator=False):
     from tenant_new_company_priority import company_payload, window_sql
     from tenant_crm_native_access import related_scope_sql
 
@@ -549,6 +549,15 @@ def _priority_for_memberships(cur, tenant, policy, memberships, days, *, catalog
     result_fields = (f"CASE WHEN {date_window} THEN 'new' ELSE 'old' END AS status" if classify_only else
                      f"{company_payload('np', days)} AS badge, {visibility} AS can_show_company")
     restriction = 'TRUE' if status_only_fallback else f'({scope})'
+    connection_proof = ''
+    if current_operator:
+        from tenant_beinsystems_operator_access import PROVIDER
+        connection_proof = f'''AND EXISTS (
+          SELECT 1 FROM saas_tenant_integrations connection
+          WHERE connection.tenant_id=m.tenant_id AND connection.provider='{PROVIDER}'
+            AND connection.status='connected'
+            AND connection.metadata->>'connection_instance_id'=r.instance::text
+            AND connection.metadata->>'generation'=r.generation)'''
     cur.execute(f"""WITH exact_accounts AS (
       SELECT * FROM unnest(%s::text[],%s::uuid[],%s::text[]) r(account,instance,generation)
     ), company_ids AS (
@@ -558,7 +567,7 @@ def _priority_for_memberships(cur, tenant, policy, memberships, days, *, catalog
       SELECT m.company_id,r.account,r.instance::text,r.generation
       FROM exact_accounts r JOIN saas_beinsystems_operator_company_imports m
         ON m.tenant_id=%s::uuid AND m.external_account=r.account
-        AND m.last_seen_connection_instance_id=r.instance AND m.last_seen_generation=r.generation
+        AND m.last_seen_connection_instance_id=r.instance AND m.last_seen_generation=r.generation {connection_proof}
     )
     SELECT np.id::text,k.account,k.instance,k.generation,{result_fields}
     FROM company_ids k JOIN saas_crm_native_companies np ON np.id=k.id
