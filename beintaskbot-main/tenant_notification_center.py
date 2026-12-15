@@ -402,8 +402,11 @@ def listing(profile, status='unread', limit=20, before=''):
         last = rows[limit - 1]
         raw = json.dumps({'at': str(last['created_at']), 'id': str(last['id']), 'status': status}).encode()
         next_before = base64.urlsafe_b64encode(raw).decode().rstrip('=')
-    return {'notifications': [_public(row) for row in rows[:limit]], 'unread_count': unread,
-            'next_before': next_before, 'status': status, 'priority_available': priority_available}
+    result = {'notifications': [_public(row) for row in rows[:limit]], 'unread_count': unread,
+              'next_before': next_before, 'status': status}
+    if priority_available:
+        result['priority_available'] = True
+    return result
 
 
 _UNSET=object()
