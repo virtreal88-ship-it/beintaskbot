@@ -525,7 +525,8 @@ def classify_connect_company_routes(cur, tenant, routes, *, policy):
 
 
 def _priority_for_memberships(cur, tenant, policy, memberships, days, *, catalogue_ids=False,
-                              status_only_fallback=False, operator_allowed=True, classify_only=False):
+                              status_only_fallback=False, operator_allowed=True, classify_only=False,
+                              generic_providers=('connect',)):
     from tenant_new_company_priority import company_payload, window_sql
     from tenant_crm_native_access import related_scope_sql
 
@@ -590,7 +591,7 @@ def _priority_for_memberships(cur, tenant, policy, memberships, days, *, catalog
             if value := by_key.get(key):
                 badge, can_show_company = value
                 if not can_show_company:
-                    if route[0] != 'connect':
+                    if route[0] not in generic_providers:
                         continue
                     current = badges.get('new-company-status')
                     if current is None or badge['expires_on'] > current['expires_on']:

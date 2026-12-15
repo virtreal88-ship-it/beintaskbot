@@ -105,6 +105,7 @@ def test_owner_reads_both_existing_panes_and_never_polls_old_gateway(width,actio
                             return await route.fulfill(json={"dialogs":[{"thread":THREAD,"journal_source_revision":REV,
                                 "title":THREAD,"peer":PEER,"last_message_at":"2026-12-05T13:00:00Z",
                                 "preview":preview,**unread,
+                                "new_companies":[{"id":"new-company-status","name":"","expires_on":"2099-01-01"}],
                                 **({"work_state":work["state"]} if actions else {})},
                                 {"thread":UNKNOWN,"journal_source_revision":"b"*64,
                                  "title":UNKNOWN,"peer":{"verified":False,"display_name":UNKNOWN,"username":"fake_handle"},
@@ -131,6 +132,11 @@ def test_owner_reads_both_existing_panes_and_never_polls_old_gateway(width,actio
             for script in ("tenant-operator-i18n.js","tenant-dialog-company.js",
                            "tenant-zernio-trial.js","tenant-operator-dialogs.js"):
                 await page.add_script_tag(path=str(docs/script))
+            # Mock only the common shell badge formatter in this stripped HTML fixture.
+            await page.evaluate("""() => { window.tenantCompanyPriorityBadge=items=>
+              items?.[0]?.id==='new-company-status'
+              ? '<span class="badge" data-new-company-badge>Новая компания</span>' : '';
+            }""")
             # This fixture tests the inbox, not the mobile navigation overlay.
             await page.wait_for_function("""()=>{const e=document.querySelector('[data-source-filter="tiktok"]');return e&&!e.matches(':disabled');}""")
             await page.locator('[data-source-filter="tiktok"]').evaluate("""el=>{
@@ -139,6 +145,8 @@ def test_owner_reads_both_existing_panes_and_never_polls_old_gateway(width,actio
             await page.evaluate("window.tenantOperator.refresh(false,false,{listOnly:true})")
             row=page.get_by_role("button",name=PEER["display_name"],exact=False)
             await row.wait_for()
+            assert await row.get_by_text("Новая компания",exact=True).is_visible()
+            assert not await page.get_by_role("button",name="Собеседник TikTok",exact=False).get_by_text("Новая компания").count()
             assert not await page.locator("#operatorRows").get_by_role("button",name="Обновить",exact=True).count()
             await page.get_by_role("button",name="Собеседник TikTok",exact=False).wait_for()
             assert not await page.get_by_text(THREAD,exact=True).count()
