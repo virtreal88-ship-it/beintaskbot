@@ -18,6 +18,11 @@ async def observe_and_notify(bot, private_key: str, claims: dict, logger) -> Non
         except Exception:
             logger.warning('Tenant Linear observer phase unavailable')
     try:
+        from tenant_linear_new_company_notice import deliver as deliver_new_company
+        await deliver_new_company(bot)
+    except Exception:
+        logger.warning('Tenant Linear new-company Telegram notices unavailable')
+    try:
         await asyncio.to_thread(process_news_ai, logger)
     except Exception:
         logger.warning('Tenant news AI queue unavailable')

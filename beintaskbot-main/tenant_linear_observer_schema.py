@@ -79,5 +79,7 @@ def ensure_observer_schema(conn) -> None:
               ON saas_linear_notice_events(created_at) WHERE expanded=FALSE''')
             cur.execute('''CREATE INDEX IF NOT EXISTS saas_linear_snapshot_expiry_idx
               ON saas_linear_snapshots(source_version) WHERE snapshot<>'{}'::jsonb''')
+            from tenant_linear_new_company_notice import migrate
+            migrate(cur)
         conn.commit()
         _ready = True

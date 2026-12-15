@@ -8,6 +8,10 @@ on:
       - 'beintaskbot-main/tests/test_tenant_proactive_risk_*.py'
       - 'beintaskbot-main/tests/test_tenant_risk_update_*.py'
       - 'beintaskbot-main/tenant_linear_observer.py'
+      - 'beintaskbot-main/tenant_linear_observer_schema.py'
+      - 'beintaskbot-main/tenant_linear_observer_worker.py'
+      - 'beintaskbot-main/tenant_linear_new_company_notice.py'
+      - 'beintaskbot-main/tests/test_tenant_linear_new_company_notice.py'
       - 'beintaskbot-main/tenant_linear_provider.py'
       - 'beintaskbot-main/tenant_linear_tasks_provider.py'
       - 'beintaskbot-main/tenant_notification_center.py'
@@ -65,6 +69,7 @@ jobs:
           tests/test_tenant_risk_update_coalescing.py
           tests/test_tenant_risk_update_races.py
           tests/test_tenant_linear_observer.py
+          tests/test_tenant_linear_new_company_notice.py
       - name: Risk detail localization and navigation
         run: node tests/test_tenant_proactive_risk_detail_ui.cjs
       - name: Notification center risk localization
