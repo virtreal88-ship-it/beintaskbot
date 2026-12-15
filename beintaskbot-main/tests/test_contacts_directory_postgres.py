@@ -1016,30 +1016,60 @@ def test_actual_contacts_directory_app_uses_current_cookie_postgres_and_cached_h
             with f['factory']() as conn:
                 conn.execute("UPDATE saas_tenant_members SET permissions='[\"customers\"]' WHERE tenant_id=%s::uuid AND telegram_id=%s", (A, actor))
         after = _state(f)
-        changed = {key for key in after if before[key] != after[key]}
+        preference_posts = [post for post in f['posts']
+                            if post['path'] == '/api/platform/crm/native/contacts'
+                            and post['data'].get('action') == 'set_source_preference']
+        record_posts = [post for post in f['posts'] if post not in preference_posts]
+        if preference_posts:
+            key = 'saas_tenant_workflow_policies'
+            def policies(state):
+                return {(row['tenant_id'], row['policy_key']): row
+                        for row in map(json.loads, state[key])}
+            old_policies, new_policies = policies(before), policies(after)
+            for tenant in {post['query']['expected_tenant_id'] for post in preference_posts}:
+                expected_sources = {post['data']['source'] for post in preference_posts
+                                    if post['query']['expected_tenant_id'] == tenant}
+                member_key = (tenant, 'members')
+                previous = old_policies.get(member_key)
+                actual = new_policies[member_key]
+                assert actual['updated_by'] == actor
+                member = actual['value'][str(actor)]
+                assert member.pop('contacts_source') in expected_sources
+                if not member and (previous is None or str(actor) not in previous['value']):
+                    del actual['value'][str(actor)]
+                if previous is None:
+                    assert actual['value'] == {}
+                    del new_policies[member_key]
+                else:
+                    for field in ('updated_at', 'updated_by'):
+                        actual[field] = previous[field]
+            assert old_policies == new_policies, 'Source choice cannot alter another member or policy'
+        changed = {key for key in after if before[key] != after[key]
+                   and not (key == 'saas_tenant_workflow_policies' and preference_posts)}
         if mode == 'ready' and actor == 11:
+            assert preference_posts
             assert changed == {'saas_crm_native_contacts', 'saas_crm_native_deals'}, changed
             with f['factory']() as conn:
                 row = conn.execute("SELECT display_name,archived_at FROM saas_crm_native_contacts WHERE tenant_id=%s::uuid AND email='browser-isolated@native.example'", (A,)).fetchone()
                 assert row and row['display_name'] == 'Browser isolated edited' and row['archived_at'] is not None
-            assert len(f['posts']) == 5
+            assert len(record_posts) == 5
             previous_deal = [json.loads(row) for row in before['saas_crm_native_deals']]
             current_deal = [json.loads(row) for row in after['saas_crm_native_deals']]
             assert len(previous_deal) == len(current_deal) == 1
             previous_deal[0].pop('updated_at')
             current_deal[0].pop('updated_at')
             assert current_deal == previous_deal, 'Attach/detach preserves every other deal field'
-            relation_posts = [post for post in f['posts'] if post['path'].endswith('/deals/' + RELATION_DEAL)]
+            relation_posts = [post for post in record_posts if post['path'].endswith('/deals/' + RELATION_DEAL)]
             assert len(relation_posts) == 2
-            created_id = next(post['data']['id'] for post in f['posts'] if post['path'].endswith('/contacts'))
+            created_id = next(post['data']['id'] for post in record_posts if post['path'].endswith('/contacts'))
             assert [post['data']['contact_id'] for post in relation_posts] == [created_id, None]
             assert all(post['data']['title'] == 'Synthetic contact relation deal' for post in relation_posts)
         else:
             assert changed == set(), changed
             if mode in ('native403_view', 'native403_update'):
-                assert len(f['posts']) == 1 and f['posts'][0]['path'].endswith(NATIVE[0])
+                assert len(record_posts) == 1 and record_posts[0]['path'].endswith(NATIVE[0])
             else:
-                assert f['posts'] == []
+                assert record_posts == []
     finally:
         loop.call_soon_threadsafe(state['release'].set)
         asyncio.run_coroutine_threadsafe(state['runner'].cleanup(), loop).result(10)

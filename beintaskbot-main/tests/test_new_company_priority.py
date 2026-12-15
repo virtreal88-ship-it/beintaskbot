@@ -386,7 +386,9 @@ def test_status_only_projection_keeps_company_identity_private(monkeypatch):
     assert 'FALSE AS can_show_company' in cur.execute.call_args.args[0].replace('(FALSE)', 'FALSE')
 
 
-def test_customer_badge_sees_secondary_company_without_opening_dialog(company_db):
+def test_customer_badge_sees_secondary_company_without_opening_dialog(company_db, monkeypatch):
+    import tenant_crm_contact_listing
+    monkeypatch.setattr(tenant_crm_contact_listing, "_connect", lambda: company_db)
     from tenant_crm_contact_listing import directory
     from tenant_crm_native_contacts import change_contact_company_membership, get_contact
 

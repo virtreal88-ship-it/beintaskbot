@@ -27,8 +27,12 @@ async function mount(config={}){const errors=[],vc=new VirtualConsole();vc.on('j
   return ok({accounts:f.companyRows.filter(row=>row.name.toLowerCase().includes(String(body.search||'').toLowerCase())).map(row=>({account:row.name}))});
  }
  if(url.pathname.endsWith('/sync-history')&&method==='GET')return ok({history:{events:[],has_more:false,next_cursor:null,external_state_checked:false}});
+ if(url.pathname==='/api/platform/crm/native/contacts'&&method==='POST'&&body?.action==='set_source_preference'){
+  f.preferredSource=body.source;
+  return ok({source:body.source});
+ }
  if(url.pathname==='/api/platform/crm/native/contacts'&&method==='GET'&&url.searchParams.get('listing')==='1'){
-  const selected=url.searchParams.get('source')||(f.sources[0].allowed?'native':'kommo'),needle=url.searchParams.get('search')||'',offset=Number(url.searchParams.get('offset')||0),limit=Number(url.searchParams.get('limit')||50),lookup=url.searchParams.get('row_key'),legacy=url.searchParams.get('legacy_deal_id');
+  const selected=url.searchParams.get('source')||f.preferredSource||(f.sources[0].allowed?'native':'kommo'),needle=url.searchParams.get('search')||'',offset=Number(url.searchParams.get('offset')||0),limit=Number(url.searchParams.get('limit')||50),lookup=url.searchParams.get('row_key'),legacy=url.searchParams.get('legacy_deal_id');
   let rows=selected==='native'?f.nativeRows:f.kommoRows;if(lookup)rows=rows.filter(row=>row.key===lookup);else if(legacy)rows=[{...external(),key:'legacy-deal:'+legacy,kind:'legacy_deal_context',source:'legacy',lead_id:legacy}];const filtered=needle?rows.filter(row=>[row.display_name,row.phone,row.email,row.lead_name].join(' ').toLowerCase().includes(needle.toLowerCase())):rows;
   const page={success:true,data:clone(filtered.slice(offset,offset+limit)),total:filtered.length,source_total:rows.length,limit,offset,next_offset:offset+limit<filtered.length?offset+limit:null,source:selected,sources:clone(f.sources),state:filtered.length?(filtered.slice(offset,offset+limit).length?'ready':'ready'):needle?'no_matches':'empty',actions:selected==='native'?clone(f.actions):{view:true,create:false,update:false,archive:false,assign:false,update_deals:false}};
   const problemReply=!f.directoryFailure?.source||f.directoryFailure.source===selected?f.directoryFailure:null;
@@ -53,7 +57,7 @@ async function mount(config={}){const errors=[],vc=new VirtualConsole();vc.on('j
  };
  }});await settle();return{w:dom.window,d:dom.window.document,f:dom.window.companyEmployeesFixture,errors,close:()=>dom.window.close()}}
 const directoryReads=b=>b.f.calls.filter(call=>call.method==='GET'&&call.url.includes('listing=1'));
-const writes=b=>b.f.calls.filter(call=>call.method==='POST');
+const writes=b=>b.f.calls.filter(call=>call.method==='POST'&&!(call.path==='/api/platform/crm/native/contacts'&&call.body?.action==='set_source_preference'));
 function type(b,value){const input=b.d.getElementById('customerSearch');input.value=value;input.dispatchEvent(new b.w.Event('input',{bubbles:true}))}
 async function search(b,value){type(b,value);await new Promise(resolve=>setTimeout(resolve,210));await settle()}
 async function selectSource(b,value){b.d.getElementById('contactsSource').value=value;b.d.getElementById('contactsSource').dispatchEvent(new b.w.Event('change',{bubbles:true}));await settle()}

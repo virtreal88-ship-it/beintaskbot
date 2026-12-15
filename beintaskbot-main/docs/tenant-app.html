@@ -1972,7 +1972,7 @@ body[data-app-ui=kwid] .app-avatar-button{position:relative;border-radius:50%}
   function editNativeContact(id){return window.tenantContactsDirectory?.edit(id)}
   let companyEditorRead=0,companyEditorSaved=null;
   const newCompanyStyle=document.createElement('style');
-  newCompanyStyle.textContent='.new-company-badge{margin-inline-start:6px;white-space:normal;overflow-wrap:anywhere}.new-company-badge[hidden],.new-company-badge [hidden]{display:none!important}.new-company-badge [data-company-priority-expires]:not(.new-company-first)::before{content:", "}';
+  newCompanyStyle.textContent='html .badge.new-company-badge[data-new-company-badge]{margin-inline-start:6px;white-space:normal;overflow-wrap:anywhere;background:#fff2ce;color:#573600;box-shadow:inset 0 0 0 1px #e2ad48}html[data-app-theme=dark] .badge.new-company-badge[data-new-company-badge],[data-theme=dark] .badge.new-company-badge[data-new-company-badge]{background:#422e12;color:#ffdb86;box-shadow:inset 0 0 0 1px #88601d}.new-company-badge[hidden],.new-company-badge [hidden]{display:none!important}.new-company-badge [data-company-priority-expires]:not(.new-company-first)::before{content:", "}';
   document.head.append(newCompanyStyle);
   window.tenantCompanyPriorityModel = companies => {
     const today = new Date().toISOString().slice(0, 10);

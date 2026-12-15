@@ -152,6 +152,26 @@ async function marketplaceRemembered(){
  }finally{b.close();}
  console.log('PASS marketplace card retention: browser tab, app navigation/TTL, credential clearing, explicit Close, role change, logout');
 }
+async function moizvonkiReadOnlyCard(){
+ const profile={...owner,capabilities:{...owner.capabilities,moizvonki_integration_card:true}};
+ const b=fixture({view:'integrations',core:true,workspace:true,profile});
+ const d=b.w.document;
+ const cardTitle=()=>[...d.querySelectorAll('#chakra-integrations-root *')].find(n=>!n.childElementCount&&n.textContent==='Мои Звонки');
+ try {
+  await until(cardTitle,'configured Moizvonki card');
+  let card=cardTitle();
+  while(card&&!card.querySelector('button'))card=card.parentElement;
+  assert.match(card.textContent,/Configured/);
+  const observed=b.requests.filter(r=>r.url.includes('/moizvonki')).length;
+  card.querySelector('button').click();
+  await until(()=>d.querySelector('[data-moizvonki-connection]'),'read-only integration details');
+  assert.match(d.querySelector('[data-moizvonki-connection]').textContent,/managed on the server/);
+  assert(!d.querySelector('#integrationMarketplaceDialog input'));
+  assert.equal(b.requests.filter(r=>r.url.includes('/moizvonki')).length,observed);
+  b.profile({...owner,member:{...owner.member,tenant_id:'tenant-b'}});
+  await until(()=>!cardTitle()&&!d.querySelector('[data-moizvonki-connection]'),'tenant scope prevents stale card');
+ }finally{b.close();}
+}
 async function tiktokNoLongerOpensBrowserPairing(){
  const profile={...owner,capabilities:{...owner.capabilities,tiktok_gateway:true,tiktok_zernio_read:{dialogs:true}}};
  const b=fixture({view:'integrations',core:true,workspace:true,profile});
@@ -299,4 +319,4 @@ async function isolation(){
   const focus=fixture({view:'integrations',core:true,reactDelay:150});try{await until(()=>focus.nonProfile().length>=5&&focus.w.document.querySelector('#chakra-integrations-root input'),'integration form after asynchronous React commit');const before=focus.nonProfile().length;assert.ok(before>=5);for(const path of ['/api/platform/connect/access','/api/platform/integrations/connect','/api/platform/integrations/connect/diagnostics','/api/platform/linear/settings','/api/platform/chat/ai/settings'])assert.ok(focus.nonProfile().some(r=>r.url===path),'permitted Integrations view loads '+path);const search=focus.w.document.querySelector('#chakra-integrations-root input');focus.resumeReact();search.value='OpenAI';search.dispatchEvent(new focus.w.Event('input',{bubbles:true}));focus.w.dispatchEvent(new focus.w.Event('focus'));await until(()=>focus.nonProfile().length>=before+5,'same-scope integration refresh');assert.equal(focus.nonProfile().length,before+5,'same-scope reauthorization reloads visible integration status');focus.profile({...owner,member:{...owner.member,tenant_id:'tenant-b'},account:{first_name:'Synthetic B'}});await tick();assert.ok(!focus.w.document.body.textContent.includes('Synthetic A'));}finally{focus.close();}
  console.log('PASS tenant/user switch, delayed responses, logout, common news visibility with independent reviewer revocation, same-scope focus');
 }
-(async()=>{const index=process.argv.indexOf('--baseline-ref');if(index>=0)return measurement(process.argv[index+1]);await tiktokNoLongerOpensBrowserPairing();await measurement();await profileShape();await delayedBootstrap();await navigation();await integrations();await marketplaceModal();await marketplaceRemembered();await operatorCredentialsNeverRetained();await nativeWhatsAppReturn();await dirtyReauthorization();await isolation();})().catch(e=>{console.error(e);process.exitCode=1;});
+(async()=>{const index=process.argv.indexOf('--baseline-ref');if(index>=0)return measurement(process.argv[index+1]);await moizvonkiReadOnlyCard();await tiktokNoLongerOpensBrowserPairing();await measurement();await profileShape();await delayedBootstrap();await navigation();await integrations();await marketplaceModal();await marketplaceRemembered();await operatorCredentialsNeverRetained();await nativeWhatsAppReturn();await dirtyReauthorization();await isolation();})().catch(e=>{console.error(e);process.exitCode=1;});
