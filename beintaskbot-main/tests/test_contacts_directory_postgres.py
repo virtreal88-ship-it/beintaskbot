@@ -87,7 +87,13 @@ def directory(staff, monkeypatch):
         (NATIVE[4], 'Local fields stay readable', '+994501110005', 'local@native.example'),
         (NATIVE[5], 'Native Unicode Əlaqə', '+994501110006', 'unicode@native.example'),
     ):
-        contacts.create_contact(A, name, phone, email, contact_id=ident)
+        if ident == NATIVE[1]:
+            # Simulate a historical duplicate that predates the write guard.
+            with f['factory']() as conn:
+                conn.execute('''INSERT INTO saas_crm_native_contacts(id,tenant_id,display_name,phone,email)
+                    VALUES(%s::uuid,%s::uuid,%s,%s,%s)''', (ident,A,name,phone,email))
+        else:
+            contacts.create_contact(A, name, phone, email, contact_id=ident)
     contacts.archive_contact(A, NATIVE[3])
     contacts.create_contact(B, 'B PRIVATE Native', PHONE, 'private@tenant-b.example', contact_id=FOREIGN_NATIVE)
     _lead(f, 101, 'Visible old contact')
@@ -366,7 +372,7 @@ def test_directory_pagination_and_literal_search_share_the_same_stable_selection
     f = directory
     for index in range(61):
         if source == 'native':
-            contacts.create_contact(A, 'Paged person %03d' % index, PHONE,
+            contacts.create_contact(A, 'Paged person %03d' % index, '+994501200%03d' % index,
                                     contact_id=str(uuid.UUID(int=44000 + index)))
         else:
             _lead(f, 800 + index, 'Paged person %03d' % index, contact=str(1000 + index))
@@ -600,7 +606,10 @@ def test_existing_native_crud_retains_uuid_replay_actions_and_foreign_isolation(
             before_denied = _state(f)
             status, _ = await _post(http, viewer, {'id': ident, 'name': 'Viewer must not create'})
             assert status == 403 and _state(f) == before_denied
-            command = {'id': ident, 'name': 'Isolated HTTP contact', 'phone': PHONE, 'email': 'synthetic@native.example'}
+            status, duplicate = await _post(http, cookie, {'id': ident, 'name': 'Duplicate', 'phone': PHONE})
+            assert status == 409 and duplicate['error'] == 'duplicate_contact_phone'
+            assert _state(f) == before_denied
+            command = {'id': ident, 'name': 'Isolated HTTP contact', 'phone': '+994509870123', 'email': 'synthetic@native.example'}
             for _ in range(2):
                 status, created = await _post(http, cookie, command,
                     query={'expected_tenant_id': A, 'expected_user_id': '11'})
@@ -608,10 +617,10 @@ def test_existing_native_crud_retains_uuid_replay_actions_and_foreign_isolation(
             before_conflict = _state(f)
             status, _ = await _post(http, cookie, {**command, 'name': 'Changed UUID command'})
             assert status == 400 and _state(f) == before_conflict
-            status, _ = await _post(http, cookie, {**command, 'id': FOREIGN_NATIVE})
+            status, _ = await _post(http, cookie, {**command, 'id': FOREIGN_NATIVE, 'phone': ''})
             assert status == 400 and _state(f) == before_conflict
             path = '/api/platform/crm/native/contacts/' + ident
-            status, changed = await _post(http, cookie, {'action': 'update', 'name': 'Edited isolated contact', 'phone': PHONE, 'email': 'edited@native.example'}, path=path)
+            status, changed = await _post(http, cookie, {'action': 'update', 'name': 'Edited isolated contact', 'phone': command['phone'], 'email': 'edited@native.example'}, path=path)
             assert status == 200 and changed['data']['id'] == ident
             status, detail = await _get(http, cookie, path=path, listing=False)
             assert status == 200 and detail['data']['display_name'] == 'Edited isolated contact'

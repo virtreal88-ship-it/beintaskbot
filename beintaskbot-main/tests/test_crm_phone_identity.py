@@ -22,7 +22,8 @@ class ContactPhoneIdentityTests(unittest.TestCase):
         with self.assertRaises(CRMAccessError) as error:
             require_phone_available(cur, 'tenant-a', variants, 'self-id')
         self.assertEqual((error.exception.code, error.exception.status), ('duplicate_contact_phone', 409))
-        self.assertEqual(cur.execute.call_args.args[1][:3], ('tenant-a', 'self-id', 'self-id'))
+        self.assertEqual(cur.execute.call_args.args[1][:2], ('tenant-a', 'self-id'))
+        self.assertIn("i.identity_type='whatsapp_phone'", cur.execute.call_args.args[0])
         self.assertIn('archived_at IS NULL', cur.execute.call_args.args[0])
         cur.fetchone.return_value = {'used': False}
         require_phone_available(cur, 'tenant-b', variants)

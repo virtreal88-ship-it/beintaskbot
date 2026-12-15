@@ -153,10 +153,13 @@ def _contact_candidates(cur, tenant, phone, *, azerbaijan):
     variants = [digits, "00" + digits]
     if azerbaijan and digits.startswith("994"):
         variants.extend(("0" + digits[3:], digits[3:]))
-    cur.execute("""SELECT id FROM saas_crm_native_contacts
-        WHERE tenant_id=%s::uuid AND archived_at IS NULL AND phone<>''
-          AND regexp_replace(phone,'[^0-9]','','g')=ANY(%s::text[])
-        ORDER BY id LIMIT 2 FOR SHARE""", (tenant, variants))
+    cur.execute("""SELECT c.id FROM saas_crm_native_contacts c
+        WHERE c.tenant_id=%s::uuid AND c.archived_at IS NULL AND
+          ((c.phone<>'' AND regexp_replace(c.phone,'[^0-9]','','g')=ANY(%s::text[]))
+           OR EXISTS (SELECT 1 FROM saas_crm_native_contact_identities i
+             WHERE (i.tenant_id,i.contact_id)=(c.tenant_id,c.id)
+               AND i.identity_type='whatsapp_phone' AND i.identity_value=%s))
+        ORDER BY c.id LIMIT 2 FOR SHARE OF c""", (tenant, variants, digits))
     return cur.fetchall()
 
 

@@ -36,11 +36,20 @@ def lock_phone_identity(cur, tenant, value):
 def phone_used_by_other(cur, tenant, variants, except_contact=None):
     if not variants:
         return False
-    cur.execute("""SELECT EXISTS(SELECT 1 FROM saas_crm_native_contacts
-        WHERE tenant_id=%s::uuid AND archived_at IS NULL AND phone<>''
-        AND (%s::uuid IS NULL OR id<>%s::uuid)
-        AND regexp_replace(phone,'[^0-9]','','g')=ANY(%s::text[])) AS used""",
-                (tenant, except_contact, except_contact, list(variants)))
+    cur.execute("""WITH requested(tenant,except_id,numbers) AS
+        (VALUES(%s::uuid,%s::uuid,%s::text[]))
+      SELECT EXISTS(
+        SELECT 1 FROM requested q JOIN saas_crm_native_contacts c ON c.tenant_id=q.tenant
+        WHERE c.archived_at IS NULL AND c.phone<>''
+          AND c.id IS DISTINCT FROM q.except_id
+          AND regexp_replace(c.phone,'[^0-9]','','g')=ANY(q.numbers)
+        UNION ALL
+        SELECT 1 FROM requested q JOIN saas_crm_native_contact_identities i
+          ON i.tenant_id=q.tenant AND i.identity_type='whatsapp_phone'
+          AND i.identity_value=ANY(q.numbers)
+        JOIN saas_crm_native_contacts c ON (c.tenant_id,c.id)=(i.tenant_id,i.contact_id)
+        WHERE c.archived_at IS NULL AND c.id IS DISTINCT FROM q.except_id
+      ) AS used""", (tenant, except_contact, list(variants)))
     return bool(cur.fetchone()['used'])
 
 
