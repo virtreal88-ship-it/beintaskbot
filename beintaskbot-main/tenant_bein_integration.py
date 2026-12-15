@@ -63,6 +63,11 @@ def credential(tenant_id: str) -> BeinCrm:
                 FROM saas_tenant_integrations
                 WHERE tenant_id=%s::uuid AND provider=%s FOR SHARE""", (tenant, PROVIDER))
             row = cur.fetchone()
+    return client_from_credential_row(tenant, row)
+
+
+def client_from_credential_row(tenant: str, row: dict | None) -> BeinCrm:
+    """Decode the same current configuration snapshot the caller has locked."""
     if not row or row.get("status") != "connected" or not row.get("secrets"):
         raise TenantPlatformError("BeinSystems ERP hələ qoşulmayıb.")
     try:

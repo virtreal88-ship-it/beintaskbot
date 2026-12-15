@@ -37,6 +37,13 @@ def handler(context: HotOrderApiContext) -> Callable:
                             or query.get("expected_user_id") != str(profile["telegram_id"])):
                         raise context.hot_order_error("Kabinet dəyişib. Səhifəni yeniləyin.",409)
                 if query.get("relation"):
+                    if query["relation"] in {"erp_catalog","erp_product","erp_stocks","erp_partners","erp_order"}:
+                        import tenant_hot_order_erp as erp
+                        if query["relation"]=="erp_order":
+                            result={"erp_order":await asyncio.to_thread(erp.detail,profile,query.get("order_id"))}
+                        else:
+                            result=await erp.catalog(profile,query)
+                        return web.json_response({"success":True,**result},headers=headers)
                     if query["relation"] == "assignees":
                         from tenant_hot_order_card import assignees
                         rows = await asyncio.to_thread(assignees,profile,query.get("order_id"))
@@ -78,11 +85,19 @@ def handler(context: HotOrderApiContext) -> Callable:
                     {"success": False, "error": "Kabinet dəyişib. Səhifəni yeniləyin."},
                     status=409, headers=headers)
             action = data.get("action")
+            if action in ("save_erp_lines","export_erp_draft") and request.method != "POST":
+                raise context.hot_order_error("Sorğu metodu düzgün deyil.",405)
             required = {"create": "create", "delete": "delete"}.get(action, "update") if isinstance(action, str) else "update"
             if not policy.allows_action("hot_orders", required):
                 raise context.hot_order_error("İcazə yoxdur.", 403)
             if action == "create":
                 order = await asyncio.to_thread(context.create_order, profile, data)
+            elif action=="save_erp_lines":
+                from tenant_hot_order_erp import save
+                order=await asyncio.to_thread(save,profile,data)
+            elif action=="export_erp_draft":
+                from tenant_hot_order_erp import export
+                order=await export(profile,data)
             elif action == "link_deal":
                 from tenant_order_deal_links import link_order
                 order = await asyncio.to_thread(link_order, profile, data)
@@ -99,7 +114,8 @@ def handler(context: HotOrderApiContext) -> Callable:
             return web.json_response({"success": True, "order": order}, headers=headers)
         except context.hot_order_error as exc:
             return web.json_response(
-                {"success": False, "error": str(exc)}, status=getattr(exc, "status", 400), headers=headers)
+                {"success": False, "error": str(exc), **({"code":exc.code} if getattr(exc,"code",None) else {})},
+                status=getattr(exc, "status", 400), headers=headers)
         except ValueError:
             return web.json_response(
                 {"success": False, "error": "Sorğu düzgün deyil."}, status=400, headers=headers)

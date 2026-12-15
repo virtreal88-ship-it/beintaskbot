@@ -2,21 +2,21 @@
 (() => {
   const copy=()=>({
     ru:{order:'Заказ',create:'Новый заказ',retry:'Проверить сохранение',main:'Данные заказа',contact:'Клиент',company:'Компания',deal:'Сделка',dialog:'Диалог',complete:'Выполнено',
-      price:'Цена заказа',reward:'Вознаграждение',description:'Описание',responsible:'Ответственный',unassigned:'Не назначен',chooseService:'Выбрать услугу',products:'Товары',due:'Дата исполнения',claim:'Взять в работу',claimUnavailable:'Для принятия заказа нужны право на услугу и доступ к назначению.',cancelOrder:'Отменить заказ',deleteOrder:'Удалить',deleteConfirm:'Удалить заказ из списка? История и начисления сохранятся.',openDeal:'Открыть сделку',commands:'Действия заказа',productsPending:'Товары пока недоступны.',
+      price:'Цена заказа',reward:'Вознаграждение',description:'Описание',responsible:'Ответственный',unassigned:'Не назначен',chooseService:'Выбрать услугу',products:'Товары',due:'Дата исполнения',claim:'Взять в работу',claimUnavailable:'Для принятия заказа нужны право на услугу и доступ к назначению.',cancelOrder:'Отменить заказ',deleteOrder:'Удалить',deleteConfirm:'Удалить заказ из списка? История и начисления сохранятся.',openDeal:'Открыть сделку',commands:'Действия заказа',
       normal:'Обычный',urgent:'Срочный',phone:'Телефон',address:'Адрес',service:'Услуга',status:'Статус',
       open:'Открыт',claimed:'В работе',submitted:'На согласовании',completed:'Завершён',cancelled:'Отменён',
       search:'Найти',attach:'Прикрепить',remove:'Убрать',none:'Нет связанной записи',noDialogs:'Нет доступных диалогов',
       choose:'Выберите запись',required:'Прикрепите клиента или компанию из CRM.',
       save:'Сохранить',cancel:'Отмена',close:'Закрыть',loading:'Загрузка…',error:'Не удалось получить данные.'},
     az:{order:'Sifariş',create:'Yeni sifariş',retry:'Eyni sorğunu yoxla',main:'Sifariş məlumatları',contact:'Müştəri',company:'Şirkət',deal:'Sövdələşmə',dialog:'Dialoq',complete:'Tamamlandı',
-      price:'Sifarişin qiyməti',reward:'Mükafat',description:'Təsvir',responsible:'Məsul şəxs',unassigned:'Təyin edilməyib',chooseService:'Xidmət seçin',products:'Məhsullar',due:'İcra tarixi',claim:'İşə götür',claimUnavailable:'Sifarişi qəbul etmək üçün xidmət və təyinat üzrə icazəniz olmalıdır.',cancelOrder:'Sifarişi ləğv et',deleteOrder:'Sil',deleteConfirm:'Sifariş siyahıdan silinsin? Tarixçə və hesablanmış məbləğlər saxlanacaq.',openDeal:'Sövdələşməni aç',commands:'Sifariş əməliyyatları',productsPending:'Məhsullar hələ əlçatan deyil.',
+      price:'Sifarişin qiyməti',reward:'Mükafat',description:'Təsvir',responsible:'Məsul şəxs',unassigned:'Təyin edilməyib',chooseService:'Xidmət seçin',products:'Məhsullar',due:'İcra tarixi',claim:'İşə götür',claimUnavailable:'Sifarişi qəbul etmək üçün xidmət və təyinat üzrə icazəniz olmalıdır.',cancelOrder:'Sifarişi ləğv et',deleteOrder:'Sil',deleteConfirm:'Sifariş siyahıdan silinsin? Tarixçə və hesablanmış məbləğlər saxlanacaq.',openDeal:'Sövdələşməni aç',commands:'Sifariş əməliyyatları',
       normal:'Normal',urgent:'Təcili',phone:'Telefon',address:'Ünvan',service:'Xidmət',status:'Status',
       open:'Açıq',claimed:'İcradadır',submitted:'Təsdiq gözləyir',completed:'Tamamlanıb',cancelled:'Ləğv edilib',
       search:'Axtar',attach:'Bağla',remove:'Ayır',none:'Bağlı qeyd yoxdur',noDialogs:'Əlçatan dialoq yoxdur',
       choose:'Qeyd seçin',required:'CRM-dən müştəri və ya şirkət seçin.',
       save:'Saxla',cancel:'Ləğv et',close:'Bağla',loading:'Yüklənir…',error:'Məlumat alınmadı.'},
     en:{order:'Order',create:'New order',retry:'Check previous save',main:'Order details',contact:'Customer',company:'Company',deal:'Deal',dialog:'Conversation',complete:'Complete',
-      price:'Order price',reward:'Reward',description:'Description',responsible:'Responsible',unassigned:'Unassigned',chooseService:'Select a service',products:'Products',due:'Due date',claim:'Take in progress',claimUnavailable:'Taking this order requires permission for the service and assignment.',cancelOrder:'Cancel order',deleteOrder:'Delete',deleteConfirm:'Delete the order from the list? History and recorded credits will be kept.',openDeal:'Open deal',commands:'Order actions',productsPending:'Products are not available yet.',
+      price:'Order price',reward:'Reward',description:'Description',responsible:'Responsible',unassigned:'Unassigned',chooseService:'Select a service',products:'Products',due:'Due date',claim:'Take in progress',claimUnavailable:'Taking this order requires permission for the service and assignment.',cancelOrder:'Cancel order',deleteOrder:'Delete',deleteConfirm:'Delete the order from the list? History and recorded credits will be kept.',openDeal:'Open deal',commands:'Order actions',
       normal:'Normal',urgent:'Urgent',phone:'Phone',address:'Address',service:'Service',status:'Status',
       open:'Open',claimed:'In progress',submitted:'Pending approval',completed:'Completed',cancelled:'Cancelled',
       search:'Find',attach:'Link',remove:'Remove',none:'No linked record',noDialogs:'No accessible conversations',
@@ -41,8 +41,228 @@
     const response=await fetch(url,{credentials:'same-origin',cache:'no-store',...options,...(data?{
       method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)}:{})});
     const body=await response.json();
-    if(!response.ok||!body.success)throw Object.assign(Error(body.error||copy().error),{status:response.status});
+    if(!response.ok||!body.success)throw Object.assign(Error(body.error||copy().error),{status:response.status,code:body.code});
     return body;
+  }
+  const erpCopy=()=>({
+    ru:{title:'Каталог BeinSystems ERP',retryExpired:'Ответ ERP не подтверждён. Проверьте, появился ли черновик в ERP, прежде чем отправлять заново.',first:'Сначала сохраните заказ в BeinOne.',select:'Выбрать',more:'Ещё',empty:'Ничего не найдено.',goods:'Поиск по каталогу',find:'Найти',again:'Повторить',qty:'Количество',price:'Цена',inStock:'Свободный остаток',remove:'Убрать',add:'Добавить',partner:'Контрагент ERP',stock:'Склад ERP',position:'Позиции заказа',none:'Пока нет позиций.',save:'Сохранить позиции',export:'Передать в ERP',retry:'Проверить отправку',required:'Выберите контрагента и склад, добавьте товары и укажите количество больше нуля.',saveFirst:'Сначала сохраните позиции.',draft:'В ERP создаётся только черновик: без резервирования и проводок.',confirm:'Создать черновик этого заказа в BeinSystems ERP без резерва и проводок?',unavailable:'Каталог и заказ ERP сейчас недоступны.',disconnected:'Подключите BeinSystems ERP в разделе «Интеграции».',integration:'Интеграции',readOnly:'Изменение позиций недоступно.',loaded:'Черновик ERP:',unknown:'ERP ещё не подтвердил результат. «Проверить отправку» повторит тот же запрос, не создавая второй заказ.',rejected:'ERP отклонил запрос.',sending:'Проверяем результат отправки…',saved:'Позиции сохранены.',notPriced:'Нет цены или товар недоступен.',qtyInvalid:'Введите положительное количество.',discard:'В заказе есть несохранённые позиции. Закрыть без сохранения?',changed:'Подключение ERP изменилось. Выберите товар, контрагента и склад заново.',checkOld:'Подключение ERP изменилось, а результат отправки не подтверждён. Сверьте черновик в прежней ERP: повторная отправка в другую систему отключена.'},
+    az:{title:'BeinSystems ERP kataloqu',retryExpired:'ERP cavabı təsdiqlənməyib. Yenidən göndərməzdən əvvəl ERP-də qaralamanı yoxlayın.',first:'Əvvəlcə sifarişi BeinOne-da saxlayın.',select:'Seç',more:'Daha çox',empty:'Heç nə tapılmadı.',goods:'Kataloqda axtarış',find:'Axtar',again:'Yenidən yoxla',qty:'Miqdar',price:'Qiymət',inStock:'Sərbəst qalıq',remove:'Sil',add:'Əlavə et',partner:'ERP tərəf-müqabili',stock:'ERP anbarı',position:'Sifariş mövqeləri',none:'Hələ mövqe yoxdur.',save:'Mövqeləri saxla',export:'ERP-yə ötür',retry:'Göndərişi yoxla',required:'Tərəf-müqabili, anbar və məhsulları seçin. Miqdar sıfırdan böyük olmalıdır.',saveFirst:'Əvvəlcə mövqeləri saxlayın.',draft:'ERP-də yalnız qaralama yaranır: rezerv və mühasibat qeydi yoxdur.',confirm:'Bu sifarişin qaralamasını rezerv və mühasibat qeydi olmadan BeinSystems ERP-də yaradaq?',unavailable:'ERP kataloqu və sifariş hazırda əlçatan deyil.',disconnected:'«İnteqrasiyalar» bölməsində BeinSystems ERP-ni qoşun.',integration:'İnteqrasiyalar',readOnly:'Mövqeləri dəyişmək mümkün deyil.',loaded:'ERP qaralaması:',unknown:'ERP nəticəni hələ təsdiqləməyib. «Göndərişi yoxla» eyni sorğunu ikinci sifariş yaratmadan təkrarlayır.',rejected:'ERP sorğunu rədd etdi.',sending:'Göndərişin nəticəsi yoxlanılır…',saved:'Mövqelər saxlanıldı.',notPriced:'Qiymət yoxdur və ya məhsul əlçatan deyil.',qtyInvalid:'Müsbət miqdar daxil edin.',discard:'Sifarişdə saxlanılmamış mövqelər var. Saxlamadan bağlansın?',changed:'ERP bağlantısı dəyişib. Məhsulu, tərəf-müqabili və anbarı yenidən seçin.',checkOld:'ERP bağlantısı dəyişib, göndərişin nəticəsi təsdiqlənməyib. Qaralamanı əvvəlki ERP-də yoxlayın: başqa sistemə təkrar göndəriş bağlıdır.'},
+    en:{title:'BeinSystems ERP catalogue',retryExpired:'The ERP reply was not confirmed. Check ERP for the draft before sending again.',first:'Save the order in BeinOne first.',select:'Select',more:'More',empty:'No matches.',goods:'Search the catalogue',find:'Search',again:'Try again',qty:'Quantity',price:'Price',inStock:'Available stock',remove:'Remove',add:'Add',partner:'ERP customer',stock:'ERP stock',position:'Order items',none:'No items yet.',save:'Save items',export:'Send to ERP',retry:'Check the export',required:'Select a customer and stock, add items and enter a positive quantity.',saveFirst:'Save the items first.',draft:'Only an ERP draft is created: no stock reservation or postings.',confirm:'Create a draft in BeinSystems ERP without reserving stock or making postings?',unavailable:'The ERP catalogue and order are unavailable.',disconnected:'Connect BeinSystems ERP in Integrations first.',integration:'Integrations',readOnly:'Items cannot be edited.',loaded:'ERP draft:',unknown:'ERP has not confirmed the result. Checking the export repeats the same request without creating a second order.',rejected:'ERP rejected the request.',sending:'Checking the export…',saved:'Items saved.',notPriced:'No price or unavailable.',qtyInvalid:'Enter a positive quantity.',discard:'The order has unsaved items. Close without saving?',changed:'The ERP connection changed. Select the products, customer and stock again.',checkOld:'The ERP connection changed, but delivery was not confirmed. Check the draft in the original ERP: sending to a different connection is disabled.'}
+  })[window.tenantI18n?.language||'az'];
+  function mountErpProducts({root,id,fields,endpoint,alive,signal,editable,otherBusy,orderChanged,catalogOnly=false}) {
+    const c=erpCopy(), get=(relation,args={},opts={signal})=>request(contextURL(endpoint,fields,{relation,...args}),null,opts);
+    let loaded=false, loading=false, busy=false, dirty=false, state=null, lines=[], selection={}, rememberedNames=new Map();
+    const heading=node('h3',c.title), status=node('p',undefined,'sub'), catalog=node('div'), items=node('div'), targets=node('div'), footer=node('div');
+    const form=node('form');form.setAttribute('role','search');
+    const search=node('input');search.type='search';search.maxLength=120;search.placeholder=c.goods;search.setAttribute('aria-label',c.goods);
+    const execute=button(c.find,null);execute.type='submit';form.append(search,execute);
+    const save=button(c.save,()=>void command('save_erp_lines'),'primary'), send=button(c.export,()=>void command('export_erp_draft'));
+    const hint=node('p',c.draft,'sub');
+    status.setAttribute('role','status');footer.append(save,send);
+    root.className='order-erp-products';
+    if(!id&&!catalogOnly){root.replaceChildren(heading,node('p',c.first,'sub'));return {show(){},isBusy:()=>false,isDirty:()=>false};}
+    const canEdit=()=>!catalogOnly&&editable()&&!busy&&state?.can_edit!==false&&state?.status==='local';
+    const validPrice=value=>value!==null&&value!==undefined&&/^\d+(?:\.\d+)?$/.test(String(value));
+    const qtyWire=value=>String(value).trim().replace(',','.');
+    const validQty=value=>/^\d+(?:\.\d+)?$/.test(qtyWire(value))&&Number.isFinite(Number(qtyWire(value)))&&Number(qtyWire(value))>0;
+    const linesValid=()=>lines.length>0&&lines.every(item=>validQty(item.quantity)&&validPrice(item.price));
+    const complete=()=>selection.customer_id&&selection.stock_id&&linesValid();
+    const notice=(text)=>{status.textContent=text||'';};
+    function sync(){
+      const inUse=busy||otherBusy();
+      save.hidden=!canEdit()&&!busy;save.disabled=inUse||!dirty||!complete();
+      send.hidden=!state||!editable()||state.connection_matches===false||state.can_export===false&&state.status==='local'||!['local','unknown','sending'].includes(state.status);
+      send.textContent=['unknown','sending'].includes(state?.status)?c.retry:c.export;
+      send.disabled=inUse||dirty||state?.status==='local'&&!complete()||state?.status==='unknown'&&state?.can_export===false;
+      send.title=dirty?c.saveFirst:!complete()?c.required:'';
+      root.querySelectorAll('[data-erp-edit]').forEach(control=>{control.disabled=!canEdit()||inUse||control.dataset.erpEdit==='unavailable'||control.dataset.erpEdit==='busy';});
+    }
+    function renderLines(){
+      items.replaceChildren(node('h4',c.position));
+      if(!lines.length)items.append(node('p',c.none,'sub'));
+      for(const item of lines){
+        const row=node('div',undefined,'order-erp-row'), name=item.product_name||item.name||rememberedNames.get(item.product_id)||item.product_id;
+        const qty=node('input');qty.inputMode='decimal';qty.maxLength=24;qty.value=item.quantity;
+        qty.setAttribute('aria-label',c.qty+' · '+name);qty.dataset.erpEdit='';
+        qty.oninput=()=>{item.quantity=qty.value;dirty=true;qty.setCustomValidity(validQty(qty.value)?'':c.qtyInvalid);sync();};
+        const remove=button(c.remove,()=>{if(!canEdit()||otherBusy())return;lines=lines.filter(q=>q!==item);dirty=true;renderLines();sync();});
+        remove.dataset.erpEdit='';
+        row.append(node('b',name),field(c.qty,qty),node('span',c.price+': '+item.price),remove);items.append(row);
+      }
+    }
+    let catalogVersion=0, catalogSearch='', catalogPage=1, catalogRows=[], catalogMore=false, catalogAbort;
+    signal.addEventListener('abort',()=>catalogAbort?.abort(),{once:true});
+    function paintCatalogue(){
+      catalog.replaceChildren();
+      for(const product of catalogRows){
+        const row=node('div',undefined,'order-erp-row');
+        const details=[product.sku,product.barcode,product.unit_name,validPrice(product.price)?c.price+': '+product.price:c.notPriced,
+          product.stock_available==null?'':c.inStock+': '+product.stock_available].filter(Boolean).join(' · ');
+        const add=button(c.add,async()=>{
+          if(!canEdit()||otherBusy()||add.disabled||lines.some(item=>item.product_id===product.id))return;
+          const available=p=>p?.active!==false&&p?.is_available!==false&&p?.available!==false;
+          let selected=product;
+          if(!validPrice(selected.price)){
+            add.dataset.erpEdit='busy';sync();
+            try {
+              selected=(await get('erp_product',{product_id:product.id})).product;
+              if(!selected||selected.id!==product.id||!available(selected)||!validPrice(selected.price)){
+                if(alive()&&add.isConnected)notice(c.notPriced);
+                return;
+              }
+            }catch(error){if(alive()&&add.isConnected)notice(errorText(error));return;}
+            finally{if(alive()&&add.isConnected){add.dataset.erpEdit='';sync();}}
+          }
+          if(!alive()||!add.isConnected||!canEdit()||otherBusy()||lines.some(item=>item.product_id===selected.id))return;
+          const name=selected.name||product.name;
+          rememberedNames.set(product.id,name);
+          lines.push({product_id:product.id,product_name:name,quantity:'1',price:String(selected.price)});
+          dirty=true;renderLines();sync();
+        });
+        add.dataset.erpEdit=product.active===false||product.is_available===false||product.available===false?'unavailable':'';
+        add.setAttribute('aria-label',c.add+' · '+product.name);
+        row.append(node('b',product.name),node('span',details,'sub'));
+        if(!catalogOnly)row.append(add);
+        catalog.append(row);
+      }
+      if(!catalogRows.length)catalog.append(node('p',c.empty,'sub'));
+      if(catalogMore)catalog.append(button(c.more,()=>void fetchCatalogue(false)));
+      sync();
+    }
+    async function fetchCatalogue(reset=true){
+      if(reset){catalogSearch=search.value.trim();catalogPage=1;catalogRows=[];catalogMore=false;}
+      const version=++catalogVersion, page=reset?1:catalogPage+1;
+      catalogAbort?.abort();catalogAbort=new AbortController();
+      const controller=catalogAbort;execute.disabled=true;catalog.querySelector('button:not([data-erp-edit])')?.setAttribute('disabled','');
+      try {
+        const result=await get('erp_catalog',{q:catalogSearch,page},{signal:controller.signal});
+        if(!alive()||controller.signal.aborted||version!==catalogVersion)return;
+        const found=Array.isArray(result.products)?result.products:[];
+        catalogRows=[...new Map([...catalogRows,...found].filter(x=>x?.id&&x.name).map(row=>[row.id,row])).values()];
+        catalogPage=page;catalogMore=result.has_next===true;paintCatalogue();
+      } catch(error){
+        if(!alive()||controller.signal.aborted||version!==catalogVersion)return;
+        if(reset)catalog.replaceChildren();
+        catalog.append(node('p',errorText(error),'sub'),button(c.again,()=>void fetchCatalogue(reset)));
+      } finally{if(alive()&&version===catalogVersion)execute.disabled=false;}
+    }
+    form.onsubmit=event=>{event.preventDefault();void fetchCatalogue();};
+    function renderTarget(key,relation,plural,title){
+      const area=node('div'), selected=node('span',selection[key+'_name']||selection[key.replace(/_id$/,'_name')]||selection[key]||'—');
+      const pick=button(c.select,()=>{if(!canEdit()||otherBusy())return;pick.hidden=true;editor.hidden=false;input.focus();void lookup();});
+      pick.dataset.erpEdit='';pick.setAttribute('aria-label',c.select+' · '+title);
+      const editor=node('form'), input=node('input'), lookupButton=button(c.find,null), list=node('div'), result=node('p',undefined,'sub');
+      let seq=0, page=1, q='', rows=[];
+      editor.hidden=true;input.type='search';input.maxLength=120;input.setAttribute('aria-label',title);
+      lookupButton.type='submit';editor.append(input,lookupButton,result,list);
+      editor.onsubmit=event=>{event.preventDefault();void lookup();};
+      async function lookup(reset=true){
+        if(!canEdit()||otherBusy())return;
+        if(reset){q=input.value.trim();rows=[];page=1;}
+        const read=++seq, next=reset?1:page+1;result.textContent='';lookupButton.disabled=true;
+        list.replaceChildren();
+        try {
+          const response=await get(relation,{order_id:id,q,page:next});
+          if(!alive()||!editor.isConnected||seq!==read||!canEdit())return;
+          page=next;
+          rows=[...new Map([...rows,...(Array.isArray(response[plural])?response[plural]:[])].filter(row=>row?.id&&row.name).map(row=>[row.id,row])).values()];
+          for(const row of rows)list.append(button(row.name,()=>{
+            if(!canEdit()||otherBusy())return;
+            selection[key]=row.id;selection[key.replace(/_id$/,'_name')]=row.name;
+            selected.textContent=row.name;editor.hidden=true;pick.hidden=false;dirty=true;sync();pick.focus();
+          }));
+          if(!rows.length)result.textContent=c.empty;
+          if(response.has_next===true)list.append(button(c.more,()=>void lookup(false)));
+        } catch(error){
+          if(alive()&&editor.isConnected&&seq===read)result.textContent=errorText(error);
+        } finally{if(alive()&&editor.isConnected&&seq===read)lookupButton.disabled=false;}
+      }
+      area.append(node('b',title),selected,pick,editor);return area;
+    }
+    const connectLink=()=>{const link=node('a',c.integration);link.href='/app?view=integrations';return link;};
+    function errorText(error){
+      if(['erp_not_connected','erp_not_configured','ERP_NOT_CONNECTED'].includes(error?.code))return c.disconnected;
+      if(error?.code==='erp_retry_expired')return copy().retryExpired;
+      if(error?.code==='erp_connection_changed')return state?.status==='unknown'?c.checkOld:c.changed;
+      return error?.message||c.unavailable;
+    }
+    function paintState(value,{keepCatalogue=false,announcement=''}={}){
+      const mismatch=value.connection_matches===false;
+      const reselect=mismatch&&['local','rejected'].includes(value.status)&&value.can_edit!==false;
+      state=reselect?{...value,status:'local',can_export:false}:value;
+      selection=reselect?{}:{...value};
+      lines=reselect?[]:(Array.isArray(value.lines)?value.lines:[]).map(row=>({...row}));
+      dirty=false;
+      targets.replaceChildren(renderTarget('customer_id','erp_partners','partners',c.partner),
+        renderTarget('stock_id','erp_stocks','stocks',c.stock));
+      renderLines();
+      if(!keepCatalogue)root.replaceChildren(heading,status,targets,items,form,catalog,hint,footer);
+      const messages={exported:c.loaded+' '+(value.external_number||value.external_id||''),unknown:c.unknown,sending:c.sending,rejected:c.rejected};
+      notice(reselect?c.changed:mismatch&&['unknown','sending'].includes(value.status)?c.checkOld:
+        value.retry_expired===true?c.retryExpired:
+        messages[value.status]||announcement||(!editable()?c.readOnly:''));
+      sync();
+    }
+    async function show(){
+      if(loaded||loading||!alive())return;
+      if(catalogOnly){loaded=true;root.replaceChildren(heading,form,catalog);await fetchCatalogue();return;}
+      loading=true;root.replaceChildren(heading,status);notice(copy().loading);
+      try {
+        const value=(await get('erp_order',{order_id:id})).erp_order;
+        if(!alive())return;
+        if(!value||value.connected===false||value.configured===false){
+          notice(value?c.disconnected:c.unavailable);root.append(connectLink(),button(c.again,()=>void show()));return;
+        }
+        paintState({...value,status:value.status||'local'});loaded=true;
+        void fetchCatalogue();
+      } catch(error){
+        if(alive()){notice(errorText(error));root.append(connectLink(),button(c.again,()=>void show()));}
+      } finally{loading=false;}
+    }
+    async function command(action){
+      const exporting=action==='export_erp_draft';
+      if(busy||otherBusy()||!alive()||(exporting?send.disabled:save.disabled))return;
+      if(exporting&&state.status==='local'&&!window.confirm(c.confirm))return;
+      if(exporting&&state.status==='sending'){
+        busy=true;sync();
+        try{
+          const latest=(await get('erp_order',{order_id:id})).erp_order;
+          if(alive()&&latest)paintState({...state,...latest},{keepCatalogue:true});
+        }catch(error){if(alive())notice(errorText(error));}
+        finally{busy=false;if(alive())sync();}
+        return;
+      }
+      const data={...fields,order_id:id,action,expected_version:Number.isInteger(state.version)?state.version:0};
+      if(!exporting)Object.assign(data,{customer_id:selection.customer_id,stock_id:selection.stock_id,
+        customer_name:selection.customer_name||'',stock_name:selection.stock_name||'',
+        lines:lines.map(row=>({product_id:row.product_id,product_name:row.product_name||row.name||'',
+          quantity:qtyWire(row.quantity),price:String(row.price)}))});
+      busy=true;sync();notice(exporting?c.sending:copy().loading);
+      try {
+        const response=await request(endpoint,data,{signal});
+        if(!alive())return;
+        const order=response.order?.erp_order||response.order;
+        if(!order)throw Error(c.unavailable);
+        paintState({...state,...order,status:order.status||'local'},{keepCatalogue:true,announcement:exporting?'':c.saved});
+        orderChanged?.();
+      } catch(error){
+        if(!alive())return;
+        // Delivery may have happened despite a transport failure. Re-read the
+        // durable receipt, never switch back to a fresh external create.
+        if(exporting){
+          try {
+            const latest=(await get('erp_order',{order_id:id})).erp_order;
+            if(!alive())return;
+            if(latest)paintState({...state,...latest},{keepCatalogue:true,announcement:errorText(error)});
+            else notice(errorText(error));
+          } catch {
+            if(!alive())return;
+            state={...state,status:'unknown'};notice(c.unknown);
+          }
+        }else notice(errorText(error));
+      } finally{busy=false;if(alive())sync();}
+    }
+    return {show,isDirty:()=>dirty,isBusy:()=>busy,sync};
   }
   const dealRoute=row=>row.source==='kommo'?
     window.tenantContactsBridge?.openLegacyDeal(row.id):window.tenantContactsBridge?.openEntity('deal',row.id);
@@ -190,19 +410,30 @@
       #hotOrderCard .task-detail-description textarea{min-height:60px}
       #hotOrderCard .task-detail-field b,#hotOrderCard .task-detail-description b{font-size:12px}
     }
+    #hotOrderCard .order-erp-products{display:grid;gap:12px;max-width:100%}
+    #hotOrderCard .order-erp-products :is(h3,h4,p){margin-block:0 6px}
+    #hotOrderCard .order-erp-products form{display:flex;flex-wrap:wrap;gap:6px}
+    #hotOrderCard .order-erp-products form[hidden]{display:none}
+    #hotOrderCard .order-erp-products form input{width:min(100%,20rem)}
+    #hotOrderCard .order-erp-products button{margin:2px 4px;min-height:40px;white-space:normal}
+    #hotOrderCard .order-erp-row{display:grid;grid-template-columns:minmax(9rem,1fr) minmax(6rem,1fr) auto;align-items:center;gap:8px;
+      padding:8px 0;border-bottom:1px solid var(--line);overflow-wrap:anywhere}
+    #hotOrderCard .order-erp-row input{width:100%;box-sizing:border-box}
     @media(max-width:639px){
+      #hotOrderCard .order-erp-row{grid-template-columns:minmax(0,1fr) auto}
+      #hotOrderCard .order-erp-row b{grid-column:1/-1}
       #hotOrderCard #hotOrderTabs:not([hidden]){display:grid;grid-template-columns:repeat(3,minmax(0,1fr));overflow:visible}
       #hotOrderCard #hotOrderTabs button{box-sizing:border-box;width:100%;min-width:0;min-height:44px;padding:6px 8px;
         white-space:normal;overflow-wrap:normal;word-break:normal;text-align:center}
     }
   `);
   document.head.append(style);
-  function close(){
-    if(saving)return;
+  function close(force=false){
+    if(force!==true&&(saving||modal?.erpProducts?.isBusy()))return;
     epoch++;lifetime?.abort();operatorCompany?.destroy();operatorCompany=null;modal?.remove();modal=null;
   }
   async function open(id,options){
-    if(saving)return;
+    if(saving||modal?.erpProducts?.isBusy())return;
     close();
     const version=epoch,c=copy(),fields=options.fields,creation=options.creation;
     identity=profileScope(window.tenantProfileSnapshot||{member:options.member,capabilities:options.capabilities});
@@ -216,7 +447,7 @@
     const title=creation?c.create:c.order+' #'+id.slice(0,8);
     shell.setAttribute('aria-label',title);
     const heading=node('div',undefined,'task-card-heading'), actions=node('div',undefined,'crm-header-actions');
-    const save=button(c.save,null,'primary'),dismiss=button(c.close,close);
+    const save=button(c.save,null,'primary'),dismiss=button(c.close,()=>requestClose());
     save.type='submit';save.setAttribute('form','hotOrderEdit');save.dataset.crmHeaderSave='';save.hidden=true;
     dismiss.dataset.crmHeaderClose='';
     const statusSelect=node('select'),menu=node('details',undefined,'order-command-menu'),menuItems=node('div');
@@ -228,18 +459,26 @@
     stateBadge.append(statusSelect);
     heading.append(node('h2',title),stateBadge);actions.append(menu,save,dismiss);head.append(heading,actions);
     const tabs=node('div',undefined,'task-detail-tabs'), main=node('div',undefined,'order-panel'),
-      panel=node('div',undefined,'order-panel'),products=node('div',c.productsPending,'order-panel'), status=node('p',c.loading,'notice show');
+      panel=node('div',undefined,'order-panel'),products=node('div',undefined,'order-panel'), status=node('p',c.loading,'notice show');
     main.tabIndex=0;
     panel.dataset.orderDialogPane='';panel.classList.add('deal-linked-dialog');products.hidden=true;products.setAttribute('role','tabpanel');
+    const erpHost=node('section');
     tabs.id='hotOrderTabs';tabs.setAttribute('role','tablist');main.setAttribute('role','tabpanel');
     panel.setAttribute('role','tabpanel');panel.hidden=true;status.setAttribute('role','status');
     const tabbar=node('div',undefined,'order-tabbar'),reward=node('span',undefined,'order-reward');
     tabbar.append(tabs,reward);
     shell.append(head,tabbar,status,main,panel,products);modal.append(shell);document.body.append(modal);
-    modal.addEventListener('keydown',event=>{if(event.key==='Escape'&&!event.target.closest('dialog[open]')){event.preventDefault();close();}});
+    function requestClose(){
+      if(erpProducts.isDirty()&&!window.confirm(erpCopy().discard))return;
+      close();
+    }
+    modal.addEventListener('keydown',event=>{if(event.key==='Escape'&&!event.target.closest('dialog[open]')){event.preventDefault();requestClose();}});
     let detail, relations, page='main', pending=creation?.pending, dialogue, isDirty=()=>false, readVersion=0;
     lifetime.signal.addEventListener('abort',()=>dialogue?.dispose(),{once:true});
     const endpoint='/api/platform/hot-orders';
+    const erpProducts=modal.erpProducts=mountErpProducts({root:erpHost,id,fields,endpoint,alive,signal:lifetime.signal,
+      editable:()=>!!detail?.editable&&detail?.order?.status!=='cancelled',otherBusy:()=>saving||isDirty(),
+      orderChanged:()=>options.changed()});
     function related(kind,row){
       if(kind==='contact')return window.tenantContactsDirectory?.openNative(row.id,{push:false,isCurrent:alive});
       close();return crmRoute(kind,row);
@@ -269,7 +508,7 @@
       tabs.replaceChildren();
       const keys=['main','dialog','products'];
       const selectTab=key=>{
-        if(saving)return;
+        if(saving||erpProducts.isBusy())return;
         page=key;renderTabs();document.getElementById('hot-order-tab-'+key)?.focus();
       };
       for(const [index,key] of keys.entries()){
@@ -284,6 +523,7 @@
       }
       const active={main,dialog:panel,products}[page];
       active.setAttribute('aria-labelledby','hot-order-tab-'+page);
+      if(page==='products')void erpProducts.show();
       if(!dialogue&&page==='dialog'){
         const kommo=detail.deal?.source==='kommo';
         const legacyChat=kommo?{channel_name:'Kommo',relation:'direct',customer_name:detail.contact?.label||detail.order.client_name}:null;
@@ -358,8 +598,9 @@
         service=node('label',undefined,'task-detail-field');service.append(node('b',c.chooseService),select);
         service.hidden=services.length===1;
       }
-      products.replaceChildren(node('p',c.productsPending));
-      if(service)products.prepend(service);
+      if(!erpHost.parentElement)products.replaceChildren(erpHost);
+      products.querySelector('[data-order-service]')?.remove();
+      if(service){service.dataset.orderService='';products.prepend(service);}
       if(creation?.services.length>1)form.append(button(c.chooseService,()=>{page='products';renderTabs();service.querySelector('select').focus();}));
       const companyHost=node('div',undefined,'order-relation');
       const [,contactField,dealField]=relations.root.children;
@@ -442,6 +683,7 @@
         dismiss.disabled=saving;
         if(claim)claim.disabled=!order.actions?.claim||isDirty()||saving;
         if(completion)completion.disabled=!order.actions?.complete||isDirty()||saving;
+        erpProducts.sync?.();
       }
       form.oninput=syncActions;form.onchange=syncActions;syncActions();
       form.onsubmit=async event=>{
@@ -488,7 +730,7 @@
       const serial=++readVersion;
       try {
         const next=await request(contextURL(endpoint,fields,{relation:'detail',order_id:id}));
-        if(alive()&&serial===readVersion&&(!background||!saving&&!isDirty()&&JSON.stringify(next)!==JSON.stringify(detail))){
+        if(alive()&&serial===readVersion&&(!background||!saving&&!isDirty()&&!erpProducts.isBusy()&&JSON.stringify(next)!==JSON.stringify(detail))){
           if(background&&page==='dialog')return;
           const scroll=main.scrollTop;
           detail=next;status.textContent='';renderEditor(detail.order);main.scrollTop=scroll;
@@ -506,8 +748,37 @@
     }
   }
   for(const event of ['tenant-auth-pending','tenant-auth-invalid'])document.addEventListener(event,()=>{
-    saving=false;close();
+    saving=false;close(true);updateCatalogLauncher(null);
   });
-  document.addEventListener('tenant-profile',event=>{if(modal&&profileScope(event.detail)!==identity){saving=false;close();}});
+  document.addEventListener('tenant-profile',event=>{if(modal&&profileScope(event.detail)!==identity){saving=false;close(true);}updateCatalogLauncher(event.detail);});
+  function updateCatalogLauncher(data){
+    const top=document.querySelector('#view-hot_orders > .top');
+    if(!top)return;
+    let launch=top.querySelector('[data-erp-catalog-launch]');
+    const member=data?.member;
+    if(!member?.tenant_id||!member.telegram_id||member.active===false){launch?.remove();return;}
+    if(!launch){launch=button('',openCatalog);launch.dataset.erpCatalogLaunch='';top.append(launch);}
+    launch.textContent=erpCopy().title;
+  }
+  function openCatalog(){
+    const data=window.tenantProfileSnapshot, member=data?.member;
+    if(!member?.tenant_id||!member.telegram_id||member.active===false||saving||modal?.erpProducts?.isBusy())return;
+    close();
+    identity=profileScope(data);
+    const version=epoch, fields={expected_tenant_id:member.tenant_id,expected_user_id:member.telegram_id};
+    const alive=()=>version===epoch&&profileScope(window.tenantProfileSnapshot||{})===identity;
+    modal=node('div',undefined,'modal crm-modal task-flow-modal show');modal.id='hotOrderCard';lifetime=new AbortController();
+    const shell=node('section',undefined,'modal-card crm-modal-card'),head=node('div',undefined,'modal-head'),host=node('section');
+    shell.setAttribute('role','dialog');shell.setAttribute('aria-modal','true');shell.setAttribute('aria-label',erpCopy().title);
+    const dismiss=button(copy().close,close);
+    head.append(dismiss);shell.append(head,host);modal.append(shell);document.body.append(modal);
+    modal.onkeydown=event=>{if(event.key==='Escape'){event.preventDefault();close();}};
+    document.addEventListener('tenant-view',event=>{if(alive()&&event.detail?.view!=='hot_orders')close(true);},{signal:lifetime.signal});
+    const catalogue=modal.erpProducts=mountErpProducts({root:host,fields,endpoint:'/api/platform/hot-orders',alive,signal:lifetime.signal,
+      editable:()=>false,otherBusy:()=>false,catalogOnly:true});
+    void catalogue.show();dismiss.focus();
+  }
+  updateCatalogLauncher(window.tenantProfileSnapshot);
+  document.addEventListener('tenant-language-change',()=>updateCatalogLauncher(window.tenantProfileSnapshot));
   window.tenantHotOrderCard={createFields,open,priceLine:value=>node('span',copy().price+' · '+amount(value))};
 })();
