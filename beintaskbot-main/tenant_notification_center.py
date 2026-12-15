@@ -76,7 +76,8 @@ def _eligible(cur, tenant, actor, policy):
         AND to_regclass('saas_crm_notice_events') IS NOT NULL AS instagram_notices,
       to_regclass('saas_task_commands') IS NOT NULL AS approval_commands,
       to_regclass('saas_linear_notice_events') IS NOT NULL AND
-        to_regclass('saas_linear_snapshots') IS NOT NULL AS linear_notices""")
+        to_regclass('saas_linear_snapshots') IS NOT NULL AS linear_notices,
+      to_regclass('saas_new_company_activity_events') IS NOT NULL AS new_company_activity""")
     ready = cur.fetchone() or {}
     from tenant_instagram_notices import bell_guard
     instagram_guard,instagram_args=bell_guard(policy,ready.get('instagram_notices'))
@@ -100,6 +101,27 @@ def _eligible(cur, tenant, actor, policy):
             (li.metadata->'settings'->>'team_id')
         )"""
         linear_args = [policy.profile['role']]
+    company_activity_guard, company_activity_args = 'FALSE', []
+    from tenant_new_company_activity_store import enabled as company_activity_enabled
+    if (ready.get('new_company_activity') and company_activity_enabled(tenant)
+            and policy.profile.get('role')=='owner' and policy.profile.get('tenant_status')=='active'):
+        from tenant_native_task_access import read_where
+        from tenant_crm_native_access import scoped_sql
+        task_scope, task_args = read_where(policy.profile)
+        deal_scope_sql, company_deal_args = scoped_sql(policy.profile,'deals','view','d')
+        company_activity_guard = """EXISTS (
+          SELECT 1 FROM saas_new_company_activity_events e JOIN saas_tenants at
+            ON at.id=e.tenant_id AND at.owner_telegram_id=e.recipient_id
+          WHERE e.tenant_id=p.tenant_id AND e.id=p.id AND e.recipient_id=p.telegram_id
+            AND e.bell_state='published' AND p.event_key='new_company_activity:'||e.id::text
+            AND ((e.kind='task' AND EXISTS (
+              SELECT 1 FROM saas_crm_native_tasks t
+                LEFT JOIN saas_crm_native_deals d ON d.tenant_id=t.tenant_id AND d.id=t.deal_id
+              WHERE t.id=e.record_id AND (""" + task_scope + """)))
+            OR (e.kind='deal' AND EXISTS (
+              SELECT 1 FROM saas_crm_native_deals d WHERE d.tenant_id=e.tenant_id
+                AND d.id=e.record_id AND d.archived_at IS NULL AND (""" + deal_scope_sql + """)))))"""
+        company_activity_args = [*task_args, *company_deal_args]
     # Recover old links from exact durable event receipts, before applying
     # module visibility. Never infer a case from the latest ticket or a lead
     # number that could belong to either Connect or Kommo.
@@ -220,6 +242,7 @@ def _eligible(cur, tenant, actor, policy):
         AND (CASE WHEN split_part(p.event_key,':',1)='instagram_incoming'
         THEN (''' + instagram_guard + ''')
         WHEN split_part(p.event_key,':',1)='linear_done' THEN (''' + linear_guard + ''')
+        WHEN split_part(p.event_key,':',1)='new_company_activity' THEN (''' + company_activity_guard + ''')
         ELSE
         (p.target_url='' OR p.target_url ~ '^/app([?][^#[:cntrl:]]*)?$') AND (''' + module_case + ''')
         AND (p.target_state='case' OR (
@@ -227,7 +250,7 @@ def _eligible(cur, tenant, actor, policy):
         AND (p.target_view<>'dialogs' OR (''' + dialog_guard + '''))
         AND (p.target_view NOT IN ('deals','customers') OR (''' + deal_guard + ''')))) END) AND (''' + support_guard + ''')
     ) '''
-    return sql, [*proof_params, tenant, actor, *instagram_args, *linear_args, *deal_args, *support_args]
+    return sql, [*proof_params, tenant, actor, *instagram_args, *linear_args, *company_activity_args, *deal_args, *support_args]
 
 
 def _cursor(value, status):
@@ -347,7 +370,7 @@ def _hydrate_risk_updates(cur, tenant, actor, rows):
 
 
 def listing(profile, status='unread', limit=20, before=''):
-    if status not in {'unread', 'all'}:
+    if status not in {'unread', 'all', 'new_company'}:
         raise TenantLinearError('Некорректный фильтр уведомлений.', 400)
     try:
         limit = int(limit)
@@ -360,7 +383,10 @@ def listing(profile, status='unread', limit=20, before=''):
         with conn.cursor() as cur:
             tenant, actor, policy = _access(cur, profile)
             sql, params = _eligible(cur, tenant, actor, policy)
-            where = ["read_at IS NULL AND NOT approval_finished"] if status == 'unread' else ['TRUE']
+            where = (["read_at IS NULL AND NOT approval_finished"] if status == 'unread' else
+                     ["split_part(event_key,':',1)='new_company_activity'"] if status == 'new_company' else ['TRUE'])
+            from tenant_new_company_activity_store import enabled as company_activity_enabled
+            priority_available = policy.profile.get('role')=='owner' and company_activity_enabled(tenant)
             if cursor:
                 where.append('(created_at,id)<(%s::timestamptz,%s::uuid)'); params += list(cursor)
             cur.execute(sql + '''SELECT page.*,totals.unread_count FROM
@@ -377,7 +403,7 @@ def listing(profile, status='unread', limit=20, before=''):
         raw = json.dumps({'at': str(last['created_at']), 'id': str(last['id']), 'status': status}).encode()
         next_before = base64.urlsafe_b64encode(raw).decode().rstrip('=')
     return {'notifications': [_public(row) for row in rows[:limit]], 'unread_count': unread,
-            'next_before': next_before, 'status': status}
+            'next_before': next_before, 'status': status, 'priority_available': priority_available}
 
 
 _UNSET=object()

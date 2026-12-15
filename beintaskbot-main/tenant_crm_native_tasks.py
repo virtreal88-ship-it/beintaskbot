@@ -432,6 +432,9 @@ def create_task(tenant_id,deal_id,text,responsible_id,*,due_at=None,created_by=N
                       {'origin':origin,'case_id':origin.get('id') if origin['kind']=='case' else None,
                        'assignee':assignee,'priority':priority})
             result=_row(cur,tenant_id,task_id)
+            if previous is None and result:
+                from tenant_new_company_activity_store import enqueue_crm_event
+                enqueue_crm_event(cur,tenant_id,'task',None,result,created=True)
             if actor_id is not None:
                 result['capabilities']=task_capabilities(TenantPolicy(_profiles(cur,tenant_id,company,[actor_id])[actor_id]),result,actor_id)
         conn.commit()
@@ -644,6 +647,8 @@ def update_task(tenant_id,task_id,text,responsible_id,*,due_at=None,priority=Non
             cur.execute("UPDATE saas_crm_native_tasks SET text=%s,responsible_id=%s,due_at=%s,priority=COALESCE(%s,priority),updated_at=clock_timestamp() WHERE tenant_id=%s::uuid AND id=%s::uuid AND archived_at IS NULL",(text,assignee,due,_priority(priority) if priority is not None else None,tenant_id,task_id))
             audit(cur,tenant_id,actor_id,task_id,"task_updated",{"assignee_before":task["responsible_id"],"assignee":assignee,"priority":priority or task["priority"],"due_at":str(due) if due else None})
             row=_row(cur,tenant_id,task_id)
+            from tenant_new_company_activity_store import enqueue_crm_event
+            enqueue_crm_event(cur,tenant_id,'task',task,row)
             if actor_id is not None:
                 row['capabilities']=task_capabilities(TenantPolicy(_profiles(cur,tenant_id,company,[actor_id])[actor_id]),row,actor_id)
         conn.commit()
@@ -728,6 +733,9 @@ def set_task_state(tenant_id,task_id,status,*,resolution=None,sales_outcome=None
             if result:
                 audit(cur,tenant_id,actor_id,task_id,'task_'+('completed' if status=='completed' else 'reopened'),{'status':status,'previous_status':task['status'],'resolution_recorded':bool(resolution),
                        **({'sales_outcome':sales_outcome} if sales_outcome else {})})
+            if result:
+                from tenant_new_company_activity_store import enqueue_crm_event
+                enqueue_crm_event(cur,tenant_id,'task',task,result,completed=status=='completed')
             if result and actor_id is not None:
                 result['capabilities']=task_capabilities(TenantPolicy(_profiles(cur,tenant_id,company,[actor_id])[actor_id]),result,actor_id)
         conn.commit()
@@ -778,4 +786,6 @@ def maybe_create_stage_task(cur,tenant_id,deal,*,event_key):
     if created:
         audit(cur,tenant_id,None,str(created['id']),'task_created',
               {'origin':origin,'cause':'stage_rule','assignee':assignee})
+        from tenant_new_company_activity_store import enqueue_crm_event
+        enqueue_crm_event(cur,tenant_id,'task',None,created,created=True,event_version=event_key)
     return created

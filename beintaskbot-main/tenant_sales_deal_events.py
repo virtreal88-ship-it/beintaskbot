@@ -34,6 +34,9 @@ def record(cur,tenant,actor,row,previous=None):
           (id,tenant_id,actor_telegram_id,action,entity_type,entity_id,payload,created_at)
           VALUES(%s::uuid,%s::uuid,%s,%s,'native_deal',%s,%s::jsonb,clock_timestamp())""",
           (event_id,tenant,actor,ACTION,str(row['id']),json.dumps(data)))
+    if ids:
+        from tenant_new_company_activity_store import enqueue_crm_event
+        enqueue_crm_event(cur,tenant,'deal',previous,row,created=previous is None,event_version=ids[0])
     return ids
 
 
