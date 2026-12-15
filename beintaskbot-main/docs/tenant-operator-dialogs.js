@@ -106,17 +106,19 @@
   const sourceAllows=source=>!selectedSources.length||selectedSources.includes(source);
   const sourceFilterQuery=()=>selectedSources.length?{sources:selectedSources.join(',')}:{};
   const companyAgeCopy=key=>({label:['Статус компании','Şirkətin statusu','Company status'],
-    hint:['Для фильтра выберите WhatsApp, TikTok или оба источника.','Süzgəc üçün WhatsApp, TikTok və ya hər iki mənbəni seçin.','Choose WhatsApp, TikTok, or both to use this filter.'],
+    hint:['Выберите WhatsApp, TikTok и/или Instagram.','WhatsApp, TikTok və ya Instagram mənbələrini seçin.','Select WhatsApp, TikTok and/or Instagram.'],
     all:['Все','Hamısı','All'],new:['Новые','Yeni','New'],old:['Старые','Köhnə','Old']})[key][
       Math.max(0,['ru','az','en'].indexOf(i18n.language))];
   function effectiveCompanyAge(){
     const channel=$('operatorChannel')?.value||'',node=$('operatorCompanyAge');
     const connectOnly=(channel.startsWith('connect:')&&selectedSources.every(value=>value==='connect'))||
       (!channel&&selectedSources.length===1&&selectedSources[0]==='connect');
-    const zernioAge=!channel&&selectedSources.includes('tiktok')&&
-      selectedSources.every(value=>value==='connect'||value==='tiktok')&&capabilities.tiktok_zernio_read?.dialogs===true&&
+    const externalAge=!channel&&selectedSources.some(value=>value==='tiktok'||value==='instagram')&&
+      selectedSources.every(value=>value==='connect'||
+        value==='tiktok'&&capabilities.tiktok_zernio_read?.dialogs===true||
+        value==='instagram'&&!!capabilities.instagram_inbox)&&
       !ownerWorkFilter()&&!$('operatorAgent')?.value&&!$('operatorState')?.value;
-    const enabled=(connectOnly||zernioAge)&&!colleagueId();
+    const enabled=(connectOnly||externalAge)&&!colleagueId();
     if(node)node.disabled=!enabled||!!filterPreferencesFlight;
     if($('operatorCompanyAgeHint'))$('operatorCompanyAgeHint').hidden=enabled;
     return enabled&&['new','old'].includes(node?.value)?node.value:'all';
@@ -3470,7 +3472,7 @@
     window.tenantInstagramDialogs?.mount(member,instagram && sourceAllows('instagram') && !embeddedConversation && !colleagueId() && (!workScope || workScope==='own-work')
       && !channel
       && !$('operatorAgent')?.value && !$('operatorState')?.value ? instagram : null,
-      searchValue($('operatorSearch')).trim(),queueMode(),workScope==='own-work',!embeddedConversation&&!colleagueId()&&instagram);
+      searchValue($('operatorSearch')).trim(),queueMode(),workScope==='own-work',!embeddedConversation&&!colleagueId()&&instagram,effectiveCompanyAge());
     const zernio=capabilities.tiktok_zernio_read;
     window.tenantZernioTrial?.mount(member,zernio?.dialogs&&sourceAllows('tiktok')&&!embeddedConversation&&!colleagueId()&&!workScope
       && !channel

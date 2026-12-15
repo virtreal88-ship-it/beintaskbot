@@ -7,4 +7,4 @@ assert(dialogs.indexOf('id="operatorCompanyAgeLabel"')>dialogs.indexOf('id="oper
 assert(dialogs.includes("['all','new','old'].map(age"));
 assert(dialogs.includes("companyAge==='all'?{}:{company_age:companyAge}"));
 assert(dialogs.includes("selectedSources.length===1&&selectedSources[0]==='connect'"));
-assert(dialogs.includes("const enabled=(connectOnly||zernioAge)&&!colleagueId()"));
+assert(dialogs.includes("const enabled=(connectOnly||externalAge)&&!colleagueId()"));

@@ -492,3 +492,22 @@ def test_generic_company_badge_is_exact_to_instagram_peer_generation(workspace, 
     assert detail['new_companies']==[badge]
     changed={'generation':'b'*32,'dialogs':[dialog]}
     assert not work.project_list(profile,changed,2,0)['dialogs'][0].get('new_companies')
+    # The gateway bounds the raw page. A miss on a full page must never
+    # erase its continuation or imply there are no matches later.
+    first=work.project_list(profile,{'generation':GENERATION,'dialogs':[dict(dialog,id='unlinked-thread')]},1,0,'new')
+    assert first['dialogs']==[] and first['next_offset']==1
+    second=work.project_list(profile,{'generation':GENERATION,'dialogs':[dialog]},1,first['next_offset'],'new')
+    assert [row['id'] for row in second['dialogs']]==[THREAD]
+    assert work.project_list(profile,changed,1,0,'new')['dialogs']==[]
+    assert work.project_list(profile,visible_page,2,0,'old')['dialogs']==[]
+    ordinary=work.project_list(profile,visible_page,2,0,'all',True)
+    assert [row['company_age'] for row in ordinary['dialogs']]==['new',None]
+    assert all('company_age' not in row for row in result['dialogs'])
+    db.execute("UPDATE saas_crm_native_companies SET work_started_on=timezone('UTC',now())::date-30 WHERE tenant_id=%s AND id=%s",(tenant,company))
+    db.commit()
+    old=work.project_list(profile,visible_page,2,0,'old')
+    assert [row['id'] for row in old['dialogs']]==[THREAD] and not old['dialogs'][0].get('new_companies')
+    db.execute("UPDATE saas_crm_native_companies SET work_started_on=timezone('UTC',now())::date+1 WHERE tenant_id=%s AND id=%s",(tenant,company))
+    db.commit()
+    assert work.project_list(profile,visible_page,2,0,'old')['dialogs']==[]
+    assert work.project_list(profile,visible_page,2,0,'new')['dialogs']==[]
