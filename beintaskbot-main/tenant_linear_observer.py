@@ -27,7 +27,7 @@ def risk_snapshot(issue: dict) -> dict:
 
 def store_issue(cur, tenant: str, config: dict, issue: dict, *, baseline: bool,
                 source_scope: str = '', source_checked_at=None,
-                tenant_timezone: str | None = None) -> None:
+                tenant_timezone: str | None = None, creation_since=None) -> None:
     if (issue.get('team') or {}).get('id') != config['team_id']:
         cur.execute('''DELETE FROM saas_proactive_risk_findings
           WHERE tenant_id=%s::uuid AND source_kind='linear' AND source_id=%s''',
@@ -55,6 +55,10 @@ def store_issue(cur, tenant: str, config: dict, issue: dict, *, baseline: bool,
           source_scope=EXCLUDED.source_scope,observed_at=EXCLUDED.observed_at''',
       (tenant, issue['id'], version, (issue.get('state') or {}).get('id', ''), json.dumps(issue), source_scope,
        source_checked_at, json.dumps(risk_snapshot(issue))))
+    if not baseline and creation_since is not None:
+        from tenant_linear_new_company_notice import enqueue
+        enqueue(cur, tenant, config, issue, previous=previous, since=creation_since,
+                checked_at=source_checked_at, scope=source_scope)
     # Findings and follow-up events use the same already-authorized issue page.
     findings = [] if (issue.get('state') or {}).get('id') in config.get('done_state_ids', []) else analyze_linear(
         issue, tenant_timezone=tenant_timezone, checked_at=source_checked_at)
@@ -124,7 +128,7 @@ def sync_one() -> dict | None:
                 for row in page['nodes']:
                     store_issue(cur, tenant, config, row, baseline=since is None,
                                 source_scope=linear_scope(config_version, config['team_id']),
-                                source_checked_at=source_checked_at,tenant_timezone=tenant_timezone)
+                                source_checked_at=source_checked_at,tenant_timezone=tenant_timezone,creation_since=since)
                 reevaluated = reevaluate_saved_snapshots(cur, tenant, config,
                     source_scope=linear_scope(config_version, config['team_id']),
                     tenant_timezone=tenant_timezone, checked_at=source_checked_at)
