@@ -18686,7 +18686,7 @@ def _register_tenant_web_routes(app_web: web.Application) -> None:
     app_web.router.add_route('*','/api/platform/telegram/binding', tenant_telegram_binding_handler(TelegramBindingContext(
         member=_tenant_member_from_request, request_binding=tenant_request_telegram_binding,
         binding_status=tenant_telegram_binding_status, origin=CANONICAL_WEB_ORIGIN,
-        bot_username=lambda: _telegram_bot_username, platform_error=TenantPlatformError)))
+        bot_username=_resolve_telegram_bot_username, platform_error=TenantPlatformError)))
     app_web.router.add_get('/api/platform/sso/authorize', auth_api['sso_authorize'])
     app_web.router.add_post('/api/platform/sso/token', auth_api['sso_token'])
     app_web.router.add_post("/api/platform/logout", auth_api["logout"])
@@ -19981,6 +19981,7 @@ def main():
     logger.info("Scoped access rollout enabled=%s", scoped_access_enabled())
     http_server = start_http_thread(start_webhook_server, logger)
     async def post_init(application: Application) -> None:
+        global _telegram_bot_username
         remove_retired_employee_access()
         ensure_known_employee_registrations()
         # This deployment uses long polling for Telegram updates. Telegram

@@ -7,7 +7,13 @@
       credentials: 'same-origin', cache: 'no-store',
       headers: method === 'POST' ? {'Content-Type': 'application/json'} : {}});
     const data = await response.json().catch(() => ({}));
-    if (!response.ok || !data.success) throw Error(data.error || 'Telegram unavailable');
+    if (!response.ok || !data.success) {
+      if (data.error==='telegram_bot_unavailable') throw Error(label(
+        'Telegram botu hazır deyil. Bir az sonra yenidən yoxlayın.',
+        'The Telegram bot is not available yet. Try again shortly.',
+        'Не удалось получить ссылку на Telegram. Попробуйте ещё раз чуть позже.'));
+      throw Error(data.error || 'Telegram unavailable');
+    }
     return data;
   };
   function visible() {
@@ -23,7 +29,7 @@
       const data = await call('GET', operation.signal);
       if (card !== current || operation.signal.aborted) return;
       state.textContent = data.bound ?
-        label('Telegram qoşulub. AI məsləhət bildirişləri bu hesab üçün göndərilə bilər.', 'Telegram is connected. This account can receive AI consultation notifications.', 'Telegram подключён. Аккаунт может получать уведомления об ИИ-консультациях.') :
+        label('Telegram qoşulub. Bu hesab Telegram bildirişlərini ala bilər.', 'Telegram is connected. This account can receive Telegram notifications.', 'Telegram подключён. Этот аккаунт может получать уведомления в Telegram.') :
         label('Telegram qoşulmayıb. Bildirişlər yalnız kabinetdə görünəcək.', 'Telegram is disconnected. Notifications appear only in your workspace.', 'Telegram не подключён. Уведомления доступны только в кабинете.');
       button.hidden = !!data.bound;
       button.disabled = false;
@@ -48,7 +54,7 @@
     current.id = 'telegramBinding';
     current.className = 'panel';
     current.hidden = true;
-    current.innerHTML = '<h2>Telegram bildirişləri</h2><p class="sub" data-state>Yoxlanılır…</p><button class="outline" type="button" data-bind disabled>Telegramı qoş</button>';
+    current.innerHTML = '<h2>Telegram bildirişləri</h2><p class="sub" data-state>Yoxlanılır…</p><button class="outline" type="button" data-bind disabled>Telegramı qoş</button> <a data-telegram-link target="_blank" rel="noopener noreferrer" hidden></a>';
     current.querySelector('h2').textContent = label('Telegram bildirişləri', 'Telegram notifications', 'Уведомления Telegram');
     current.querySelector('[data-state]').textContent = label('Yoxlanılır…', 'Checking…', 'Проверяем…');
     current.querySelector('[data-bind]').textContent = label('Telegramı qoş', 'Connect Telegram', 'Подключить Telegram');
@@ -56,14 +62,21 @@
     observer = new MutationObserver(refresh);
     observer.observe(current, {attributes:true,attributeFilter:['hidden']});
     const state = current.querySelector('[data-state]'), button = current.querySelector('[data-bind]');
+    const link=current.querySelector('[data-telegram-link]');
+    link.textContent=label('Telegramı aç','Open Telegram','Открыть Telegram');
     button.onclick = async () => {
       if (card !== current || !visible() || pending || button.disabled) return;
       const operation = pending = new AbortController();
       button.disabled = true;
+      link.hidden=true;link.removeAttribute('href');
       try {
         const data = await call('POST', operation.signal);
         if (card !== current || operation.signal.aborted || !visible()) return;
-        if (!data.deep_link) throw Error('Bot link is unavailable. Try again after the bot starts.');
+        if (!/^https:\/\/t\.me\/[A-Za-z][A-Za-z0-9_]{4,31}\?start=bind_[A-Za-z0-9_-]+$/.test(data.deep_link||''))
+          throw Error(label('Telegram linki yaranmadı. Yenidən yoxlayın.','The Telegram link could not be created. Try again.','Не удалось создать ссылку на Telegram. Попробуйте ещё раз.'));
+        // A response arrives outside the initiating click. Mobile browsers may
+        // block its new window, so always keep a tappable link in the card.
+        link.href=data.deep_link;link.hidden=false;
         window.open(data.deep_link, '_blank', 'noopener');
         state.textContent = label('Telegramda açılan bir dəfəlik linki təsdiqləyin. Link 15 dəqiqə qüvvədədir.', 'Confirm the one-time link in Telegram. It expires in 15 minutes.', 'Подтвердите одноразовую ссылку в Telegram. Она действует 15 минут.');
       } catch (error) {
