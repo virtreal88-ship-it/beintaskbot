@@ -273,6 +273,12 @@ def project_list(profile,page,limit,offset):
             handoffs={(r['conversation_id'],r['channel_id']) for r in cur.fetchall()}
             for d in routes:
                 d['needs_employee']=(d['id'],d['work']['source_revision']) in handoffs
+        from tenant_instagram_company_priority import badges
+        confirmed=[(d['id'],d['work']['source_revision']) for d in visible if d.get('peer')]
+        priority=badges(cur,current,source,confirmed)
+        for d in visible:
+            if values:=priority.get((d['id'],d['work']['source_revision'])):
+                d['new_companies']=values
         order={d['id']:i for i,d in enumerate(dialogs)}
         return {'dialogs':sorted(visible,key=lambda d:order[d['id']]),'account_username':page.get('account_username'),
                 'comments_summary':page.get('comments_summary') if offset==0 else None,
@@ -408,7 +414,10 @@ def operate(profile,mode,page,expected_source,data,forward=None):
                 work['available_actions'].append('resume_ai')
         if mode=='history':
             capabilities=dialog.get('capabilities') or []
+            from tenant_instagram_company_priority import badges
+            priority=badges(cur,current,key[1],[(key[2],key[3])])
             return {**page,**c,**_timeline(cur,key),'account_username':dialog.get('account_username'),
+                    'new_companies':priority.get((key[2],key[3]),[]),
                     'can_send_templates':can_update and c['can_reply'] and 'templates' in capabilities,
                     'can_message_action':can_update and c['can_reply'] and 'actions' in capabilities,
                     'can_send_media':can_update and c['can_reply'] and 'media' in capabilities}
