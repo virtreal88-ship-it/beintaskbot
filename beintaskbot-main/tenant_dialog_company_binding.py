@@ -318,9 +318,14 @@ def attach_new_company_badges(cur, tenant, cards, *, policy):
                 if (key := list_route_key(row)) is not None}
 
     by_card = [visible_routes(card) for card in cards]
-    by_route = new_company_badges(cur, tenant, set().union(*by_card), policy=policy)
+    by_route = new_company_badges(cur, tenant, set().union(*by_card), policy=policy, status_only_fallback=True)
     for card, routes in zip(cards, by_card):
-        badges = {badge['id']: badge for route in routes for badge in by_route.get(route, [])}
+        badges = {}
+        for route in routes:
+            for badge in by_route.get(route, []):
+                old = badges.get(badge['id'])
+                if old is None or badge['expires_on'] > old['expires_on']:
+                    badges[badge['id']] = badge
         if badges:
             card['new_companies'] = sorted(badges.values(), key=lambda badge: (badge['name'].casefold(), badge['id']))
 

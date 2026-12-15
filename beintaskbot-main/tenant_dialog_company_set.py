@@ -473,7 +473,7 @@ def active_list_companies(cur, tenant, routes, *, chooser, policy=None):
             if current.active}
 
 
-def new_company_badges(cur, tenant, routes, *, policy, authorized_cases=False, catalogue_ids=False):
+def new_company_badges(cur, tenant, routes, *, policy, authorized_cases=False, catalogue_ids=False, status_only_fallback=False):
     """Use the same verified company memberships and visible sources as the panel."""
     from tenant_new_company_priority import settings
 
@@ -481,12 +481,15 @@ def new_company_badges(cur, tenant, routes, *, policy, authorized_cases=False, c
     if not config['enabled'] or not routes:
         return {}
     chooser = dialogue_chooser_enabled(tenant)
-    if chooser and not policy.allows_action('operator_data', 'view'):
+    operator_allowed = not chooser or policy.allows_action('operator_data', 'view')
+    status_only_fallback = status_only_fallback and not authorized_cases and not catalogue_ids
+    if not operator_allowed and not status_only_fallback:
+        return {}
+    if str(policy.profile.get('tenant_id')) != str(tenant):
         return {}
     if authorized_cases:
         from tenant_beinsystems_operator_access import operator_api_allowed
-        if (str(policy.profile.get('tenant_id')) != str(tenant)
-                or policy.action_scope('support', 'view') != 'all'
+        if (policy.action_scope('support', 'view') != 'all'
                 or not operator_api_allowed(policy.profile)):
             return {}
     else:
@@ -496,10 +499,13 @@ def new_company_badges(cur, tenant, routes, *, policy, authorized_cases=False, c
                    for route, current in _listed_sets(
                        cur, tenant, routes, chooser=chooser, policy=policy,
                        restrict_sources=True, case_company_read=authorized_cases)}
-    return _priority_for_memberships(cur, tenant, policy, memberships, config['days'], catalogue_ids=catalogue_ids)
+    return _priority_for_memberships(
+        cur, tenant, policy, memberships, config['days'], catalogue_ids=catalogue_ids,
+        status_only_fallback=status_only_fallback, operator_allowed=operator_allowed,
+    )
 
 
-def _priority_for_memberships(cur, tenant, policy, memberships, days, *, catalogue_ids=False):
+def _priority_for_memberships(cur, tenant, policy, memberships, days, *, catalogue_ids=False, status_only_fallback=False, operator_allowed=True):
     from tenant_new_company_priority import company_payload, window_sql
     from tenant_crm_native_access import related_scope_sql
 
@@ -510,7 +516,12 @@ def _priority_for_memberships(cur, tenant, policy, memberships, days, *, catalog
     if not local and not external:
         return {}
     accounts, instances, generations = map(list, zip(*external)) if external else ([], [], [])
+    # Exempt only the display status from the company row scope, never identity.
     scope, args = related_scope_sql(policy.profile, 'companies', 'np')
+    if not operator_allowed:
+        scope, args = 'FALSE', []
+    visibility = f'({scope})' if status_only_fallback else 'TRUE'
+    restriction = 'TRUE' if status_only_fallback else f'({scope})'
     cur.execute(f"""WITH exact_accounts AS (
       SELECT * FROM unnest(%s::text[],%s::uuid[],%s::text[]) r(account,instance,generation)
     ), company_ids AS (
@@ -522,19 +533,30 @@ def _priority_for_memberships(cur, tenant, policy, memberships, days, *, catalog
         ON m.tenant_id=%s::uuid AND m.external_account=r.account
         AND m.last_seen_connection_instance_id=r.instance AND m.last_seen_generation=r.generation
     )
-    SELECT np.id::text,k.account,k.instance,k.generation,{company_payload('np', days)} AS badge
+    SELECT np.id::text,k.account,k.instance,k.generation,{company_payload('np', days)} AS badge, {visibility} AS can_show_company
     FROM company_ids k JOIN saas_crm_native_companies np ON np.id=k.id
-    WHERE np.tenant_id=%s::uuid AND np.archived_at IS NULL AND ({scope})
-      AND ({window_sql('np', days)})""", (accounts, instances, generations, local, tenant, tenant, *args))
-    by_key = {(row['account'], row['instance'], row['generation']) if row['account'] else row['id']: row['badge']
+    WHERE np.tenant_id=%s::uuid AND np.archived_at IS NULL AND {restriction}
+      AND ({window_sql('np', days)})""", (accounts, instances, generations, local, tenant,
+        *(args if status_only_fallback else ()), tenant, *(args if not status_only_fallback else ())))
+    by_key = {(row['account'], row['instance'], row['generation']) if row['account'] else row['id']: (row['badge'], row['can_show_company'])
               for row in cur.fetchall()}
     result = {}
     for route, linked in memberships.items():
         badges = {}
         for company in linked:
             key = (company.account, company.instance, company.generation) if company.account else company.id
-            if badge := by_key.get(key):
-                badges[badge['id']] = {**badge, 'id': badge['id'] if catalogue_ids else company.id, 'name': company.name}
+            if value := by_key.get(key):
+                badge, can_show_company = value
+                if not can_show_company:
+                    if route[0] != 'connect':
+                        continue
+                    current = badges.get('new-company-status')
+                    if current is None or badge['expires_on'] > current['expires_on']:
+                        badges['new-company-status'] = {
+                            'id': 'new-company-status', 'name': '', 'expires_on': badge['expires_on'],
+                        }
+                else:
+                    badges[badge['id']] = {**badge, 'id': badge['id'] if catalogue_ids else company.id, 'name': company.name}
         if badges:
             result[route] = sorted(badges.values(), key=lambda badge: (badge['name'].casefold(), badge['id']))
     return result

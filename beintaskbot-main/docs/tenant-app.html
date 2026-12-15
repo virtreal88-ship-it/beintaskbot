@@ -1983,7 +1983,7 @@ body[data-app-ui=kwid] .app-avatar-button{position:relative;border-radius:50%}
   window.tenantCompanyPriorityBadge = companies => {
     const {label,current} = window.tenantCompanyPriorityModel(companies);
     if (!current.length) return '';
-    return '<span class="badge new-company-badge" data-new-company-badge>'+esc(label)+' · '
+    return '<span class="badge new-company-badge" data-new-company-badge>'+esc(label)+(current.some(company=>company.name)?' · ':'')
       +current.map((company,index)=>'<span '+(index===0?'class="new-company-first" ':'')+'data-company-priority-expires="'+esc(company.expires_on)+'">'+esc(company.name)+'</span>').join('')
       +'</span>';
   };

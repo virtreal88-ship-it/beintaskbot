@@ -159,6 +159,16 @@ def test_dialog_and_case_use_live_company_memberships(company_db, monkeypatch):
         card = dict(zip(('provider','lead_id','channel_id','conversation_id'), route))
         attach_new_company_badges(cur, A, [card], policy=policy)
         assert [company['name'] for company in card['new_companies']] == [new['name']]
+        import tenant_crm_native_access as permissions
+        with monkeypatch.context() as restricted:
+            original_scope = permissions.related_scope_sql
+            restricted.setattr(permissions, 'related_scope_sql', lambda profile, module, alias:
+                               ('FALSE', []) if module == 'companies' else original_scope(profile, module, alias))
+            card.pop('new_companies')
+            attach_new_company_badges(cur, A, [card], policy=policy)
+            fallback, = card['new_companies']
+            assert fallback == {'id': 'new-company-status', 'name': '',
+                                'expires_on': (today + timedelta(days=30)).isoformat()}
     db.commit()
 
     assert [company['name'] for company in get_contact(A, customer['id'], actor_id=11)['new_companies']] == [new['name']]
@@ -329,3 +339,40 @@ def test_date_backfill_preview_apply_and_retry_use_current_exact_links(company_d
     assert str(get_company(A, corrected['id'])['work_started_on'])[:10] == '2025-03-14'
     for row in (cleared, unlinked, stale):
         assert get_company(A, row['id'])['work_started_on'] is None
+
+
+def test_status_only_projection_keeps_company_identity_private(monkeypatch):
+    from types import SimpleNamespace
+    from unittest.mock import Mock
+    import tenant_dialog_company_set as subject
+    import tenant_new_company_priority as config
+
+    route = ('connect', 41, 'channel', 'visible')
+    forbidden = ('connect', 42, 'channel', 'hidden')
+    company = ('10c57653-4e03-4555-811a-c855a8829738', 'Private company')
+    from collections import namedtuple
+    key = namedtuple('Company', 'id name account instance generation')
+    entry = SimpleNamespace(company=key(*company, None, None, None))
+    monkeypatch.setattr(config, 'settings', lambda _: {'enabled': True, 'days': 30})
+    monkeypatch.setattr(subject, 'dialogue_chooser_enabled', lambda _: True)
+    monkeypatch.setattr(subject, '_visible_connect_company_routes', lambda _, tenant, policy, routes: routes & {route})
+
+    def listed(cur, tenant, routes, **kwargs):
+        assert routes == {route}
+        yield route, SimpleNamespace(companies={'only': entry})
+
+    monkeypatch.setattr(subject, '_listed_sets', listed)
+    cur = Mock()
+    cur.fetchall.return_value = [
+        {'account': None, 'instance': None, 'generation': None, 'id': company[0],
+         'badge': {'id': company[0], 'name': company[1], 'expires_on': '2027-01-01'},
+         'can_show_company': False},
+    ]
+    policy = SimpleNamespace(profile={'tenant_id': A, 'role': 'employee'},
+                             allows_action=lambda *_: False)
+    assert subject.new_company_badges(cur, A, {route}, policy=policy) == {}
+    assert subject.new_company_badges(cur, B, {route}, policy=policy, status_only_fallback=True) == {}
+    assert subject.new_company_badges(cur, A, {route, forbidden}, policy=policy, status_only_fallback=True) == {
+        route: [{'id': 'new-company-status', 'name': '', 'expires_on': '2027-01-01'}],
+    }
+    assert 'FALSE AS can_show_company' in cur.execute.call_args.args[0].replace('(FALSE)', 'FALSE')
