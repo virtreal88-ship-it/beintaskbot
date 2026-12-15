@@ -6,7 +6,7 @@ must recheck the recipient, exact scope and delivery settings independently.
 import os
 from uuid import NAMESPACE_URL, uuid5
 
-from tenant_new_company_priority import KEY, validate_settings, window_sql
+from tenant_new_company_priority import KEY, operator_link_sql, validate_settings, window_sql
 
 
 TENANT_ENV = 'BEINONE_NEW_COMPANY_ACTIVITY_TENANT'
@@ -43,15 +43,21 @@ def migrate(cur):
 def task_company_proof_sql(task, days):
     """Qualified company on the exact already visible task; no guessed links."""
     window = window_sql('co', days)
-    # 'task' is a fixed code-supplied alias, never a user input.
+    # Aliases are fixed code values, never user input. Explicit references
+    # must be verified against the current connection before any fallback.
+    ref = f'{task}.operator_company_ref'
+    external = operator_link_sql(
+        f'{task}.tenant_id', f"{ref}->>'account'", f"{ref}->>'instance_id'",
+        f"{ref}->>'generation'", company_alias='co',
+    )
     return f"""EXISTS (
       SELECT 1 FROM saas_crm_native_companies co
       LEFT JOIN saas_crm_native_deals d ON d.tenant_id={task}.tenant_id
         AND d.id={task}.deal_id AND d.archived_at IS NULL
       WHERE co.tenant_id={task}.tenant_id AND co.archived_at IS NULL AND ({window})
-        AND ({task}.operator_company_ref IS NULL OR {task}.company_id IS NOT NULL)
-        AND CASE WHEN COALESCE({task}.company_id,d.company_id) IS NOT NULL
-          THEN co.id=COALESCE({task}.company_id,d.company_id)
+        AND CASE WHEN {task}.company_id IS NOT NULL THEN co.id={task}.company_id
+          WHEN {ref} IS NOT NULL THEN ({external})
+          WHEN d.company_id IS NOT NULL THEN co.id=d.company_id
           ELSE EXISTS (
             SELECT 1 FROM saas_crm_native_contacts c
             WHERE c.tenant_id={task}.tenant_id AND c.id=COALESCE({task}.contact_id,d.contact_id)

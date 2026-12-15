@@ -1,4 +1,5 @@
 from datetime import timedelta
+import json
 from uuid import uuid4
 
 from test_crm_native_companies import company_db
@@ -98,3 +99,37 @@ def test_bell_and_only_verified_private_telegram_claim(company_db, monkeypatch):
         cur.execute("UPDATE saas_crm_native_tasks SET archived_at=now() WHERE tenant_id=%s AND id=%s",(A,ident))
     company_db.commit()
     assert center.listing(profile,'all')['notifications']==[]
+
+
+
+def test_operator_only_new_company_enqueues_with_current_generation(company_db, monkeypatch):
+    from tenant_beinsystems_operator_access import PROVIDER
+
+    monkeypatch.setenv(TENANT_ENV, A)
+    _configure(company_db, A, [])
+    young = create_company(A, 'New Operator company', work_started_on=_today(company_db).isoformat())
+    person = create_contact(A, 'Existing customer')
+    change_contact_company_membership(A, person['id'], young['id'], unlink=False, actor_id=11)
+    instance = str(uuid4())
+    ref = {'account': 'synthetic-young', 'instance_id': instance, 'generation': 'live'}
+    with company_db.cursor() as cur:
+        migrate(cur)
+        cur.execute("""INSERT INTO saas_tenant_integrations(tenant_id,provider,status,metadata)
+          VALUES(%s,%s,'connected',%s::jsonb)""",
+                    (A, PROVIDER, json.dumps({'connection_instance_id':instance,'generation':'live'})))
+        cur.execute("""INSERT INTO saas_beinsystems_operator_company_imports
+          (tenant_id,external_account,company_id,created_by,updated_by,last_seen_connection_instance_id,last_seen_generation)
+          VALUES(%s,%s,%s,11,11,%s,'live')""",(A, ref['account'], young['id'], instance))
+        variants = [ref, {**ref,'generation':'stale'}, {**ref,'account':'unknown'},
+                    {**ref,'instance_id':str(uuid4())}]
+        expected = None
+        for pos, item in enumerate(variants):
+            ident = str(uuid4())
+            cur.execute("""INSERT INTO saas_crm_native_tasks(tenant_id,id,text,responsible_id,contact_id,operator_company_ref)
+                VALUES(%s,%s,'Synthetic Operator task',11,%s,%s::jsonb) RETURNING id,updated_at""",
+                        (A, ident, person['id'], json.dumps(item)))
+            enqueue_crm_event(cur, A, 'task', None, cur.fetchone(), created=True)
+            if pos == 0:
+                expected = ident
+        cur.execute("SELECT record_id::text AS record_id FROM saas_new_company_activity_events")
+        assert cur.fetchall() == [{'record_id':expected}]
