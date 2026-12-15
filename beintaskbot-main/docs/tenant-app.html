@@ -2423,6 +2423,8 @@ body[data-app-ui=kwid] .app-avatar-button{position:relative;border-radius:50%}
       if(!current())return;
       const updated=response.data||response.company,savedId=String(updated?.id||'');
       if(!savedId)throw Error('Invalid company save');
+      if(Object.hasOwn(body,'work_started_on'))
+        document.dispatchEvent(new CustomEvent('tenant-company-priority-changed'));
       $('nativeCompanyId').value=savedId;started.dataset.original=started.value;$('nativeCompanyModalTitle').innerHTML=esc(updated.name||body.name)+window.tenantCompanyPriorityBadge(updated.new_companies);
       window.tenantCrmSaveFeedback?.saved();companyEditorSaved?.();form.dataset.dirty='false';
       if(form.dataset.exitAfterSave==='true')closeCrmModal('nativeCompanyModal',{force:true});

@@ -21,7 +21,7 @@ assert(origin && mode && actor && nativeId, 'Required isolated HTTP fixture is m
   const page = await context.newPage();
   page.setDefaultTimeout(10000);
   page.setDefaultNavigationTimeout(20000);
-  const allRequests=[],errors=[], writes=[], requests=[], bundles=[], meRequests=[], refreshIntents=[], legacyTaskRefreshes=[];
+  const allRequests=[],errors=[], writes=[], preferenceWrites=[], requests=[], bundles=[], meRequests=[], refreshIntents=[], legacyTaskRefreshes=[];
   // External transports are blocked; all local cookie/me/contact/related APIs
   // execute the production handlers. No route interception manufactures ACLs.
   await context.route(url => ['http:','https:'].includes(url.protocol) && url.origin !== origin, route => route.abort());
@@ -43,7 +43,11 @@ assert(origin && mode && actor && nativeId, 'Required isolated HTTP fixture is m
       if(url.pathname==='/api/platform/crm/tasks'&&!url.searchParams.has('full'))legacyTaskRefreshes.push(intent);
       else refreshIntents.push(intent);
     }
-    if(!['GET','HEAD'].includes(request.method())) writes.push({method:request.method(),path:url.pathname,query:Object.fromEntries(url.searchParams),body:request.postDataJSON()});
+    if(!['GET','HEAD'].includes(request.method())) {
+      const write={method:request.method(),path:url.pathname,query:Object.fromEntries(url.searchParams),body:request.postDataJSON()};
+      if(write.method==='POST'&&write.path==='/api/platform/crm/native/contacts'&&write.body?.action==='set_source_preference') preferenceWrites.push(write);
+      else writes.push(write);
+    }
   });
   page.on('response', response => { if(new URL(response.url()).pathname === '/assets/tenant-chakra-ui.js') bundles.push(response.status()); });
   page.on('dialog', dialog => dialog.accept());
@@ -539,6 +543,12 @@ assert(origin && mode && actor && nativeId, 'Required isolated HTTP fixture is m
     else if(mode==='ready'&&actor===11) {
       assert.equal(writes.length,5);
       assert(writes.every(write=>write.method==='POST' && (write.path.startsWith('/api/platform/crm/native/contacts') || write.path==='/api/platform/crm/native/deals/'+relationId) && write.query.expected_tenant_id===tenantA && write.query.expected_user_id===String(actor)));
+    }
+    if(mode==='ready'&&actor===11) assert(preferenceWrites.length>0,'Explicit source change is saved on the server');
+    for(const write of preferenceWrites) {
+      assert(['native','kommo','all'].includes(write.body.source));
+      assert.equal(write.query.expected_user_id,String(actor));
+      assert([tenantA,tenantB].includes(write.query.expected_tenant_id));
     }
     assert.deepEqual(errors,[],'The actual full app must have no page errors');
     for(const request of requests.filter(item=>item.method()==='GET')) {

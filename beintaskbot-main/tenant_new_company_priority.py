@@ -93,12 +93,17 @@ def badge_join(profile, tenant_sql, company_sql, company_args=()):
     ) priority ON TRUE""", [*company_args, *args]
 
 
-def contact_company_sql(cur, profile, alias, *, contact_id=None):
+def contact_company_sql(cur, profile, alias, *, contact_id=None, include_memberships=False):
     """Join companies via explicit CRM contact-to-dialog edges and source ACLs."""
     from tenant_crm_native_access import scoped_sql
     from tenant_policy import TenantPolicy
 
     native = f'np.id={alias}.company_id'
+    if include_memberships:
+        native = f"""({native} OR EXISTS(
+            SELECT 1 FROM saas_crm_native_contact_company_links members
+            WHERE (members.tenant_id,members.contact_id,members.company_id)
+                 =({alias}.tenant_id,{alias}.id,np.id)))"""
     config = settings(profile)
     if not config['enabled']:
         return native, []

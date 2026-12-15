@@ -407,3 +407,23 @@ def test_phone_identity_is_unique_inside_workspace_but_not_across_workspaces(com
         create_contact(A, 'Cannot take the verified WhatsApp identity', '50 555 01 23')
     independent = create_contact(B, 'Other workspace', '994505550123')
     assert independent['id'] != first['id']
+
+
+def test_customer_badge_sees_secondary_company_without_opening_dialog(company_db, monkeypatch):
+    import tenant_crm_contact_listing
+    monkeypatch.setattr(tenant_crm_contact_listing, "_connect", lambda: company_db)
+    from tenant_crm_contact_listing import directory
+    from tenant_crm_native_contacts import change_contact_company_membership, get_contact
+
+    today = _today(company_db)
+    _configure(company_db, A, [])
+    older = create_company(A, 'First older company', work_started_on=(today-timedelta(days=45)).isoformat())
+    recent = create_company(A, 'Second newer company', work_started_on=today.isoformat())
+    person = create_contact(A, 'Linked to two companies, no chats')
+    for company in (older, recent):
+        change_contact_company_membership(A, person['id'], company['id'], unlink=False, actor_id=11)
+    detail = get_contact(A, person['id'], actor_id=11)
+    result = directory({'tenant_id': A, 'telegram_id': 11}, source='native', search=person['display_name'])
+    assert str(detail['company_id']) == str(older['id'])
+    assert [item['name'] for item in detail['new_companies']] == [recent['name']]
+    assert [item['name'] for item in result['data'][0]['new_companies']] == [recent['name']]

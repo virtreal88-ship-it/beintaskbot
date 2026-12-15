@@ -10,7 +10,7 @@ from tenant_request_origin import require_json_post
 from tenant_linear_policy import TenantLinearError
 from tenant_policy import TenantPolicy
 from tenant_crm_native_access import CRMAccessError
-from tenant_crm_contact_listing import directory, ContactsDirectoryError
+from tenant_crm_contact_listing import directory, save_source_preference, ContactsDirectoryError
 from tenant_crm_request_context import require_expected_context as _expected_identity, CRMContextError, native_policy_profile
 
 
@@ -107,6 +107,13 @@ def handler(member_from_request, origin, logger):
                 body = await request.json()
                 if not isinstance(body, dict):
                     raise ValueError('invalid body')
+                if request.method == 'POST' and not contact_id and body.get('action') == 'set_source_preference':
+                    if set(body) != {'action', 'source'} or not all(key in request.query for key in
+                            ('expected_tenant_id', 'expected_user_id')):
+                        raise ContactsDirectoryError('contacts_invalid_query')
+                    result = await asyncio.to_thread(save_source_preference, profile, body['source'])
+                    return web.json_response({'success': True, **result},
+                                             headers={'Cache-Control': 'no-store', 'Vary': 'Cookie'})
                 action='create' if not contact_id else ('delete' if body.get('action')=='archive' else 'update')
                 if not policy.allows_action('customers',action):
                     return web.json_response({'success':False,'error':'forbidden'},status=403,headers={'Cache-Control':'no-store'})
