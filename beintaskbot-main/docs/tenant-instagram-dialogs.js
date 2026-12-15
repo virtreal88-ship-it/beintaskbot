@@ -343,6 +343,17 @@
       if(listRow)Object.assign(listRow,{work:view.work,can_reply:page.can_reply,can_comment:page.can_comment,send_block_reason:page.send_block_reason});
       view.account.textContent=page.account_username?'@'+page.account_username:'Instagram';
       view.accountLabel.textContent=page.account_username?'Instagram · @'+page.account_username:'Instagram';
+      if(view.fromNotice){
+        const title=page.dialog?.title||page.dialog?.username;
+        if(title){
+          const header=byId('operatorConversationHeader');
+          const label=header.querySelector('.operator-dialog-title-text');
+          if(label)label.textContent=title;
+          view.row.title=title;
+          if(page.dialog?.username)view.row.username=page.dialog.username;
+          view.customer.textContent=page.dialog?.username?'@'+page.dialog.username:title;
+        }
+      }
       renderWork(view);paintPermissions(view);
       if(earlier||!first||!view.historyLoaded)view.older.hidden=page.more!==true||!page.messages.length;
       if(!view.draftRestored){view.draftRestored=true;view.input.value=sessionStorage.getItem(view.draftKey)||'';}
@@ -358,6 +369,7 @@
           if(current(view)&&receipt.state==='read'){view.through=through;void poll(ctx,true);}
         }
       }
+      return true;
     }catch(error){
       if(!current(view))return;
       if([401,403,404,409].includes(error.status)){removeStaleView(view);return;}
@@ -378,7 +390,7 @@
     op.closeDialog(false,true,true);
     const route={provider:'instagram',nativeInstagram:true,channel_name:'Instagram',channel_id:ctx.source,conversation_id:row.id,lead_id:0,source_revision:row.work.source_revision};
     if(!navigation.fromHistory)op.rememberDialogHistory?.(route,navigation);
-    const view=selected={row,route,abort:new AbortController(),items:[],nodes:new Map(),sending:false,changing:false,restoringWork:workState};
+    const view=selected={row,route,fromNotice:navigation.fromNotice===true,abort:new AbortController(),items:[],nodes:new Map(),sending:false,changing:false,restoringWork:workState};
     view.draftKey=JSON.stringify(['instagram-draft',ctx.key,row.id,route.source_revision]);
     if(!workState)view.restoringWork=readingWork.get(view.draftKey)||null;
     byId('operatorWorkspace').dataset.selected='true';byId('operatorDialogs').dataset.conversationOpen='true';
@@ -671,7 +683,10 @@
     if(row?.work?.source_revision!==view.route.source_revision){
       // A stale/incomplete list is not an access verdict when the chat is
       // using the separately authorized reader.
-      if(!view.readAccess)window.tenantOperator.closeDialog(false,true,true);
+      if(!view.readAccess){
+        if(!view.fromNotice||row)window.tenantOperator.closeDialog(false,true,true);
+        else if(!document.hidden)void refresh(view);
+      }
       return;
     }
     if(!view.fromNotice&&!inQueue(ctx,row)){
@@ -764,14 +779,16 @@
       }
     }
   }
-  function mount(member,source,search,queue='all',own=false,noticeSource=null,companyAge='all'){
+  function mount(member,source,search,queue='all',own=false,noticeSource=null,companyAge='all',forBell=false){
     const hideList=!source;
-    if(!source&&(!noticeHandled||selected?.fromNotice)&&noticeId)source=noticeSource;
+    if(!source&&(forBell||context?.bellPending||(!noticeHandled&&noticeId)||selected?.fromNotice))source=noticeSource;
     if(!source||!member){if(context)reset();return;}
     const key=JSON.stringify([member.tenant_id,member.telegram_id,source]);
     if(context?.key!==key){
-      reset();context={key,source,member,queueEpoch:0,ageRevision:0,rows:[],buttons:new Map(),abort:new AbortController(),search:'',initialTime:Date.now()*1000};
-      context.initialPoll=poll(context);void watch(context);
+      reset();context={key,source,member,queueEpoch:0,ageRevision:0,bellPending:forBell,rows:[],buttons:new Map(),abort:new AbortController(),search:'',initialTime:Date.now()*1000};
+    }
+    if(!context.queueStarted&&!forBell&&(!hideList||(!context.bellPending&&!selected?.fromNotice))){
+      context.queueStarted=true;context.initialPoll=poll(context);void watch(context);
     }
     context.hideList=hideList;context.search=search.toLowerCase();context.queue=queue;context.own=own;
     const age=!hideList&&['new','old'].includes(companyAge)?companyAge:null;
@@ -784,18 +801,53 @@
       context.openingNotice=true;void openNotice(context,noticeId);
     }
   }
+  const noticeUUID=/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
+  async function openNoticeTarget(ctx,id,stillCurrent,fromHistory=false,canOpen=()=>true){
+    if(!noticeUUID.test(id))return false;
+    const result=await request(ctx,{notice:id},null,ctx.abort.signal),route=result.route;
+    if(context!==ctx||!stillCurrent()||!canOpen()||route?.provider!=='instagram'||route.channel_id!==ctx.source||
+       typeof route.conversation_id!=='string'||!route.conversation_id||!/^[0-9a-f]{64}$/.test(route.source_revision||''))return false;
+    // A verified receipt can address any page, not just the first ordinary
+    // queue page. A placeholder has no peer, message or edit permissions.
+    const row=ctx.rows.find(r=>r.id===route.conversation_id&&r.work?.source_revision===route.source_revision)
+      ||{id:route.conversation_id,title:'Instagram',work:{source_revision:route.source_revision}};
+    const alreadyOpen=selected?.row.id===row.id;
+    open(ctx,row,null,{fromHistory,fromNotice:true});
+    const view=selected;
+    if(!view||view.row.id!==row.id||view.route.source_revision!==route.source_revision)return false;
+    view.fromNotice=true;
+    if(!view.noticeRecheck&&!ctx.queueStarted){
+      let timer;
+      const tick=()=>{
+        if(!current(view)||context!==ctx||ctx.queueStarted||view.readAccess)return;
+        if(!document.hidden)void refresh(view);
+        timer=setTimeout(tick,10000);
+      };
+      view.noticeRecheck=true;timer=setTimeout(tick,10000);
+      view.abort.signal.addEventListener('abort',()=>clearTimeout(timer),{once:true});
+    }
+    const loaded=await refresh(view,false,alreadyOpen);
+    return loaded===true&&current(view)&&stillCurrent()&&view.work?.source_revision===route.source_revision;
+  }
+  async function openBell(member,source,id,stillCurrent,canOpen){
+    if(!member||!source||!stillCurrent())return false;
+    if(context?.key!==JSON.stringify([member.tenant_id,member.telegram_id,source]))
+      mount(member,null,'','all',false,source,'all',true);
+    const ctx=context;
+    if(!ctx)return false;
+    ctx.bellPending=true;
+    try{return await openNoticeTarget(ctx,id,stillCurrent,false,canOpen);}
+    finally{ctx.bellPending=false;}
+  }
   async function openNotice(ctx,id){
     try{
-      const result=await request(ctx,{notice:id},null,ctx.abort.signal);
-      if(context!==ctx)return;
-      if(!await openRoute(result.route))throw Error();
-      if(context===ctx&&selected)selected.fromNotice=true;
+      if(!await openNoticeTarget(ctx,id,()=>context===ctx,true))throw Error();
     }catch{
       const status=byId('operatorNotice');
       if(context===ctx&&status)status.textContent=labels()[4];
     }finally{if(context===ctx)noticeHandled=true;}
   }
-  document.addEventListener('visibilitychange',()=>{if(context&&!document.hidden)void poll(context,true);});
+  document.addEventListener('visibilitychange',()=>{if(context?.queueStarted&&!document.hidden)void poll(context,true);else if(selected?.fromNotice&&!document.hidden)void refresh(selected);});
   document.addEventListener('tenant-view',event=>{if(event.detail?.view!=='dialogs')reset();});
   for(const name of ['tenant-auth-pending','tenant-auth-invalid'])document.addEventListener(name,reset);
   async function restoreWork(view,work){
@@ -844,5 +896,5 @@
     if(clientPanel&&!view.panel.open)view.panelButton.click();
     return !clientPanel||view.panel.open;
   }
-  window.tenantInstagramDialogs={mount,reset,close,openRoute,mobileWork,activeRoute:()=>selected?.route||null};
+  window.tenantInstagramDialogs={mount,reset,close,openRoute,openBell,mobileWork,activeRoute:()=>selected?.route||null};
 })();

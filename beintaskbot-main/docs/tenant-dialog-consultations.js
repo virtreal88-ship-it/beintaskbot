@@ -131,6 +131,23 @@
         if(owner!==identity()||epoch!==generation||navigation!==notificationNavigationRevision)return;
         if(!receipt||receipt.notification_id!==item.id||receipt.case_id!==item.case_id||typeof receipt.event_key!=='string'||receipt.event_key!==item.event_key)throw Error(notificationCopy('caseUnavailable'));
         if(!item.read_at)await readNotification(item,receipt);if(owner===identity()&&epoch===generation)closeNotificationMenu(false);
+      }else if(/^(instagram|tiktok)_incoming:/.test(String(item.event_key||''))){
+        const [kind,eventId,...extra]=item.event_key.split(':'),ig=kind==='instagram_incoming';
+        if(extra.length||!uuid(eventId)||!uuid(item.id)||target.searchParams.get('view')!=='dialogs'||
+           (ig?target.searchParams.get('instagram_notice')!==eventId:eventId!==item.id))throw Error(notificationCopy('openFailure'));
+        const current=()=>owner===identity()&&epoch===generation&&navigation===notificationNavigationRevision;
+        const beforeNavigation=viewRevision,beforeDialog=window.tenantOperator?.dialogRevision;
+        const route=ig?eventId:await notificationApi('/'+encodeURIComponent(item.id)+'/tiktok-dialog');
+        if(!current()||beforeNavigation!==viewRevision||beforeDialog!==window.tenantOperator?.dialogRevision)return;
+        if(window.tenantAppNavigate?.('dialogs',!viewActive('dialogs'))===false)throw Error(notificationCopy('openFailure'));
+        const revision=viewRevision,stillCurrent=()=>current()&&revision===viewRevision&&viewActive('dialogs');
+        if(!await window.tenantOperator?.openBellConversation(ig?'instagram':'tiktok',route,stillCurrent)){
+          if(stillCurrent())throw Error(notificationCopy('openFailure'));
+          return;
+        }
+        if(!stillCurrent())return;
+        if(!item.read_at)await readNotification(item);
+        if(stillCurrent())closeNotificationMenu(false);
       }else if(String(item.event_key||'').startsWith('proactive_risk:')){
         const id=target.searchParams.get('risk_alert_id');
         if(!uuid(id)||item.event_key!=='proactive_risk:'+id||!window.tenantRiskAlert?.open(id,bell))throw Error(notificationCopy('openFailure'));

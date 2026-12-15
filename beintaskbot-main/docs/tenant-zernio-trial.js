@@ -586,7 +586,7 @@
     showPeer(view); draw(ctx);
     window.tenantOperator.bindHistoryMessages(log,view.messages,()=>chat===view&&still(ctx));
     log.addEventListener('scroll',()=>void markVisibleRead(view));
-    void readHistory(view,'latest');
+    view.firstHistory=readHistory(view,'latest');
     return true;
   }
   function showPeer(view) {
@@ -1505,6 +1505,7 @@
       }
       view.expiry=setTimeout(()=>hideHistory(view),Math.max(1,view.grantedUntil-Date.now()));
       void markVisibleRead(view);
+      return true;
     } catch(err){
       if(chat===view && [401,403,404,409].includes(err.status)){
         drafts.delete(view.draftKey);
@@ -1553,6 +1554,13 @@
       reset();state={member,source,key,staff,rows:new Map(),search:'',abort:new AbortController()};
     }
     return open(state,{thread:route.conversation_id,journal_source_revision:route.source_revision},true,options);
+  }
+  async function openBell(member,source,route,stillCurrent){
+    if(!stillCurrent()||openRoute(member,source,route)!==true)return false;
+    const view=chat;
+    const loaded=view?.checked&&Date.now()<view.grantedUntil||await view?.firstHistory;
+    return loaded===true&&chat===view&&stillCurrent()&&view.row.thread===route.conversation_id
+      &&view.row.journal_source_revision===route.source_revision&&Date.now()<view.grantedUntil;
   }
   const publicLabels={
     ru:['Ответить публично','Опубликовать ответ','Отмена','Публичный ответ в TikTok','TikTok принял ответ.','Отправка не подтверждена. Проверьте TikTok и не повторяйте ответ.','Ответ не отправлен. Проверьте доступ и обновите комментарии.','Комментарии TikTok'],
@@ -1787,5 +1795,5 @@
       scheduleHistory(chat,Math.max(0,remaining-5000));
     }
   });
-  window.tenantZernioTrial={mount,mountComments,openRoute,close,reset,hasActiveChat:()=>!!chat,activeRoute:()=>chat?{provider:'tiktok',zernio:true,channel_id:chat.ctx.source,conversation_id:chat.row.thread,source_revision:chat.row.journal_source_revision}:null};
+  window.tenantZernioTrial={mount,mountComments,openRoute,openBell,close,reset,hasActiveChat:()=>!!chat,activeRoute:()=>chat?{provider:'tiktok',zernio:true,channel_id:chat.ctx.source,conversation_id:chat.row.thread,source_revision:chat.row.journal_source_revision}:null};
 })();

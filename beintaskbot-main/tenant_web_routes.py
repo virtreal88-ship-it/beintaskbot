@@ -123,6 +123,7 @@ def feature_routes(context: TenantWebContext) -> list[tuple[str, str, Handler]]:
         ('/api/instructions/shared/{token}/assets/{asset_id}', instruction_handler(member,origin,logger,'public'), ('GET',)),
 
         ('/api/platform/notifications', notification_center_handler(member, origin, logger), ('GET',)),
+        ('/api/platform/notifications/{notification_id}/tiktok-dialog', notification_center_handler(member, origin, logger, 'tiktok_dialog'), ('GET',)),
         ('/api/platform/notifications/{notification_id}/read', notification_center_handler(member, origin, logger, 'read'), ('POST',)),
         ('/api/platform/finance', finance_handler(member, origin, logger), ('GET', 'POST')),
         ('/api/platform/linear/settings', linear_handler(member, origin, logger), ('GET', 'POST')),

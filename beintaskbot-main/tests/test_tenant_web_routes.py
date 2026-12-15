@@ -24,7 +24,7 @@ EXPECTED_API += (("GET","/api/platform/ai/analytics/ads"),("POST","/api/platform
 EXPECTED_API += (("GET","/api/platform/crm/chat/reaction"),("POST","/api/platform/crm/chat/reaction"))
 EXPECTED_API += (("POST","/api/platform/crm/chat/send-media"),("GET","/api/platform/crm/chat/media-capability"),("GET","/api/platform/crm/chat/media-receipt"))
 EXPECTED_API += (("POST","/api/platform/crm/chat/send-voice"),("GET","/api/platform/crm/chat/voice-receipt"),("POST","/api/platform/crm/chat/voice-manual-confirmation"),("GET","/api/platform/crm/chat/voice-capability"),("GET","/api/platform/crm/chat/voice-status"))
-EXPECTED_API += (("GET","/api/platform/notifications"),("POST","/api/platform/notifications/{notification_id}/read"))
+EXPECTED_API += (("GET","/api/platform/notifications"),("GET","/api/platform/notifications/{notification_id}/tiktok-dialog"),("POST","/api/platform/notifications/{notification_id}/read"))
 EXPECTED_API += (("POST","/api/platform/dialogs/read-access"),("POST","/api/platform/dialogs/ai-journal"))
 EXPECTED_API += tuple((method,path) for path,methods in [
  ('/api/platform/instructions',('GET','POST')),

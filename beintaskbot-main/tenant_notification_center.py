@@ -311,6 +311,17 @@ def _public(row):
     return value
 
 
+def tiktok_dialog_target(profile, notification_id):
+    key = identifier(notification_id)
+    with _connect() as conn, conn.cursor() as cur:
+        tenant, _, policy = _access(cur, profile)
+        from tenant_new_company_bell import focus_owner, resolve_tiktok
+        if (not focus_owner(policy,tenant) or policy.action_scope('dialogs','view')=='none'
+                or not policy.allows('dialogs')):
+            raise TenantLinearError('notification_unavailable', 404)
+        return resolve_tiktok(cur, policy.profile, key)
+
+
 def case_context(cur,profile,notification_id,ticket_id):
     """Exact personal event context on the existing authorized case transaction."""
     key=identifier(notification_id)
