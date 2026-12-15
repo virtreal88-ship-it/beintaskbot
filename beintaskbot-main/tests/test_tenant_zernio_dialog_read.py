@@ -133,3 +133,24 @@ def test_contact_can_continue_past_one_hundred_tiktok_dialogues(shadow):
         last = reader.list_dialogs(cur,OWNER,CA,ACCOUNT,epoch,contact_id=contact,limit=100,before=first['next_before'])
         assert len(last['dialogs']) == 2 and not last['next_before']
         assert {r['thread'] for r in first['dialogs']+last['dialogs']} == {f'linked-{seq}' for seq in range(10,112)}
+
+
+
+def test_company_status_cursor_never_loses_matches_beyond_nonmatching_page(monkeypatch):
+    from types import SimpleNamespace
+
+    source=SimpleNamespace()
+    batch=[{'conversation_id':str(n)} for n in range(101)]
+    seen=[]
+    def classify(_cur,_profile,_receiver,threads):
+        seen.append(threads)
+        return {thread:'new' for thread in threads if thread=='100'}
+    monkeypatch.setattr('tenant_zernio_company_priority.classify_authorized_threads',classify)
+    rows,cursor=reader._bounded_status_page(None,OWNER,source,batch,100,10,'new')
+    assert not rows and cursor==batch[99] and len(seen[0])==100
+    rows,cursor=reader._bounded_status_page(None,OWNER,source,batch[100:],100,10,'new')
+    assert rows==[batch[100]] and cursor is None
+    monkeypatch.setattr('tenant_zernio_company_priority.classify_authorized_threads',
+                        lambda _c,_p,_r,threads:{t:'old' for t in threads})
+    rows,cursor=reader._bounded_status_page(None,OWNER,source,batch,100,10,'old')
+    assert rows==batch[:10] and cursor==batch[9]

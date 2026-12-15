@@ -108,7 +108,7 @@ const read=p=>fs.readFileSync(p,'utf8'),tick=()=>new Promise(r=>setTimeout(r,0))
 
 async function verifyOwnerOverview(){
  const dom=new JSDOM(read('docs/tenant-app.html'),{url:'https://example.test/app?view=dialogs',runScripts:'outside-only'}),w=dom.window,d=w.document;
- const profile={member:{tenant_id:'tenant',telegram_id:33,role:'owner',active:true},capabilities:{modules:{dialogs:true,support:true}}};
+ const profile={member:{tenant_id:'tenant',telegram_id:33,role:'owner',active:true},capabilities:{modules:{dialogs:true,support:true},tiktok_zernio_read:{dialogs:true,source_id:"zernio-source"}}};
  const observer={provider:'connect',lead_id:77,channel_id:'a',conversation_id:'other',customer_name:'Other',customer_kind:'contact',
   lifecycle_enabled:true,archive_read_only:true,owner_overview_read_only:true,can_send:false,can_use_copilot:false,
   lifecycle:{state:'accepted',revision:1,operator_id:22,current_operator_name:'<Current operator>',accepted_by_name:'Original operator'}};
@@ -144,6 +144,8 @@ async function verifyOwnerOverview(){
    throw Error('Unexpected request '+url);
  };
  w.eval(read('docs/tenant-operator-i18n.js'));w.eval(read('docs/tenant-operator-dialogs.js'));
+ const tiktokMounts=[];
+ w.tenantZernioTrial={mount:(_member,source,_search,options)=>tiktokMounts.push({source,options}),hasActiveChat:()=>false};
  d.dispatchEvent(new w.CustomEvent('tenant-profile',{detail:profile}));
  await w.tenantOperator.refresh();
  const lifecycle=d.querySelector('#operatorLifecycle');
@@ -173,6 +175,18 @@ async function verifyOwnerOverview(){
  channel.value='';channel.onchange();await tick();await tick();
  assert(companyAge.disabled);
  assert(!calls.filter(c=>c.url.pathname.endsWith('/dialogs')).at(-1).url.searchParams.has('company_age'));
+ Object.defineProperty(d,'hidden',{configurable:true,value:false});
+ d.querySelector('#view-dialogs').classList.add('active');
+ const setSource=(name)=>{const node=d.querySelector('[data-source-filter="'+name+'"]');node.checked=true;node.dispatchEvent(new w.Event('change',{bubbles:true}));};
+ setSource('connect');await tick();await tick();
+ setSource('tiktok');await tick();await tick();
+ assert(!companyAge.disabled,'WhatsApp and TikTok together accept the server filter');
+ assert.equal(calls.filter(c=>c.url.pathname.endsWith('/dialogs')).at(-1).url.searchParams.get('company_age'),'old');
+ assert.deepEqual({source:tiktokMounts.at(-1).source,age:tiktokMounts.at(-1).options.companyAge},{source:'zernio-source',age:'old'});
+ setSource('');await tick();await tick();
+ d.querySelector('#view-dialogs').classList.remove('active');
+ delete d.hidden;
+ delete w.tenantZernioTrial;
  companyAge.value='all';channel.value='connect:a';channel.onchange();await tick();await tick();
  d.querySelector('#operatorFiltersToggle').click();await tick();
  const mine=d.querySelector('#operatorColleague');
