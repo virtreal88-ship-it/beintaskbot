@@ -126,12 +126,33 @@ def test_queue_lifecycle_replay_filter_and_delivery_boundary(db, monkeypatch):
     assert linked["company_status"] == "linked"
     assert linked["company_details"]["email"] == "synthetic@example.invalid"
     assert [r["lead_id"] for r in inbox.listing(PROFILE, search="Confirmed Co")["dialogs"]] == [15]
+    cur.execute("""INSERT INTO saas_tenant_workflow_policies(tenant_id,policy_key,value,updated_by)
+        VALUES(%s,'new_company_priority','{"enabled":true,"days":30,"queues":[]}'::jsonb,11)""",(A,))
+    db.commit()
+    def age_rows(age, profile=PROFILE, **filters):
+        return inbox.listing(profile,sources=('operator_widget',),company_age=age,**filters)["dialogs"]
+    rows = age_rows("all")
+    assert rows and not rows[0].get("new_companies")
+    assert age_rows("new")==[] and age_rows("old")==[]
+    for days, expected in [(1,"new"),(30,"old"),(-1,None)]:
+        cur.execute("""UPDATE saas_crm_native_companies
+          SET work_started_on=timezone('UTC',now())::date-%s::integer WHERE tenant_id=%s AND id=%s""",(days,A,company))
+        db.commit()
+        for age in ("new","old"):
+            rows=age_rows(age,page_size=1)
+            assert [r["lead_id"] for r in rows]==([15] if age==expected else [])
+            assert all("_widget_company_age" not in r for r in rows)
+    cur.execute("""UPDATE saas_crm_native_companies SET work_started_on=timezone('UTC',now())::date-1
+        WHERE tenant_id=%s AND id=%s""",(A,company))
+    db.commit()
+    assert age_rows("new",channel=channel["id"])[0]["new_companies"][0]["id"]=="new-company-status"
     # Same route without new activity: replace or remove only the source assertion.
     for changed, expected in [("other-account", "other-account"), (None, None), (["invalid"], None), (account, "Confirmed Co")]:
         sync.snapshot(cur, A, CREDENTIALS, widget._routes([{**CHAT, "account": changed}], CREDENTIALS), "integration")
         db.commit()
         assert page()["dialog"]["dialog_company_name"] == expected
         assert page()["dialog"]["lifecycle"]["state"] == "waiting"
+        assert ([r["lead_id"] for r in age_rows("new")]==[15]) == (changed==account)
     with pytest.raises(TenantLinearError):
         queue.history({"tenant_id": B, "telegram_id": 22}, params)
     import tenant_platform
@@ -185,6 +206,11 @@ def test_queue_lifecycle_replay_filter_and_delivery_boundary(db, monkeypatch):
     assert owned["dialog"]["company_status"] == "denied"
     assert "company_details" not in owned["dialog"]
     assert owned["dialog"]["dialog_company_name"] == account
+    badges = owned["dialog"]["new_companies"]
+    assert len(badges)==1 and badges[0]["id"]=="new-company-status" and badges[0]["name"]==""
+    assert company not in json.dumps(badges) and "Confirmed Co" not in json.dumps(owned["dialog"])
+    assert [r["lead_id"] for r in age_rows("new",recipient)]==[15]
+    assert age_rows("new")==[]  # Owner cannot use filtering to open another assigned dialogue.
     # The provider sender is distinct from both the CRM owner and the operator.
     from cryptography.fernet import Fernet
     from tenant_operator_widget_sender import _binding

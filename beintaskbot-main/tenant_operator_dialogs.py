@@ -1326,9 +1326,10 @@ def listing(profile,search='',channel='',agent='',state='',offset=0,*,all_rows=F
         raise TenantLinearError('Некорректный статус компании.',400) from error
     if company_age!='all':
         supported=(str(channel).startswith('connect:') and source_filter <= {'connect'}
-                   or not channel and bool(source_filter) and source_filter <= {'connect','tiktok','instagram'})
+                   or str(channel).startswith('operator_widget:') and source_filter <= {'operator_widget'}
+                   or not channel and bool(source_filter) and source_filter <= {'connect','tiktok','instagram','operator_widget'})
         if not supported or all_rows or completion_preview or observed_operator_id is not None:
-            raise TenantLinearError('Фильтр статуса компании доступен для WhatsApp, TikTok и Instagram.',400)
+            raise TenantLinearError('Фильтр статуса компании доступен для WhatsApp, TikTok, Instagram и чата на сайте.',400)
     if lifecycle not in {'active','all','completed'}: raise TenantLinearError('Некорректный режим диалогов.',400)
     if state not in {'','automatic','manual','review','needs_assignment','attention','no_agent'}: raise TenantLinearError('Некорректный статус.')
     if type(page_size) is not int or not 1<=page_size<=50:
@@ -1613,10 +1614,13 @@ def listing(profile,search='',channel='',agent='',state='',offset=0,*,all_rows=F
             # when searching; do not expose labels for cross-owner live rows.
             show_archive_labels = (interactive and lifecycle in {'all','completed'}
                 and dialogue_chooser_enabled(tenant) and policy.allows_action('operator_data','view'))
-            widget_rows, widget_channel = [], None
+            widget_rows, widget_channel, widget_age_matches = [], None, set()
             if interactive or (all_rows and include_read_cursors and not completion_preview):
                 from tenant_operator_widget_queue import cards as widget_cards
-                widget_rows, widget_channel = widget_cards(cur,policy,lifecycle,rollout)
+                widget_rows, widget_channel = widget_cards(cur,policy,lifecycle,rollout,include_company_age=company_age!='all')
+                if company_age!='all':
+                    widget_age_matches={(row['channel_id'],row['lead_id'],row['conversation_id'])
+                        for row in widget_rows if row.pop('_widget_company_age',None)==company_age}
                 if widget_channel:
                     channels.append(widget_channel)
                     if unread_total is not None:
@@ -1726,7 +1730,9 @@ def listing(profile,search='',channel='',agent='',state='',offset=0,*,all_rows=F
                             or row.get('archive_read_only')))]
                 statuses=classify_connect_company_routes(cur,tenant,
                     {key for _,key in cards if key is not None},policy=policy)
-                rows=[row for row,key in cards if statuses.get(key)==company_age]
+                matched_connect={id(row) for row,key in cards if statuses.get(key)==company_age}
+                rows=[row for row in rows if id(row) in matched_connect or (row.get('provider')=='operator_widget'
+                    and (row.get('channel_id'),row.get('lead_id'),row.get('conversation_id')) in widget_age_matches)]
             total_count=len(rows)
             if not all_rows:rows=rows[offset:offset+page_size+1]
             if interactive and rollout.enforced:

@@ -110,20 +110,33 @@ def authorized(cur, profile, params, *, update=False, lock=False, replay=False, 
 
 
 def attach_companies(cur, policy, instance, rows, *, details=False):
-    """Read confirmed links in one query under the same CRM company ACL as the company card."""
+    """Use the current Operator account link; dossier ACL is independent of a generic age badge."""
+    from tenant_new_company_priority import settings, window_sql
     accounts = sorted({row["operator_account"] for row in rows if row["operator_account"]})
     if not accounts:
         return
     where, params = (scoped_sql(policy.profile, "companies", "view", "c")
                      if policy.allows_action("companies", "view") else ("FALSE", []))
-    fields = ",c.phone,c.email,c.description" if details else ""
+    private_fields = ("".join(f",CASE WHEN visibility.allowed THEN c.{field} END AS {field}"
+                             for field in ("phone","email","description"))) if details else ""
+    config = settings(policy.profile)
+    age_fields = ""
+    if config["enabled"]:
+        days = config["days"]
+        age_fields = f""" , CASE WHEN {window_sql('c',days)} THEN 'new'
+            WHEN c.work_started_on <= (CURRENT_TIMESTAMP AT TIME ZONE 'UTC')::date THEN 'old'
+            END AS company_age,
+            CASE WHEN {window_sql('c',days)} THEN (c.work_started_on + {days})::text END AS expires_on"""
     cur.execute(
-        f"""SELECT l.external_id, c.id::text AS company_id, c.name {fields}
+        f"""SELECT l.external_id,
+                    CASE WHEN visibility.allowed THEN c.id::text END AS company_id,
+                    CASE WHEN visibility.allowed THEN c.name END AS name {private_fields} {age_fields}
             FROM saas_widget_sources s JOIN saas_beinsystems_operator_links l
               ON l.tenant_id=s.tenant_id AND l.connection_instance_id=s.instance
               AND l.connection_generation=s.generation
             LEFT JOIN saas_crm_native_companies c ON c.tenant_id=l.tenant_id AND c.id=l.local_entity_id
-              AND c.archived_at IS NULL AND ({where})
+              AND c.archived_at IS NULL
+            CROSS JOIN LATERAL (SELECT COALESCE(({where}),false) AS allowed) visibility
             WHERE s.tenant_id=%s AND s.instance=%s AND l.external_id=ANY(%s::text[])
               AND l.local_entity_type='company' AND l.external_entity_type='account'
               AND l.external_scope_id='' AND l.revoked_at IS NULL""",
@@ -136,13 +149,17 @@ def attach_companies(cur, policy, instance, rows, *, details=False):
         if company and company["company_id"]:
             row["crm_company_id"] = company["company_id"]
             row["crm_company_name"] = company["name"]
+        if company and company.get("company_age"):
+            row["company_age"] = company["company_age"]
+            if company["company_age"] == "new":
+                row["new_companies"] = [{"id":"new-company-status","name":"","expires_on":company["expires_on"]}]
         if details:
             row["company_status"] = "linked" if row.get("crm_company_id") else "denied" if company else "unlinked"
             if row["company_status"] == "linked":
                 row["company_details"] = {field: company[field] for field in ("phone", "email", "description")}
 
 
-def card(row, actor, can_update, rollout, online, *, can_comment=False):
+def card(row, actor, can_update, rollout, online, *, can_comment=False, include_company_age=False):
     state = row["state"]
     local_own = state == "accepted" and row["operator_id"] == actor and can_update and rollout.enforced
     writable = can_update and row["writable"]
@@ -187,7 +204,8 @@ def card(row, actor, can_update, rollout, online, *, can_comment=False):
         "operator_account": row["operator_account"],
         "dialog_company_name": row.get("crm_company_name") or row["operator_account"],
         "crm_company_id": row.get("crm_company_id"),
-        **({field: row[field] for field in ("company_status", "company_details") if field in row}),
+        **({field: row[field] for field in ("company_status", "company_details", "new_companies") if field in row}),
+        **({"_widget_company_age": row.get("company_age")} if include_company_age else {}),
         "can_use_copilot": False,
         "controls_allowed": False,
         "lifecycle_enabled": True,
@@ -213,7 +231,7 @@ def card(row, actor, can_update, rollout, online, *, can_comment=False):
     }
 
 
-def cards(cur, policy, mode, rollout):
+def cards(cur, policy, mode, rollout, *, include_company_age=False):
     profile = policy.profile
     binding = source(cur, profile)
     if not binding or not rollout.enforced:
@@ -249,7 +267,8 @@ def cards(cur, policy, mode, rollout):
     attach_companies(cur, policy, instance, rows)
     online = is_online(cur, tenant, actor, source_channel=instance)
     return [card(row, actor, widget_allowed(profile, "update", assigned=_within_work_scope(row, actor)),
-                 rollout, online, can_comment=_may_comment(profile, row, actor)) for row in rows], {
+                 rollout, online, can_comment=_may_comment(profile, row, actor),
+                 include_company_age=include_company_age) for row in rows], {
         "id": PROVIDER + ":" + instance,
         "name": SOURCE,
     }

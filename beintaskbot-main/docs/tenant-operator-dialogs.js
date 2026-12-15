@@ -106,19 +106,22 @@
   const sourceAllows=source=>!selectedSources.length||selectedSources.includes(source);
   const sourceFilterQuery=()=>selectedSources.length?{sources:selectedSources.join(',')}:{};
   const companyAgeCopy=key=>({label:['Статус компании','Şirkətin statusu','Company status'],
-    hint:['Выберите WhatsApp, TikTok и/или Instagram.','WhatsApp, TikTok və ya Instagram mənbələrini seçin.','Select WhatsApp, TikTok and/or Instagram.'],
+    hint:['Выберите WhatsApp, TikTok, Instagram или «Чат на сайте».','WhatsApp, TikTok, Instagram və ya sayt çatını seçin.','Select WhatsApp, TikTok, Instagram or website chat.'],
     all:['Все','Hamısı','All'],new:['Новые','Yeni','New'],old:['Старые','Köhnə','Old']})[key][
       Math.max(0,['ru','az','en'].indexOf(i18n.language))];
   function effectiveCompanyAge(){
     const channel=$('operatorChannel')?.value||'',node=$('operatorCompanyAge');
     const connectOnly=(channel.startsWith('connect:')&&selectedSources.every(value=>value==='connect'))||
       (!channel&&selectedSources.length===1&&selectedSources[0]==='connect');
-    const externalAge=!channel&&selectedSources.some(value=>value==='tiktok'||value==='instagram')&&
+    const widgetEnabled=!!capabilities.operator_widget||listedDialogueSources.has('operator_widget');
+    const widgetOnly=widgetEnabled&&!channel&&selectedSources.length===1&&selectedSources[0]==='operator_widget';
+    const externalAge=!channel&&selectedSources.some(value=>value==='tiktok'||value==='instagram'||value==='operator_widget')&&
       selectedSources.every(value=>value==='connect'||
         value==='tiktok'&&capabilities.tiktok_zernio_read?.dialogs===true||
-        value==='instagram'&&!!capabilities.instagram_inbox)&&
+        value==='instagram'&&!!capabilities.instagram_inbox||
+        value==='operator_widget'&&widgetEnabled)&&
       !ownerWorkFilter()&&!$('operatorAgent')?.value&&!$('operatorState')?.value;
-    const enabled=(connectOnly||externalAge)&&!colleagueId();
+    const enabled=(connectOnly||externalAge||widgetOnly)&&!colleagueId();
     if(node)node.disabled=!enabled||!!filterPreferencesFlight;
     if($('operatorCompanyAgeHint'))$('operatorCompanyAgeHint').hidden=enabled;
     return enabled&&['new','old'].includes(node?.value)?node.value:'all';
