@@ -239,6 +239,8 @@ def handler(member_from_request,origin,logger,resource, *, group_work_updates=No
                         options['page_size']=int(page_size)
                     if 'sources' in query:
                         options['sources']=query['sources'].split(',') if query['sources'] else ()
+                    if 'company_age' in query:
+                        options['company_age']=query['company_age']
                     if query.get('search_overview')=='1' and query.get('search','').strip():
                         _expected(query,profile)
                         options['search_overview']=True
