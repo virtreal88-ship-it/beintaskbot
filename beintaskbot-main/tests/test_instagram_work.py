@@ -457,3 +457,38 @@ def test_owner_journal_http_redacts_and_revalidates_exact_dialog(workspace,db,mo
             assert (await client.get(route+revision)).status==404  # role revoked during proof read
             assert reads==[{'known':THREAD,'proof':'1'}]*3
     asyncio.run(run())
+
+
+def test_generic_company_badge_is_exact_to_instagram_peer_generation(workspace, db):
+    from tenant_external_dialog_schema import migrate
+
+    profile=PROFILE
+    dialog=dict(workspace['dialog'],updated=int(time.time()*1000000))
+    revision=work.source_revision(SOURCE,GENERATION,PEER)
+    tenant=A
+    contact,company,route,witness=(str(uuid4()) for _ in range(4))
+    with db.cursor() as cur:
+        migrate(cur)
+        cur.execute("""INSERT INTO saas_tenant_workflow_policies(tenant_id,policy_key,value,updated_by)
+            VALUES(%s,'new_company_priority','{"enabled":true,"days":30,"queues":[]}'::jsonb,11)""",(tenant,))
+        cur.execute("""INSERT INTO saas_crm_native_companies(tenant_id,id,name,work_started_on)
+            VALUES(%s,%s,'PRIVATE COMPANY',timezone('UTC',now())::date-1)""",(tenant,company))
+        cur.execute("""INSERT INTO saas_crm_native_contacts(tenant_id,id,display_name,company_id)
+            VALUES(%s,%s,'PRIVATE CONTACT',%s)""",(tenant,contact,company))
+        cur.execute("""INSERT INTO saas_external_dialog_routes(tenant_id,id,provider,account_id,thread_id,peer_id,source_revision)
+            VALUES(%s,%s,'instagram',%s,%s,%s,%s),(%s,%s,'instagram',%s,%s,%s,%s)""",
+            (tenant,route,SOURCE,THREAD,PEER,revision,tenant,witness,SOURCE,'unlinked-thread',PEER,revision))
+        cur.execute("""INSERT INTO saas_external_dialog_documents(tenant_id,route_id,kind,id,created_by)
+            VALUES(%s,%s,'contact',%s,11)""",(tenant,route,contact))
+    db.commit()
+    visible_page={'generation':GENERATION,'dialogs':[dialog,dict(dialog,id='unlinked-thread')]}
+    result=work.project_list(profile,visible_page,2,0)
+    current, other=result['dialogs']
+    badge,=current['new_companies']
+    assert badge['id']=='new-company-status' and badge['name']==''
+    assert 'PRIVATE COMPANY' not in json.dumps(result)
+    assert not other.get('new_companies') and result['next_offset']==2
+    detail=work.operate(profile,'history',workspace,revision,{})
+    assert detail['new_companies']==[badge]
+    changed={'generation':'b'*32,'dialogs':[dialog]}
+    assert not work.project_list(profile,changed,2,0)['dialogs'][0].get('new_companies')
