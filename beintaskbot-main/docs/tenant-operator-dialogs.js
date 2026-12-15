@@ -121,7 +121,8 @@
         value==='instagram'&&!!capabilities.instagram_inbox||
         value==='operator_widget'&&widgetEnabled)&&
       !ownerWorkFilter()&&!$('operatorAgent')?.value&&!$('operatorState')?.value;
-    const enabled=(connectOnly||externalAge||widgetOnly)&&!colleagueId();
+    const allSources=!channel&&selectedSources.length===0;
+    const enabled=(allSources||connectOnly||externalAge||widgetOnly)&&!colleagueId();
     if(node)node.disabled=!enabled||!!filterPreferencesFlight;
     if($('operatorCompanyAgeHint'))$('operatorCompanyAgeHint').hidden=enabled;
     return enabled&&['new','old'].includes(node?.value)?node.value:'all';

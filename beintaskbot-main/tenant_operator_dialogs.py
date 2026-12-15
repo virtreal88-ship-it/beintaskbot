@@ -1327,7 +1327,7 @@ def listing(profile,search='',channel='',agent='',state='',offset=0,*,all_rows=F
     if company_age!='all':
         supported=(str(channel).startswith('connect:') and source_filter <= {'connect'}
                    or str(channel).startswith('operator_widget:') and source_filter <= {'operator_widget'}
-                   or not channel and bool(source_filter) and source_filter <= {'connect','tiktok','instagram','operator_widget'})
+                   or not channel and source_filter <= {'connect','tiktok','instagram','operator_widget'})
         if not supported or all_rows or completion_preview or observed_operator_id is not None:
             raise TenantLinearError('Фильтр статуса компании доступен для WhatsApp, TikTok, Instagram и чата на сайте.',400)
     if lifecycle not in {'active','all','completed'}: raise TenantLinearError('Некорректный режим диалогов.',400)

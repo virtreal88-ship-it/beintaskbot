@@ -129,8 +129,8 @@ def test_queue_lifecycle_replay_filter_and_delivery_boundary(db, monkeypatch):
     cur.execute("""INSERT INTO saas_tenant_workflow_policies(tenant_id,policy_key,value,updated_by)
         VALUES(%s,'new_company_priority','{"enabled":true,"days":30,"queues":[]}'::jsonb,11)""",(A,))
     db.commit()
-    def age_rows(age, profile=PROFILE, **filters):
-        return inbox.listing(profile,sources=('operator_widget',),company_age=age,**filters)["dialogs"]
+    def age_rows(age, profile=PROFILE, sources=('operator_widget',), **filters):
+        return inbox.listing(profile,sources=sources,company_age=age,**filters)["dialogs"]
     rows = age_rows("all")
     assert rows and not rows[0].get("new_companies")
     assert age_rows("new")==[] and age_rows("old")==[]
@@ -142,6 +142,7 @@ def test_queue_lifecycle_replay_filter_and_delivery_boundary(db, monkeypatch):
             rows=age_rows(age,page_size=1)
             assert [r["lead_id"] for r in rows]==([15] if age==expected else [])
             assert all("_widget_company_age" not in r for r in rows)
+            assert age_rows(age,sources=(),page_size=1) == rows
     cur.execute("""UPDATE saas_crm_native_companies SET work_started_on=timezone('UTC',now())::date-1
         WHERE tenant_id=%s AND id=%s""",(A,company))
     db.commit()

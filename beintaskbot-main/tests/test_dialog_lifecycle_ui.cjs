@@ -156,8 +156,8 @@ async function verifyOwnerOverview(){
  assert.equal(d.querySelectorAll('#operatorAdvanced select').length,5);
  assert.deepEqual([...companyAge.options].map(option=>option.value),['all','new','old']);
  assert.equal(companyAge.value,'all');
- assert(companyAge.disabled,'company filter is visible but unavailable for mixed sources');
- assert(!d.querySelector('#operatorCompanyAgeHint').hidden);
+ assert(!companyAge.disabled,'company filter is available with All sources');
+ assert(d.querySelector('#operatorCompanyAgeHint').hidden);
  assert.deepEqual([...lifecycle.options].map(option=>option.value),['all','active','completed']);
  const channel=d.querySelector('#operatorChannel');
  assert.equal(channel.closest('#operatorAdvanced'),d.querySelector('#operatorAdvanced'),'channel is available inside advanced filters');
@@ -176,8 +176,9 @@ async function verifyOwnerOverview(){
  companyAge.value='old';companyAge.onchange();await tick();await tick();
  assert.equal(calls.filter(c=>c.url.pathname.endsWith('/dialogs')).at(-1).url.searchParams.get('company_age'),'old');
  channel.value='';channel.onchange();await tick();await tick();
- assert(companyAge.disabled);
- assert(!calls.filter(c=>c.url.pathname.endsWith('/dialogs')).at(-1).url.searchParams.has('company_age'));
+ assert(!companyAge.disabled,'clearing the channel keeps the age filter active');
+ const allSources=calls.filter(c=>c.url.pathname.endsWith('/dialogs')).at(-1).url.searchParams;
+ assert(!allSources.has('sources'));assert.equal(allSources.get('company_age'),'old');
  Object.defineProperty(d,'hidden',{configurable:true,value:false});
  d.querySelector('#view-dialogs').classList.add('active');
  const setSource=(name)=>{const node=d.querySelector('[data-source-filter="'+name+'"]');node.checked=true;node.dispatchEvent(new w.Event('change',{bubbles:true}));};
@@ -191,6 +192,12 @@ async function verifyOwnerOverview(){
  assert.equal(calls.filter(c=>c.url.pathname.endsWith('/dialogs')).at(-1).url.searchParams.get('company_age'),'old');
  assert.deepEqual(instagramMounts.at(-1),{source:'instagram-source',age:'old'});
  setSource('');await tick();await tick();
+ companyAge.value='new';companyAge.onchange();await tick();await tick();
+ const allNew=calls.filter(c=>c.url.pathname.endsWith('/dialogs')).at(-1).url.searchParams;
+ assert(!allNew.has('sources'));assert.equal(allNew.get('company_age'),'new');
+ assert.equal(tiktokMounts.at(-1).options.companyAge,'new');
+ assert.equal(instagramMounts.at(-1).age,'new');
+ companyAge.value='old';companyAge.onchange();await tick();await tick();
  setSource('operator_widget');await tick();await tick();
  assert(!companyAge.disabled,'the company age filter works for the website chat source');
  let websiteRequest=calls.filter(c=>c.url.pathname.endsWith('/dialogs')).at(-1).url.searchParams;
