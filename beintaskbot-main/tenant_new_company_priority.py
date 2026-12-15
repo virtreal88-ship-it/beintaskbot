@@ -154,7 +154,7 @@ def contact_company_sql(cur, profile, alias, *, contact_id=None, include_members
     ]
 
 
-def operator_link_sql(tenant_sql, account_sql, instance_sql, generation_sql):
+def operator_link_sql(tenant_sql, account_sql, instance_sql, generation_sql, *, company_alias="np"):
     """Match an explicit Operator reference through its verified catalogue identity."""
     from tenant_beinsystems_operator_access import PROVIDER
 
@@ -164,7 +164,7 @@ def operator_link_sql(tenant_sql, account_sql, instance_sql, generation_sql):
         AND connection.provider='{PROVIDER}' AND connection.status='connected'
         AND connection.metadata->>'connection_instance_id'={instance_sql}
         AND connection.metadata->>'generation'={generation_sql}
-      WHERE mapping.tenant_id={tenant_sql} AND mapping.company_id=np.id
+      WHERE mapping.tenant_id={tenant_sql} AND mapping.company_id={company_alias}.id
         AND mapping.external_account={account_sql}
         AND mapping.last_seen_connection_instance_id::text={instance_sql}
         AND mapping.last_seen_generation={generation_sql}
