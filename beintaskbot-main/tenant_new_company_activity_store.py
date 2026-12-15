@@ -3,11 +3,9 @@
 No description, customer name, or provider payload is stored here. The worker
 must recheck the recipient, exact scope and delivery settings independently.
 """
-import json
 import os
 from uuid import NAMESPACE_URL, uuid5
 
-from tenant_new_company_activity_policy import material_changes
 from tenant_new_company_priority import KEY, validate_settings, window_sql
 
 
@@ -23,7 +21,7 @@ def migrate(cur):
         tenant_id UUID NOT NULL REFERENCES saas_tenants(id) ON DELETE CASCADE,
         id UUID NOT NULL,
         recipient_id BIGINT NOT NULL,
-        kind TEXT NOT NULL CHECK(kind IN ('task','order','deal','support','linear')),
+        kind TEXT NOT NULL CHECK(kind='task'),
         record_id UUID NOT NULL,
         record_version TEXT NOT NULL,
         changes JSONB NOT NULL,
@@ -42,12 +40,31 @@ def migrate(cur):
       ON saas_new_company_activity_events(claim_at) WHERE telegram_state='sending'""")
 
 
+def task_company_proof_sql(task, days):
+    """Qualified company on the exact already visible task; no guessed links."""
+    window = window_sql('co', days)
+    # 'task' is a fixed code-supplied alias, never a user input.
+    return f"""EXISTS (
+      SELECT 1 FROM saas_crm_native_companies co
+      LEFT JOIN saas_crm_native_deals d ON d.tenant_id={task}.tenant_id
+        AND d.id={task}.deal_id AND d.archived_at IS NULL
+      WHERE co.tenant_id={task}.tenant_id AND co.archived_at IS NULL AND ({window})
+        AND ({task}.operator_company_ref IS NULL OR {task}.company_id IS NOT NULL)
+        AND CASE WHEN COALESCE({task}.company_id,d.company_id) IS NOT NULL
+          THEN co.id=COALESCE({task}.company_id,d.company_id)
+          ELSE EXISTS (
+            SELECT 1 FROM saas_crm_native_contacts c
+            WHERE c.tenant_id={task}.tenant_id AND c.id=COALESCE({task}.contact_id,d.contact_id)
+              AND c.archived_at IS NULL AND (c.company_id=co.id OR EXISTS (
+                SELECT 1 FROM saas_crm_native_contact_company_links cl
+                WHERE (cl.tenant_id,cl.contact_id,cl.company_id)=(c.tenant_id,c.id,co.id)
+              ))
+          ) END)"""
+
+
 def enqueue_crm_event(cur, tenant, kind, before, after, *, created=False, completed=False, event_version=None):
-    """Native tasks/deals, with strict built-in relation SQL."""
-    if not enabled(tenant) or kind not in ('task', 'deal') or not after:
-        return
-    changes = material_changes(kind, before, after, created=created, completed=completed)
-    if not changes:
+    """For the personal pilot only the creation of a native task is a notice."""
+    if not enabled(tenant) or kind != 'task' or not created or not after:
         return
     cur.execute("""SELECT t.owner_telegram_id AS recipient,p.value AS rule
       FROM saas_tenants t JOIN saas_tenant_members m
@@ -68,45 +85,13 @@ def enqueue_crm_event(cur, tenant, kind, before, after, *, created=False, comple
     if version is None:
         return
     version = version.isoformat() if hasattr(version, 'isoformat') else str(version)
-    if kind == 'deal' and 'stage' in changes:
-        cur.execute("""SELECT stage_type FROM saas_tenant_pipeline_stages
-          WHERE tenant_id=%s::uuid AND pipeline_id=%s AND stage_id=%s""",
-                    (tenant, after['pipeline_id'], after['stage_id']))
-        if (cur.fetchone() or {}).get('stage_type') in ('won','lost'):
-            changes = tuple('completed' if change=='stage' else change for change in changes)
     record_id = str(after['id'])
     receipt = uuid5(NAMESPACE_URL, f'beinone:new-company:{tenant}:{entry["recipient"]}:{kind}:{record_id}:{version}')
-    if kind == 'task':
-        relation = """SELECT t.tenant_id,coalesce(t.company_id,d.company_id) AS company_id,
-                          coalesce(t.contact_id,d.contact_id) AS contact_id
-            FROM saas_crm_native_tasks t LEFT JOIN saas_crm_native_deals d
-              ON d.tenant_id=t.tenant_id AND d.id=t.deal_id AND d.archived_at IS NULL
-            WHERE t.tenant_id=%s::uuid AND t.id=%s::uuid AND t.archived_at IS NULL
-              /* Unresolved explicit external company must not fall through to a contact. */
-              AND (t.operator_company_ref IS NULL OR t.company_id IS NOT NULL)"""
-    else:
-        relation = """SELECT d.tenant_id,d.company_id,d.contact_id FROM saas_crm_native_deals d
-            WHERE d.tenant_id=%s::uuid AND d.id=%s::uuid AND d.archived_at IS NULL"""
-    window = window_sql('co', config['days'])
-    cur.execute(f"""WITH record AS ({relation}),
-        candidates AS (
-          SELECT tenant_id,company_id FROM record WHERE company_id IS NOT NULL
-          UNION
-          SELECT r.tenant_id,c.company_id FROM record r JOIN saas_crm_native_contacts c
-            ON c.tenant_id=r.tenant_id AND c.id=r.contact_id AND c.archived_at IS NULL
-          WHERE r.company_id IS NULL AND c.company_id IS NOT NULL
-          UNION
-          SELECT r.tenant_id,cl.company_id FROM record r
-          JOIN saas_crm_native_contacts c
-            ON c.tenant_id=r.tenant_id AND c.id=r.contact_id AND c.archived_at IS NULL
-          JOIN saas_crm_native_contact_company_links cl ON cl.tenant_id=c.tenant_id AND cl.contact_id=c.id
-          WHERE r.company_id IS NULL
-        )
-        INSERT INTO saas_new_company_activity_events
+    proof = task_company_proof_sql('t', config['days'])
+    cur.execute(f"""INSERT INTO saas_new_company_activity_events
           (tenant_id,id,recipient_id,kind,record_id,record_version,changes)
-        SELECT %s::uuid,%s::uuid,%s,%s,%s::uuid,%s,%s::jsonb
-        WHERE EXISTS (SELECT 1 FROM candidates x JOIN saas_crm_native_companies co
-          ON co.tenant_id=x.tenant_id AND co.id=x.company_id
-          WHERE co.archived_at IS NULL AND ({window}))
+        SELECT %s::uuid,%s::uuid,%s,'task',%s::uuid,%s,'["created"]'::jsonb
+        WHERE EXISTS (SELECT 1 FROM saas_crm_native_tasks t WHERE t.tenant_id=%s::uuid
+            AND t.id=%s::uuid AND t.archived_at IS NULL AND ({proof}))
         ON CONFLICT DO NOTHING""",
-        (tenant, record_id, tenant, receipt, entry['recipient'], kind, record_id, version, json.dumps(changes)))
+        (tenant,receipt,entry['recipient'],record_id,version,tenant,record_id))

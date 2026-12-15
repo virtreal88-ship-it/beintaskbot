@@ -197,7 +197,7 @@
       const filters=el('div');filters.className='notification-filters';filters.setAttribute('aria-label',notificationCopy('title'));
       for(const status of priorityAvailable?['unread','all','new_company']:['unread','all']){const filter=button(notificationCopy(status),()=>{notificationStatus=status;notificationBefore=null;notifications=[];notificationLoaded=false;notificationActionError='';notificationActionCode='';notificationActionTechnical='';void loadNotifications();});filter.className=status===notificationStatus?'primary':'outline';filter.dataset.notificationFilter=status;filter.dataset.notificationFocus='filter:'+status;filter.setAttribute('aria-pressed',String(status===notificationStatus));filters.append(filter);}
       menu.replaceChildren(header,filters);
-      const reminders=window.tenantSharedReminders?.notificationEntry?.(bell,()=>closeNotificationMenu(false));
+      const reminders=!priorityAvailable&&window.tenantSharedReminders?.notificationEntry?.(bell,()=>closeNotificationMenu(false));
       if(reminders){const bar=el('div');bar.className='notification-reminder-entry';bar.append(reminders);menu.append(bar);}
       if(notificationActionError||notificationActionCode){const error=el('p',notificationActionCode?notificationCopy(notificationActionCode):notificationActionError);error.id='notificationActionError';error.className='notification-error';error.tabIndex=-1;error.setAttribute('role','alert');menu.append(error);if(notificationActionTechnical){const details=el('details');details.className='notification-error';details.append(el('summary',notificationCopy('technical')),el('p',notificationActionTechnical));menu.append(details);}}
       const list=el('div');list.className='notification-list';

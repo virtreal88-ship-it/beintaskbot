@@ -365,3 +365,61 @@ def test_staff_claim_close_current_revision_and_revoke(setup):
         save_external_source_members(cur, A, 11, policy_key(CA), [32,33,34,35,36,37], 1)
         _deny(lambda: read(31))
         _deny(lambda: _actor(cur, receiver, 31))
+
+
+def test_new_company_badge_projects_authorized_current_routes_only(setup, monkeypatch):
+    from tenant_scoped_access_store import read_access_profile
+    from tenant_zernio_company import scoped_route
+    from tenant_zernio_company_priority import enrich_authorized_result
+    from tenant_zernio_dialog_read import staff_history, staff_list_dialogs
+    from tenant_dialog_company_identity import route_subject
+    from tenant_dialog_company_set import migrate as migrate_company_set
+
+    db, receiver, _ = setup
+    young, old, native, archived = (str(UUID(int=i)) for i in (12501, 12502, 12503, 12504))
+    monkeypatch.setattr('tenant_zernio_company_priority.dialogue_chooser_enabled', lambda _: False)
+    with db.cursor() as cur:
+        migrate_company_set(cur)
+        cur.execute("""INSERT INTO saas_tenant_workflow_policies(tenant_id,policy_key,value,updated_by)
+            VALUES(%s::uuid,'new_company_priority','{"enabled":true,"days":30,"queues":[]}'::jsonb,11)""", (A,))
+        cur.execute("""INSERT INTO saas_crm_native_companies(tenant_id,id,name,work_started_on)
+            VALUES (%s::uuid,%s::uuid,'PRIVATE NEW COMPANY',(now() AT TIME ZONE 'UTC')::date-1),
+                   (%s::uuid,%s::uuid,'PRIVATE OLD COMPANY',(now() AT TIME ZONE 'UTC')::date-45)""",
+            (A, young, A, old))
+        cur.execute("""INSERT INTO saas_crm_native_contacts(tenant_id,id,display_name,company_id)
+            VALUES (%s::uuid,%s::uuid,'Contact',%s::uuid),
+                   (%s::uuid,%s::uuid,'Archived contact',%s::uuid)""", (A, native, young, A, archived, young))
+        cur.execute("UPDATE saas_crm_native_contacts SET archived_at=now() WHERE tenant_id=%s AND id=%s",(A,archived))
+        def contact_edge(scope, thread, contact=native):
+            _, _, channel, ident = scoped_route(scope, thread)
+            cur.execute("""INSERT INTO saas_crm_native_contact_conversations
+                (tenant_id,provider,channel_id,conversation_id,contact_id)
+                VALUES (%s::uuid,'tiktok',%s::uuid,%s,%s::uuid)""", (A, channel, ident, contact))
+
+        contact_edge(receiver, "assigned")
+        contact_edge(receiver, "closed", archived)
+        contact_edge(replace(receiver,incarnation=B), "new")
+        profile = read_access_profile(cur,A,31)
+        page = staff_list_dialogs(cur,profile,receiver)
+        enrich_authorized_result(cur,profile,receiver,page,detail=False)
+        rows = {r['thread']: r for r in page['dialogs']}
+        assert set(rows) == {"new", "assigned", "closed"}
+        assert 'new_companies' not in rows['new']
+        assert 'new_companies' not in rows['closed']
+        badge, = rows['assigned']['new_companies']
+        assert badge['name'] == '' and badge['id'] == 'new-company-status'
+        assert 'PRIVATE NEW COMPANY' not in json.dumps(page, default=str)
+        detail = staff_history(cur,profile,receiver,'assigned',
+                               expected_revision=rows['assigned']['journal_source_revision'])
+        enrich_authorized_result(cur,profile,receiver,detail,detail=True)
+        assert detail['new_companies'] == [badge]
+        # An explicitly selected old company beats the linked contact's newer company.
+        route = route_subject(scoped_route(receiver,'assigned'))
+        cur.execute("""INSERT INTO saas_dialog_company_memberships
+            (tenant_id,subject,company_id,origin,linked,revision,updated_by)
+            VALUES (%s::uuid,%s,%s::uuid,%s,true,gen_random_uuid(),11)""", (A,route,old,route))
+        cur.execute("""INSERT INTO saas_dialog_company_active(tenant_id,subject,company_id,selected_at)
+            VALUES (%s::uuid,%s,%s::uuid,now())""",(A,route,old))
+        current = staff_list_dialogs(cur,profile,receiver)
+        enrich_authorized_result(cur,profile,receiver,current,detail=False)
+        assert all('new_companies' not in row for row in current['dialogs'])

@@ -4,12 +4,15 @@ on:
     paths:
       - '.github/workflows/new-company-activity.yml'
       - 'beintaskbot-main/tenant_new_company_activity_*.py'
+      - 'beintaskbot-main/tenant_new_company_bell.py'
+      - 'beintaskbot-main/tenant_zernio_projection_worker.py'
+      - 'beintaskbot-main/tenant_proactive_risk_delivery.py'
       - 'beintaskbot-main/tenant_notification_center.py'
       - 'beintaskbot-main/tenant_notification_worker.py'
       - 'beintaskbot-main/tenant_crm_native_tasks.py'
       - 'beintaskbot-main/tenant_sales_deal_events.py'
       - 'beintaskbot-main/docs/tenant-dialog-consultations.js'
-      - 'beintaskbot-main/tests/test_new_company_activity_*.py'
+      - 'beintaskbot-main/tests/test_new_company*.py'
 permissions:
   contents: read
 jobs:
@@ -30,5 +33,5 @@ jobs:
       - run: python -m pip install -r requirements.txt pytest
       - run: npm install --prefix .support-test-deps --no-save @electric-sql/pglite@0.5.11
       - run: |
-          python -m pytest -q --tb=short tests/test_new_company_activity_policy.py tests/test_new_company_activity_capture.py tests/test_crm_native_tasks.py
+          python -m pytest -q --tb=short tests/test_new_company_activity_capture.py tests/test_new_company_tiktok_bell.py tests/test_crm_native_tasks.py tests/test_tenant_notification_center.py
           node --check docs/tenant-dialog-consultations.js

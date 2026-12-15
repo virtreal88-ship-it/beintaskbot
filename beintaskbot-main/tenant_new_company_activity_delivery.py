@@ -19,13 +19,6 @@ def _record_visible(cur, tenant, actor, policy, event):
         from tenant_crm_native_tasks import _row, task_access_allowed
         row = _row(cur, tenant, str(event['record_id']))
         return bool(row and task_access_allowed(policy,row,actor,'view'))
-    if kind == 'deal':
-        from tenant_crm_native_access import scoped_sql
-        scope,args=scoped_sql(policy.profile,'deals','view','d')
-        cur.execute(f"""SELECT 1 FROM saas_crm_native_deals d WHERE d.tenant_id=%s::uuid
-          AND d.id=%s::uuid AND d.archived_at IS NULL AND ({scope})""",
-                    (tenant, event['record_id'], *args))
-        return bool(cur.fetchone())
     return False
 
 
@@ -41,7 +34,7 @@ def _chat(cur, tenant, actor):
     return int(row['chat_id']) if row else None
 
 
-_KINDS = {'task':('Tapşırıq','tasks'), 'deal':('Sövdələşmə','deals')}
+_KINDS = {'task':('Tapşırıq','tasks')}
 _CHANGES = {'created':'yaradıldı','status':'status dəyişdi','stage':'mərhələ dəyişdi',
             'responsible':'cavabdeh dəyişdi','completed':'tamamlandı'}
 
@@ -63,7 +56,8 @@ def next_event(tenant):
             WHERE tenant_id=%s::uuid AND telegram_state='sending'
               AND claim_at<now()-interval '5 minutes'""", (tenant,))
         cur.execute("""SELECT * FROM saas_new_company_activity_events
-          WHERE tenant_id=%s::uuid AND (bell_state='pending' OR telegram_state='pending')
+          WHERE tenant_id=%s::uuid AND kind='task' AND changes='["created"]'::jsonb
+            AND (bell_state='pending' OR telegram_state='pending')
           ORDER BY created_at,id LIMIT 1 FOR UPDATE SKIP LOCKED""", (tenant,))
         event = cur.fetchone()
         if not event:

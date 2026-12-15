@@ -201,6 +201,14 @@
     row.append(el('span', label), el('small', extra));
     return row;
   }
+  function paintCompanyPriority(host, data) {
+    const html=window.tenantCompanyPriorityBadge?.(data?.new_companies)||'';
+    if(host.dataset.companyPriorityMarkup!==html){
+      host.innerHTML=html;
+      host.dataset.companyPriorityMarkup=html;
+    }
+    host.hidden=!html;
+  }
   function draw(ctx) {
     if (!still(ctx)) return;
     ctx.elements ||= {status:el('p'),rows:new Map(),
@@ -237,6 +245,11 @@
         link.querySelector('.operator-row-indicators').append(unread);
 
         link.querySelector('.operator-row-indicators').append(badge);
+        const companyPriority=el('span');
+        companyPriority.dataset.zernioCompanyPriority='';
+        companyPriority.style.gridColumn='1 / -1';
+        companyPriority.hidden=true;
+        link.append(companyPriority);
         rows.set(thread,link);
       }
       setText(link.querySelector('.operator-row-title'),participantName(peer));
@@ -244,6 +257,7 @@
       setText(link.querySelector('.operator-row-time'),window.tenantOperator.formatDialogListTime(row.last_message_at));
       setText(link.querySelector('.operator-row-preview'),typeof row.preview==='string'?row.preview.trim().slice(0,160):'');
       paintWorkBadge(link.querySelector('[data-zernio-list-status]'),row.work_state);
+      paintCompanyPriority(link.querySelector('[data-zernio-company-priority]'),row);
       const unread=link.querySelector('[data-zernio-unread]'),count=Math.max(0,Number(row.unread_count)||0);
       unread.hidden=!count;setText(unread,count>99?'99+':String(count));
       unread.setAttribute('aria-label',count+' '+({ru:'непрочитанных',az:'oxunmamış',en:'unread'}[window.tenantI18n?.language]||'unread'));
@@ -435,7 +449,10 @@
     const workStatus=el('span','','operator-ai-context');
     workStatus.setAttribute('role','status'); workStatus.hidden=true;
     workBar.append(workButton);
-    tools.append(status,workBadge,pilotButton,earlier);
+    const companyPriority=el('span');
+    companyPriority.dataset.zernioCompanyPriority='';
+    companyPriority.hidden=true;
+    tools.append(status,workBadge,companyPriority,pilotButton,earlier);
     scroll.append(log);
     const footer=el('div');
     footer.dataset.zernioComposeFooter='';
@@ -516,7 +533,7 @@
     replyPanel.append(reply);
     footer.append(modes,replyPanel);
     const draftKey=JSON.stringify([ctx.key,row.thread,row.journal_source_revision]);
-    const view=chat={ctx,row,route,exactRoute,peer,header,profile,shell,log,scroll:log,status,earlier,workBar,workButton,workBadge,workStatus,pilotButton,
+    const view=chat={ctx,row,route,exactRoute,peer,header,profile,shell,log,scroll:log,status,earlier,workBar,workButton,workBadge,workStatus,pilotButton,companyPriority,
       reply,contact,contactButton,sidebar,panelButton,dealButton,documents,documentStatus,company,companyLabel,companySummary,companyBody,taskButton,taskStatus,draftKey,abort:new AbortController(),nodes:new Map(),messages:[],localReplies:new Map()};
     Object.assign(view,{createActions,footer,commentForm,commentInput,commentButton,commentStatus,systemEvents:new Map(),internalComments:new Map(),timelineNodes:new Map()});
     const templateMenu=templateActions.querySelector('[data-dialog-template-menu]');
@@ -1338,6 +1355,7 @@
   }
   function hideHistory(view) {
     view.grantedUntil=0;
+    paintCompanyPriority(view.companyPriority,null);
     view.workConflict=false;
     showWork(view,null); showPilot(view,null); showReply(view,null); showContact(view,null); showCompany(view,null); showTaskAction(view,null);
     setText(view.workStatus,''); view.workStatus.hidden=true;
@@ -1447,6 +1465,7 @@
       view.earlier.hidden=!view.next;
       clearTimeout(view.expiry);
       view.grantedUntil=started+15000;
+      paintCompanyPriority(view.companyPriority,page);
       showWork(view,page); showPilot(view,page); showReply(view,page); showReview(view,page.manual_reply?.review);
       showContact(view,page); showCompany(view,page); showTaskAction(view,page);
       void refreshInternalComments(view);
