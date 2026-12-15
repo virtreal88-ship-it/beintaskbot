@@ -53,6 +53,11 @@ def _arguments(query):
     return detail,args
 
 
+def _add_company_priority(cur, profile, cfg, data, detail):
+    from tenant_zernio_company_priority import enrich_authorized_result
+    enrich_authorized_result(cur,profile,cfg,data,detail=detail)
+
+
 def _read(connection,profile,cfg,detail,args,info_enabled,work_enabled=False,contact_enabled=False,company_enabled=False,
           owner_reply_env=None):
     reader=history if detail else list_dialogs
@@ -96,8 +101,10 @@ def _read(connection,profile,cfg,detail,args,info_enabled,work_enabled=False,con
                     for row in rows:
                         if row["thread"] in states:
                             row["work_state"] = states[row["thread"]]
-        if detail and company_enabled:
-            data["zernio_company"]=True
+        if company_enabled:
+            _add_company_priority(cur, profile, cfg, data, detail)
+            if detail:
+                data["zernio_company"]=True
         if detail and contact_enabled:
             from tenant_zernio_contact import view as contact_view
             if (contact:=contact_view(cur,cfg,data["thread"],can_edit="close" in data.get("work_actions",[]),actor=profile["telegram_id"])) is not None:
@@ -209,10 +216,12 @@ def staff_worker_route(*,member,canonical_origin,env=None,connection=None):
                     row=route_work(cur,subject,data["thread"],expected_revision=data["journal_source_revision"])
                     if can_reopen(cur,subject,cfg,data["thread"],row,env):
                         data.update(work_payload(subject,row,reopen=True))
-            if detail:
-                from tenant_zernio_company import enabled as company_enabled
-                if company_enabled(env):
+            from tenant_zernio_company import enabled as company_enabled
+            if company_enabled(env):
+                _add_company_priority(cur, profile, cfg, data, detail)
+                if detail:
                     data["zernio_company"]=True
+            if detail:
                 from tenant_zernio_contact import enabled as contact_enabled, view as contact_view
                 if contact_enabled(env):
                     contact=contact_view(cur,cfg,data["thread"],can_edit="close" in data.get("work_actions",[]),actor=profile["telegram_id"])
