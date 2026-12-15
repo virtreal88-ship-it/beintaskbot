@@ -864,3 +864,71 @@ def test_staff_work_hints_and_revocation(width,offer):
             assert len(writes)==(2 if offer=="reply" else int(bool(offer)))
             await browser.close()
     asyncio.run(browser_test())
+
+
+def test_owner_filtered_tiktok_pagination_survives_background_refresh():
+    async def browser_test():
+        async with async_playwright() as tools:
+            executable=os.getenv("PLAYWRIGHT_CHROMIUM_EXECUTABLE")
+            browser=await tools.chromium.launch(**({"executable_path":executable} if executable else {}),
+                                                args=["--no-sandbox"])
+            try:
+                page=await browser.new_page()
+                await page.clock.install()
+                calls=[]
+                denied=False
+                row={"thread":THREAD,"journal_source_revision":REV,"peer":PEER,
+                     "last_message_at":"2026-12-05T13:00:00Z"}
+                async def intercept(route):
+                    url=urlsplit(route.request.url)
+                    if url.path=="/app":
+                        return await route.fulfill(content_type="text/html",body=
+                            '<section id="view-dialogs" class="active"><div id="operatorRows"></div></section>')
+                    if url.path!=TRIAL+"dialogs":
+                        return await route.abort()
+                    q={k:v[0] for k,v in parse_qs(url.query).items()}
+                    calls.append((q.get("company_age"),q.get("before")))
+                    if denied:
+                        return await route.fulfill(status=403,json={"error":"source_unavailable"})
+                    if not q.get("company_age"):
+                        return await route.fulfill(json={"dialogs":[],"next_before":None})
+                    # The server scanned 100 authorized nonmatches on page one.
+                    if q.get("before")=="after-hundred":
+                        return await route.fulfill(json={"dialogs":[row],"next_before":"later-page"})
+                    return await route.fulfill(json={"dialogs":[],"next_before":"after-hundred"})
+                await page.route("**/*",intercept)
+                await page.goto(ORIGIN+"/app")
+                await page.evaluate("""() => {
+                    window.tenantI18n={language:'ru'};
+                    window.tenantOperator={
+                      dialogRowContent:()=>'<span class="operator-row-indicators"></span><span class="operator-row-title"></span>',
+                      formatDialogListTime:()=>'',
+                    };
+                }""")
+                await page.add_script_tag(path=str(ROOT/"docs"/"tenant-zernio-trial.js"))
+                await page.evaluate("""({member,source}) => tenantZernioTrial.mount(member,source,'',{companyAge:'new'})""",
+                                    {"member":PROFILE["member"],"source":SOURCE})
+                more=page.get_by_role("button",name="Загрузить ещё",exact=True)
+                await more.click()
+                match=page.get_by_role("button",name=PEER["display_name"],exact=True)
+                await match.wait_for()
+                calls.clear()
+                async with page.expect_response(lambda res: urlsplit(res.url).path==TRIAL+"dialogs"
+                                                and not parse_qs(urlsplit(res.url).query).get("company_age")) as idle:
+                    await page.clock.fast_forward(11000)
+                await (await idle.value).finished()
+                assert calls==[(None,None)]
+                assert await match.is_visible() and await more.is_visible()
+                # Refresh is explicit and returns to the first filtered page.
+                await page.get_by_role("button",name="Обновить TikTok",exact=True).click()
+                await match.wait_for(state="hidden")
+                assert calls.count(("new",None))==1
+                await more.click()
+                await match.wait_for()
+                denied=True
+                await page.clock.fast_forward(11000)
+                await match.wait_for(state="hidden")
+                assert not await more.is_visible()
+            finally:
+                await browser.close()
+    asyncio.run(browser_test())
