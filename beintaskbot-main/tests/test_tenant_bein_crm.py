@@ -21,6 +21,18 @@ class BeinCrmTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(kwargs["headers"]["Authorization"], "Bearer bei_int_public.secret-value")
         self.assertEqual(kwargs["headers"]["X-Locale"], "az")
 
+    async def test_no_redirect_or_untrusted_path(self):
+        response = Mock(status_code=307, content=b"", headers={"Location": "https://other.example.invalid/"})
+        with patch("tenant_bein_crm.requests.request", return_value=response) as request:
+            with self.assertRaises(CrmProviderError):
+                await self.client.request("GET", "products")
+            self.assertFalse(request.call_args.kwargs["allow_redirects"])
+        with patch("tenant_bein_crm.requests.request") as request:
+            for path in ("products/../other","products/%2Fadmin","products?q=1","https://elsewhere.example/"):
+                with self.assertRaises(CrmProviderError):
+                    await self.client.request("GET", path)
+            request.assert_not_called()
+
     async def test_write_requires_stable_key_and_places_branch_in_body(self):
         with self.assertRaises(CrmProviderError):
             await self.client.create("tasks", {"subject": "Call"}, idempotency_key="short")

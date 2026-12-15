@@ -7,6 +7,7 @@ mutation requires a stable Idempotency-Key supplied by the calling command.
 import asyncio
 from dataclasses import dataclass, field
 import ipaddress
+import re
 from urllib.parse import urlparse
 
 import requests
@@ -65,7 +66,7 @@ class BeinCrm:
         if verb not in {"GET", "HEAD", "POST", "PUT", "PATCH", "DELETE"}:
             raise CrmProviderError("BEIN ERP sorğu metodu dəstəklənmir.", status=400)
         relative = str(path or "").strip().lstrip("/")
-        if not relative or ".." in relative.split("/") or "://" in relative:
+        if not re.fullmatch(r"[A-Za-z0-9_-]+(?:/[A-Za-z0-9_-]+)*", relative):
             raise CrmProviderError("BEIN ERP resurs yolu düzgün deyil.", status=400)
         query = dict(params or {})
         body = dict(json_body or {})
@@ -87,6 +88,7 @@ class BeinCrm:
                     verb, f"{self.base_url}/{relative}", params=query or None,
                     json=body if verb not in {"GET", "HEAD"} else None,
                     headers=headers, timeout=max(3, min(int(self.timeout), 60)),
+                    allow_redirects=False,
                 )
             except requests.RequestException as exc:
                 raise CrmProviderError("BEIN ERP xidməti ilə əlaqə qurulmadı.", status=503) from exc
@@ -94,6 +96,8 @@ class BeinCrm:
                 payload = response.json() if response.content else {}
             except ValueError:
                 payload = {}
+            if 300 <= response.status_code < 400:
+                raise CrmProviderError("BEIN ERP yönləndirməsi qəbul edilmədi.", status=502)
             if response.status_code >= 400:
                 safe = payload if isinstance(payload, dict) else {}
                 raise CrmProviderError(

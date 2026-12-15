@@ -5,10 +5,11 @@ import json
 from pathlib import Path
 from types import SimpleNamespace
 import unittest
-from unittest.mock import Mock, MagicMock, patch
+from unittest.mock import AsyncMock, Mock, MagicMock, patch
 
 from tenant_policy import TenantPolicy
 import tenant_hot_order_api as hot_order_api
+from tenant_hot_orders import TenantHotOrderError
 import test_tenant_hot_order_policy as fixtures
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -155,14 +156,12 @@ class ApiTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         self.profile=fixtures.person('owner');self.list=Mock(return_value={'orders':[],'total':0})
         self.create=Mock(return_value={'id':'order'});self.change=Mock(return_value={});self.complete=Mock(return_value={})
-        service=load('tenant_hot_orders',{'_connect':Mock(),'ensure_hot_order_schema':Mock()},
-                     {'tenant_platform','tenant_hot_order_schema'})
         self.logger=Mock()
         hot_order_api.web=SimpleNamespace(Request=dict,Response=dict,json_response=lambda data,**kw:{'data':data,**kw})
         self.api=hot_order_api.handler(hot_order_api.HotOrderApiContext(
             member=lambda request:self.profile,policy=TenantPolicy,list_orders=self.list,
             create_order=self.create,change_order=self.change,completion_command=self.complete,
-            origin='https://crm.pro.az',hot_order_error=service.TenantHotOrderError,logger=self.logger))
+            origin='https://crm.pro.az',hot_order_error=TenantHotOrderError,logger=self.logger))
 
     async def request(self, data=None, method='POST', origin='https://crm.pro.az', query=None):
         async def read():return data
@@ -183,6 +182,28 @@ class ApiTests(unittest.IsolatedAsyncioTestCase):
             response=await self.request(data)
             self.assertTrue(response['data']['success']);self.complete.assert_called_with(self.profile,data)
         self.create.assert_not_called();self.change.assert_not_called()
+
+    async def test_erp_api_forwards_only_current_scope_and_preserves_safe_errors(self):
+        scope={'expected_tenant_id':'company-a','expected_user_id':'20'}
+        data={'action':'export_erp_draft',**scope}
+        query={'relation':'erp_catalog','page':'2',**scope}
+        with patch('tenant_hot_order_erp.catalog',new_callable=AsyncMock) as catalog, \
+             patch('tenant_hot_order_erp.export',new_callable=AsyncMock) as export:
+            catalog.return_value={'products':[],'has_next':False}
+            export.return_value={'status':'exported'}
+            response=await self.request(method='GET',query=query)
+            self.assertEqual(response['data'],{'success':True,'products':[],'has_next':False})
+            catalog.assert_awaited_once_with(self.profile,query)
+            self.assertEqual((await self.request(method='GET',query={**query,'expected_tenant_id':'foreign'}))['status'],409)
+            self.assertEqual((await self.request(data,origin='https://evil.invalid'))['status'],403)
+            self.assertEqual((await self.request(data,method='PATCH'))['status'],405)
+            export.assert_not_awaited()
+            self.assertEqual((await self.request(data))['data']['order']['status'],'exported')
+            export.assert_awaited_once_with(self.profile,data)
+            from tenant_hot_order_erp import OrderErpError
+            catalog.side_effect=OrderErpError('Synthetic missing link',409,'erp_not_connected')
+            response=await self.request(method='GET',query=query)
+            self.assertEqual(response['status'],409);self.assertEqual(response['data']['code'],'erp_not_connected')
 
     async def test_cross_origin_and_switched_company_are_rejected(self):
         self.assertEqual((await self.request({},origin='https://evil.invalid'))['status'],403)
