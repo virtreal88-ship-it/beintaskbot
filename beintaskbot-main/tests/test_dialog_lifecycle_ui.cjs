@@ -144,7 +144,9 @@ async function verifyOwnerOverview(){
    throw Error('Unexpected request '+url);
  };
  w.eval(read('docs/tenant-operator-i18n.js'));w.eval(read('docs/tenant-operator-dialogs.js'));
- const tiktokMounts=[];
+ const tiktokMounts=[],instagramMounts=[];
+ profile.capabilities.instagram_inbox='instagram-source';
+ w.tenantInstagramDialogs={mount:(_member,source,_search,_queue,_own,_notice,age)=>instagramMounts.push({source,age}),close:()=>{}};
  w.tenantZernioTrial={mount:(_member,source,_search,options)=>tiktokMounts.push({source,options}),hasActiveChat:()=>false};
  d.dispatchEvent(new w.CustomEvent('tenant-profile',{detail:profile}));
  await w.tenantOperator.refresh();
@@ -183,10 +185,14 @@ async function verifyOwnerOverview(){
  assert(!companyAge.disabled,'WhatsApp and TikTok together accept the server filter');
  assert.equal(calls.filter(c=>c.url.pathname.endsWith('/dialogs')).at(-1).url.searchParams.get('company_age'),'old');
  assert.deepEqual({source:tiktokMounts.at(-1).source,age:tiktokMounts.at(-1).options.companyAge},{source:'zernio-source',age:'old'});
+ setSource('instagram');await tick();await tick();
+ assert(!companyAge.disabled,'WhatsApp, TikTok and Instagram can be combined');
+ assert.equal(calls.filter(c=>c.url.pathname.endsWith('/dialogs')).at(-1).url.searchParams.get('company_age'),'old');
+ assert.deepEqual(instagramMounts.at(-1),{source:'instagram-source',age:'old'});
  setSource('');await tick();await tick();
  d.querySelector('#view-dialogs').classList.remove('active');
  delete d.hidden;
- delete w.tenantZernioTrial;
+ delete w.tenantZernioTrial;delete w.tenantInstagramDialogs;
  companyAge.value='all';channel.value='connect:a';channel.onchange();await tick();await tick();
  d.querySelector('#operatorFiltersToggle').click();await tick();
  const mine=d.querySelector('#operatorColleague');

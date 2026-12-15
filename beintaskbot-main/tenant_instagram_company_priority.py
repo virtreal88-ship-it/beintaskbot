@@ -1,9 +1,9 @@
 """Status-only age badges on a bounded, already-authorized Instagram page."""
-from tenant_new_company_priority import settings, window_sql
+from tenant_new_company_priority import settings
 
 
-def badges(cur, profile, source, routes):
-    """Return only the generic expiry date keyed by exact thread/revision.
+def status_rows(cur, profile, source, routes):
+    """Return old/new and generic expiry keyed by exact thread/revision.
 
     Signed provider generation/peer proof has already been checked by the
     caller. Do not use a bare thread, names, or phone hints as company links.
@@ -14,7 +14,8 @@ def badges(cur, profile, source, routes):
         return {}
     if len(routes)>100:
         raise ValueError('Instagram priority page too large')
-    window=window_sql('company',config['days'])
+    today="(CURRENT_TIMESTAMP AT TIME ZONE 'UTC')::date"
+    days=config['days']
     cur.execute(f"""WITH requested AS (
       SELECT * FROM unnest(%s::text[],%s::text[]) AS p(thread,revision)
     ), material AS (
@@ -57,11 +58,18 @@ def badges(cur, profile, source, routes):
     ), companies AS (
       SELECT * FROM exact UNION SELECT * FROM fallback
     )
-    SELECT c.thread,c.revision,(MAX(company.work_started_on)+%s::integer)::text AS expires_on
+    SELECT c.thread,c.revision,
+      CASE WHEN MAX(company.work_started_on)>{today}-{days} THEN 'new' ELSE 'old' END AS company_age,
+      CASE WHEN MAX(company.work_started_on)>{today}-{days}
+        THEN (MAX(company.work_started_on)+{days})::text END AS expires_on
     FROM companies c JOIN saas_crm_native_companies company
       ON (company.tenant_id,company.id)=(c.tenant_id,c.company_id)
-    WHERE company.archived_at IS NULL AND ({window})
+    WHERE company.archived_at IS NULL AND company.work_started_on<={today}
     GROUP BY c.thread,c.revision""",
-    ([x[0] for x in routes],[x[1] for x in routes],profile['tenant_id'],source,config['days']))
-    return {(row['thread'],row['revision']):[{'id':'new-company-status','name':'','expires_on':row['expires_on']}]
-            for row in cur.fetchall()}
+    ([x[0] for x in routes],[x[1] for x in routes],profile['tenant_id'],source))
+    return {(row['thread'],row['revision']):row for row in cur.fetchall()}
+
+
+def badges(cur,profile,source,routes):
+    return {key:[{'id':'new-company-status','name':'','expires_on':row['expires_on']}]
+            for key,row in status_rows(cur,profile,source,routes).items() if row['company_age']=='new'}

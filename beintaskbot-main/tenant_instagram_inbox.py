@@ -54,7 +54,7 @@ def _mode(request):
         if query in ({'queue_revision'},{'queue_revision','known_revision'}) and request.query['queue_revision']=='1': return 'queue_revision'
         if query=={'transfer_targets','thread'} and request.query['transfer_targets']=='1': return 'targets'
         if 'thread' in query and query<={'thread','before','limit'}: return 'history'
-        if query<={'limit','offset'}: return 'list'
+        if query<={'limit','offset','company_age','company_age_proof'}: return 'list'
     if request.method=='POST':
         if query=={'ai'} and request.query['ai'] in ('reply','review','assign'): return request.query['ai']
         for name in ('work','read','comment'):
@@ -166,9 +166,12 @@ async def handle(request,member,origin):
         elif mode=='list':
             limit=max(1,min(100,int(request.query.get('limit',50))))
             offset=max(0,int(request.query.get('offset',0)))
+            company_age=request.query.get('company_age','all')
+            age_proof=request.query.get('company_age_proof')
+            if company_age not in {'all','new','old'} or age_proof not in {None,'1'}: raise ValueError
             page=await _fetch(url,headers,{'limit':str(limit),'offset':str(offset)})
             if page.get('provider')!='instagram': raise TenantLinearError('external_route_unproven',503)
-            result=await dialog_io.run(project_list,profile,page,limit,offset)
+            result=await dialog_io.run(project_list,profile,page,limit,offset,company_age,age_proof=='1')
         else:
             thread=data.get('thread') if writing else request.query['thread']
             revision=data.get('source_revision') if writing else request.query.get('source_revision')

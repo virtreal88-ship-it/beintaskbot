@@ -10,7 +10,8 @@ const pause=ms=>new Promise(resolve=>setTimeout(resolve,ms));
 
 (async()=>{
   const browser=await chromium.launch({headless:true,executablePath:process.env.CHROMIUM_EXECUTABLE_PATH||undefined});
-  const turns=[],requests=[],errors=[];
+  const turns=[],requests=[],errors=[],agedReads=[];
+  let revokeAge=false;
   let epoch=1,state='waiting',operator=null,inbound=null,arrival=0,unread=0;
   const token=()=>String(epoch).padStart(64,'0');
   const wake=()=>{++epoch;for(const resolve of turns.splice(0))resolve();};
@@ -39,6 +40,16 @@ const pause=ms=>new Promise(resolve=>setTimeout(resolve,ms));
         return route.fulfill({json:{state:'applied',revision:epoch}});
       }
       ++listReads;
+      if(actor==='3'){
+        const age=p.get('company_age'),offset=Number(p.get('offset')),proof=p.get('company_age_proof');
+        agedReads.push([age,offset,proof]);
+        if(revokeAge&&!age)return route.fulfill({status:403,json:{error:'source_unavailable'}});
+        const aged={...row,...projection(actor),new_companies:[{id:'new-company-status',name:'',expires_on:'2099-01-01'}],
+          ...(proof?{company_age:'new'}:{})};
+        if(age==='new'&&offset===0)return route.fulfill({json:{dialogs:[],next_offset:100}});
+        if(age==='old')return route.fulfill({json:{dialogs:[],next_offset:null}});
+        return route.fulfill({json:{dialogs:[aged],next_offset:null}});
+      }
       return route.fulfill({json:{dialogs:[{...row,...projection(actor),unread,incoming_at:row.updated,
         incoming_first_seen_us:arrival,last_incoming:inbound}]}});
     });
@@ -50,7 +61,7 @@ const pause=ms=>new Promise(resolve=>setTimeout(resolve,ms));
       window.tenantOperator={dialogRowContent:({name,unread})=>name+(unread?' · '+unread:''),
         formatDialogListTime:()=>'',cardLifecycleBadge:()=>'',setInstagramUnread:n=>window.badge=n,
         soundInstagramIncoming:(_,__,id)=>window.sounds.push(id)};
-      window.setQueue=q=>window.tenantInstagramDialogs.mount({tenant_id:tenant,telegram_id:actor,role},source,'',q);
+      window.setQueue=(q,age)=>window.tenantInstagramDialogs.mount({tenant_id:tenant,telegram_id:actor,role},source,'',q,false,null,age);
     },{source,tenant,actor,role});
     await page.addScriptTag({path:script});
     const mount=q=>page.evaluate(value=>window.setQueue(value),q);
@@ -88,6 +99,28 @@ const pause=ms=>new Promise(resolve=>setTimeout(resolve,ms));
     state='closed';unread=0;wake();
     await wait(async()=>(await staff.rows())===''&&await staff.page.evaluate(()=>window.badge)===0);
     await staff.mount('completed');assert.equal(await staff.rows(),row.title);
+    const aged=await session('3','owner','all');
+    const ageSelect=age=>aged.page.evaluate(value=>window.setQueue('all',value),age);
+    await wait(async()=>await aged.rows()===row.title);
+    await ageSelect('new');
+    const more=aged.page.getByRole('button',{name:'More Instagram chats'});
+    await more.waitFor();
+    assert(!await aged.page.getByRole('option',{name:row.title}).count());
+    await more.click();
+    await aged.page.getByRole('option',{name:row.title}).waitFor();
+    assert.deepEqual(agedReads.filter(([age])=>age),[['new',0,null],['new',100,null]]);
+    wake(); // Ordinary revalidation shouldn't restart the filtered scan.
+    await wait(()=>agedReads.some(([age,_offset,proof])=>!age&&proof==='1'));
+    assert.equal(agedReads.filter(([age])=>age).length,2);
+    await aged.page.getByRole('option',{name:row.title}).waitFor();
+    await ageSelect('old');
+    await aged.page.getByText('No matching Instagram chats yet.').waitFor();
+    assert(!await aged.page.getByRole('option',{name:row.title}).count());
+    await ageSelect('new');await more.click();
+    await aged.page.getByRole('option',{name:row.title}).waitFor();
+    revokeAge=true;wake();
+    await aged.page.getByRole('option',{name:row.title}).waitFor({state:'hidden'});
+    assert(!await more.isVisible());
     assert.deepEqual(errors,[]);
     console.log('PASS Instagram queue: independent sessions, accept/transfer/close, same-second unread and dedup');
   }finally{

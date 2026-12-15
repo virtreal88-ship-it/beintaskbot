@@ -229,7 +229,7 @@ def _flags(cur,current):
     return (current.get('role')=='owner' or is_online(cur,tenant,actor,source_channel=source)),can_update,direct_only
 
 
-def project_list(profile,page,limit,offset):
+def project_list(profile,page,limit,offset,company_age='all',include_age_proof=False):
     dialogs=page['dialogs']
     with _connect() as conn,conn.cursor() as cur:
         tenant,actor,current=principal(cur,profile)
@@ -273,14 +273,20 @@ def project_list(profile,page,limit,offset):
             handoffs={(r['conversation_id'],r['channel_id']) for r in cur.fetchall()}
             for d in routes:
                 d['needs_employee']=(d['id'],d['work']['source_revision']) in handoffs
-        from tenant_instagram_company_priority import badges
+        from tenant_instagram_company_priority import status_rows
         confirmed=[(d['id'],d['work']['source_revision']) for d in visible if d.get('peer')]
-        priority=badges(cur,current,source,confirmed)
+        typed=status_rows(cur,current,source,confirmed)
+        matching=[]
         for d in visible:
-            if values:=priority.get((d['id'],d['work']['source_revision'])):
-                d['new_companies']=values
+            proof=typed.get((d['id'],d['work']['source_revision']),{})
+            if company_age!='all' and proof.get('company_age')!=company_age:
+                continue
+            if proof.get('company_age')=='new':
+                d['new_companies']=[{'id':'new-company-status','name':'','expires_on':proof['expires_on']}]
+            if include_age_proof: d['company_age']=proof.get('company_age')
+            matching.append(d)
         order={d['id']:i for i,d in enumerate(dialogs)}
-        return {'dialogs':sorted(visible,key=lambda d:order[d['id']]),'account_username':page.get('account_username'),
+        return {'dialogs':sorted(matching,key=lambda d:order[d['id']]),'account_username':page.get('account_username'),
                 'comments_summary':page.get('comments_summary') if offset==0 else None,
                 'next_offset':offset+limit if len(dialogs)==limit else None}
 

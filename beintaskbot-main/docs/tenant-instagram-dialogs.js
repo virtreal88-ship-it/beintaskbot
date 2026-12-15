@@ -3,12 +3,22 @@
   const byId = id => document.getElementById(id);
   const el = (tag, cls) => { const node=document.createElement(tag); if(cls)node.className=cls; return node; };
   const host=el('div'); host.style.display='contents';host.dataset.instagramDialogRows='';
+  const ageControls=el('div');ageControls.style.order='10001';ageControls.dataset.instagramAgeControls='';
+  const ageMore=el('button','outline'),ageRefresh=el('button','outline'),ageNotice=el('p');
+  ageMore.type=ageRefresh.type='button';ageNotice.setAttribute('role','status');
+  ageMore.dataset.instagramAgeAction='more';ageRefresh.dataset.instagramAgeAction='refresh';
+  ageControls.append(ageNotice,ageMore,ageRefresh);
   const copy = {
     ru:['Запрос на переписку','Сообщение','Отправить','Результат отправки неизвестен','Чат временно недоступен','Предыдущие сообщения','Назад','Ответ доступен в течение 24 часов после сообщения клиента.','Meta отклонила отправку.'],
     az:['Mesaj sorğusu','Mesaj','Göndər','Göndərmə nəticəsi məlum deyil','Dialoq müvəqqəti əlçatan deyil','Əvvəlki mesajlar','Geri','Müştərinin mesajından sonra 24 saat ərzində cavab verə bilərsiniz.','Meta mesajı qəbul etmədi.'],
     en:['Message request','Message','Send','Send outcome unknown','Chat temporarily unavailable','Earlier messages','Back','Reply within 24 hours of the customer’s message.','Meta rejected this message.'],
   };
   const labels=()=>copy[window.tenantI18n?.language]||copy.az;
+  const ageLabels=()=>({
+    ru:['Ещё из Instagram','Обновить Instagram','Подходящих диалогов Instagram пока нет.','Не удалось загрузить отфильтрованный список Instagram.'],
+    az:['Daha çox Instagram dialoqu','Instagram-ı yenilə','Uyğun Instagram dialoqu hələ yoxdur.','Instagram siyahısını yükləmək mümkün olmadı.'],
+    en:['More Instagram chats','Refresh Instagram','No matching Instagram chats yet.','Could not load the filtered Instagram list.']
+  }[window.tenantI18n?.language]||['More Instagram chats','Refresh Instagram','No matching Instagram chats yet.','Could not load the filtered Instagram list.']);
   const workCopy={
     ru:{offline:'Для работы с диалогом включите статус «В сети».',waiting:'Ожидает',accepted:'В работе',closed:'Завершён',account:'Аккаунт Instagram',client:'Клиент',handler:'Ответственный',none:'Не назначен',new:'Новые сообщения',source_readonly:'Только просмотр',accept_required:'Примите диалог, чтобы ответить.',other_operator:'Диалог ведёт другой сотрудник.',closed_reason:'Диалог завершён.',no_recipient:'Meta не подтвердила получателя.',changed:'Диалог изменился. Проверьте его состояние.',empty:'Нет доступных сотрудников',pick:'Выберите сотрудника',too_long:'Текст превышает 1000 байт.'},
     az:{offline:'Dialoqla işləmək üçün statusu «Onlayn» edin.',waiting:'Gözləyir',accepted:'İşdədir',closed:'Tamamlanıb',account:'Instagram hesabı',client:'Müştəri',handler:'Məsul şəxs',none:'Təyin edilməyib',new:'Yeni mesajlar',source_readonly:'Yalnız baxış',accept_required:'Cavab vermək üçün dialoqu qəbul edin.',other_operator:'Dialoqu başqa əməkdaş aparır.',closed_reason:'Dialoq tamamlanıb.',no_recipient:'Meta alıcını təsdiqləməyib.',changed:'Dialoq dəyişdi. Vəziyyətini yoxlayın.',empty:'Uyğun əməkdaş yoxdur',pick:'Əməkdaş seçin',too_long:'Mətn 1000 baytdan çoxdur.'},
@@ -77,8 +87,9 @@
   function reset(){
     const wasOpen=!!selected;
     close();readingWork.clear();
-    if(context){context.abort.abort();clearTimeout(context.timer);clearTimeout(context.watchRetry);context.resumeWatch?.();}
+    if(context){context.abort.abort();context.ageView?.abort.abort();clearTimeout(context.timer);clearTimeout(context.watchRetry);context.resumeWatch?.();}
     context=null;
+    ageControls.remove();
     host.replaceChildren();host.remove();
     window.tenantOperator?.setInstagramCommentUnread?.(null);
     window.tenantOperator?.setInstagramListCount?.(0,false);
@@ -100,7 +111,8 @@
   function draw(ctx){
     if(context!==ctx)return;
     const op=window.tenantOperator,visible=new Set();
-    for(const row of ctx.rows){
+    const ageView=ctx.ageView;
+    for(const row of ageView?ageView.rows.values():ctx.rows){
       if(ctx.hideList||!row.work?.source_revision)continue;
       if(ctx.search && ![row.title,row.username].some(v=>v?.toLowerCase().includes(ctx.search)))continue;
       if(!inQueue(ctx,row))continue;
@@ -134,7 +146,18 @@
     }
     const parent=byId('operatorRows');
     if(host.parentNode!==parent)parent.append(host);
-    op?.setInstagramListCount?.(visible.size,!ctx.hideList&&!ctx.loaded&&visible.size>0);
+    if(!ctx.hideList&&ageView){
+      const [more,refresh,empty,failed]=ageLabels();
+      ageMore.hidden=ageView.next===null;ageMore.disabled=!!ageView.loading;
+      ageRefresh.hidden=!ageView.ready;ageRefresh.disabled=!!ageView.loading;
+      ageMore.textContent=more;ageRefresh.textContent=refresh;
+      ageMore.onclick=()=>void loadAgePage(ctx,true);
+      ageRefresh.onclick=()=>void loadAgePage(ctx,false);
+      ageNotice.textContent=ageView.failed?failed:ageView.ready&&!visible.size&&ageView.next===null?empty:'';
+      ageNotice.hidden=!ageNotice.textContent;
+      if(ageControls.parentNode!==parent)parent.append(ageControls);
+    }else ageControls.remove();
+    op?.setInstagramListCount?.(visible.size,!ctx.hideList&&(ageView?ageView.next!==null:!ctx.loaded&&visible.size>0));
     if(host.childElementCount){
       [...parent.querySelectorAll('button.operator-row')].sort((a,b)=>(Date.parse(b.dataset.listMessageAt)||0)-(Date.parse(a.dataset.listMessageAt)||0))
         .forEach((node,index)=>node.style.order=index);
@@ -578,12 +601,52 @@
     }
     draw(ctx);void refresh(view);
   }
+  function newAgeView(age){
+    return {age,rows:new Map(),abort:new AbortController(),next:null,ready:false,revision:0};
+  }
+  async function loadAgePage(ctx,append){
+    const view=ctx.ageView;
+    if(!view||view.loading||context!==ctx||ctx.hideList)return;
+    const offset=append?view.next:0;
+    if(offset===null)return;
+    view.loading=true;view.failed=false;draw(ctx);
+    const version=++ctx.ageRevision;
+    try{
+      // A filtered query is initiated only by choosing the filter or by
+      // clicking its controls. The ordinary notification/read loop stays intact.
+      const page=await request(ctx,{limit:'100',offset:String(offset),company_age:view.age},null,view.abort.signal);
+      if(context!==ctx||ctx.ageView!==view||view.abort.signal.aborted)return;
+      if(!append)view.rows.clear();
+      for(const row of page.dialogs)if(row.work?.source_revision)view.rows.set(row.id,row);
+      view.revision=version;
+      view.next=Number.isSafeInteger(page.next_offset)&&page.next_offset>offset?page.next_offset:null;
+    }catch(error){
+      if(context!==ctx||ctx.ageView!==view||view.abort.signal.aborted)return;
+      if([401,403,404,409].includes(error.status))invalidateScope(ctx);
+      else view.failed=true;
+    }finally{
+      view.loading=false;
+      if(context===ctx&&ctx.ageView===view){view.ready=true;draw(ctx);}
+    }
+  }
   function invalidateScope(ctx){
     ctx.queueEpoch++;
+    if(ctx.ageView){
+      ctx.ageView.abort.abort();ctx.ageView=newAgeView(ctx.ageView.age);ctx.ageView.ready=true;
+    }
     ctx.rows=[];ctx.comments=null;draw(ctx);window.tenantOperator?.setInstagramCommentUnread?.(null);window.tenantOperator.setInstagramUnread(0);
     if(selected)window.tenantOperator.closeDialog(false,true,true);
   }
-  function applyQueueSnapshot(ctx,rows){
+  function applyQueueSnapshot(ctx,rows,ageRevision,ageProof){
+    if(ctx.ageView&&ctx.ageView.revision<=ageRevision&&!ctx.ageView.loading){
+      const allowed=new Map(rows.map(row=>[row.id,row]));
+      for(const [key,row] of ctx.ageView.rows){
+        const fresh=allowed.get(key);
+        if(!fresh||fresh.work?.source_revision!==row.work?.source_revision||
+           ageProof&&fresh.company_age!==ctx.ageView.age)ctx.ageView.rows.delete(key);
+        else ctx.ageView.rows.set(key,fresh);
+      }
+    }
     const before=new Map(ctx.rows.map(row=>[row.id,row]));
     // A route opened while this list request was in flight may already have a
     // newer lifecycle revision. Never bring back its older accept controls.
@@ -639,11 +702,11 @@
     if(!view.readAccess||changed||activityDue)void refresh(view);
   }
   async function loadQueue(ctx){
-    const epoch=ctx.queueEpoch;
+    const epoch=ctx.queueEpoch,ageRevision=ctx.ageRevision,ageProof=!!ctx.ageView;
     const byThread=new Map();
     let comments=null;
     for(let offset=0;;){
-      const page=await request(ctx,{limit:'100',offset:String(offset)},null,ctx.abort.signal);
+      const page=await request(ctx,{limit:'100',offset:String(offset),...(ageProof?{company_age_proof:'1'}:{})},null,ctx.abort.signal);
       if(context!==ctx||ctx.queueEpoch!==epoch)return;
       for(const row of page.dialogs){
         const previous=byThread.get(row.id);
@@ -668,7 +731,7 @@
     }
     ctx.comments=comments;
     if(comments)window.tenantOperator?.setInstagramCommentUnread?.(comments);
-    applyQueueSnapshot(ctx,[...byThread.values()]);
+    applyQueueSnapshot(ctx,[...byThread.values()],ageRevision,ageProof);
   }
   function poll(ctx,force=false){
     if(context!==ctx||document.hidden)return;
@@ -701,16 +764,22 @@
       }
     }
   }
-  function mount(member,source,search,queue='all',own=false,noticeSource=null){
+  function mount(member,source,search,queue='all',own=false,noticeSource=null,companyAge='all'){
     const hideList=!source;
     if(!source&&(!noticeHandled||selected?.fromNotice)&&noticeId)source=noticeSource;
     if(!source||!member){if(context)reset();return;}
     const key=JSON.stringify([member.tenant_id,member.telegram_id,source]);
     if(context?.key!==key){
-      reset();context={key,source,member,queueEpoch:0,rows:[],buttons:new Map(),abort:new AbortController(),search:'',initialTime:Date.now()*1000};
+      reset();context={key,source,member,queueEpoch:0,ageRevision:0,rows:[],buttons:new Map(),abort:new AbortController(),search:'',initialTime:Date.now()*1000};
       context.initialPoll=poll(context);void watch(context);
     }
-    context.hideList=hideList;context.search=search.toLowerCase();context.queue=queue;context.own=own;draw(context);
+    context.hideList=hideList;context.search=search.toLowerCase();context.queue=queue;context.own=own;
+    const age=!hideList&&['new','old'].includes(companyAge)?companyAge:null;
+    if((context.ageView?.age||null)!==age){
+      context.ageView?.abort.abort();context.ageView=age?newAgeView(age):null;
+      if(age)void loadAgePage(context,false);
+    }
+    draw(context);
     if(!noticeHandled&&!context.openingNotice&&/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(noticeId||'')){
       context.openingNotice=true;void openNotice(context,noticeId);
     }
