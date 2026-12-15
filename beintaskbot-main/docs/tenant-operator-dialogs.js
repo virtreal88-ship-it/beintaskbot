@@ -4971,6 +4971,18 @@
     while(!fits()&&preview.messages.length>1){preview.messages.shift();preview.has_earlier=true;}
     if(fits())void access.save(preview);
   }
+  async function openBellConversation(provider,target,stillCurrent){
+    if(!hasRight('dialogs')||colleagueId()||embeddedConversation||!inDialogsView()||!stillCurrent())return false;
+    install();cancelDialogHistoryRead();closeComments();
+    const serial=++navigationSerial,owner=identity(member);
+    const active=()=>owner===identity(member)&&inDialogsView()&&stillCurrent();
+    if(provider==='instagram')
+      return await window.tenantInstagramDialogs?.openBell(member,capabilities.instagram_inbox,target,active,
+        ()=>serial===navigationSerial)===true;
+    const source=capabilities.tiktok_zernio_read;
+    if(provider!=='tiktok'||!source?.dialogs||target?.channel_id!==source.source_id)return false;
+    return await window.tenantZernioTrial?.openBell(member,source.source_id,target,active)===true;
+  }
   async function openDialog(route,fromHistory=false,caseLocationKey='',options={}){
     if(route?.provider==='instagram'&&(route.nativeInstagram===true||options.replaceHistoryEntry&&route.channel_id===capabilities.instagram_inbox&&route.source_revision)){
       if(!hasRight('dialogs')||colleagueId()||embeddedConversation||route.channel_id!==capabilities.instagram_inbox)return false;
@@ -7355,7 +7367,7 @@ if(changed){colleagueChoicesFlight=null;if($('operatorColleague')){$('operatorCo
     const link=document.createElement('a');link.href=profile;link.target='_blank';link.rel='noopener noreferrer';link.textContent=label+network+' · @'+handle;
     line.append(link);host.append(line);return link;
   }
-  window.tenantOperator={bindPublicCommentMenu,bindPublicCommentReply,registerDialogLayer,rememberDialogHistory,appendNativeProfile,canCreateSupport,lifecycleText,composerContents,companyPanelFrame,companyPanelButton,headerActionMenu,dialogRowContent,cardLifecycleBadge,formatDialogListTime,messageMarkup,attachmentLabel,decorateLifecycleAction,placeOperatorEvents,bindHistoryMessages,syncMessageDays,updateVisibleHistoryDay,renderHistoryHeader,openDialog,openManualCaseCreate,showReplyContext,openCaseLink,openLearningReviewLink,openLocationCaseLink,closeDialog,changeState,refresh,refreshSentAttachment:refreshSentMessage,hasRight,updateCustomerVoiceDelivery,mountConversation,parkConversation,inDialogsView,setTikTokUnread,setZernioListCount,setInstagramListCount,soundTikTokIncoming,alertTikTokIncoming,setInstagramUnread,setInstagramCommentUnread,soundInstagramIncoming,get resolvingCaseLink(){return caseLinkPending},get dialogRevision(){return openRevision},get member(){return member},get currentDialog(){return currentDialog?{...currentDialog}:null}};
+  window.tenantOperator={bindPublicCommentMenu,bindPublicCommentReply,registerDialogLayer,rememberDialogHistory,appendNativeProfile,canCreateSupport,lifecycleText,composerContents,companyPanelFrame,companyPanelButton,headerActionMenu,dialogRowContent,cardLifecycleBadge,formatDialogListTime,messageMarkup,attachmentLabel,decorateLifecycleAction,placeOperatorEvents,bindHistoryMessages,syncMessageDays,updateVisibleHistoryDay,renderHistoryHeader,openDialog,openBellConversation,openManualCaseCreate,showReplyContext,openCaseLink,openLearningReviewLink,openLocationCaseLink,closeDialog,changeState,refresh,refreshSentAttachment:refreshSentMessage,hasRight,updateCustomerVoiceDelivery,mountConversation,parkConversation,inDialogsView,setTikTokUnread,setZernioListCount,setInstagramListCount,soundTikTokIncoming,alertTikTokIncoming,setInstagramUnread,setInstagramCommentUnread,soundInstagramIncoming,get resolvingCaseLink(){return caseLinkPending},get dialogRevision(){return openRevision},get member(){return member},get currentDialog(){return currentDialog?{...currentDialog}:null}};
   if(window.tenantProfileSnapshot){profileChanged(window.tenantProfileSnapshot);scheduleMessageUpdates();}else fetch(window.TENANT_AI_AGENTS_CONFIG?.profileUrl||'/api/platform/me',{credentials:'same-origin',cache:'no-store'}).then(r=>r.ok?r.json():null).then(data=>{if(!member&&data?.member){profileChanged(data);scheduleMessageUpdates();}}).catch(()=>{});
 document.addEventListener('click',event=>{if(event.target?.closest?.('#operatorNotificationToggle'))void requestBrowserNoticePermission();if(event.target?.closest?.('#operatorSoundToggle'))void (async()=>{if(!soundEnabled){soundEnabled=true;await unlockMessageSound();}else if(!soundUnlocked){await unlockMessageSound();}else soundEnabled=false;try{localStorage.setItem(soundPrefKey(),soundEnabled?'on':'off');}catch{}updateSoundButton();})();});document.addEventListener('tenant-view',()=>{if(document.getElementById('view-profile')?.classList.contains('active')){loadSoundPreference();updateBrowserNoticeButton();}});})();
 

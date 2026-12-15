@@ -22,6 +22,11 @@ def handler(member, origin, logger, resource='list'):
                                'expected_user_id': request.headers.get('X-User-Id')}, profile)
                 result = await record_read_io.run(center.listing, profile,
                     request.query.get('status', 'unread'), request.query.get('limit', 20), request.query.get('before', ''))
+            elif request.method == 'GET' and resource == 'tiktok_dialog':
+                _expected({'expected_tenant_id': request.headers.get('X-Tenant-Id'),
+                           'expected_user_id': request.headers.get('X-User-Id')}, profile)
+                result = await record_read_io.run(center.tiktok_dialog_target, profile,
+                                                  request.match_info['notification_id'])
             elif request.method == 'POST' and resource == 'read':
                 _origin(request, origin)
                 if request.content_type != 'application/json':

@@ -98,3 +98,36 @@ def allow_internal_risk(cur, owner, event):
     cur.execute(f"""SELECT 1 FROM saas_proactive_risk_alert_events r
       WHERE r.tenant_id=%s::uuid AND r.id=%s::uuid AND ({proof})""",(tenant,event['id'],*args))
     return bool(cur.fetchone())
+
+
+def resolve_tiktok(cur, profile, notification_id):
+    """Resolve the clicked receipt to the currently configured tenant route."""
+    from tenant_linear_policy import TenantLinearError
+    from tenant_zernio_dialog_api import ENABLED
+    from tenant_zernio_dialog_read import _context, _rev, _STAFF_MESSAGE_PROOF
+    from tenant_zernio_webhook import configured_receiver
+    import os
+
+    tenant, actor = str(profile['tenant_id']), profile['telegram_id']
+    receiver = configured_receiver() if os.environ.get(ENABLED) == '1' else None
+    if not receiver or str(receiver.tenant_id) != tenant:
+        raise TenantLinearError('notification_unavailable', 404)
+    scope, incarnation, _ = _context(cur, profile, receiver.source_id, receiver.account_id,
+                                       receiver.incarnation, fresh_scope=receiver)
+    cur.execute(f"""SELECT r.conversation_id FROM saas_tiktok_incoming_bell_receipts r
+      JOIN saas_zernio_tiktok_bindings b USING(tenant_id,source_id,account_id,incarnation)
+      JOIN saas_tenants t ON t.id=r.tenant_id AND t.owner_telegram_id=r.recipient_id
+      JOIN saas_tenant_notifications n ON n.tenant_id=r.tenant_id AND n.id=r.id
+        AND n.telegram_id=r.recipient_id AND n.event_key='tiktok_incoming:'||r.id::text
+      JOIN saas_zernio_tiktok_messages m ON
+        (m.tenant_id,m.source_id,m.account_id,m.conversation_id,m.platform_message_id)
+        =(r.tenant_id,r.source_id,r.account_id,r.conversation_id,r.message_id)
+      WHERE (r.tenant_id,r.source_id,r.account_id,r.incarnation)=(%s::uuid,%s::uuid,%s,%s::uuid)
+        AND r.id=%s::uuid AND r.recipient_id=%s AND b.state='active' AND m.direction='incoming'
+        AND {_STAFF_MESSAGE_PROOF}""", (*scope, incarnation, notification_id, actor))
+    row = cur.fetchone()
+    if not row:
+        raise TenantLinearError('notification_unavailable', 404)
+    thread = row['conversation_id']
+    return {'provider':'tiktok', 'zernio':True, 'channel_id':scope[1], 'conversation_id':thread,
+            'source_revision':_rev(scope,incarnation,thread)}
