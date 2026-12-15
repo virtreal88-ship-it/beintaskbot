@@ -72,12 +72,16 @@ def try_lock_source_transition(cur, tenant: str, source_kind: str, source_id: st
     return bool((cur.fetchone() or {}).get('locked'))
 
 
-def _channels(profile: dict, tenant: str, source_scope='') -> list[str]:
+def _channels(profile: dict, tenant: str) -> list[str]:
+    return notification_channels(TenantPolicy(profile), event=RISK_EVENT, tenant_id=tenant)
+
+
+def _source_channels(profile: dict, tenant: str, source_scope='') -> list[str]:
     from tenant_new_company_risks import SCOPE
     if source_scope == SCOPE:
         from tenant_new_company_bell import focus_owner
         return ['internal'] if focus_owner(TenantPolicy(profile), tenant) else []
-    return notification_channels(TenantPolicy(profile), event=RISK_EVENT, tenant_id=tenant)
+    return _channels(profile, tenant)
 
 
 def _owner_profile(cur, tenant: str, recipient: int) -> dict | None:
@@ -102,7 +106,7 @@ def _queue_new_finding(cur, tenant: str, source_kind: str, source_id: str,
         return None
     recipient = int(tenant_row['owner_telegram_id'])
     profile = _owner_profile(cur, tenant, recipient)
-    if not profile or not _channels(profile, tenant, source_scope):
+    if not profile or not _source_channels(profile, tenant, source_scope):
         return None
     # The daily quota spans all source locks, so serialize the count and insert
     # for this tenant to prevent parallel scans of different tasks exceeding it.
@@ -743,7 +747,7 @@ def _authorize_event(cur, event: dict, *, channel: str | None = None,
     owner = _owner_profile(cur, tenant, int(event['recipient_id']))
     if not owner:
         return None, False
-    channels = _channels(owner, tenant, event.get('source_scope',''))
+    channels = _source_channels(owner, tenant, event.get('source_scope',''))
     # A delivery preference controls whether a channel may send. It does not
     # resolve an alert episode. Push claims still validate owner and live
     # source when every channel is opted out, so they can skip push without
@@ -781,7 +785,7 @@ def _expand_one(cur, event: dict) -> bool:
     if not allowed:
         _cancel_event(cur, event['tenant_id'], event['id'], reconcile_pending=True)
         return False
-    channels = _channels(owner, event['tenant_id'], event.get('source_scope',''))
+    channels = _source_channels(owner, event['tenant_id'], event.get('source_scope',''))
     from tenant_new_company_bell import allow_internal_risk
     if 'internal' in channels and allow_internal_risk(cur,owner,event):
         event_key = 'proactive_risk:' + str(event['id'])
@@ -993,7 +997,7 @@ def claim_push() -> dict | None:
                     conn.commit()
                     continue
 
-                channels = _channels(owner, item['tenant_id'], item.get('source_scope','')) if owner else []
+                channels = _source_channels(owner, item['tenant_id'], item.get('source_scope','')) if owner else []
                 push_enabled = event_allowed and 'push' in channels
                 # Only reserve a push after the source check. Re-read and lock
                 # the exact owner-device binding at this final boundary.
