@@ -164,7 +164,7 @@ def alert_detail(session: dict, alert_id: str) -> dict:
             cur.execute('''UPDATE saas_tenant_notifications SET read_at=COALESCE(read_at,now())
               WHERE tenant_id=%s::uuid AND telegram_id=%s AND event_key=%s AND read_at IS NULL''',
               (tenant, actor, 'proactive_risk:' + alert_id))
-            if event['state'] != 'expanded' or not _channels(profile, tenant):
+            if event['state'] != 'expanded' or not _channels(profile, tenant, event.get('source_scope','')):
                 conn.commit()
                 raise TenantLinearError('Bu siqnal artıq mövcud deyil və mənbəyi təsdiqlənmir.', 404)
             if event.get('event_type') == 'linear_update':

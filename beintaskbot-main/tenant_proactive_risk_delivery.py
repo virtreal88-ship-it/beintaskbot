@@ -10,6 +10,8 @@ from __future__ import annotations
 from datetime import datetime, timedelta, timezone
 import hashlib
 import json
+import logging
+import os
 import threading
 import uuid
 
@@ -70,7 +72,11 @@ def try_lock_source_transition(cur, tenant: str, source_kind: str, source_id: st
     return bool((cur.fetchone() or {}).get('locked'))
 
 
-def _channels(profile: dict, tenant: str) -> list[str]:
+def _channels(profile: dict, tenant: str, source_scope='') -> list[str]:
+    from tenant_new_company_risks import SCOPE
+    if source_scope == SCOPE:
+        from tenant_new_company_bell import focus_owner
+        return ['internal'] if focus_owner(TenantPolicy(profile), tenant) else []
     return notification_channels(TenantPolicy(profile), event=RISK_EVENT, tenant_id=tenant)
 
 
@@ -96,7 +102,7 @@ def _queue_new_finding(cur, tenant: str, source_kind: str, source_id: str,
         return None
     recipient = int(tenant_row['owner_telegram_id'])
     profile = _owner_profile(cur, tenant, recipient)
-    if not profile or not _channels(profile, tenant):
+    if not profile or not _channels(profile, tenant, source_scope):
         return None
     # The daily quota spans all source locks, so serialize the count and insert
     # for this tenant to prevent parallel scans of different tasks exceeding it.
@@ -322,15 +328,16 @@ def _seed_one_baseline_alert(cur) -> tuple[int, bool]:
           WHERE tenant_id=%s::uuid AND owner_id=%s''', (tenant, owner_id))
         return 0, True
 
+    from tenant_new_company_risks import SCOPE
     cursor = (job.get('cursor_source_kind') or '', job.get('cursor_source_id') or '',
               job.get('cursor_rule_id') or '')
     cur.execute('''SELECT source_kind,source_id,rule_id,source_scope,source_version,
                           severity,confidence,source_title
       FROM saas_proactive_risk_findings
-      WHERE tenant_id=%s::uuid AND active=TRUE
+      WHERE tenant_id=%s::uuid AND active=TRUE AND source_scope<>%s
         AND (severity='P1' OR (severity='P2' AND confidence IN ('medium','high')))
         AND (source_kind,source_id,rule_id)>(%s,%s,%s)
-      ORDER BY source_kind,source_id,rule_id LIMIT 1''', (tenant, *cursor))
+      ORDER BY source_kind,source_id,rule_id LIMIT 1''', (tenant, SCOPE, *cursor))
     row = cur.fetchone()
     if not row:
         cur.execute("""UPDATE saas_proactive_risk_alert_backfills SET state='done',updated_at=now()
@@ -389,9 +396,9 @@ def _seed_one_baseline_alert(cur) -> tuple[int, bool]:
       cursor_source_id=%s,cursor_rule_id=%s,retry_after=NULL,updated_at=now()
       WHERE tenant_id=%s::uuid AND owner_id=%s''', (*row_key, tenant, owner_id))
     cur.execute('''SELECT 1 FROM saas_proactive_risk_findings
-      WHERE tenant_id=%s::uuid AND active=TRUE
+      WHERE tenant_id=%s::uuid AND active=TRUE AND source_scope<>%s
         AND (severity='P1' OR (severity='P2' AND confidence IN ('medium','high')))
-        AND (source_kind,source_id,rule_id)>(%s,%s,%s) LIMIT 1''', (tenant, *row_key))
+        AND (source_kind,source_id,rule_id)>(%s,%s,%s) LIMIT 1''', (tenant, SCOPE, *row_key))
     if not cur.fetchone():
         cur.execute("""UPDATE saas_proactive_risk_alert_backfills SET state='done',updated_at=now()
           WHERE tenant_id=%s::uuid AND owner_id=%s""", (tenant, owner_id))
@@ -638,6 +645,19 @@ def current_finding(cur, event: dict, owner_profile: dict) -> dict | None:
         return None
 
     now = datetime.now(timezone.utc)
+    from tenant_new_company_risks import SCOPE, current_task, native_findings
+    if event['source_scope'] == SCOPE:
+        if event['source_kind'] != 'crm_task':
+            return None
+        task = current_task(cur, owner_profile, event['source_id'])
+        if not task:
+            return None
+        finding = next((item for item in native_findings(task, now)
+                        if alertable(item) and item['rule_id']==event['rule_id']
+                        and alert_fingerprint(item)==event['alert_fingerprint']), None)
+        return ({**finding, 'source_kind':'crm_task','source_id':str(task['id']),
+                 'source_title':'CRM task','source_url':'/app?view=tasks','source':'CRM task',
+                 'context':detail_context(task,'crm_task',[finding])} if finding else None)
     if event['source_kind'] == 'crm_task':
         if not TenantPolicy(owner_profile).allows('tasks'):
             return None
@@ -723,7 +743,7 @@ def _authorize_event(cur, event: dict, *, channel: str | None = None,
     owner = _owner_profile(cur, tenant, int(event['recipient_id']))
     if not owner:
         return None, False
-    channels = _channels(owner, tenant)
+    channels = _channels(owner, tenant, event.get('source_scope',''))
     # A delivery preference controls whether a channel may send. It does not
     # resolve an alert episode. Push claims still validate owner and live
     # source when every channel is opted out, so they can skip push without
@@ -761,7 +781,7 @@ def _expand_one(cur, event: dict) -> bool:
     if not allowed:
         _cancel_event(cur, event['tenant_id'], event['id'], reconcile_pending=True)
         return False
-    channels = _channels(owner, event['tenant_id'])
+    channels = _channels(owner, event['tenant_id'], event.get('source_scope',''))
     from tenant_new_company_bell import allow_internal_risk
     if 'internal' in channels and allow_internal_risk(cur,owner,event):
         event_key = 'proactive_risk:' + str(event['id'])
@@ -798,6 +818,19 @@ def _expand_one(cur, event: dict) -> bool:
 def expand_events(limit: int = MAX_RISK_EVENTS_PER_TICK) -> int:
     """Expand a bounded batch, with quota → source → event lock order."""
     safe_limit = max(1, min(int(limit), MAX_RISK_EVENTS_PER_TICK))
+    from tenant_new_company_activity_store import TENANT_ENV
+    from tenant_new_company_risks import observe_configured
+    if os.environ.get(TENANT_ENV):
+        try:
+            with _connect() as conn:
+                ensure_schema(conn)
+                with conn.cursor() as cur:
+                    cur.execute("SET LOCAL statement_timeout='2s'")
+                    observe_configured(cur)
+                conn.commit()
+        except Exception:
+            # This personal observer cannot disrupt unrelated legacy delivery.
+            logging.getLogger(__name__).warning('Focused native risk observation unavailable')
     seed_baseline_alerts()
     promote_deferred_events()
     with _connect() as conn:
@@ -960,7 +993,7 @@ def claim_push() -> dict | None:
                     conn.commit()
                     continue
 
-                channels = _channels(owner, item['tenant_id']) if owner else []
+                channels = _channels(owner, item['tenant_id'], item.get('source_scope','')) if owner else []
                 push_enabled = event_allowed and 'push' in channels
                 # Only reserve a push after the source check. Re-read and lock
                 # the exact owner-device binding at this final boundary.

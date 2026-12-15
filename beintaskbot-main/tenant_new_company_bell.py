@@ -81,7 +81,7 @@ def focused_risk_proof(policy, event_alias='r', task_alias='t'):
       LEFT JOIN saas_crm_native_deals d ON d.tenant_id=t.tenant_id AND d.id=t.deal_id
       WHERE t.tenant_id={event_alias}.tenant_id
         AND t.id=CASE WHEN {event_alias}.source_id ~ '^[0-9a-f]{{8}}(-[0-9a-f]{{4}}){{3}}-[0-9a-f]{{12}}$'
-          THEN {event_alias}.source_id::uuid END AND ({task_scope}) AND ({window}))"""
+          THEN {event_alias}.source_id::uuid END AND t.status='open' AND ({task_scope}) AND ({window}))"""
     return predicate, args
 
 
