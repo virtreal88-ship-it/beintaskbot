@@ -212,8 +212,9 @@
   function draw(ctx) {
     if (!still(ctx)) return;
     ctx.elements ||= {status:el('p'),rows:new Map(),
-      more:button('',()=>{if(ctx.next)void list(ctx,ctx.next);})};
-    const {status,rows,more}=ctx.elements;
+      more:button('',()=>{if(ctx.next)void list(ctx,ctx.next);}),
+      refresh:button('',()=>void list(ctx,null))};
+    const {status,rows,more,refresh}=ctx.elements;
     const expired=ctx.staff&&ctx.rows.size>0&&!ctx.failed&&Date.now()>=(ctx.listGrantedUntil||0);
     // Keep layout, nodes and scroll while reauthorizing; expired previews are
     // concealed and inert, never treated as a new access grant.
@@ -274,6 +275,10 @@
     }
     for(const thread of rows.keys())if(!ctx.rows.has(thread))rows.delete(thread);
     if(ctx.next)needed.push(more);
+    if(ctx.companyAge&&ctx.paged&&!ctx.staff){
+      setText(refresh,({ru:'Обновить TikTok',az:'TikTok-u yenilə',en:'Refresh TikTok'})[window.tenantI18n?.language]||'Refresh TikTok');
+      needed.push(refresh);
+    }
     const keep=new Set(needed);
     for(const node of [...host.childNodes])if(!keep.has(node))node.remove();
     let slot=host.firstChild;
@@ -339,6 +344,23 @@
     ctx.alertsStarted??=started;
     ctx.loading=true;
     try {
+      if(background&&!before&&age&&!ctx.staff&&ctx.paged){
+        // The owner deliberately scanned beyond the filtered head. Checking
+        // ordinary unread/authorization must not discard that page or cursor.
+        // Explicit refresh starts a new filtered scan. Staff still follow the
+        // original bounded preview lease and cannot retain an old tail.
+        const ordinary=await get(ctx,'dialogs',{limit:25},request.signal);
+        if(!still(ctx)||request.signal.aborted)return;
+        const current=scopedRows(ordinary);
+        observeUnread(ctx,current);
+        for(const [thread,row] of current){
+          const visible=ctx.rows.get(thread);
+          if(visible&&visible.journal_source_revision!==row.journal_source_revision)ctx.rows.delete(thread);
+          if(chat?.ctx===ctx&&chat.row.thread===thread&&chat.row.journal_source_revision!==row.journal_source_revision)
+            window.tenantOperator?.closeDialog(false,true,true);
+        }
+        return;
+      }
       const [page,alerts]=await Promise.all([
         get(ctx,'dialogs',{before,limit:25,queue,company_age:age},request.signal),
         !before&&(queue||age)?get(ctx,'dialogs',{limit:25},request.signal).catch(()=>null):null
