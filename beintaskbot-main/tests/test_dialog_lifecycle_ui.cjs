@@ -151,7 +151,8 @@ async function verifyOwnerOverview(){
  assert.equal(d.querySelectorAll('#operatorAdvanced select').length,5);
  assert.deepEqual([...companyAge.options].map(option=>option.value),['all','new','old']);
  assert.equal(companyAge.value,'all');
- assert(companyAge.closest('label').hidden,'company filter starts hidden for mixed sources');
+ assert(companyAge.disabled,'company filter is visible but unavailable for mixed sources');
+ assert(!d.querySelector('#operatorCompanyAgeHint').hidden);
  assert.deepEqual([...lifecycle.options].map(option=>option.value),['all','active','completed']);
  const channel=d.querySelector('#operatorChannel');
  assert.equal(channel.closest('#operatorAdvanced'),d.querySelector('#operatorAdvanced'),'channel is available inside advanced filters');
@@ -161,7 +162,8 @@ async function verifyOwnerOverview(){
  assert(calls.some(call=>call.url.pathname.endsWith('/dialogs/preferences')&&call.body?.channel==='connect:a'),'selection is saved on the server');
  const list=calls.filter(c=>c.url.pathname.endsWith('/dialogs')).at(-1).url.searchParams;
  assert.equal(list.get('lifecycle'),'all');assert(!list.has('lifecycle_state'));assert.equal(list.get('channel'),'connect:a');
- assert(!companyAge.closest('label').hidden,'WhatsApp channel enables the company filter');
+ assert(!companyAge.disabled,'WhatsApp channel enables the company filter');
+ assert(d.querySelector('#operatorCompanyAgeHint').hidden);
  assert(!list.has('company_age'),'All does not send an extra filter');
  companyAge.value='new';companyAge.onchange();await tick();await tick();
  assert.equal(calls.filter(c=>c.url.pathname.endsWith('/dialogs')).at(-1).url.searchParams.get('company_age'),'new');
@@ -169,7 +171,7 @@ async function verifyOwnerOverview(){
  companyAge.value='old';companyAge.onchange();await tick();await tick();
  assert.equal(calls.filter(c=>c.url.pathname.endsWith('/dialogs')).at(-1).url.searchParams.get('company_age'),'old');
  channel.value='';channel.onchange();await tick();await tick();
- assert(companyAge.closest('label').hidden);
+ assert(companyAge.disabled);
  assert(!calls.filter(c=>c.url.pathname.endsWith('/dialogs')).at(-1).url.searchParams.has('company_age'));
  companyAge.value='all';channel.value='connect:a';channel.onchange();await tick();await tick();
  d.querySelector('#operatorFiltersToggle').click();await tick();
