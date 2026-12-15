@@ -1031,7 +1031,9 @@ def test_actual_contacts_directory_app_uses_current_cookie_postgres_and_cached_h
             with f['factory']() as conn:
                 row = conn.execute("SELECT display_name,archived_at FROM saas_crm_native_contacts WHERE tenant_id=%s::uuid AND email='browser-isolated@native.example'", (A,)).fetchone()
                 assert row and row['display_name'] == 'Browser isolated edited' and row['archived_at'] is not None
-            assert len(f['posts']) == 5
+            assert len(f['posts']) == 6
+            refused, = [post for post in f['posts'] if post['path'].endswith('/contacts')
+                        and post['data'].get('phone') == '050 111 00 01']
             previous_deal = [json.loads(row) for row in before['saas_crm_native_deals']]
             current_deal = [json.loads(row) for row in after['saas_crm_native_deals']]
             assert len(previous_deal) == len(current_deal) == 1
@@ -1040,7 +1042,10 @@ def test_actual_contacts_directory_app_uses_current_cookie_postgres_and_cached_h
             assert current_deal == previous_deal, 'Attach/detach preserves every other deal field'
             relation_posts = [post for post in f['posts'] if post['path'].endswith('/deals/' + RELATION_DEAL)]
             assert len(relation_posts) == 2
-            created_id = next(post['data']['id'] for post in f['posts'] if post['path'].endswith('/contacts'))
+            created, = [post for post in f['posts']
+                        if post['path'].endswith('/contacts') and post is not refused]
+            created_id = created['data']['id']
+            assert refused['data']['id'] == created_id, 'A conflict preserves the editor UUID'
             assert [post['data']['contact_id'] for post in relation_posts] == [created_id, None]
             assert all(post['data']['title'] == 'Synthetic contact relation deal' for post in relation_posts)
         else:

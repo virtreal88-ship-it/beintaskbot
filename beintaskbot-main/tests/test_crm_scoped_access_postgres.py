@@ -91,12 +91,45 @@ def test_tiktok_phone_choices_and_concurrent_edit(native, monkeypatch):
     assert contact_choices(A,81,phone,'')['contacts']==[]
     choices=contact_choices(A,81,phone,'self')
     assert not choices['can_create'] and [x['id'] for x in choices['contacts']]==[ids['self']]
+    with pytest.raises(CRMAccessError, match='duplicate_contact_phone') as error:
+        contacts.update_contact(A,ids['self'],'self',phone,actor_id=81,require_empty_phone=True)
+    assert (error.value.code, error.value.status) == ('duplicate_contact_phone', 409)
+    with native['factory']() as conn:
+        assert conn.execute("SELECT phone FROM saas_crm_native_contacts WHERE id=%s",
+                            (ids['self'],)).fetchone()['phone'] == ''
+        conn.execute("UPDATE saas_crm_native_contacts SET archived_at=now() WHERE id=%s", (ids['other'],))
+    # The other workspace still owns the same number on its separate contact.
     assert contacts.update_contact(A,ids['self'],'self',phone,actor_id=81,require_empty_phone=True)['phone']==phone
     assert contact_choices(A,81,phone,'')['contacts']==[{'id':ids['self'],'name':'self','existing':True}]
     with pytest.raises(CRMAccessError,match='phone_changed'):
         contacts.update_contact(A,ids['self'],'self','+12025550124',actor_id=81,require_empty_phone=True)
     with pytest.raises(TenantLinearError):
         contact_choices(A,82,phone,'self')
+
+
+def test_concurrent_normalized_phone_claims_resolve_to_exactly_one_contact(native):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier
+
+    at_start = Barrier(2, timeout=10)
+    phones = ('+994 50 555 01 09', '0505550109')
+
+    def claim(phone):
+        at_start.wait()
+        try:
+            row = contacts.create_contact(A, 'Concurrent contact', phone)
+            return ('created', str(row['id']))
+        except CRMAccessError as error:
+            assert error.status == 409
+            return (error.code, None)
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        results = list(pool.map(claim, phones))
+    assert sorted(outcome for outcome, _ in results) == ['created', 'duplicate_contact_phone']
+    with native['factory']() as conn:
+        rows = conn.execute("SELECT id FROM saas_crm_native_contacts WHERE tenant_id=%s AND phone=ANY(%s)",
+                            (A, list(phones))).fetchall()
+    assert [str(row['id']) for row in rows] == [ident for outcome, ident in results if outcome == 'created']
 
 
 def update(kind, ident):
