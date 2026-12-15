@@ -67,13 +67,13 @@ def _read_config(cur, tenant):
 def _connection(tenant,row):
     try:
         client = client_from_credential_row(tenant, row) if row else None
-        branch = identity(client.branch_id) if client else None
+        branch = identity(client.branch_id) if client and client.branch_id else None
     except (TenantPlatformError, TenantHotOrderError, CrmProviderError, TypeError):
         client = branch = None
-    if not client or not branch:
-        raise OrderErpError('BeinSystems ERP bağlantısını və filialı seçin.',409,'erp_not_connected')
+    if not client:
+        raise OrderErpError('BeinSystems ERP bağlantısını qoşun.',409,'erp_not_connected')
     # Only a digest of the encrypted credential is stored; it is not a bearer secret.
-    scope = hashlib.sha256(bytes(row['secrets'])+b'\x00'+client.base_url.encode()+b'\x00'+branch.encode()).hexdigest()
+    scope = hashlib.sha256(bytes(row['secrets'])+b'\x00'+client.base_url.encode()+b'\x00'+(branch or '').encode()).hexdigest()
     return client, branch, scope
 
 
@@ -89,7 +89,7 @@ def _order_state(cur, tenant, order, *, lock=False):
     return cur.fetchone()
 
 
-def _public(row, local_order, policy, configured, scope=None):
+def _public(row, local_order, policy, configured, scope=None, requires_warehouse=False):
     status = (row or {}).get('status') or 'local'
     if status=='sending' and not row.get('active_attempt'):
         status='unknown'
@@ -98,7 +98,7 @@ def _public(row, local_order, policy, configured, scope=None):
     may_export = (configured and row and same_connection and policy.can_edit(local_order)
                   and (status=='local' or status=='unknown' and row.get('retry_fresh') is True) and bool(row['lines']))
     return {'version': (row or {}).get('version',0), 'status':status,'configured':configured,
-            'connection_matches': bool(same_connection),'can_edit':bool(editable),'can_export':bool(may_export),
+            'requires_warehouse':requires_warehouse,'connection_matches': bool(same_connection),'can_edit':bool(editable),'can_export':bool(may_export),
             'retry_expired':bool(status=='unknown' and not row.get('retry_fresh')),
             'lines':(row or {}).get('lines') or [], 'customer_id':str((row or {}).get('customer_id') or ''),
             'customer_name':(row or {}).get('customer_name') or '', 'stock_name':(row or {}).get('stock_name') or '',
@@ -115,18 +115,35 @@ def detail(profile, order_id):
             local=_visible(cur,policy,ident)
             row=_order_state(cur,str(fresh['tenant_id']),ident)
             try:
-                _, _, scope=_config(cur,str(fresh['tenant_id']))
+                _, branch, scope=_config(cur,str(fresh['tenant_id']))
             except OrderErpError as error:
                 if error.code!='erp_not_connected':
                     raise
-                scope=None
-            return _public(row,local,policy,scope is not None, scope)
+                scope=branch=None
+            return _public(row,local,policy,scope is not None, scope, scope is not None and not branch)
+
+
+def _prepare_save_scope(profile, ident, stock):
+    with _connect() as conn:
+        ensure_hot_order_schema(conn)
+        with conn.cursor() as cur:
+            fresh,policy=current(cur,profile,action='update')
+            local=_visible(cur,policy,ident)
+            if not policy.can_edit(local):
+                raise OrderErpError('Bu sifarişi dəyişmək mümkün deyil.',409,'erp_order_locked')
+            client, branch, scope=_config(cur,str(fresh['tenant_id']))
+    if branch:
+        return branch, scope
+    # Revalidate the configuration at commit, without holding a DB lock
+    # while ERP resolves the selected warehouse.
+    return asyncio.run(_warehouse(client,stock)).get('branch_id'), scope
 
 
 def save(profile,data):
     version, ident = _expect_version(data), identity(data.get('order_id'))
     items = _lines(data.get('lines'))
     customer, stock = identity(data.get('customer_id')), identity(data.get('stock_id'))
+    order_branch, expected_scope = _prepare_save_scope(profile, ident, stock)
     with _connect() as conn:
         ensure_hot_order_schema(conn)
         with conn.cursor() as cur:
@@ -141,6 +158,9 @@ def save(profile,data):
             if row and row['status'] not in ('local','rejected'):
                 raise OrderErpError('ERP-yə göndərilən sifarişin məhsulları kilidlidir.',409,'erp_order_locked')
             _, branch, scope=_config(cur,tenant)
+            requires_warehouse = not branch
+            if scope != expected_scope:
+                raise OrderErpError('ERP bağlantısı dəyişib. Yenidən seçin.',409,'erp_connection_changed')
             cur.execute("""INSERT INTO saas_hot_order_erp(tenant_id,order_id,version,connection_scope,branch_id,
               customer_id,stock_id,customer_name,stock_name,lines,idempotency_key)
               VALUES(%s::uuid,%s::uuid,%s,%s,%s::uuid,%s::uuid,%s::uuid,%s,%s,%s::jsonb,%s::uuid)
@@ -149,9 +169,9 @@ def save(profile,data):
                 stock_id=EXCLUDED.stock_id,customer_name=EXCLUDED.customer_name,stock_name=EXCLUDED.stock_name,lines=EXCLUDED.lines,idempotency_key=EXCLUDED.idempotency_key,
                 status='local',frozen_body=NULL,attempt_id=NULL,attempted_at=NULL,first_attempt_at=NULL,had_uncertainty=FALSE,
                 provider_request_id=NULL,provider_error_code=NULL,updated_at=now()
-              RETURNING *""", (tenant,ident,version+1,scope,branch,customer,stock,_clean_name(data.get('customer_name')),
+              RETURNING *""", (tenant,ident,version+1,scope,order_branch,customer,stock,_clean_name(data.get('customer_name')),
                                _clean_name(data.get('stock_name')),json.dumps(items),str(uuid4())))
-            answer=_public(cur.fetchone(),local,policy,True,scope)
+            answer=_public(cur.fetchone(),local,policy,True,scope,requires_warehouse)
         conn.commit()
     return answer
 
@@ -171,6 +191,14 @@ def _catalog_row(kind, raw):
     if not name or raw.get('active') is False:
         return None
     result={'id':ident,'name':name}
+    if kind=='erp_stocks':
+        branch = raw.get('branch_id')
+        if branch:
+            try:
+                result['branch_id'] = identity(branch)
+            except TenantHotOrderError:
+                return None
+        result['branch_name'] = _clean_name(raw.get('branch_name'))
     if kind=='erp_catalog':
         branch=raw.get('branch_pricing')
         branch=branch if isinstance(branch,Mapping) else {}
@@ -193,6 +221,21 @@ def _catalog_row(kind, raw):
     return result
 
 
+async def _warehouse(client, stock):
+    try:
+        response = await client.request('GET', 'stocks/'+stock)
+    except CrmProviderError as exc:
+        raise OrderErpError('ERP anbarı əlçatan deyil.', 502, 'erp_provider_read_failed') from exc
+    result = _catalog_row('erp_stocks', response.get('data'))
+    if not result or result['id'] != stock:
+        raise OrderErpError('ERP anbarı əlçatan deyil.', 404, 'erp_provider_read_failed')
+    return result
+
+
+def _branch_param(branch):
+    return {'filter[branch_id]':branch} if branch else {}
+
+
 def _catalog_scope(profile, kind, order_id):
     with _connect() as conn:
         ensure_hot_order_schema(conn)
@@ -208,11 +251,14 @@ def _catalog_scope(profile, kind, order_id):
 
 async def catalog(profile, query):
     kind=query.get('relation')
+    stock = query.get('stock_id') if query.get('order_id') and kind in ('erp_catalog','erp_product') else None
     if kind=='erp_product':
         product_id=identity(query.get('product_id'))
         client,branch=await asyncio.to_thread(_catalog_scope,profile,kind,query.get('order_id'))
+        if stock and not branch:
+            branch = (await _warehouse(client, identity(stock))).get('branch_id')
         try:
-            response=await client.request('GET','products/'+product_id,params={'filter[branch_id]':branch})
+            response=await client.request('GET','products/'+product_id,params=_branch_param(branch))
         except CrmProviderError as error:
             raise OrderErpError('ERP məhsulu əlçatan deyil.',502,'erp_provider_read_failed') from error
         product=_catalog_row('erp_catalog',response.get('data'))
@@ -232,7 +278,9 @@ async def catalog(profile, query):
     if len(search)>100 or not 1<=page<=100000:
         raise OrderErpError('Axtarış parametrləri düzgün deyil.')
     client, branch=await asyncio.to_thread(_catalog_scope,profile,kind,query.get('order_id'))
-    params={'page':page,'per_page':25,'filter[branch_id]':branch}
+    if stock and not branch:
+        branch = (await _warehouse(client, identity(stock))).get('branch_id')
+    params={'page':page,'per_page':25,**_branch_param(branch)}
     if search:
         params[search_param]=search
     try:
@@ -271,10 +319,11 @@ def _begin(profile,data):
                 raise OrderErpError('ERP göndərişi hazırda əlçatan deyil.',409,'erp_order_locked')
             if row['status'] in ('unknown','sending') and row['retry_fresh'] is not True:
                 raise OrderErpError('ERP-də əvvəlki göndərişi yoxlayın.',409,'erp_retry_expired')
-            client,branch,scope=_config(cur,tenant)
-            if str(row['branch_id'])!=branch or row['connection_scope']!=scope:
+            _,_,scope=_config(cur,tenant)
+            if row['connection_scope']!=scope:
                 raise OrderErpError('ERP bağlantısı dəyişib. Əvvəlki sifarişi ERP-də yoxlayın.',409,'erp_connection_changed')
-            body=row['frozen_body'] or {'branch_id':branch,'customer_id':str(row['customer_id']),
+            order_branch = str(row['branch_id']) if row['branch_id'] else None
+            body=row['frozen_body'] or {**({'branch_id':order_branch} if order_branch else {}),'customer_id':str(row['customer_id']),
                 'stock_id':str(row['stock_id']),'state':'draft','items':[
                     {'product_id':line['product_id'],'quantity':_numeric_wire(line['quantity']),
                      'price':_numeric_wire(line['price'])} for line in row['lines']]}
@@ -318,8 +367,8 @@ def _send(profile,ticket):
             if (not row or str(row['attempt_id'])!=ticket['attempt'] or row['status']!='sending'
                     or not policy.can_edit(local)):
                 raise OrderErpError('ERP göndərişi artıq cari deyil.',409,'erp_order_locked')
-            client,branch,scope=_config(cur,tenant)
-            if ticket['scope']!=scope or ticket['body']['branch_id']!=branch:
+            client,_,scope=_config(cur,tenant)
+            if ticket['scope']!=scope or ticket['body'].get('branch_id') != (str(row['branch_id']) if row['branch_id'] else None):
                 raise OrderErpError('ERP bağlantısı dəyişib.',409,'erp_connection_changed')
             # A tenant/order/connection change cannot race past this short,
             # bounded provider write. The claim transaction is already durable.

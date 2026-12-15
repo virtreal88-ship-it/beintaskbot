@@ -84,3 +84,26 @@ class BeinIntegrationStoreTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def test_order_connection_discovers_locations_without_pipeline_scope():
+    import asyncio
+    from unittest.mock import AsyncMock
+    from tenant_bein_api import _locations, _location_result
+    from tenant_crm_provider import CrmProviderError
+
+    client = AsyncMock()
+    async def provider(verb, resource, *, params):
+        assert verb == 'GET' and params == {'page': 1, 'per_page': 25}
+        if resource == 'branches':
+            return {'data': [{'name': 'North'}, {'name': 'South'}]}
+        if resource == 'stocks':
+            return {'data': [{'name': 'Warehouse A'}, {'name': 'Warehouse B'},
+                             {'name': 'Inactive warehouse', 'active': False}]}
+        raise AssertionError(resource)
+    client.request.side_effect = provider
+    result = asyncio.run(_locations(client))
+    assert result == {'branches':['North','South'], 'stocks':['Warehouse A','Warehouse B']}
+    assert 'Warehouse B' in _location_result(result)
+    client.request.side_effect = CrmProviderError('denied',status=403)
+    assert asyncio.run(_locations(client)) == {'branches': None, 'stocks': None}

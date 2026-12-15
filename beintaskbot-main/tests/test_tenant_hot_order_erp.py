@@ -155,3 +155,54 @@ def test_old_unknown_send_cannot_repeat_past_local_retry_window(isolated):
         asyncio.run(erp.export(profile,command))
     assert exc.value.code=='erp_retry_expired'
     assert provider.await_count==1
+
+
+@pytest.mark.parametrize('branch_known', [True, False])
+def test_without_configured_branch_uses_authoritative_warehouse_or_omits_branch(isolated, branch_known):
+    db,profile,data,_,provider=isolated
+    branch = str(uuid4()) if branch_known else None
+    db.execute("""UPDATE saas_tenant_integrations SET metadata='{}'::jsonb
+      WHERE tenant_id=%s AND provider='beinsystems'""", (profile['tenant_id'],))
+    assert erp.detail(profile,data['order_id'])['requires_warehouse']
+    stock_id = data['stock_id']
+    product_id = data['lines'][0]['product_id']
+    warehouse = {'id':stock_id,'name':'Warehouse 2','branch_id':branch,'branch_name':'Branch 2'}
+    other = {'id':str(uuid4()),'name':'Warehouse 1','branch_id':str(uuid4()),'branch_name':'Branch 1'}
+    sent_id = str(uuid4())
+    provider.side_effect = [
+        {'data':[other,warehouse]},
+        {'data':warehouse},
+        {'data':[{'id':product_id,'name':'Item','resolved_price':'22'}]},
+        {'data':warehouse},
+        CrmProviderError('timed out',status=503),
+        {'data':{'id':sent_id,'name':'SO2','state':'draft'}},
+    ]
+    choices=asyncio.run(erp.catalog(profile,{'relation':'erp_stocks','order_id':data['order_id']}))
+    assert len(choices['stocks'])==2 and choices['stocks'][1]['branch_name']=='Branch 2'
+    assert 'filter[branch_id]' not in provider.await_args_list[0].kwargs['params']
+    page=asyncio.run(erp.catalog(profile,{'relation':'erp_catalog','order_id':data['order_id'],'stock_id':stock_id}))
+    assert page['products'][0]['price']=='22'
+    params=provider.await_args_list[2].kwargs['params']
+    assert params.get('filter[branch_id]')==branch
+    order=erp.save(profile,{**data,'branch_id':other['branch_id']})
+    assert order['requires_warehouse']
+    command={'order_id':data['order_id'],'expected_version':1}
+    assert asyncio.run(erp.export(profile,command))['status']=='unknown'
+    assert asyncio.run(erp.export(profile,command))['status']=='exported'
+    first,last=provider.await_args_list[-2:]
+    assert first==last
+    body=last.kwargs['json_body']
+    assert body['stock_id']==stock_id and body['customer_id']==data['customer_id'] and body['state']=='draft'
+    assert body.get('branch_id')==branch
+    assert ('branch_id' in body)==branch_known
+
+
+def test_warehouse_outside_scope_does_not_save_or_send(isolated):
+    db,profile,data,_,provider=isolated
+    db.execute("""UPDATE saas_tenant_integrations SET metadata='{}'::jsonb
+      WHERE tenant_id=%s AND provider='beinsystems'""", (profile['tenant_id'],))
+    provider.side_effect = CrmProviderError('not accessible',status=403)
+    with pytest.raises(erp.OrderErpError,match='anbarı'):
+        erp.save(profile,data)
+    assert erp.detail(profile,data['order_id'])['version']==0
+    assert provider.await_args.args==('GET','stocks/'+data['stock_id'])
