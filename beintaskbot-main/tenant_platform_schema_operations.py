@@ -1,6 +1,10 @@
 """Additive PostgreSQL migration slice; executed inside the shared transaction."""
 
 def migrate_operations_schema(cur) -> None:
+    from tenant_new_company_activity_store import migrate as migrate_new_company_activity
+    migrate_new_company_activity(cur)
+    from tenant_new_company_bell import migrate as migrate_new_company_bell
+    migrate_new_company_bell(cur)
     # Internal delivery checkpoint: never part of employee/workflow settings.
     cur.execute("""CREATE TABLE IF NOT EXISTS saas_owner_operational_alert_checkpoints (
       tenant_id UUID NOT NULL REFERENCES saas_tenants(id) ON DELETE CASCADE,

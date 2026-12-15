@@ -25,6 +25,10 @@ def batch(connection, receiver, *, direct_info=False, direct_work=False, direct_
         try:
             with connection() as conn, conn.cursor() as cur:
                 hooks=[]
+                from tenant_new_company_activity_store import enabled as focused_bell
+                if focused_bell(receiver.tenant_id):
+                    from tenant_new_company_bell import add_tiktok_incoming
+                    hooks.append(lambda c,e,r:add_tiktok_incoming(c,receiver,e,r))
                 if direct_info:
                     from tenant_zernio_direct_info import apply_projection,ready
                     if ready(cur):

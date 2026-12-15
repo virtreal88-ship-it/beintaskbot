@@ -432,6 +432,9 @@ def create_task(tenant_id,deal_id,text,responsible_id,*,due_at=None,created_by=N
                       {'origin':origin,'case_id':origin.get('id') if origin['kind']=='case' else None,
                        'assignee':assignee,'priority':priority})
             result=_row(cur,tenant_id,task_id)
+            if previous is None and result:
+                from tenant_new_company_activity_store import enqueue_crm_event
+                enqueue_crm_event(cur,tenant_id,'task',None,result,created=True)
             if actor_id is not None:
                 result['capabilities']=task_capabilities(TenantPolicy(_profiles(cur,tenant_id,company,[actor_id])[actor_id]),result,actor_id)
         conn.commit()
@@ -778,4 +781,6 @@ def maybe_create_stage_task(cur,tenant_id,deal,*,event_key):
     if created:
         audit(cur,tenant_id,None,str(created['id']),'task_created',
               {'origin':origin,'cause':'stage_rule','assignee':assignee})
+        from tenant_new_company_activity_store import enqueue_crm_event
+        enqueue_crm_event(cur,tenant_id,'task',None,created,created=True,event_version=event_key)
     return created

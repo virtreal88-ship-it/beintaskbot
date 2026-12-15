@@ -40,3 +40,9 @@ async def deliver_approval_notifications(bot, logger) -> None:
             await asyncio.to_thread(finish_delivery, item, status='unknown')
         else:
             await asyncio.to_thread(finish_delivery, item, status='delivered', message_id=result.message_id)
+    await deliver_new_company_activity(bot,logger)
+
+
+async def deliver_new_company_activity(bot, logger) -> None:
+    from tenant_new_company_activity_delivery import deliver
+    await deliver(bot, logger)

@@ -762,7 +762,8 @@ def _expand_one(cur, event: dict) -> bool:
         _cancel_event(cur, event['tenant_id'], event['id'], reconcile_pending=True)
         return False
     channels = _channels(owner, event['tenant_id'])
-    if 'internal' in channels:
+    from tenant_new_company_bell import allow_internal_risk
+    if 'internal' in channels and allow_internal_risk(cur,owner,event):
         event_key = 'proactive_risk:' + str(event['id'])
         cur.execute('''INSERT INTO saas_tenant_notifications
           (id,tenant_id,telegram_id,event_key,title,body,target_url)
