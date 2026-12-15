@@ -32,9 +32,9 @@ def _require_schema(conn):
             raise ContactsDirectoryError('contacts_unavailable', 503)
 
 
-def _current_policy(cur, tenant, actor):
+def _current_policy(cur, tenant, actor, *, lock=True):
     from tenant_scoped_access_store import read_access_profile
-    profile = read_access_profile(cur, tenant, actor, lock=True)
+    profile = read_access_profile(cur, tenant, actor, lock=lock)
     if profile is None:
         raise ContactsDirectoryError('contacts_forbidden', 403)
     return TenantPolicy(native_policy_profile(profile))
@@ -85,6 +85,32 @@ def directory(profile, **query):
                 raise ContactsDirectoryError('contacts_unavailable', 503) from None
 
 
+def save_source_preference(profile, source):
+    """Save one explicit UI preference, never a permission or a company-wide setting."""
+    if not isinstance(source, str) or source not in {'native', 'kommo', 'all'}:
+        raise ContactsDirectoryError('contacts_invalid_query')
+    tenant, actor = str(profile['tenant_id']), int(profile['telegram_id'])
+    from tenant_dialog_view_preferences import _save_member_preference
+    with _connect() as conn:
+        with conn.cursor() as cur:
+            cur.execute("""SELECT 1 FROM saas_tenant_members
+                WHERE tenant_id=%s::uuid AND telegram_id=%s AND active FOR SHARE""",
+                (tenant, actor))
+            if not cur.fetchone():
+                raise ContactsDirectoryError('contacts_forbidden', 403)
+            # The preference does not grant access. The next listing still
+            # checks actual permissions; avoid two readers upgrading a shared
+            # lock on the same workflow row.
+            policy = _current_policy(cur, tenant, actor, lock=False)
+            native = policy.allows_action('customers', 'view')
+            external = bool(policy.can_read_legacy_crm('customers') and policy.pipeline_scope())
+            if not {'native': native, 'kommo': external, 'all': native or external}[source]:
+                raise ContactsDirectoryError('contacts_forbidden', 403)
+            _save_member_preference(cur, tenant, actor, 'contacts_source', source)
+        conn.commit()
+    return {'source': source}
+
+
 def _directory_snapshot(profile, *, source=None, search='', limit=50, offset=0, row_key='', legacy_deal_id=''):
     """Return one authorized page/count snapshot, without provider operations."""
     source, needle, limit, offset = _parameters(source, search, limit, offset, row_key, legacy_deal_id)
@@ -103,9 +129,11 @@ def _directory_snapshot(profile, *, source=None, search='', limit=50, offset=0, 
             native_allowed = policy.allows_action('customers', 'view')
             scope = policy.pipeline_scope()
             external_allowed = bool(policy.can_read_legacy_crm('customers') and scope)
-            selected = source or ('kommo' if lookup else 'native' if native_allowed else 'kommo')
             allowed = {'native': native_allowed, 'kommo': external_allowed,
                        'all': native_allowed or external_allowed}
+            saved = policy.member_settings.get('contacts_source')
+            preferred = saved if not lookup and isinstance(saved, str) and allowed.get(saved) else None
+            selected = source or preferred or ('kommo' if lookup else 'native' if native_allowed else 'kommo')
             if not allowed[selected]:
                 raise ContactsDirectoryError('contacts_forbidden', 403)
             where, scoped_args = deal_filters(tenant_id=tenant, scope=scope if external_allowed else [])
@@ -192,7 +220,7 @@ def _directory_snapshot(profile, *, source=None, search='', limit=50, offset=0, 
                 if include_native:
                     native_where, native_args = scoped_sql(policy.profile, 'customers', 'view', 'c')
                     columns, column_args = action_columns(policy.profile, 'customers', 'c')
-                    companies, company_args = contact_company_sql(cur, policy.profile, 'c')
+                    companies, company_args = contact_company_sql(cur, policy.profile, 'c', include_memberships=True)
                     badge, badge_args = badge_join(policy.profile, 'c.tenant_id', companies, company_args)
                     sources_sql.append(f'''SELECT 'native:'||c.id::text AS key,'native_contact'::text AS kind,
                       'native'::text AS source,c.id,c.display_name,c.phone,c.email,c.company_id,

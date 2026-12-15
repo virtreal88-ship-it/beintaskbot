@@ -1047,3 +1047,21 @@ def test_actual_contacts_directory_app_uses_current_cookie_postgres_and_cached_h
         thread.join(10)
         loop.close()
         assert not thread.is_alive()
+
+
+def test_source_preference_persists_per_actor_workspace_without_creating_record(directory):
+    f = directory
+    async def scenario():
+        async with TestClient(TestServer(_app(f))) as http:
+            cookie_a, cookie_b = (f['session'].issue(tenant, 88) for tenant in (A, B))
+            context = {'expected_tenant_id': A, 'expected_user_id': '88'}
+            payload = {'action':'set_source_preference','source':'all'}
+            status, response = await _post(http, cookie_a, payload, query=context)
+            assert status == 200 and response['source'] == 'all', response
+            assert (await _get(http, cookie_a))[1]['source'] == 'all'
+            assert (await _get(http, cookie_a, source='native'))[1]['source'] == 'native'
+            assert (await _get(http, cookie_b))[1]['source'] == 'native'
+            assert (await _get(http, f['session'].issue(A, 11)))[1]['source'] == 'native'
+            assert (await _post(http, cookie_b, payload, query=context))[0] == 409
+            assert (await _post(http, cookie_a, payload))[0] == 400
+    asyncio.run(scenario())
