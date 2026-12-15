@@ -175,6 +175,7 @@ async function verifyOwnerOverview(){
  channel.value='';channel.onchange();await tick();await tick();
  assert(companyAge.disabled);
  assert(!calls.filter(c=>c.url.pathname.endsWith('/dialogs')).at(-1).url.searchParams.has('company_age'));
+ Object.defineProperty(d,'hidden',{configurable:true,value:false});
  d.querySelector('#view-dialogs').classList.add('active');
  const setSource=(name)=>{const node=d.querySelector('[data-source-filter="'+name+'"]');node.checked=true;node.dispatchEvent(new w.Event('change',{bubbles:true}));};
  setSource('connect');await tick();await tick();
@@ -184,6 +185,8 @@ async function verifyOwnerOverview(){
  assert.deepEqual({source:tiktokMounts.at(-1).source,age:tiktokMounts.at(-1).options.companyAge},{source:'zernio-source',age:'old'});
  setSource('');await tick();await tick();
  d.querySelector('#view-dialogs').classList.remove('active');
+ delete d.hidden;
+ delete w.tenantZernioTrial;
  companyAge.value='all';channel.value='connect:a';channel.onchange();await tick();await tick();
  d.querySelector('#operatorFiltersToggle').click();await tick();
  const mine=d.querySelector('#operatorColleague');
