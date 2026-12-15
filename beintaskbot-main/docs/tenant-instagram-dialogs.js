@@ -124,6 +124,8 @@
       button.innerHTML=op.dialogRowContent({name:row.title,source:'instagram',identityText:row.username?'@'+row.username:'Instagram',
         timeText:op.formatDialogListTime(at),avatar:avatar.innerHTML,lifecycle:op.cardLifecycleBadge({lifecycle_enabled:!!row.work,lifecycle:row.work}),unread:row.unread,
         sourceLabel:row.pending?labels()[0]:'Instagram',preview:row.preview,needsEmployee:row.needs_employee===true});
+      const companyBadge=window.tenantCompanyPriorityBadge?.(row.new_companies)||'';
+      if(companyBadge)button.insertAdjacentHTML('beforeend',companyBadge);
       button.onclick=()=>open(ctx,row);ctx.buttons.set(row.id,{key,button});
       if(button.parentNode!==host)host.append(button);
     }
@@ -292,6 +294,13 @@
       }
       if(!current(view))return;
       if(page.work?.source_revision!==revision){removeStaleView(view);return;}
+      if(view.companyPriority){
+        const badge=window.tenantCompanyPriorityBadge?.(page.new_companies)||'';
+        if(view.companyPriority.dataset.markup!==badge){
+          view.companyPriority.innerHTML=badge;view.companyPriority.dataset.markup=badge;
+        }
+        view.companyPriority.hidden=!badge;
+      }
       if(view.work&&page.work.revision<view.work.revision)return;
       view.panelButton.disabled=page.read_only===true;
       if(view.panelButton.disabled&&view.panel.open)view.panel.close();
@@ -360,6 +369,8 @@
     };header.prepend(back);
     const heading=header.querySelector('.operator-conversation-head-copy'),meta=heading.querySelector('[data-header-meta]');
     view.accountLabel=meta.querySelector('.operator-client-source');view.lifecycle=el('small','operator-agent-label');meta.append(view.lifecycle);
+    view.companyPriority=el('span');view.companyPriority.hidden=true;
+    view.companyPriority.dataset.instagramCompanyPriority='';meta.append(view.companyPriority);
     const secondary=el('div','operator-dialog-head-secondary');secondary.innerHTML=op.headerActionMenu('');heading.append(secondary);
     const menuItems=secondary.querySelector('[role=menu]'),templates=el('div');templates.dataset.dialogTemplateMenu='';
     view.menu=el('div');menuItems.append(view.menu,templates);
