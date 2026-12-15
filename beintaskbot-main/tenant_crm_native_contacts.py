@@ -65,7 +65,7 @@ def get_contact(tenant_id: str, contact_id: str, *, actor_id=None, section=None,
             where, params = scoped_sql(profile, 'customers', 'view', 'c')
             columns, action_params = action_columns(profile, 'customers', 'c')
             from tenant_new_company_priority import badge_join, contact_company_sql, priority_order
-            companies, company_args = contact_company_sql(cur, profile, 'c', contact_id=_valid_id(contact_id))
+            companies, company_args = contact_company_sql(cur, profile, 'c', contact_id=_valid_id(contact_id), include_memberships=True)
             badge, badge_args = badge_join(profile, 'c.tenant_id', companies, company_args)
             cur.execute(f"""SELECT c.id, c.display_name, c.phone, c.email, c.company_id,
                 co.name AS company_name, c.created_at, c.updated_at, priority.companies AS new_companies {columns}
@@ -170,7 +170,7 @@ def list_contacts(tenant_id: str, search: str = '', limit: int = 50, *, actor_id
             where, params = scoped_sql(profile, 'customers', 'view', 'c')
             columns, action_params = action_columns(profile, 'customers', 'c')
             from tenant_new_company_priority import badge_join, contact_company_sql, priority_order
-            companies, company_args = contact_company_sql(cur, profile, 'c')
+            companies, company_args = contact_company_sql(cur, profile, 'c', include_memberships=True)
             badge, badge_args = badge_join(profile, 'c.tenant_id', companies, company_args)
             cur.execute(f"""SELECT c.id, c.display_name, c.phone, c.email, c.company_id,
                 co.name AS company_name, c.created_at, c.updated_at, priority.companies AS new_companies {columns}
