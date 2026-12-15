@@ -174,19 +174,25 @@ def update(cur,profile,scope,params,env):
     try:
         action = "update" if linked else "create"
         access = current_access(cur,scope.tenant_id,actor,"customers",action)
+        from tenant_crm_phone_identity import lock_phone_identity, require_phone_available
+        variants = lock_phone_identity(cur, scope.tenant_id, native_phone)
         if linked:
             row = locked_resource(cur,access,"customers",action,"saas_crm_native_contacts",
                                   scope.tenant_id,linked["id"])
             if not row:
                 raise CRMAccessError()
             if row["phone"] != native_phone:
+                require_phone_available(cur, scope.tenant_id, variants, linked["id"])
                 cur.execute("""UPDATE saas_crm_native_contacts SET phone=%s,updated_at=clock_timestamp()
                     WHERE tenant_id=%s::uuid AND id=%s::uuid""",(native_phone,scope.tenant_id,linked["id"]))
                 changed_native = True
         else:
             authorize_create(cur,access,"customers",scope.tenant_id,actor)
+            require_phone_available(cur, scope.tenant_id, variants)
             _create_link(cur,route,native_phone,None,actor)
     except CRMAccessError as e:
+        if e.code == 'duplicate_contact_phone':
+            raise TenantLinearError(e.code, 409) from e
         raise TenantLinearError("contact_permission_denied",403) from e
     if current and current["manual_phone"]==phone and not changed_native:
         return _public(current,True)

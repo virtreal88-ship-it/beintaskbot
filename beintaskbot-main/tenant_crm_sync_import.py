@@ -48,6 +48,8 @@ def _link_by_internal(cur,tenant,entity,internal):
 
 def _contact(cur,tenant,external,raw,fields,base_time,observation=None):
     name=str(raw.get('name') or '').strip()[:180]; phone=kommo_phone(raw); email=_email(raw)
+    from tenant_crm_phone_identity import lock_phone_identity, phone_used_by_other
+    variants = lock_phone_identity(cur, tenant, phone) if 'phone' in fields else ()
     link=_link_by_external(cur,tenant,'contact',external)
     internal=str(link['internal_id']) if link else ''
     if internal:
@@ -59,8 +61,9 @@ def _contact(cur,tenant,external,raw,fields,base_time,observation=None):
         # names alone are never used to merge people.
         cur.execute('''SELECT id,display_name,phone,email,updated_at,archived_at FROM saas_crm_native_contacts
           WHERE tenant_id=%s::uuid AND archived_at IS NULL AND
-            ((%s<>'' AND lower(email)=lower(%s)) OR (%s<>'' AND regexp_replace(phone,'[^0-9]','','g')=regexp_replace(%s,'[^0-9]','','g')))
-          ORDER BY id LIMIT 2 FOR UPDATE''',(tenant,email,email,phone,phone)); rows=cur.fetchall()
+            ((%s<>'' AND lower(email)=lower(%s)) OR
+             (phone<>'' AND regexp_replace(phone,'[^0-9]','','g')=ANY(%s::text[])))
+          ORDER BY id LIMIT 2 FOR UPDATE''',(tenant,email,email,list(variants))); rows=cur.fetchall()
         if len(rows)>1:
             _record_conflict(cur,tenant,'contact',external,'ambiguous_local_identity');return None
         local=rows[0] if rows else None
@@ -68,6 +71,11 @@ def _contact(cur,tenant,external,raw,fields,base_time,observation=None):
         existing=_link_by_internal(cur,tenant,'contact',str(local['id']))
         if existing and str(existing['external_id'])!=str(external):
             _record_conflict(cur,tenant,'contact',external,'identity_mapping_conflict',str(local['id']));return None
+    if ('phone' in fields and (not local or local.get('phone') != phone)
+            and phone_used_by_other(cur, tenant, variants, str(local['id']) if local else None)):
+        _record_conflict(cur,tenant,'contact',external,'duplicate_contact_phone',
+                         str(local['id']) if local else None)
+        return None
     external_time=_when(raw.get('updated_at')); baseline=(link or {}).get('last_synced_at') or base_time
     if local and baseline and external_time and local.get('updated_at') and local['updated_at']>baseline and external_time>baseline:
         _record_conflict(cur,tenant,'contact',external,'both_sides_changed',str(local['id']));

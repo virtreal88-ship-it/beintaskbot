@@ -386,6 +386,29 @@ def test_status_only_projection_keeps_company_identity_private(monkeypatch):
     assert 'FALSE AS can_show_company' in cur.execute.call_args.args[0].replace('(FALSE)', 'FALSE')
 
 
+def test_phone_identity_is_unique_inside_workspace_but_not_across_workspaces(company_db):
+    from tenant_crm_native_access import CRMAccessError
+    from tenant_crm_native_contacts import update_contact
+
+    first = create_contact(A, 'Original', '+994505550123')
+    other = create_contact(A, 'Different contact', '+994515550123')
+    with pytest.raises(CRMAccessError, match='duplicate_contact_phone'):
+        create_contact(A, 'Duplicate', '(050) 555-01-23')
+    with pytest.raises(CRMAccessError, match='duplicate_contact_phone'):
+        update_contact(A, other['id'], 'Different contact', '00994505550123')
+    updated = update_contact(A, first['id'], 'Original display', '050 555 01 23')
+    assert str(updated['id']) == str(first['id'])
+    company_db.execute('''INSERT INTO saas_crm_native_contact_identities
+        (tenant_id,identity_type,identity_value,contact_id) VALUES(%s,'whatsapp_phone','994505550123',%s)''',
+        (A, first['id']))
+    company_db.commit()
+    update_contact(A, first['id'], 'New display number', '+994557770123')
+    with pytest.raises(CRMAccessError, match='duplicate_contact_phone'):
+        create_contact(A, 'Cannot take the verified WhatsApp identity', '50 555 01 23')
+    independent = create_contact(B, 'Other workspace', '994505550123')
+    assert independent['id'] != first['id']
+
+
 def test_customer_badge_sees_secondary_company_without_opening_dialog(company_db, monkeypatch):
     import tenant_crm_contact_listing
     monkeypatch.setattr(tenant_crm_contact_listing, "_connect", lambda: company_db)

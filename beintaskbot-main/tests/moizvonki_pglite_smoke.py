@@ -75,6 +75,15 @@ def run(cur):
     cur.execute("""CREATE INDEX fixture_native_phone
         ON saas_crm_native_contacts(tenant_id,regexp_replace(phone,'[^0-9]','','g'),id)
         WHERE archived_at IS NULL AND phone<>''""")
+    cur.execute("""CREATE TABLE saas_crm_native_contact_identities (
+        tenant_id uuid NOT NULL,
+        identity_type text NOT NULL,
+        identity_value text NOT NULL,
+        contact_id uuid NOT NULL,
+        PRIMARY KEY(tenant_id,identity_type,identity_value),
+        FOREIGN KEY(tenant_id,contact_id) REFERENCES saas_crm_native_contacts(tenant_id,id)
+            ON DELETE CASCADE
+    )""")
     migrate(cur)
     migrate(cur)
     tenant_a, tenant_b, contact_a, contact_b, connection, other_connection, duplicate = [str(uuid4()) for _ in range(7)]
@@ -146,6 +155,16 @@ def run(cur):
     cur.execute("DELETE FROM saas_crm_native_contacts WHERE id=%s::uuid", (duplicate,))
     older = put(tenant_a, fixture(external_id="delayed-older", occurred_at=NOW - timedelta(days=1)))
     assert older["matched"]
+
+    # A verified WhatsApp linkage preserves the canonical contact after a display-phone edit.
+    cur.execute("""INSERT INTO saas_crm_native_contact_identities
+        (tenant_id,identity_type,identity_value,contact_id)
+        VALUES (%s::uuid,'whatsapp_phone','994501234567',%s::uuid)""", (tenant_a, contact_a))
+    cur.execute("UPDATE saas_crm_native_contacts SET phone='+994501777777' WHERE id=%s::uuid", (contact_a,))
+    historical_identity = put(tenant_a, fixture(external_id="verified-phone-after-display-edit"), create=True)
+    cur.execute("SELECT contact_id FROM saas_moizvonki_calls WHERE id=%s::uuid", (historical_identity["id"],))
+    assert str(cur.fetchone()["contact_id"]) == contact_a
+    cur.execute("DELETE FROM saas_moizvonki_calls WHERE id=%s::uuid", (historical_identity["id"],))
 
     # The role service itself is outside this store; enforce its call in unit
     # tests. This exercises the SQL-backed bounded and tenant-specific read.

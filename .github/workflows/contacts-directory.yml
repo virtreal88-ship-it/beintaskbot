@@ -90,6 +90,7 @@ jobs:
           tests/test_tenant_zernio_dialog_read.py
           tests/test_crm_native_api.py
           tests/test_crm_native_contacts.py
+          tests/test_crm_phone_identity.py
           tests/test_crm_native_deal_api.py
           tests/test_crm_native_companies.py
           tests/test_new_company_priority.py tests/test_dialog_company_status.py

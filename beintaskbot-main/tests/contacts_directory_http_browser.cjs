@@ -465,6 +465,16 @@ assert(origin && mode && actor && nativeId, 'Required isolated HTTP fixture is m
         await page.locator('#nativeContactEmail').fill('browser-isolated@native.example');
         await page.waitForFunction(()=>!document.querySelector('#nativeContactForm [type=submit]').disabled);
         const newId=await page.locator('#nativeContactId').inputValue();
+        await page.locator('#nativeContactPhone').fill('050 111 00 01');
+        const beforeDuplicate=writes.length;
+        await page.locator('#nativeEntityCard [data-contact-save]:visible').click();
+        await page.locator('#nativeContactModalError').filter({hasText:'Контакт с таким номером уже есть'}).waitFor();
+        assert.equal(await page.locator('#nativeContactPhone').inputValue(),'050 111 00 01');
+        assert.equal(await page.locator('#nativeContactPhone').evaluate(node=>node.readOnly),false);
+        assert.equal(writes.length,beforeDuplicate+1);
+        assert.equal(writes.at(-1).path,'/api/platform/crm/native/contacts');
+        writes.splice(beforeDuplicate);
+        await page.locator('#nativeContactPhone').fill('+994501870123');
         await control('malformed-write');
         await page.locator('#nativeEntityCard [data-contact-save]:visible').click();
         await page.locator('#contactsCheckSave').waitFor();

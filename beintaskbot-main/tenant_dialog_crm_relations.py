@@ -720,10 +720,9 @@ def save_contact(profile, data):
                     raise TenantLinearError('Укажите имя нового контакта.')
                 create_profile=current_access(cur,tenant,actor,'customers','create')
                 authorize_create(cur,create_profile,'customers',tenant,actor)
-                cur.execute("""SELECT id FROM saas_crm_native_contacts WHERE tenant_id=%s::uuid
-                  AND archived_at IS NULL AND regexp_replace(phone,'[^0-9]','','g')=ANY(%s::text[]) LIMIT 2""",
-                  (tenant,numbers))
-                if cur.fetchall():
+                from tenant_crm_phone_identity import lock_phone_identity, phone_used_by_other
+                variants = lock_phone_identity(cur, tenant, canonical)
+                if phone_used_by_other(cur, tenant, variants):
                     raise TenantLinearError('По этому номеру уже есть контакт. Выберите его из списка.',409)
                 ident=str(uuid.uuid4())
                 name,phone,email=contact_fields(name,canonical,'')
