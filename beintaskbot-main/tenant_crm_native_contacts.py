@@ -7,6 +7,7 @@ from tenant_platform_core import _connect, _ensure_schema
 from tenant_policy import TenantPolicy
 from tenant_scoped_access import scoped_access_enabled
 from tenant_crm_scalar_store import lock_admission, queue_edit, managed
+from tenant_crm_phone_identity import lock_phone_identity, require_phone_available
 from tenant_crm_native_access import current_access, scoped_sql, authorize_create, locked_resource, action_columns, public_row, CRMAccessError, require_local_relation
 
 
@@ -36,6 +37,7 @@ def create_contact(tenant_id: str, name: str, phone: str = '', email: str = '', 
             lock_admission(cur, tenant_id, actor_id)
             profile = current_access(cur, tenant_id, actor_id, 'customers', 'create')
             authorize_create(cur, profile, 'customers', tenant_id, actor_id)
+            require_phone_available(cur, tenant_id, lock_phone_identity(cur, tenant_id, phone), ident)
             cur.execute("""INSERT INTO saas_crm_native_contacts
                 (id, tenant_id, display_name, phone, email, access_responsible_id)
                 VALUES (%s::uuid,%s::uuid,%s,%s,%s,%s)
@@ -195,6 +197,7 @@ def update_contact(tenant_id: str, contact_id: str, name: str, phone: str = '', 
                 lock_card(cur, tenant_id, 'contact', ident)
             lock_admission(cur, tenant_id, actor_id)
             profile = current_access(cur, tenant_id, actor_id, 'customers', 'update')
+            variants = lock_phone_identity(cur, tenant_id, phone)
             previous = None
             if actor_id is not None:
                 previous = locked_resource(cur, profile, 'customers', 'update',
@@ -208,6 +211,8 @@ def update_contact(tenant_id: str, contact_id: str, name: str, phone: str = '', 
                 row['sync'] = queue_edit(cur, tenant_id, actor_id, profile, 'contact', row, previous)
                 conn.commit()
                 return row
+            if not previous or previous['phone'] != phone:
+                require_phone_available(cur, tenant_id, variants, ident)
             stamp_sql = 'clock_timestamp()' if managed(profile, 'contact') else 'now()'
             cur.execute(f"""UPDATE saas_crm_native_contacts
                 SET display_name=%s, phone=%s, email=%s, updated_at={stamp_sql}
@@ -403,11 +408,8 @@ def upsert_whatsapp_contact(cur, tenant_id: str, channel_id: str, conversation_i
         # Adopt a pre-existing contact only when the number identifies exactly
         # one active row. A shared number is evidence for candidate discovery,
         # not proof that the first matching contact owns this conversation.
-        labels = [number]
-        if not adopt_by_phone:
-            labels.append('00' + number)
-            if len(number) == 12 and number.startswith('994'):
-                labels.extend([number[3:], '0' + number[3:]])
+        from tenant_crm_phone_identity import phone_variants
+        labels = list(phone_variants('+' + number)) or [number]
         cur.execute("""SELECT id,display_name,phone,email FROM saas_crm_native_contacts
             WHERE tenant_id=%s::uuid AND archived_at IS NULL
               AND regexp_replace(phone,'[^0-9]','','g')=ANY(%s::text[])

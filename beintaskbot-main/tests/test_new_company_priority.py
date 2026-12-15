@@ -384,3 +384,19 @@ def test_status_only_projection_keeps_company_identity_private(monkeypatch):
         route: [{'id': 'new-company-status', 'name': '', 'expires_on': '2027-01-01'}],
     }
     assert 'FALSE AS can_show_company' in cur.execute.call_args.args[0].replace('(FALSE)', 'FALSE')
+
+
+def test_phone_identity_is_unique_inside_workspace_but_not_across_workspaces(company_db):
+    from tenant_crm_native_access import CRMAccessError
+    from tenant_crm_native_contacts import update_contact
+
+    first = create_contact(A, 'Original', '+994505550123')
+    other = create_contact(A, 'Different contact', '+994515550123')
+    with pytest.raises(CRMAccessError, match='duplicate_contact_phone'):
+        create_contact(A, 'Duplicate', '(050) 555-01-23')
+    with pytest.raises(CRMAccessError, match='duplicate_contact_phone'):
+        update_contact(A, other['id'], 'Different contact', '00994505550123')
+    updated = update_contact(A, first['id'], 'Original display', '050 555 01 23')
+    assert str(updated['id']) == str(first['id'])
+    independent = create_contact(B, 'Other workspace', '994505550123')
+    assert independent['id'] != first['id']
