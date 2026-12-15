@@ -77,6 +77,15 @@ def pilot():
         return None
 
 
+def integration_card_available(profile):
+    # Only the configured workspace owner sees this server-managed card. Do
+    # not make outbound requests or place connection settings in /me.
+    if profile.get('role') != 'owner':
+        return False
+    cfg = pilot()
+    return bool(cfg and cfg.tenant == str(profile.get('tenant_id')))
+
+
 def actionable_contact(cur, cfg, actor, route):
     from tenant_crm_native_access import current_access, locked_resource, CRMAccessError
     from tenant_dialog_crm_relations import _saved_dialog_contact

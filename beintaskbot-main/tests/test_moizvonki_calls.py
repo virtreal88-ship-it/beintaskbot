@@ -95,7 +95,9 @@ class EventTests(TestCase):
         self.assertTrue(result["matched"])
         select, args = next((sql, args) for sql, args in cur.calls if "regexp_replace" in sql)
         self.assertIn("tenant_id=%s::uuid", select)
-        self.assertEqual(args, (TENANT, ["994501234567", "00994501234567", "0501234567", '501234567']))
+        self.assertIn("i.identity_type='whatsapp_phone'", select)
+        self.assertEqual(args, (TENANT, ["994501234567", "00994501234567", "0501234567", "501234567"],
+                                "994501234567"))
         self.assertEqual(cur.calls[-1][1][4], CONTACT)
 
     def test_ambiguous_or_unknown_number_stays_unmatched(self):

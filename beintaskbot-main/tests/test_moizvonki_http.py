@@ -2,7 +2,7 @@ import json
 import logging
 import os
 import time
-from unittest import mock
+from unittest import TestCase, mock
 from uuid import uuid4
 
 from aiohttp import web
@@ -127,3 +127,18 @@ class HttpTests(AioHTTPTestCase):
             self.assertEqual(r.status,200)
             self.assertEqual(provider.await_args.args[0].username,'admin@example.org')
             stored.assert_called_once()
+
+
+class IntegrationCardTests(TestCase):
+    def test_integration_card_visible_only_to_configured_workspace_owner(self):
+        from types import SimpleNamespace
+        from tenant_moizvonki_crm import integration_card_available
+
+        configured = SimpleNamespace(tenant="workspace-a")
+        with mock.patch("tenant_moizvonki_crm.pilot", return_value=configured) as read:
+            assert not integration_card_available({"role": "operator", "tenant_id": "workspace-a"})
+            read.assert_not_called()
+            assert integration_card_available({"role": "owner", "tenant_id": "workspace-a"})
+            assert not integration_card_available({"role": "owner", "tenant_id": "workspace-b"})
+        with mock.patch("tenant_moizvonki_crm.pilot", return_value=None):
+            assert not integration_card_available({"role": "owner", "tenant_id": "workspace-a"})

@@ -143,7 +143,20 @@ const permissionLabels = {
     ]),
   ),
 };
+const moizvonkiCardCopy = {
+  ru: {ready:"Настроено", details:"Подробнее", body:"Звонки автоматически сохраняются в карточке клиента и попадают в диалог сотрудника, когда он связан с клиентом. Запись клиенту не отправляется.", mode:"Подключение управляется на сервере. Эта карточка не изменяет настройки."},
+  az: {ready:"Quraşdırılıb", details:"Ətraflı", body:"Zənglər avtomatik olaraq müştəri kartında saxlanılır və əlaqəli əməkdaş dialoqunda görünür. Yazı müştəriyə göndərilmir.", mode:"Bağlantı serverdə idarə olunur. Bu kart ayarları dəyişmir."},
+  en: {ready:"Configured", details:"Details", body:"Calls are saved to the customer card and appear in the staff member’s linked conversation. Recordings are not sent to customers.", mode:"This connection is managed on the server. This card does not change settings."},
+};
 const integrationCatalog = [
+  {
+    id: "moizvonki", name: "Мои Звонки", mark: "MZ", color: "#248572",
+    copy: {
+      ru: {category:"Телефония", description:"История звонков и записи в BeinOne."},
+      az: {category:"Telefoniya", description:"BeinOne-da zəng tarixçəsi və səs yazıları."},
+      en: {category:"Telephony", description:"Call history and recordings in BeinOne."},
+    },
+  },
   {
     id: "instagram", name: "Instagram", mark: "IG", color: "#a43d72",
     copy: {
@@ -1964,7 +1977,10 @@ function IntegrationMarketplace() {
   const tx = (key) => localeCopy[language]?.[key] || localeCopy.en[key];
   const visibleProviders = new Set((profile?.integrations || []).map((row) => row.provider));
   const hasZernioTikTok = profile?.capabilities?.tiktok_zernio_read?.dialogs === true;
+  const moizvonkiConfigured = profile?.member?.role === "owner" && profile?.capabilities?.moizvonki_integration_card === true;
+  const moizvonki = moizvonkiCardCopy[language] || moizvonkiCardCopy.en;
   const items = integrationCatalog
+    .filter(item => item.id !== "moizvonki" || moizvonkiConfigured)
     .filter(item => item.id !== "instagram" || profile?.capabilities?.instagram_gateway === true)
     .filter((item) => !item.privateProvider || visibleProviders.has(item.id))
     .map((item) => ({
@@ -1977,7 +1993,7 @@ function IntegrationMarketplace() {
   const managementTab = tab === "sync" ? "settings" : tab;
   useEffect(() => {
     if (
-      !selected || ["whatsapp", "tiktok", "instagram"].includes(selected.id) ||
+      !selected || ["whatsapp", "tiktok", "instagram","moizvonki"].includes(selected.id) ||
       (managementTab !== "settings" && !window.tenantSharedIntegrations?.scoped(profile, selected.id)) ||
       (selected.id === "connect" && !owner && !window.tenantSharedIntegrations?.scoped(profile, selected.id))
     )
@@ -2142,7 +2158,7 @@ function IntegrationMarketplace() {
         gap="4"
       >
         {rows.map((item) => {
-          const itemState = details[item.id] || {};
+          const itemState = item.id === "moizvonki" ? {connected:moizvonkiConfigured} : details[item.id] || {};
           return (
             <Card.Root
               key={item.id}
@@ -2200,7 +2216,7 @@ function IntegrationMarketplace() {
                       bg={itemState.connected ? "green.500" : "orange.400"}
                     />
                     <Text color="app.muted" fontSize="xs" fontWeight="650">
-                      {["tiktok","instagram"].includes(item.id) ? ({ru:"Источник диалогов",az:"Dialoq mənbəyi",en:"Dialog source"}[language] || "Dialog source") : itemState.connected
+                      {item.id === "moizvonki" ? moizvonki.ready : ["tiktok","instagram"].includes(item.id) ? ({ru:"Источник диалогов",az:"Dialoq mənbəyi",en:"Dialog source"}[language] || "Dialog source") : itemState.connected
                         ? tx("connected")
                         : item.id === "connect" && !owner
                           ? tx("noData")
@@ -2214,7 +2230,7 @@ function IntegrationMarketplace() {
                     variant={itemState.connected ? "outline" : "solid"}
                     onClick={() => choose(item)}
                   >
-                    {item.id === "tiktok"
+                    {item.id === "moizvonki" ? moizvonki.details : item.id === "tiktok"
                       ? ({ru:"Подробнее", az:"Ətraflı", en:"Details"}[language] || "Details")
                       : itemState.connected || ["connect","tiktok","instagram"].includes(item.id)
                       ? tx("manage")
@@ -2260,7 +2276,7 @@ function IntegrationMarketplace() {
                           {selected.description}
                         </Dialog.Description>}
                       </Box>
-                      {["tiktok","instagram"].includes(selected.id) ? null : selected.id === "beinsystems_operator" ? <Box id="operatorConnectionStatusHost" minW="0" maxW="full" /> : <StatusBadge tone={state.connected ? "green" : "orange"}>
+                      {selected.id === "moizvonki" ? <StatusBadge tone="green">{moizvonki.ready}</StatusBadge> : ["tiktok","instagram"].includes(selected.id) ? null : selected.id === "beinsystems_operator" ? <Box id="operatorConnectionStatusHost" minW="0" maxW="full" /> : <StatusBadge tone={state.connected ? "green" : "orange"}>
                         {state.connected
                           ? tx("connected")
                           : selected.id === "connect" && !owner
@@ -2269,7 +2285,7 @@ function IntegrationMarketplace() {
                       </StatusBadge>}
                     </Flex>
                   </Dialog.Header>
-                  {!["connect","whatsapp","tiktok","instagram"].includes(selected.id) && (
+                  {!["connect","whatsapp","tiktok","instagram","moizvonki"].includes(selected.id) && (
                     <Box px={{ base: "5", md: "6" }} pt="4">
                       <Flex
                         className="app-integration-tabs"
@@ -2299,7 +2315,7 @@ function IntegrationMarketplace() {
                     </Box>
                   )}
                   <Dialog.Body data-kommo-pane={selected.id === "kommo" ? tab : undefined} p={{ base: "5", md: "6" }} overflowY="auto">
-                    {selected.id === "instagram" ? <InstagramConnection key={providerAuthGeneration} profile={profile} language={language} api={api}/> : selected.id === "tiktok" ? (
+                    {selected.id === "moizvonki" ? <Stack gap="3" data-moizvonki-connection><Text>{moizvonki.body}</Text><Text color="app.muted">{moizvonki.mode}</Text></Stack> : selected.id === "instagram" ? <InstagramConnection key={providerAuthGeneration} profile={profile} language={language} api={api}/> : selected.id === "tiktok" ? (
                       <Text role="status" data-tiktok-zernio-status>
                         {hasZernioTikTok
                           ? ({ru:"TikTok подключён через Zernio.", az:"TikTok Zernio vasitəsilə qoşulub.", en:"TikTok is connected through Zernio."}[language] || "TikTok is connected through Zernio.")

@@ -390,6 +390,9 @@ def handlers(context: AuthApiContext) -> dict[str, Callable]:
                 from tenant_zernio_roster_api import configured_capability as zernio_roster_capability
                 if zernio_roster:=await session_io.run(zernio_roster_capability,profile):
                     capabilities["tiktok_zernio_roster"]=zernio_roster
+            from tenant_moizvonki_crm import integration_card_available
+            if integration_card_available(profile):
+                capabilities['moizvonki_integration_card'] = True
             from tenant_instagram_api import owner_access as instagram_owner
             if instagram_owner(profile):
                 capabilities['instagram_gateway'] = True
