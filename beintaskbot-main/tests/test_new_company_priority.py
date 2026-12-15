@@ -159,6 +159,10 @@ def test_dialog_and_case_use_live_company_memberships(company_db, monkeypatch):
         card = dict(zip(('provider','lead_id','channel_id','conversation_id'), route))
         attach_new_company_badges(cur, A, [card], policy=policy)
         assert [company['name'] for company in card['new_companies']] == [new['name']]
+        from tenant_dialog_company_set import classify_connect_company_routes
+        hidden = ('connect', 99, str(uuid.uuid4()), 'other-channel')
+        assert classify_connect_company_routes(cur, A, {route, hidden}, policy=policy) == {route: 'new'}
+        assert classify_connect_company_routes(cur, B, {route}, policy=policy) == {}
         import tenant_crm_native_access as permissions
         with monkeypatch.context() as restricted:
             original_scope = permissions.related_scope_sql
@@ -184,6 +188,10 @@ def test_dialog_and_case_use_live_company_memberships(company_db, monkeypatch):
     ticket, = listing(profile)['tickets']
     assert not ticket.get('new_companies')
     assert not get_contact(A, customer['id'], actor_id=11)['new_companies']
+    with db.cursor() as cur:
+        _, _, policy = access(cur, profile)
+        assert classify_connect_company_routes(cur, A, {route}, policy=policy) == {route: 'old'}
+
 
 
 def test_cached_kommo_company_needs_exact_identity_and_source_proof(company_db):

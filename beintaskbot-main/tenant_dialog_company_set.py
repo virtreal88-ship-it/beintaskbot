@@ -505,7 +505,27 @@ def new_company_badges(cur, tenant, routes, *, policy, authorized_cases=False, c
     )
 
 
-def _priority_for_memberships(cur, tenant, policy, memberships, days, *, catalogue_ids=False, status_only_fallback=False, operator_allowed=True):
+def classify_connect_company_routes(cur, tenant, routes, *, policy):
+    """Filter projection: report only age for already-authorized WhatsApp routes."""
+    from tenant_new_company_priority import settings
+
+    if str(policy.profile.get('tenant_id')) != str(tenant):
+        return {}
+    routes = _visible_connect_company_routes(cur, tenant, policy,
+        {route for route in routes if route[0] == 'connect'})
+    memberships = {
+        route: ({current.active.company} if current.active else
+                {entry.company for entry in current.companies.values()})
+        for route, current in _listed_sets(
+            cur, tenant, routes, chooser=dialogue_chooser_enabled(tenant), policy=policy,
+            restrict_sources=True)
+    }
+    return _priority_for_memberships(cur, tenant, policy, memberships,
+        settings(policy.profile)['days'], classify_only=True)
+
+
+def _priority_for_memberships(cur, tenant, policy, memberships, days, *, catalogue_ids=False,
+                              status_only_fallback=False, operator_allowed=True, classify_only=False):
     from tenant_new_company_priority import company_payload, window_sql
     from tenant_crm_native_access import related_scope_sql
 
@@ -520,7 +540,13 @@ def _priority_for_memberships(cur, tenant, policy, memberships, days, *, catalog
     scope, args = related_scope_sql(policy.profile, 'companies', 'np')
     if not operator_allowed:
         scope, args = 'FALSE', []
+    if classify_only:
+        scope, args = 'TRUE', []
     visibility = f'({scope})' if status_only_fallback else 'TRUE'
+    date_window = window_sql('np', days)
+    valid_date = "np.work_started_on <= (CURRENT_TIMESTAMP AT TIME ZONE 'UTC')::date" if classify_only else date_window
+    result_fields = (f"CASE WHEN {date_window} THEN 'new' ELSE 'old' END AS status" if classify_only else
+                     f"{company_payload('np', days)} AS badge, {visibility} AS can_show_company")
     restriction = 'TRUE' if status_only_fallback else f'({scope})'
     cur.execute(f"""WITH exact_accounts AS (
       SELECT * FROM unnest(%s::text[],%s::uuid[],%s::text[]) r(account,instance,generation)
@@ -533,18 +559,34 @@ def _priority_for_memberships(cur, tenant, policy, memberships, days, *, catalog
         ON m.tenant_id=%s::uuid AND m.external_account=r.account
         AND m.last_seen_connection_instance_id=r.instance AND m.last_seen_generation=r.generation
     )
-    SELECT np.id::text,k.account,k.instance,k.generation,{company_payload('np', days)} AS badge, {visibility} AS can_show_company
+    SELECT np.id::text,k.account,k.instance,k.generation,{result_fields}
     FROM company_ids k JOIN saas_crm_native_companies np ON np.id=k.id
     WHERE np.tenant_id=%s::uuid AND np.archived_at IS NULL AND {restriction}
-      AND ({window_sql('np', days)})""", (accounts, instances, generations, local, tenant,
+      AND ({valid_date})""", (accounts, instances, generations, local, tenant,
         *(args if status_only_fallback else ()), tenant, *(args if not status_only_fallback else ())))
-    by_key = {(row['account'], row['instance'], row['generation']) if row['account'] else row['id']: (row['badge'], row['can_show_company'])
-              for row in cur.fetchall()}
+    def row_key(row):
+        return (row['account'], row['instance'], row['generation']) if row['account'] else row['id']
+
+    def company_key(company):
+        return (company.account, company.instance, company.generation) if company.account else company.id
+
+    data = cur.fetchall()
+    if classify_only:
+        statuses = {row_key(row): row['status'] for row in data}
+        result = {}
+        for route, linked in memberships.items():
+            found = {statuses.get(company_key(company)) for company in linked}
+            if 'new' in found:
+                result[route] = 'new'
+            elif 'old' in found:
+                result[route] = 'old'
+        return result
+    by_key = {row_key(row): (row['badge'], row['can_show_company']) for row in data}
     result = {}
     for route, linked in memberships.items():
         badges = {}
         for company in linked:
-            key = (company.account, company.instance, company.generation) if company.account else company.id
+            key = company_key(company)
             if value := by_key.get(key):
                 badge, can_show_company = value
                 if not can_show_company:

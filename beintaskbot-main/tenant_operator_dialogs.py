@@ -1316,9 +1316,19 @@ def _kommo_explicitly_disconnected(cur, tenant):
 
 def listing(profile,search='',channel='',agent='',state='',offset=0,*,all_rows=False,completion_preview=False,lifecycle="active",include_read_cursors=False,combine_history=False,
             owner_overview=False,search_overview=False,allow_mixed_history_card=False,observed_operator_id=None,
-            include_message_revision=False,defer_busy_groups=False,own_work=False,work_operator_id=None,page_size=50,sources=()):
+            include_message_revision=False,defer_busy_groups=False,own_work=False,work_operator_id=None,page_size=50,sources=(),company_age='all'):
+    from tenant_dialog_company_status import validate_company_age
     from tenant_dialog_source_filter import validate_dialog_sources
     source_filter=frozenset(validate_dialog_sources(sources))
+    try:
+        company_age=validate_company_age(company_age)
+    except ValueError as error:
+        raise TenantLinearError('Некорректный статус компании.',400) from error
+    if company_age!='all':
+        connect_only=(str(channel).startswith('connect:') and source_filter <= {'connect'}
+                      or not channel and source_filter == {'connect'})
+        if not connect_only or all_rows or completion_preview or observed_operator_id is not None:
+            raise TenantLinearError('Фильтр статуса компании доступен в списке WhatsApp.',400)
     if lifecycle not in {'active','all','completed'}: raise TenantLinearError('Некорректный режим диалогов.',400)
     if state not in {'','automatic','manual','review','needs_assignment','attention','no_agent'}: raise TenantLinearError('Некорректный статус.')
     if type(page_size) is not int or not 1<=page_size<=50:
@@ -1706,6 +1716,17 @@ def listing(profile,search='',channel='',agent='',state='',offset=0,*,all_rows=F
                 from tenant_dialog_company_binding import attach_new_company_badges
                 attach_new_company_badges(cur, tenant, rows, policy=policy)
                 rows.sort(key=lambda row: not row.get('new_companies'))
+            if company_age!='all':
+                from tenant_dialog_company_binding import list_route_key
+                from tenant_dialog_company_set import classify_connect_company_routes
+                owner=policy.profile.get('role')=='owner'
+                cards=[(row,list_route_key(row)) for row in rows
+                       if row.get('provider')=='connect' and (owner or not
+                           (row.get('search_overview_read_only') or row.get('owner_overview_read_only')
+                            or row.get('archive_read_only')))]
+                statuses=classify_connect_company_routes(cur,tenant,
+                    {key for _,key in cards if key is not None},policy=policy)
+                rows=[row for row,key in cards if statuses.get(key)==company_age]
             total_count=len(rows)
             if not all_rows:rows=rows[offset:offset+page_size+1]
             if interactive and rollout.enforced:
