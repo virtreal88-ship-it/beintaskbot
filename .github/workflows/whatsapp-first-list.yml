@@ -1,0 +1,57 @@
+name: WhatsApp first-list parity and performance
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/whatsapp-first-list.yml'
+      - 'beintaskbot-main/tenant_operator_dialogs.py'
+      - 'beintaskbot-main/tenant_operator_list_snapshot.py'
+      - 'beintaskbot-main/tests/test_whatsapp_list_first*'
+      - 'beintaskbot-main/tests/fixtures/operator_*59765c3f.py'
+permissions:
+  contents: read
+jobs:
+  first-list:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: local-dialog-fixture
+        ports:
+          - 55442:5432
+        options: >-
+          --health-cmd pg_isready --health-interval 5s
+          --health-timeout 5s --health-retries 10
+    defaults:
+      run:
+        working-directory: beintaskbot-main
+    env:
+      DATABASE_URL: postgresql://invalid.invalid/disabled
+      BEINTASKBOT_TEST_POSTGRES_DSN: host=127.0.0.1 port=55442 user=postgres password=local-dialog-fixture dbname=postgres
+      PYTHONPATH: .:tests
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install isolated dependencies
+        run: |
+          python -m pip install -r requirements.txt pytest
+          npm install --prefix .support-test-deps --no-save @electric-sql/pglite@0.5.11 playwright@1.62.1
+          node .support-test-deps/node_modules/playwright/cli.js install --with-deps chromium
+      - name: Exact payload parity and native first paint
+        run: >-
+          python -m pytest -q -s --tb=short
+          tests/test_whatsapp_list_first_page.py
+          tests/test_whatsapp_list_first_paint_postgres.py
+          tests/test_dialog_list_page_size.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: whatsapp-first-list-benchmark
+          path: beintaskbot-main/tests/artifacts/whatsapp-first-list/
+          if-no-files-found: warn
