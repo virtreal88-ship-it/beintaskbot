@@ -7,6 +7,7 @@ the Beintaskbot bot; delivery code reads this table, never the member key.
 from __future__ import annotations
 
 import hashlib
+import re
 import secrets
 import uuid
 
@@ -24,7 +25,15 @@ def _schema(cur) -> None:
       used_at TIMESTAMPTZ NULL,created_at TIMESTAMPTZ NOT NULL DEFAULT now())''')
 
 
+def valid_bot_username(value) -> str:
+    username = str(value or '').strip().lstrip('@')
+    return username if re.fullmatch(r'[A-Za-z][A-Za-z0-9_]{4,31}', username) else ''
+
+
 def request_binding(*, tenant_id: str, actor_id: int, bot_username: str) -> dict:
+    username = valid_bot_username(bot_username)
+    if not username:
+        raise TenantPlatformError("Telegram botunun adı hələ məlum deyil.")
     raw = secrets.token_urlsafe(24)
     with _connect() as conn:
         _ensure_schema(conn)
@@ -40,9 +49,8 @@ def request_binding(*, tenant_id: str, actor_id: int, bot_username: str) -> dict
               VALUES(%s,%s::uuid,%s,%s,now()+interval '15 minutes')''',
                         (uuid.uuid4(), tenant_id, int(actor_id), hashlib.sha256(raw.encode()).hexdigest()))
         conn.commit()
-    username = str(bot_username or '').strip().lstrip('@')
     return {'bound': False, 'expires_in_seconds': 900,
-            'deep_link': f'https://t.me/{username}?start=bind_{raw}' if username else '',
+            'deep_link': f'https://t.me/{username}?start=bind_{raw}',
             'start_payload': 'bind_' + raw}
 
 

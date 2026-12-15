@@ -25,6 +25,8 @@ on:
       - 'beintaskbot-main/docs/tenant-workspace.js'
       - 'beintaskbot-main/docs/tenant-diagnostics.js'
       - 'beintaskbot-main/docs/tenant-telegram-binding.js'
+      - 'beintaskbot-main/tenant_telegram_binding*.py'
+      - 'beintaskbot-main/tests/test_tenant_telegram_binding*'
       - 'beintaskbot-main/tests/test_tenant_settings_tabs_ui.cjs'
       - 'beintaskbot-main/docs/tenant-linear-settings.js'
       - 'beintaskbot-main/tests/test_tenant_linear_employee_settings.cjs'
@@ -103,6 +105,7 @@ jobs:
           tests/test_tenant_member_store.py
           tests/test_tenant_members_api.py
           tests/test_tenant_auth_api.py
+          tests/test_tenant_telegram_binding_api.py
           tests/test_tenant_browser_session.py
           tests/test_tenant_email_auth.py
           tests/test_employee_account_assign_api.py
@@ -124,6 +127,7 @@ jobs:
           node tests/test_native_company_relation_ui.cjs
           node tests/test_tenant_workflow_ui.cjs
           node tests/test_tenant_settings_tabs_ui.cjs
+          node tests/test_tenant_telegram_binding_ui.cjs
           node tests/test_tenant_linear_employee_settings.cjs
           node tests/test_tenant_linear_settings.cjs
           node tests/test_employee_account_assign_ui.cjs
