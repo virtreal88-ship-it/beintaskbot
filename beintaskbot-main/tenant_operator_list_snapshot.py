@@ -37,7 +37,15 @@ class ListSnapshot:
         direct = [row for row in connect if not group_jid(row['conversation_id']) and not row.get('agent_id')
                   and row.get('unambiguous') and row.get('conversation_id') and row.get('channel_active')]
         if direct:
-            cur.execute('''WITH routes(channel_id,conversation_id) AS (SELECT * FROM unnest(%s::text[],%s::text[]))
+            # Inspect the channel's conflict messages once, not once per route.
+            # Keep the same three exact provider identifiers and tenant/source
+            # fences; a positive candidate still uses conflicted() below.
+            cur.execute('''WITH routes(channel_id,conversation_id) AS (SELECT * FROM unnest(%s::text[],%s::text[])),
+              message_conflicts AS MATERIALIZED (
+                SELECT m.channel,m.raw->>'conversationId' AS conversation_id,
+                  m.raw->'directIdentity'->>'lid' AS lid,m.raw->'directIdentity'->>'jid' AS jid
+                FROM saas_crm_messages m WHERE m.tenant_id=%s::uuid
+                  AND m.channel=ANY(%s::text[]) AND m.raw->>'conversationIdentityConflict'='true')
               SELECT r.channel_id,r.conversation_id,cs.state,cs.reason,cs.revision,cs.agent_id,
                 EXISTS(SELECT 1 FROM saas_ai_agent_jobs j WHERE j.tenant_id=%s::uuid AND j.provider='connect'
                   AND j.channel_id=r.channel_id AND j.conversation_id=r.conversation_id
@@ -47,17 +55,16 @@ class ListSnapshot:
                   AND (f.conversation_id=r.conversation_id OR EXISTS(SELECT 1 FROM saas_connect_direct_identities a
                     WHERE a.tenant_id=f.tenant_id AND a.connect_channel_id=f.connect_channel_id
                       AND a.identity_key=f.conversation_id AND a.canonical_conversation_id=r.conversation_id)))
-                OR EXISTS(SELECT 1 FROM saas_crm_messages m WHERE m.tenant_id=%s::uuid AND m.channel='connect:'||r.channel_id
-                  AND m.raw->>'conversationIdentityConflict'='true'
-                  AND (m.raw->>'conversationId'=r.conversation_id OR m.raw->'directIdentity'->>'lid'=r.conversation_id
-                    OR m.raw->'directIdentity'->>'jid'=r.conversation_id))
+                OR EXISTS(SELECT 1 FROM message_conflicts m WHERE m.channel='connect:'||r.channel_id
+                  AND (m.conversation_id=r.conversation_id OR m.lid=r.conversation_id OR m.jid=r.conversation_id))
                 OR EXISTS(SELECT 1 FROM saas_connect_dialog_links l WHERE l.tenant_id=%s::uuid
                   AND l.channel_id=r.channel_id::uuid AND l.active
                   AND l.snapshot->>'identity_source'='owner_assertion'
                   AND (l.canonical_id=r.conversation_id OR l.source_id=r.conversation_id))) AS identity_conflict
               FROM routes r LEFT JOIN saas_ai_conversation_state cs ON cs.tenant_id=%s::uuid AND cs.provider='connect'
                 AND cs.channel_id=r.channel_id AND cs.conversation_id=r.conversation_id''',
-              ([row['channel_id'] for row in direct], [row['conversation_id'] for row in direct], tenant, tenant, tenant, tenant, tenant))
+              ([row['channel_id'] for row in direct], [row['conversation_id'] for row in direct],
+               tenant,sorted({'connect:'+str(row['channel_id']) for row in direct}),tenant,tenant,tenant,tenant))
             self.direct = {(row['channel_id'], row['conversation_id']): dict(row) for row in cur.fetchall()}
             from tenant_connect_identity import conflicted
             for (channel,conversation),state in self.direct.items():

@@ -1018,18 +1018,26 @@ def _unread_counts(cur,tenant,telegram_id,rows):
         source=('connect',link['channel_id'],link['source_id'],int(link['source_lead']))
         equivalences.setdefault(key,[key]).append(source)
         if source not in routes: routes.append(source)
+    # Existing cursors need neither a latest-history lookup nor an INSERT
+    # conflict attempt. Keep the same initialization and concurrent insert
+    # guard for genuinely missing cursors; do not advance any retained cursor.
     cur.execute('''WITH routes(provider,channel_id,conversation_id,lead_id) AS (
-        SELECT * FROM unnest(%s::text[],%s::text[],%s::text[],%s::bigint[]))
+        SELECT * FROM unnest(%s::text[],%s::text[],%s::text[],%s::bigint[])),
+      missing AS MATERIALIZED (
+        SELECT r.* FROM routes r WHERE NOT EXISTS (
+          SELECT 1 FROM saas_operator_dialog_reads rc WHERE rc.tenant_id=%s::uuid AND rc.telegram_id=%s
+            AND rc.provider=r.provider AND rc.channel_id=r.channel_id
+            AND rc.conversation_id=r.conversation_id AND rc.lead_id=r.lead_id))
       INSERT INTO saas_operator_dialog_reads(tenant_id,telegram_id,provider,channel_id,conversation_id,lead_id,last_read_at,last_read_message_id)
       SELECT %s::uuid,%s,r.provider,r.channel_id,r.conversation_id,r.lead_id,
-          COALESCE(read_base.created_at,'-infinity'::timestamptz),read_base.id FROM routes r
+          COALESCE(read_base.created_at,'-infinity'::timestamptz),read_base.id FROM missing r
       LEFT JOIN LATERAL(SELECT m.created_at,m.id FROM saas_crm_messages m
         WHERE m.tenant_id=%s::uuid AND m.kommo_lead_id=r.lead_id
           AND m.channel=CASE WHEN r.provider='connect' THEN 'connect:'||r.channel_id ELSE r.channel_id END
           AND m.direction IN ('incoming','outgoing')
         ORDER BY m.created_at DESC,m.id DESC LIMIT 1) read_base ON TRUE
       ON CONFLICT(tenant_id,telegram_id,provider,channel_id,conversation_id,lead_id) DO NOTHING''',
-      ([r[0] for r in routes],[r[1] for r in routes],[r[2] for r in routes],[r[3] for r in routes],tenant,telegram_id,tenant))
+      ([r[0] for r in routes],[r[1] for r in routes],[r[2] for r in routes],[r[3] for r in routes],tenant,telegram_id,tenant,telegram_id,tenant))
     cur.execute('''WITH routes(provider,channel_id,conversation_id,lead_id) AS (
         SELECT * FROM unnest(%s::text[],%s::text[],%s::text[],%s::bigint[])), counts AS (
         SELECT r.provider,r.channel_id,r.conversation_id,r.lead_id,count(m.id)::int AS unread_count
