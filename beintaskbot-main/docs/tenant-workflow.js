@@ -3,7 +3,6 @@
   const $ = id => document.getElementById(id);
   const escape = value => String(value ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
   const roles = {owner:'Şirkət sahibi',admin:'Administrator',manager:'Vərəq istifadəçisi',worker:'İcraçı',master:'Usta'};
-  const modules = {deals:'Sövdələşmələr',tasks:'Tapşırıqlar',customers:'Müştərilər',hot_orders:'İsti sifarişlər',finance:'Maliyyə',linear:'Linear',settings:'Tənzimləmələr',employees:'Əməkdaşlar',integrations:'İnteqrasiyalar'};
   let session, config, catalog = {pipelines:[],users:[]}, loaded = false, loading = false, epoch = 0;
   const ownerScope = data => data?.member?.role === 'owner' && data.member.active !== false ?
     JSON.stringify([data.member.tenant_id, data.member.telegram_id]) : '';
@@ -47,9 +46,9 @@
       <button class="outline" id="wfLoad" type="button">Ayarları aç</button>
       <div id="wfEditor" hidden><div class="wf-tabs" role="tablist">
         <button class="outline" data-wf-tab="pipelines" role="tab" aria-selected="true">Vərəqlər və mərhələlər</button>
-        <button class="outline" data-wf-tab="members" role="tab" aria-selected="false">Vərəqlərə giriş</button>
+
         <button class="outline" data-wf-tab="rules" role="tab" aria-selected="false">İş qaydaları</button>
-      </div><div id="wf-pipelines" class="wf-pane"></div><div id="wf-members" class="wf-pane" hidden></div><div id="wf-rules" class="wf-pane" hidden></div><button class="outline" id="wfAddLocalPipeline" type="button">+ BeinOne vərəqi yarat</button>
+      </div><div id="wf-pipelines" class="wf-pane"></div><div id="wf-rules" class="wf-pane" hidden></div><button class="outline" id="wfAddLocalPipeline" type="button">+ BeinOne vərəqi yarat</button>
       <div class="wf-footer"><button class="primary" id="wfSave" type="button">Ayarları saxla</button><span class="wf-hint">Dəyişikliklər növbəti sorğudan etibarən tətbiq olunur.</span></div></div>
       <div id="wfResult" class="wf-result" role="status" aria-live="polite"></div></article>`);
     const invite = $('inviteRole');
@@ -111,14 +110,6 @@
       (row.stages || []).forEach(stage => {element.querySelector(`[data-stage="${CSS.escape(String(stage.stage_id))}"] [data-stage-type]`).value=stage.stage_type || 'open';});
     });
     $('wf-pipelines').querySelectorAll('[data-add-stage]').forEach(button=>button.onclick=()=>{const pipeline=rows.find(row=>String(row.pipeline_id)===button.dataset.addStage);if(!pipeline)return;pipeline.stages.push({stage_id:String(nextLocalId()),name:'Yeni mərhələ',sort_order:pipeline.stages.length,stage_type:'open',settings:{visible:true}});catalog.pipelines=[...catalog.pipelines.filter(row=>String(row.pipeline_id)!==String(pipeline.pipeline_id)),pipeline];render();});
-    $('wf-members').innerHTML='<p>Əməkdaşın rolu, hüquqları və iş ayarları: Şirkət → Əməkdaşlar.</p>'+members.filter(member=>member.role === 'manager').map(member => {
-      const settings=(rules.members || {})[String(member.telegram_id)] || {};
-      const selected=(settings.pipeline_ids || []).map(String);
-      const options=[...rows, ...selected.filter(id=>!rows.some(row=>String(row.pipeline_id)===id)).map(id=>({pipeline_id:id,name:id}))];
-      return `<details class="wf-card" data-member="${escape(member.telegram_id)}"><summary>${escape(member.display_name)} · ${escape(roles[member.role])}</summary>
-        <label>İcazəli vərəqlər<select multiple data-member-pipelines>${options.map(row => `<option value="${escape(row.pipeline_id)}" ${selected.includes(String(row.pipeline_id)) ? 'selected' : ''}>${escape(row.name)}</option>`).join('')}</select></label></details>`;
-    }).join('');
-    const defaults={...session.member.modules,...rules.modules};
     const priority = rules.new_company_priority || {enabled:false,days:30,queues:[]};
     const priorityCopy = ({
       ru:['Приоритет новых компаний','Включить','Дней с начала работы','Очереди','Компании','Клиенты','Диалоги','Обращения','Сделки','Задачи','Заказы'],
@@ -126,7 +117,8 @@
       en:['New company priority','Enable','Days from start date','Queues','Companies','Contacts','Conversations','Support cases','Leads','Tasks','Orders']
     })[window.tenantI18n?.language || 'az'];
     const priorityQueues = ['companies','customers','dialogs','support','deals','tasks','hot_orders'];
-    $('wf-rules').innerHTML=`<h3>Modullar</h3><div class="wf-grid" data-wf-modules>${Object.entries(modules).filter(([key])=>!['settings','employees','integrations'].includes(key)).map(([key,label])=>check(key,label,defaults[key])).join('')}</div>
+    $('wf-rules').innerHTML=`
+      <p class="wf-hint">${escape(({ru:'Доступ к воронкам и ИИ: Компания → Сотрудники → карточка сотрудника → Права.',az:'Vərəqlərə və süni intellektə giriş: Şirkət → Əməkdaşlar → əməkdaş kartı → Hüquqlar.',en:'Pipeline and AI access: Company → Employees → employee card → Rights.'})[window.tenantI18n?.language] || 'Vərəqlərə və süni intellektə giriş: Şirkət → Əməkdaşlar → əməkdaş kartı → Hüquqlar.')}</p>
       <fieldset data-company-priority-settings>
         <legend>${escape(priorityCopy[0])}</legend>
         <label class="wf-check"><input type="checkbox" data-priority-enabled ${priority.enabled?'checked':''}>${escape(priorityCopy[1])}</label>
@@ -151,7 +143,7 @@
     const revision=epoch, scope=ownerScope(session);
     loading=true; $('wfSave').disabled=true; $('wfSave').textContent='Saxlanılır…'; $('wfResult').textContent='';
     try {
-      const rows=combinedPipelines(), nextRules={...policies()}, nextPipelines=[], nextStages=[], memberPipelineChanges=[];
+      const rows=combinedPipelines(), nextRules={...policies()}, nextPipelines=[], nextStages=[];
       $('wf-pipelines').querySelectorAll('[data-pipeline]').forEach(card => {
         const row=rows.find(p=>String(p.pipeline_id)===card.dataset.pipeline);
         nextPipelines.push({...row,stages:undefined,active:card.querySelector('[data-wf="active"]').checked,owner_telegram_id:Number(card.querySelector('[data-owner]').value) || null});
@@ -160,16 +152,7 @@
           nextStages.push({...original,pipeline_id:row.pipeline_id,sort_order:Number(stage.querySelector('[data-sort]').value),stage_type:stage.querySelector('[data-stage-type]').value,settings:{...original.settings,visible:stage.querySelector('[data-wf="visible"]').checked,native_task:{enabled:stage.querySelector('[data-native-task-enabled]').checked,text:stage.querySelector('[data-native-task-text]').value.trim(),responsible_id:Number(stage.querySelector('[data-native-task-responsible]').value)||null,due_days:Number(stage.querySelector('[data-native-task-days]').value||1)}}});
         });
       });
-      $('wf-members').querySelectorAll('[data-member]').forEach(card => {
-        const prior=(nextRules.members || {})[card.dataset.member] || {};
-        const selected=[...card.querySelector('[data-member-pipelines]').selectedOptions].map(option=>option.value);
-        const oldIds=(prior.pipeline_ids || []).map(String);
-        if(selected.length !== oldIds.length || selected.some(id=>!oldIds.includes(id))) {
-          memberPipelineChanges.push({telegram_id:card.dataset.member,expected_pipeline_ids:prior.pipeline_ids ?? null,pipeline_ids:selected});
-        }
-      });
       delete nextRules.members;
-      nextRules.modules=flags($('wf-rules').querySelector('[data-wf-modules]'));
       nextRules.task_approval=flags($('wf-rules').querySelector('[data-task-rules]'));
       nextRules.deal_completion=flags($('wf-rules').querySelector('[data-deal-rules]'));
       nextRules.hot_orders=window.tenantHotOrderSettings.read($('wf-rules').querySelector('[data-hot-rules]'),nextRules.hot_orders || {});
@@ -185,7 +168,7 @@
       if (nextRules.new_company_priority || priority.enabled || priority.days !== 30 || priority.queues.length) nextRules.new_company_priority=priority;
       nextRules.finance={...(nextRules.finance || {}),currency:'AZN',...flags($('wf-rules').querySelector('[data-finance-rules]'))};
       nextRules.notifications=flags($('wf-rules').querySelector('[data-notifications]'));
-      const saved=await api('/api/platform/workflow',{pipelines:nextPipelines,stages:nextStages,policies:nextRules,member_pipeline_changes:memberPipelineChanges});
+      const saved=await api('/api/platform/workflow',{pipelines:nextPipelines,stages:nextStages,policies:nextRules});
       if(revision!==epoch) return;
       // The POST already confirms persistence. Do not rely on another profile
       // fetch or collapse every open pipeline to acknowledge this save.
