@@ -4,10 +4,11 @@ import json
 
 from tenant_notifications import notification_catalog, validate_notification_preferences
 from tenant_policy import policy_values
+from tenant_member_access import PERSONAL_MODULE_PAGES, validate_hidden_module_pages
 
 SETTING_FLAGS = frozenset({'ai_enabled', 'ai_agents_manage', 'creation_requires_admin',
     'completion_requires_admin', 'deal_completion_requires_admin'})
-SETTING_FIELDS = SETTING_FLAGS | {'notifications'}
+SETTING_FIELDS = SETTING_FLAGS | {'notifications','hidden_module_pages'}
 # Provider-specific grants are edited from their integration panel. Resource
 # bindings such as pipeline/team IDs are not part of this employee patch.
 PERMISSION_MODULES = frozenset({'tasks', 'deals', 'customers', 'dialogs', 'support',
@@ -38,7 +39,7 @@ def settings_snapshot(workflow, target):
     events = [item for item in notification_catalog() if item['key'] in NOTIFICATION_KEYS
               and target.get('role') in item['roles']]
     return {'values': values, 'defaults': defaults,
-            'notifications': events, 'version': version}
+            'notifications': events, 'module_pages': list(PERSONAL_MODULE_PAGES), 'version': version}
 
 
 def apply_settings_patch(cur, *, tenant_id, owner_id, target, workflow, patch):
@@ -63,6 +64,12 @@ def apply_settings_patch(cur, *, tenant_id, owner_id, target, workflow, patch):
                     updated[key] = value
                 else:
                     raise ValueError('invalid flag')
+            elif key == 'hidden_module_pages':
+                pages = validate_hidden_module_pages(value)
+                if pages:
+                    updated[key] = pages
+                else:
+                    updated.pop(key, None)
             elif key == 'notifications':
                 validate_notification_preferences(value)
                 if set(value) - NOTIFICATION_KEYS:

@@ -15,7 +15,7 @@ async function mount(config={}){
   w.Response=Response;w.Headers=Headers;w.Request=Request;w.matchMedia=()=>({matches:false,addEventListener(){},removeEventListener(){}});
   w.eval('('+installCompanyEmployeesFixture.toString()+')('+JSON.stringify(config)+')');
   const f=w.companyEmployeesFixture,base=w.fetch;
-  f.members=[serverRow(config.row)];f.profile.members=clone(f.members);
+  f.members=[serverRow(config.row),...(config.otherRows||[]).map(serverRow)];f.profile.members=clone(f.members);
   f.writeResult={status:200,data:{success:true,applied:{telegram_id:22,card_version:'opaque-next-version'}}};
   f.afterWriteMembers=null;f.readFailure=null;f.meFailure=null;f.holdWrite=false;f.holdReadAfterWrite=false;f.transportError=false;
   w.fetch=async(input,options={})=>{

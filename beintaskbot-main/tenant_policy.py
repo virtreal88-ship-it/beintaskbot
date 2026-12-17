@@ -330,7 +330,7 @@ class TenantPolicy:
                     (self.policies.get('deal_completion') or {}).get('requires_admin', False)))
 
     def public_capabilities(self) -> dict:
-        from tenant_member_access import page_capabilities, action_capabilities
+        from tenant_member_access import page_capabilities, action_capabilities, hidden_module_pages, presented_pages
         modules = {key: self.allows(key) for key in ROLE_PERMISSIONS['owner']}
         modules['hot_orders'] = self.allows_action('hot_orders', 'view')
         finance_scope = self.action_scope('finance', 'view')
@@ -342,6 +342,7 @@ class TenantPolicy:
         from tenant_employee_policy import employee_action_allowed
         from tenant_scoped_access import scoped_access_enabled
         pages = page_capabilities(self.profile)
+        hidden_pages = hidden_module_pages(self)
         from moderation_demo import reviewer_profile_allowed
         capabilities = {'moderation_reviewer': reviewer_profile_allowed(self.profile),
                 'can_create_employees': employee_action_allowed(self.profile, 'create'),
@@ -349,7 +350,8 @@ class TenantPolicy:
                 'can_view_employees': employee_action_allowed(self.profile, 'view'),
                 'can_update_employees': employee_action_allowed(self.profile, 'update'),
                 'modules': modules,
-                'pages': pages,
+                'pages': presented_pages(pages, hidden_pages),
+                'hidden_module_pages': hidden_pages,
                 'actions': action_capabilities(self.profile),
                 'deal_board': self.deal_board(),
                 'kommo_deals': self.kommo_access() and pages['deals'],

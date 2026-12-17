@@ -16,10 +16,14 @@ assert.equal(context.result[0].stages[0].settings.visible,false,'Saved hidden st
 assert.equal(context.result[1].active,false,'New catalog pipelines must not automatically grant access');
 console.log('PASS: workflow UI preserves explicit visibility and assignments when importing Kommo choices.');
 
-assert.ok(source.includes("member.role === 'manager'"));
-assert.ok(source.includes('Şirkət → Əməkdaşlar'));
-assert.ok(source.includes('expected_pipeline_ids:prior.pipeline_ids ?? null'));
-assert.ok(source.includes('member_pipeline_changes:memberPipelineChanges'));
+const employeeSource=fs.readFileSync(path.join(__dirname,'../docs/tenant-members-ui.js'),'utf8');
+assert.ok(!source.includes('data-wf-tab="members"'),'pipeline assignment no longer duplicates employee card');
+assert.ok(!source.includes('data-wf-modules'),'company-wide module switches are no longer rendered');
+assert.ok(!source.includes('nextRules.modules=')&&!source.includes('delete nextRules.modules'),'ordinary workflow save must preserve existing company module policy');
+assert.ok(employeeSource.includes("row.role!=='manager'"));
+assert.ok(employeeSource.includes("data-staff-pane=rights"));
+assert.ok(employeeSource.includes('expected_pipeline_ids:prior'));
+assert.ok(employeeSource.includes('member_pipeline_changes:[{'));
 assert.ok(source.includes('delete nextRules.members'));
 for (const duplicate of ['data-role', 'data-permissions', 'memberEditor(', 'readMember(', 'notificationEditor(', 'readNotificationPreferences(', 'members:nextMembers']) {
   assert.ok(!source.includes(duplicate), `Duplicated employee control remains: ${duplicate}`);

@@ -136,6 +136,7 @@ jobs:
           tests/test_tenant_night_report.py
           tests/test_tenant_night_report_api.py
           tests/test_tenant_member_access.py
+          tests/test_personal_module_pages.py
           tests/test_shared_integration_scopes.py
           tests/test_shared_integration_scopes_postgres.py
           tests/test_tenant_crm_relation_contract.py
@@ -201,6 +202,7 @@ jobs:
         run: |
           node tests/test_employee_creation_scopes_ui.cjs
           node tests/test_employee_card_scopes_ui.cjs
+          node --test tests/test_employee_ai_crud_ui.cjs tests/test_employee_funnel_access_ui.cjs tests/test_employee_rights_release_ui.cjs
           node tests/test_tenant_night_report_ui.cjs
           node tests/test_employee_scope_settings_ui.cjs
           node tests/test_task_read_save_flow_ui.cjs
