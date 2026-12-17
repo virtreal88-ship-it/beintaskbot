@@ -42,7 +42,8 @@ const modeStyle=mode=>mode.evaluate(button=>{
     }
     if(url.pathname.endsWith('/dialogs/new'))return ok({sources:[{id:'fixture-whatsapp',label:'Fixture WhatsApp'}]});
     if(url.pathname.endsWith('/dialogs/preferences'))return ok({channel:'',agent:'',state:'',lifecycle:'all'});
-    if(url.pathname.endsWith('/dialogs'))return ok({dialogs:[],agents:[],channels:[],total_count:url.searchParams.get('unread_only')==='1'?17:457,unread_count:0,next_offset:null});
+    if(url.pathname.endsWith('/integrations/instagram/dialogs'))return route.fulfill({json:url.searchParams.has('queue_revision')?{revision:'a'.repeat(64)}:{dialogs:[],next_offset:null}});
+    if(url.pathname.endsWith('/dialogs'))return ok({dialogs:[],agents:[],channels:[],total_count:url.searchParams.get('unread_only')==='1'?17:457,unread_results_count:17,unread_count:0,next_offset:null});
     return ok({});
    });
    await page.goto('https://dialog-test.example/app?view=dialogs');
@@ -52,12 +53,15 @@ const modeStyle=mode=>mode.evaluate(button=>{
      document.querySelectorAll('aside').forEach(node=>node.style.display='none');
      document.querySelector('.shell').style.gridTemplateColumns='minmax(0,1fr)';
    });
-   for(const name of ['tenant-operator-i18n','tenant-comment-publications','tenant-instagram-comments','tenant-zernio-trial','tenant-operator-dialogs','tenant-dialog-new-chat'])
+   for(const name of ['tenant-operator-i18n','tenant-comment-publications','tenant-instagram-comments','tenant-instagram-dialogs','tenant-zernio-trial','tenant-operator-dialogs','tenant-dialog-new-chat'])
      await page.addScriptTag({path:path.join(root,'docs/'+name+'.js')});
    const modes=page.locator('#operatorInboxModes button[data-inbox-tab]');
    const chats=modes.nth(0),unread=modes.nth(1),tiktok=modes.nth(2),comments=modes.nth(3);
    await comments.waitFor();
-   assert.deepEqual(await modes.allTextContents(),['Çatlar','Oxunmamış','TikTok şərhləri','Instagram şərhləri']);
+   await unread.locator('[data-unread-results-count]').waitFor();
+   assert.deepEqual(await modes.allTextContents(),['Çatlar','Oxunmamış17','TikTok şərhləri','Instagram şərhləri']);
+   assert.equal(await unread.getAttribute('aria-pressed'),'false');
+   assert.equal(await unread.getAttribute('aria-label'),'Oxunmamış · 17');
    assert.equal(await chats.getAttribute('aria-pressed'),'true');
    {
      assert.deepEqual(await modeStyle(chats),{layout:'flex',radius:'999px',

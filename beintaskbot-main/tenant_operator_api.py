@@ -216,6 +216,8 @@ def handler(member_from_request,origin,logger,resource, *, group_work_updates=No
                         'Cache-Control':'private, max-age=3600',
                         'X-Content-Type-Options':'nosniff','Vary':'Cookie'})
                 elif resource=='dialogs' and query.get('colleague_options')=='1':
+                    if 'include_unread_count' in query:
+                        raise TenantLinearError('Некорректный режим диалогов.',400)
                     _expected(query,profile)
                     if 'observed_operator_id' in query:
                         raise TenantLinearError('Некорректный режим просмотра.',400)
@@ -235,6 +237,12 @@ def handler(member_from_request,origin,logger,resource, *, group_work_updates=No
                         if query['unread_only']!='1' or options.get('completion_preview'):
                             raise TenantLinearError('Некорректный режим диалогов.',400)
                         options['unread_only']=True
+                    if 'include_unread_count' in query:
+                        if query.getall('include_unread_count')!=['1'] or colleague is not None or options.get('completion_preview'):
+                            raise TenantLinearError('Некорректный режим диалогов.',400)
+                        if not scope_verified or ('expected_tenant_id' in query or 'expected_user_id' in query):
+                            _expected(query,profile)
+                        options['include_unread_count']=True
                     if 'lifecycle' in query: options['lifecycle']=query['lifecycle']
                     if 'page_size' in query:
                         page_size=query['page_size']

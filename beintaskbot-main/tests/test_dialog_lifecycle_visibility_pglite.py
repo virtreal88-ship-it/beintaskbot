@@ -122,7 +122,7 @@ def test_new_filter_intersects_search_sources_and_paginates_only_waiting_inbound
     readers.commit()
     filters={'search':'Fixture search','channel':'connect:'+CA,'page_size':2}
     first=page(**filters)
-    second=page(offset=first['next_offset'],**filters)
+    second=page(offset=first['next_offset'],include_unread_count=True,**filters)
     assert first['total_count']==second['total_count']==3
     assert len(first['dialogs'])==2 and second['next_offset'] is None
     assert {r['lead_id'] for r in first['dialogs']+second['dialogs']}=={1001,1002,1003}
@@ -141,7 +141,7 @@ def test_owner_all_source_filter_has_exact_count_over_multiple_pages(readers):
     readers.commit()
     filters={'lifecycle':'all','owner_overview':True,'channel':'connect:'+CA,'search':'synthetic'}
     first=dialogs.listing(PROFILE,**filters)
-    second=dialogs.listing(PROFILE,offset=first['next_offset'],**filters)
+    second=dialogs.listing(PROFILE,offset=first['next_offset'],include_unread_count=True,**filters)
     assert first['total_count']==second['total_count']==55
     assert len(first['dialogs'])==50 and len(second['dialogs'])==5 and second['next_offset'] is None
     rows=first['dialogs']+second['dialogs']
@@ -415,9 +415,44 @@ def test_unread_is_actor_scoped_and_applied_before_pagination(readers):
     filters=dict(search='Unread fixture',lifecycle='all',channel='connect:'+CA,page_size=1)
     regular=dialogs.listing(PROFILE,**filters)
     assert regular['total_count']==5 and regular['dialogs'][0]['lead_id']==1501
-    first=dialogs.listing(PROFILE,unread_only=True,**filters)
-    second=dialogs.listing(PROFILE,unread_only=True,offset=first['next_offset'],**filters)
+    assert 'unread_results_count' not in regular
+    assert dialogs.listing(PROFILE,include_unread_count=True,**filters)['unread_results_count']==2
+    first=dialogs.listing(PROFILE,unread_only=True,include_unread_count=True,**filters)
+    second=dialogs.listing(PROFILE,unread_only=True,offset=first['next_offset'],include_unread_count=True,**filters)
     assert first['total_count']==second['total_count']==2 and second['next_offset'] is None
+    assert first['unread_results_count']==second['unread_results_count']==2
     assert [r['lead_id'] for r in first['dialogs']+second['dialogs']]==[1504,1505]
     assert dialogs.listing({'tenant_id':A,'telegram_id':33},unread_only=True,**filters)['dialogs']==[]
     assert dialogs.listing(PROFILE,unread_only=True,**filters)['dialogs']==first['dialogs']
+
+
+def test_unread_count_is_opt_in_and_strictly_bound_to_ordinary_dialog_scope(readers):
+    import asyncio
+    import json
+    from unittest.mock import Mock
+    from aiohttp.test_utils import make_mocked_request
+    from tenant_operator_api import handler
+    from test_tenant_support_inbox import B
+
+    async def request_cases():
+        route = handler(lambda _request: PROFILE, 'https://fixture.test', Mock(), 'dialogs')
+        endpoint = '/api/platform/ai/dialogs?lifecycle=all&search=not-present'
+        expected = f'&expected_tenant_id={A}&expected_user_id=11'
+        optin = '&include_unread_count=1'
+        async def get(suffix='', *, headers=None, status=200):
+            result = await route(make_mocked_request('GET', endpoint+suffix, headers=headers))
+            assert result.status == status
+            return json.loads(result.body)
+        assert 'unread_results_count' not in (await get())['result']
+        assert 'unread_results_count' not in (await get('&unread_only=1'))['result']
+        assert (await get(optin+expected))['result']['unread_results_count'] == 0
+        assert (await get(optin,headers={'X-Tenant-Id':A,'X-User-Id':'11'}))['result']['unread_results_count'] == 0
+        await get(optin,status=409)
+        await get(optin+f'&expected_tenant_id={B}&expected_user_id=11',status=409)
+        await get(optin+f'&expected_tenant_id={A}&expected_user_id=33',status=409)
+        await get('&include_unread_count=0'+expected,status=400)
+        await get(optin+optin+expected,status=400)
+        await get(optin+'&completion_preview=1'+expected,status=400)
+        await get(optin+'&observed_operator_id=33'+expected,status=400)
+        await get(optin+'&colleague_options=1'+expected,status=400)
+    asyncio.run(request_cases())
