@@ -201,8 +201,8 @@ def test_zernio_ai_draft_rechecks_exact_claim_and_returns_editable_text(setup, m
         assert dialog_authority(cur,scope.tenant_id,31,str(uuid4())) is False
         return scope.tenant_id,31,{"manual_text_only":True},{"id":"fixture"}
 
-    def draft(profile,provider,source,thread,request_id,evidence,recheck,*,zernio_continuity):
-        assert zernio_continuity
+    def draft(profile,provider,source,thread,request_id,evidence,recheck,*,zernio_continuity,staff_web_shared_budget):
+        assert zernio_continuity and staff_web_shared_budget
         calls.append((provider,source,thread))
         assert provider=="tiktok" and source==scope.source_id and thread=="new" and evidence
         with db.cursor() as cur:
@@ -417,8 +417,8 @@ def test_owner_draft_uses_reply_permission_and_ignores_agent_mode(setup,monkeypa
         assert ai.offer(cur,profile,scope,page,env)
         assert not ai.offer(cur,profile,scope,page,{**env,OWNER_FLAG:'0'})
     calls=[]
-    def generate(who,provider,source,thread,request,messages,recheck,*,zernio_continuity):
-        assert zernio_continuity
+    def generate(who,provider,source,thread,request,messages,recheck,*,zernio_continuity,staff_web_shared_budget):
+        assert zernio_continuity and staff_web_shared_budget
         with db.cursor() as cur: assert recheck(cur)[3]['mode']==mode
         calls.append(thread)
         return {'text':'Synthetic editable draft'}
