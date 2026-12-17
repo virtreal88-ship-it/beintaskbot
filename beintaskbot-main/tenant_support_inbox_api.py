@@ -23,6 +23,10 @@ def handler(member_from_request, origin, logger, resource):
                 if resource=='preferences':
                     from tenant_dialog_view_preferences import support_mine_preference
                     result=await record_read_io.run(support_mine_preference,profile)
+                elif resource=='tickets' and request.query.get('customer_cases')=='1':
+                    from tenant_support_customer_cases import listing as customer_cases
+                    _expected(request.query,profile)
+                    result=await record_read_io.run(customer_cases, profile, request.query.get('customer_id'))
                 elif resource=='tickets' and request.query.get('deal_case_create')=='1':
                     from tenant_support_deal_cases import creation_scope
                     _expected(request.query,profile)

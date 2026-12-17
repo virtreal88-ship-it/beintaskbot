@@ -696,6 +696,12 @@
     if(operator?.renderHistoryHeader)
       operator.renderHistoryHeader(host,route,{name,phone,showAvatar:canOpenCaseDialog(ticket)});
     else host.innerHTML='<div class="operator-dialog-head-identity"><strong data-user-content>'+esc(name)+'</strong><span class="operator-header-meta" data-user-content>'+esc(phone)+'</span></div>';
+    if(notificationUuid(ticket.related_customer?.id)&&notificationUuid(member?.tenant_id)){
+      const link=document.createElement('a');link.dataset.supportCustomerCard='';
+      link.textContent=customerCaseWords().openCustomer;
+      link.href='/app?'+new URLSearchParams({view:'customers',contact_id:ticket.related_customer.id,contacts_tenant:member.tenant_id});
+      host.append(link);
+    }
   }
   function installCaseTabs(ticket){
     const host=$('supportCaseBody'),tabs=document.createElement('div');tabs.className='support-case-tabs';tabs.setAttribute('role','tablist');tabs.setAttribute('aria-label',tabText('tabs'));
@@ -1347,7 +1353,114 @@
     card.focus({preventScroll:true});card.scrollIntoView?.({block:'center'});if(!current()||document.activeElement!==card)return false;
     return Object.freeze({notification_id:context.notification_id,case_id:context.case_id,event_key:context.event_key});
   }
-  window.tenantSupportInbox={openNotification,openCaseNotification,mountDealComposer,openLinked:async id=>{
+  const customerCaseDrafts=new Map();
+  const customerCaseWords=()=>({
+    ru:{title:'Создать обращение',customer:'Клиент',company:'Компания',choose:'Выберите компанию',noCompany:'Сначала привяжите компанию в карточке клиента.',required:'Заполните обязательные поля.',subject:'Заголовок обращения',description:'Описание обращения',request:'Что требуется сотруднику',priority:'Приоритет',normal:'Обычный',high:'Высокий',urgent:'Срочный',close:'Закрыть',retry:'Проверить сохранение',uncertain:'Сохранение не подтверждено. Проверьте тот же запрос.',openCustomer:'Открыть карточку клиента'},
+    az:{title:'Müraciət yarat',customer:'Müştəri',company:'Şirkət',choose:'Şirkəti seçin',noCompany:'Əvvəlcə müştəri kartında şirkəti əlaqələndirin.',required:'Məcburi sahələri doldurun.',subject:'Müraciətin başlığı',description:'Müraciətin təsviri',request:'Əməkdaşdan nə tələb olunur',priority:'Prioritet',normal:'Adi',high:'Yüksək',urgent:'Təcili',close:'Bağla',retry:'Saxlanmanı yoxla',uncertain:'Saxlanma təsdiqlənmədi. Eyni sorğunu yoxlayın.',openCustomer:'Müştəri kartını aç'},
+    en:{title:'Create case',customer:'Customer',company:'Company',choose:'Choose a company',noCompany:'Link a company in the customer card first.',required:'Complete the required fields.',subject:'Case title',description:'Case description',request:'What the employee needs to do',priority:'Priority',normal:'Normal',high:'High',urgent:'Urgent',close:'Close',retry:'Check save',uncertain:'The save is unconfirmed. Check the same request.',openCustomer:'Open customer card'}
+  }[i18n.language]||{});
+  const canCreateCustomer=()=>!supportAuthPending&&member?.active===true&&
+    (accessCapabilities.actions?.support?.create??accessCapabilities.support?.create??(member.role==='owner'||member.permissions?.includes('support')))===true;
+  function openCustomerComposer(customer,guard,onSaved){
+    if(!canCreateCustomer()||!guard()||!notificationUuid(customer?.id)||$('contactCaseComposer'))return false;
+    const user=member,version=epoch,scope=identity(user),valid=()=>version===epoch&&scope===identity(member)&&guard()&&canCreateCustomer();
+    const contactId=customer.id.toLowerCase(),key='customer-case:'+scope+':'+contactId,opener=document.activeElement,w=customerCaseWords();
+    const related=new Map((Array.isArray(customer.companies)?customer.companies:[]).filter(row=>notificationUuid(row?.id))
+      .map(row=>[row.id.toLowerCase(),String(row.name||w.company)]));
+    if(notificationUuid(customer.company_id)&&!related.has(customer.company_id.toLowerCase()))
+      related.set(customer.company_id.toLowerCase(),String(customer.company_name||w.company));
+    let pending=null;
+    try{
+      const saved=JSON.parse(sessionStorage.getItem(key)||'null');
+      if(saved&&notificationUuid(saved.request_id)&&saved.from_customer?.id===contactId&&notificationUuid(saved.from_customer?.company_id)&&
+         ['title','description','employee_request'].every(field=>typeof saved[field]==='string')&&['normal','high','urgent'].includes(saved.priority))pending=saved;
+    }catch{}
+    const modal=document.createElement('dialog');modal.id='contactCaseComposer';
+    modal.setAttribute('aria-labelledby','contactCaseComposerTitle');
+    modal.style.cssText='box-sizing:border-box;width:min(600px,calc(100vw - 24px));max-width:100%;max-height:calc(100dvh - 24px);padding:20px;border:1px solid var(--line);border-radius:14px;background:var(--card);color:var(--ink);overflow:auto';
+    const title=document.createElement('h2');title.id='contactCaseComposerTitle';title.textContent=w.title;
+    const context=document.createElement('p');context.textContent=w.customer+': '+customer.display_name;
+    const form=document.createElement('form');form.className='crm-modal-form';
+    const fields={};
+    function field(name,node,caption){
+      const label=document.createElement('label');label.style.cssText='display:grid;gap:5px;margin-block:8px;min-width:0';
+      label.textContent=caption;node.name=name;node.style.cssText='box-sizing:border-box;width:100%;min-width:0';
+      label.append(node);form.append(label);fields[name]=node;return node;
+    }
+    const company=field('company',document.createElement('select'),w.company);company.required=true;
+    company.append(new Option(w.choose,''));
+    for(const [id,name] of related)company.append(new Option(name,id));
+    const subject=field('title',document.createElement('input'),w.subject);subject.required=true;subject.maxLength=160;
+    const description=field('description',document.createElement('textarea'),w.description);description.required=true;description.maxLength=1000;description.rows=3;
+    const request=field('employee_request',document.createElement('textarea'),w.request);request.required=true;request.maxLength=1000;request.rows=2;
+    const priority=field('priority',document.createElement('select'),w.priority);
+    for(const value of ['normal','high','urgent'])priority.append(new Option(w[value],value));
+    const status=document.createElement('p');status.setAttribute('role','status');
+    const actions=document.createElement('div'),submit=document.createElement('button'),close=document.createElement('button');
+    actions.className='crm-modal-actions';submit.type='submit';submit.className='primary';close.type='button';close.className='outline';close.textContent=w.close;
+    actions.append(submit,close);form.append(status,actions);modal.append(title,context,form);document.body.append(modal);
+    let posting=false;
+    const input=()=>({company:company.value,title:subject.value,description:description.value,employee_request:request.value,priority:priority.value});
+    const restore=pending?{...pending,company:pending.from_customer.company_id}:customerCaseDrafts.get(key);
+    if(restore)for(const [field,node] of Object.entries(fields))node.value=restore[field]||node.value;
+    function paint(){
+      for(const node of Object.values(fields))node.disabled=!!pending;
+      submit.textContent=pending?w.retry:w.title;
+      submit.disabled=posting||(!pending&&!related.size);close.disabled=posting;
+      if(pending)status.textContent=w.uncertain;
+      else if(!related.size)status.textContent=w.noCompany;
+    }
+    const scopeEvents=['tenant-profile','tenant-auth-pending','tenant-auth-invalid','tenant-view'];
+    const scopeChanged=()=>queueMicrotask(()=>{if(!valid())dispose(false);});
+    function dispose(remember){
+      if(remember&&valid()&&!pending)customerCaseDrafts.set(key,input());
+      for(const type of scopeEvents)document.removeEventListener(type,scopeChanged);
+      modal.close();modal.remove();
+      if(valid()&&opener?.isConnected)opener.focus();
+    }
+    for(const type of scopeEvents)document.addEventListener(type,scopeChanged);
+    close.onclick=()=>dispose(true);modal.oncancel=event=>{event.preventDefault();if(!posting)dispose(true);};
+    modal.onkeydown=event=>event.stopPropagation();
+    form.onsubmit=async event=>{
+      event.preventDefault();if(posting||!valid())return;
+      if(!pending){
+        if(!related.has(company.value))return;
+        const contents=input();
+        if(!['title','description','employee_request'].every(field=>contents[field].trim())){
+          status.textContent=w.required;return;
+        }
+        const command={from_customer:{id:contactId,company_id:company.value},request_id:crypto.randomUUID(),
+          title:contents.title.trim(),description:contents.description.trim(),employee_request:contents.employee_request.trim(),priority:contents.priority};
+        try{sessionStorage.setItem(key,JSON.stringify(command));}catch{status.textContent=t('error');return;}
+        pending=command;
+      }
+      const command=pending;
+      posting=true;paint();status.textContent=t('loading');
+      try{
+        const {unknown,...payload}=command;
+        const result=await api('','POST',payload,window.AbortSignal?.timeout?.(20000));
+        const receipt=result?.create_receipt,ticket=result?.ticket,companyId=command.from_customer.company_id;
+        if(receipt?.request_id!==command.request_id||receipt.tenant_id!==String(user.tenant_id)||receipt.actor_id!==String(user.telegram_id)||
+           receipt.customer_contact_id!==contactId||receipt.customer_company_id!==companyId||typeof result.readable!=='boolean'||
+           result.readable&&(!notificationUuid(ticket?.id)||ticket.customer_contact_id!==contactId||ticket.customer_company_id!==companyId))throw Error(w.uncertain);
+        sessionStorage.removeItem(key);customerCaseDrafts.delete(key);
+        if(!valid())return;
+        dispose(false);onSaved?.(result.readable?ticket:{});document.dispatchEvent(new CustomEvent('tenant-support-changed'));
+      }catch(error){
+        if(!valid())return;
+        if([400,403,404,413,415,422].includes(error.status)&&!command.unknown){
+          sessionStorage.removeItem(key);pending=null;status.textContent=error.message||t('error');
+        }else{
+          command.unknown=true;try{sessionStorage.setItem(key,JSON.stringify(command));}catch{}
+        }
+      }finally{
+        posting=false;if(valid()&&modal.isConnected)paint();
+      }
+    };
+    paint();modal.showModal();(pending?submit:company).focus();
+    return true;
+  }
+  window.tenantSupportInbox={openNotification,openCaseNotification,mountDealComposer,canCreateCustomer,openCustomerComposer,openLinked:async id=>{
     if(!allowed()||!notificationUuid(id))return false;
     window.tenantAppNavigate?.('support',false);install();
     return open(id,{pushRoute:true});
@@ -1506,7 +1619,7 @@
       void api('?'+params).then(data=>{if(valid()&&scopeMatches(data?.deal_scope)&&Array.isArray(data.tickets))data.tickets.forEach(paint);}).catch(()=>{});
     }
   }
-  function clearSupport(){epoch++;supportPreferenceLoaded=false;supportPreferenceFlight=null;supportPreferenceSave=Promise.resolve();listRevision++;detailRevision++;listSnapshot=null;listFlight=null;listDirty=false;lastListMarkup='';directTicketKey='';pendingQueueRoute=null;selected=null;disposeDetail();drafts.clear();caseTabs.clear();rows=[];members=[];channels=[];nextOffset=null;
+  function clearSupport(){customerCaseDrafts.clear();epoch++;supportPreferenceLoaded=false;supportPreferenceFlight=null;supportPreferenceSave=Promise.resolve();listRevision++;detailRevision++;listSnapshot=null;listFlight=null;listDirty=false;lastListMarkup='';directTicketKey='';pendingQueueRoute=null;selected=null;disposeDetail();drafts.clear();caseTabs.clear();rows=[];members=[];channels=[];nextOffset=null;
     if($('supportRows')){
       $('supportRows').replaceChildren();$('supportCount').textContent='';$('supportMore').hidden=true;
       activeAttentionCount=0;$('supportStatus').value='unresolved';$('supportSearch').value='';

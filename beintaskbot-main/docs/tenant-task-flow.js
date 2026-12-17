@@ -1804,7 +1804,8 @@
       return !!(task&&taskId('native',task.id)&&(!id||task.id===id)&&task.text===command.text&&
         String(task.responsible_id)===String(command.responsible_id)&&sameDue&&
         (!id||(task.updated_at&&(!command.priority||task.priority===command.priority)))&&
-        (id||((task.deal_id??null)===(command.deal_id??null)&&String(task.created_by)===scope.expected_user_id))&&
+        (id||((task.deal_id??null)===(command.deal_id??null)&&String(task.created_by)===scope.expected_user_id&&
+          (!command.customer_contact_id||task.contact_id===command.customer_contact_id)))&&
         ['open','completed'].includes(task.status));
     };
     try{
@@ -1945,6 +1946,17 @@
     rows.native.page={...rows.native.page,sources:result.sources};
     return window.tenantTaskBridge?.openCreate({deal,onClose,initialText});
   }
+  async function createForNativeContact(contact,isCurrent,onClose){
+    const scope=capture();
+    if(!uuid(contact?.id)||!current(scope)||!isCurrent()||window.tenantTaskBridge?.canCreate()!==true)return false;
+    const result=await read('native',{},scope);
+    const rights=result.sources?.find(item=>item.source==='native');
+    if(!current(scope)||!isCurrent()||result.source!=='native'||rights?.view!==true||rights.create!==true)return false;
+    const draft=pending('native');
+    if(draft&&(draft.command.customer_contact_id!==contact.id||draft.command.deal_id||draft.command.origin))throw Error(text().unknown);
+    rows.native.page={...rows.native.page,sources:result.sources};
+    return window.tenantTaskBridge?.openCreate({contact,isCurrent,onClose});
+  }
   async function createFromDialog(isCurrent,origin,reload){
     const bridge=window.tenantTaskBridge,scope=capture();
     if(!allowed()||!isCurrent()||!bridge?.canCreate())return false;
@@ -1957,6 +1969,6 @@
     if(draft&&JSON.stringify(draft.command.origin||null)!==JSON.stringify(origin||null))throw new Error(text().unknown);
     return bridge.openCreate({origin,onClose:task=>{if(task)reload?.();}});
   }
-  window.tenantTaskFlow={showContextTask,contextLabels,renderRelated,readLinkedTasks,openLinkedTask,createFromDialog,createForKommoDeal,createForNativeDeal,feedTask,openFromDeal,archiveFromDeal,openCreateForActiveSource,start,ready:allowed,editorReady:()=>!editorPaused,beginEditor,proveEditor,openFromLink,completionId,suspendForCompletion,restoreAfterCompletion,operationMessage,refresh,refreshSource,open,edit,read,api,capture,current,identity,sourceActions,labels:text,proveAccess,pending,savePending,clearPending,saveNative,checkRequest,validCommand,commandNotice,confirmed,resumeCard:route};
+  window.tenantTaskFlow={createForNativeContact,showContextTask,contextLabels,renderRelated,readLinkedTasks,openLinkedTask,createFromDialog,createForKommoDeal,createForNativeDeal,feedTask,openFromDeal,archiveFromDeal,openCreateForActiveSource,start,ready:allowed,editorReady:()=>!editorPaused,beginEditor,proveEditor,openFromLink,completionId,suspendForCompletion,restoreAfterCompletion,operationMessage,refresh,refreshSource,open,edit,read,api,capture,current,identity,sourceActions,labels:text,proveAccess,pending,savePending,clearPending,saveNative,checkRequest,validCommand,commandNotice,confirmed,resumeCard:route};
   if(window.tenantProfileSnapshot)apply(window.tenantProfileSnapshot);else render();
 })();

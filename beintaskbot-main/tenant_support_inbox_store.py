@@ -22,6 +22,8 @@ def public(row):
     row.pop('deleted_at', None)
     row.pop('manual_input_hash', None)
     row.pop('deal_origin', None)
+    row.pop('customer_contact_id', None)
+    row.pop('customer_company_id', None)
     if 'ai_state' in row:
         effective=_decorate_conversation_state({**row,'provider':'connect','state':row.get('ai_state') or 'active'})
         row['ai_state']=effective['display_state'] if row.get('agent_id') or row.get('ai_state') in {'human','paused'} else 'unmanaged'
@@ -461,7 +463,7 @@ def _case_companies(cur, tenant, policy, tickets):
     # These rows have already passed the support ticket predicate. This
     # projection contains company labels only, never dialog access.
     routes = {('connect', row['lead_id'], str(row['channel_id']), row['conversation_id'])
-              for row in tickets if not row.get('external_route_id') and not row.get('deal_origin')}
+              for row in tickets if not row.get('external_route_id') and not row.get('deal_origin') and not row.get('customer_contact_id')}
     if not routes:
         return {}
     return list_company_badges(cur, tenant, routes, policy=policy, authorized_cases=case_read)
@@ -474,7 +476,7 @@ def _case_new_companies(cur, tenant, policy, tickets):
     case_read = policy.action_scope('support', 'view') == 'all' and operator_api_allowed(policy.profile)
     dialog_routes = {str(row['id']): ('connect', row['lead_id'], str(row['channel_id']), row['conversation_id'])
                      for row in tickets if row.get('lead_id') is not None
-                     and not row.get('external_route_id') and not row.get('deal_origin')}
+                     and not row.get('external_route_id') and not row.get('deal_origin') and not row.get('customer_contact_id')}
     deal_ids = {str(row['id']): origin['id'] for row in tickets
                 if isinstance((origin := row.get('deal_origin')), dict)
                 and origin.get('source') == 'native' and origin.get('id')}
@@ -512,7 +514,7 @@ def listing(profile, status='unresolved', assignee='', offset=0, search='', chan
             tenant, actor, policy = policy_access(cur, profile)
             scope_sql, scope_args = predicate(policy)
             where, args = ['t.tenant_id=%s::uuid', scope_sql,
-                '(t.deal_origin IS NOT NULL OR origin.id IS NOT NULL OR (ch.connect_channel_id IS NOT NULL AND c.conversation_id IS NOT NULL))'], [tenant, *scope_args]
+                '(t.customer_contact_id IS NOT NULL OR t.deal_origin IS NOT NULL OR origin.id IS NOT NULL OR (ch.connect_channel_id IS NOT NULL AND c.conversation_id IS NOT NULL))'], [tenant, *scope_args]
             if status == 'unresolved':
                 where.append("t.status<>'resolved'")
             elif status == 'attention':
@@ -539,7 +541,7 @@ def listing(profile, status='unresolved', assignee='', offset=0, search='', chan
             priority_args = []
             if config['enabled'] and 'support' in config['queues']:
                 # Read only exact routes from the existing case ACL before pagination.
-                cur.execute('''SELECT t.id::text,t.channel_id,t.conversation_id,c.lead_id,t.deal_origin,t.external_route_id
+                cur.execute('''SELECT t.id::text,t.channel_id,t.conversation_id,c.lead_id,t.deal_origin,t.external_route_id,t.customer_contact_id
                     FROM saas_support_tickets t
                     LEFT JOIN saas_connect_conversations c ON c.tenant_id=t.tenant_id
                       AND c.connect_channel_id=t.channel_id AND c.conversation_id=t.conversation_id
@@ -730,6 +732,12 @@ def detail(profile, ticket_id, before=None, message_id=None, *, notification_id=
                             ticket['external_dialog']=route
                 return {'ticket':ticket,'messages':[],'next_before':None,'external_source':True,
                         'capabilities':{'update':False,'delete':policy.profile.get('role')=='owner'}}
+            cur.execute('SELECT 1 FROM saas_support_tickets WHERE tenant_id=%s::uuid AND id=%s::uuid AND customer_contact_id IS NOT NULL',(tenant,ticket_id))
+            if cur.fetchone():
+                if activity_only:
+                    return {'ticket_id':ticket_id, 'activity':None}
+                from tenant_support_customer_cases import detail as customer_detail
+                return customer_detail(cur,profile,tenant,ticket_id,policy)
             cur.execute('SELECT 1 FROM saas_support_tickets WHERE tenant_id=%s::uuid AND id=%s::uuid AND deal_origin IS NOT NULL',(tenant,ticket_id))
             if cur.fetchone():
                 if activity_only:
@@ -992,6 +1000,9 @@ def _attach_case_materials(profile,ticket_id,message_ids,*,media_only):
 
 
 def create(profile, data):
+    if isinstance(data,dict) and 'from_customer' in data:
+        from tenant_support_customer_cases import create as create_customer_case
+        return create_customer_case(profile,data)
     if isinstance(data,dict) and 'from_deal' in data:
         from tenant_support_deal_cases import create as create_deal_case
         return create_deal_case(profile,data)
