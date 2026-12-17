@@ -121,6 +121,43 @@ def create_schema(conn):
           ON saas_support_ticket_messages(tenant_id,ticket_id,created_at,message_id)''')
 
     create_customer_identity_schema(conn)
+    create_customer_origin_schema(conn)
+
+
+def create_customer_origin_schema(conn):
+    create_customer_origin_columns(conn)
+    create_customer_origin_index(conn)
+
+
+def create_customer_origin_columns(conn):
+    # Existing rows have two NULL links and already satisfy the previous
+    # validated constraint. NOT VALID still protects new/updated rows while
+    # avoiding a full-table scan under AccessExclusiveLock.
+    with conn.cursor() as cur:
+        cur.execute("""DO $$ BEGIN
+          IF NOT EXISTS(SELECT 1 FROM information_schema.columns
+            WHERE table_schema=current_schema() AND table_name='saas_support_tickets'
+              AND column_name='customer_contact_id') THEN
+            ALTER TABLE saas_support_tickets ADD COLUMN customer_contact_id UUID;
+            ALTER TABLE saas_support_tickets ADD COLUMN customer_company_id UUID;
+            ALTER TABLE saas_support_tickets DROP CONSTRAINT support_origin_with_deal_check;
+            ALTER TABLE saas_support_tickets ADD CONSTRAINT support_origin_with_deal_check CHECK(
+              (customer_contact_id IS NULL AND customer_company_id IS NULL AND (
+                (deal_origin IS NULL AND external_route_id IS NULL AND channel_id IS NOT NULL AND conversation_id IS NOT NULL)
+                OR (deal_origin IS NULL AND external_route_id IS NOT NULL AND channel_id IS NULL AND conversation_id IS NULL)
+                OR (deal_origin IS NOT NULL AND jsonb_typeof(deal_origin)='object' AND
+                  external_route_id IS NULL AND channel_id IS NULL AND conversation_id IS NULL)))
+              OR (customer_contact_id IS NOT NULL AND customer_company_id IS NOT NULL AND
+                  deal_origin IS NULL AND external_route_id IS NULL AND channel_id IS NULL AND conversation_id IS NULL)) NOT VALID;
+          END IF;
+        END $$""")
+
+
+def create_customer_origin_index(conn):
+    with conn.cursor() as cur:
+        cur.execute("""CREATE INDEX IF NOT EXISTS saas_support_customer_origin_idx
+          ON saas_support_tickets(tenant_id,customer_contact_id,created_at DESC,id DESC)
+          WHERE deleted_at IS NULL AND customer_contact_id IS NOT NULL""")
 
 
 def create_manual_cases_schema(conn):

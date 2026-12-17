@@ -275,7 +275,7 @@ _SCHEMA_INDEXES = [
 
 
 def _schema_current(conn, *, include_support_sla=True, include_support_episode=True,
-                    include_case_customer_identity=True, include_manual_cases=True):
+                    include_case_customer_identity=True, include_manual_cases=True, include_support_customer_origin=True):
     """Certify the selected schema without DDL, locks on business rows or commits."""
     from tenant_schema_preflight import ready
     from tenant_ai_spend_budget import _SCHEMA_COLUMNS as spend_columns, _SCHEMA_INDEXES as spend_indexes
@@ -284,6 +284,9 @@ def _schema_current(conn, *, include_support_sla=True, include_support_episode=T
     import json
     columns = {**_SCHEMA_COLUMNS, **spend_columns, **connect_columns}
     indexes = [*_SCHEMA_INDEXES, *spend_indexes, *connect_indexes]
+    if include_support_customer_origin:
+        columns['saas_support_tickets'] = [*columns['saas_support_tickets'], 'customer_contact_id', 'customer_company_id']
+        indexes += ['saas_support_customer_origin_idx']
     if include_case_customer_identity:
         columns['saas_support_tickets'] = [*columns['saas_support_tickets'], 'customer_display_name', 'customer_phone']
     if not include_support_episode:
@@ -401,58 +404,82 @@ def ensure_schema(conn):
     global _ready
     if _schema_current(conn):
         return
-    if _schema_current(conn, include_manual_cases=False):
+    if _schema_current(conn, include_support_customer_origin=False):
         with _lock:
             from tenant_schema_preflight import lock_schema
             with conn.cursor() as cur:
                 lock_schema(cur)
             if _schema_current(conn):
                 return
-            from tenant_support_inbox_schema import create_manual_cases_schema
+            from tenant_support_inbox_schema import create_customer_origin_columns, create_customer_origin_index
+            create_customer_origin_columns(conn)
+            # Release the exclusive table lock before the index reads old rows.
+            # A restart between these idempotent steps still uses this narrow path.
+            conn.commit()
+            with conn.cursor() as cur:
+                lock_schema(cur)
+            if not _schema_current(conn):
+                create_customer_origin_index(conn)
+            if not _schema_current(conn):
+                raise RuntimeError('Customer case schema upgrade did not certify the expected schema.')
+            conn.commit()
+        return
+    if _schema_current(conn, include_manual_cases=False, include_support_customer_origin=False):
+        with _lock:
+            from tenant_schema_preflight import lock_schema
+            with conn.cursor() as cur:
+                lock_schema(cur)
+            if _schema_current(conn):
+                return
+            from tenant_support_inbox_schema import create_manual_cases_schema, create_customer_origin_schema
             create_manual_cases_schema(conn)
+            create_customer_origin_schema(conn)
             if not _schema_current(conn):
                 raise RuntimeError('Manual case schema upgrade did not certify the expected schema.')
             conn.commit()
         return
-    if _schema_current(conn, include_case_customer_identity=False):
+    if _schema_current(conn, include_case_customer_identity=False, include_support_customer_origin=False):
         with _lock:
             from tenant_schema_preflight import lock_schema
             with conn.cursor() as cur:
                 lock_schema(cur)
             if _schema_current(conn):
                 return
-            from tenant_support_inbox_schema import create_customer_identity_schema
+            from tenant_support_inbox_schema import create_customer_identity_schema, create_customer_origin_schema
             create_customer_identity_schema(conn)
+            create_customer_origin_schema(conn)
             if not _schema_current(conn):
                 raise RuntimeError('Case card schema upgrade did not certify the expected schema.')
             conn.commit()
         return
-    if _schema_current(conn, include_support_episode=False):
+    if _schema_current(conn, include_support_episode=False, include_support_customer_origin=False):
         with _lock:
             from tenant_schema_preflight import lock_schema
             with conn.cursor() as cur:lock_schema(cur)
             if _schema_current(conn):return
-            if not _schema_current(conn, include_support_episode=False):
+            if not _schema_current(conn, include_support_episode=False, include_support_customer_origin=False):
                 raise RuntimeError('Support episode upgrade baseline changed; stop for schema review.')
-            from tenant_support_inbox_schema import create_episode_schema
+            from tenant_support_inbox_schema import create_episode_schema, create_customer_origin_schema
             create_episode_schema(conn)
+            create_customer_origin_schema(conn)
             if not _schema_current(conn):
                 raise RuntimeError('Support episode upgrade did not certify the expected schema.')
             conn.commit()
         return
     # An existing ready baseline missing only SLA additions must not replay
     # unrelated compatibility migrations or mutate business rows.
-    if _schema_current(conn, include_support_sla=False):
+    if _schema_current(conn, include_support_sla=False, include_support_customer_origin=False):
         with _lock:
             from tenant_schema_preflight import lock_schema
             with conn.cursor() as cur:
                 lock_schema(cur)
             if _schema_current(conn):
                 return
-            if not _schema_current(conn, include_support_sla=False):
+            if not _schema_current(conn, include_support_sla=False, include_support_customer_origin=False):
                 raise RuntimeError('Support SLA upgrade baseline changed; stop for schema review.')
-            from tenant_support_inbox_schema import create_sla_schema
+            from tenant_support_inbox_schema import create_sla_schema, create_customer_origin_schema
             create_sla_schema(conn)
+            create_customer_origin_schema(conn)
             if not _schema_current(conn):
                 raise RuntimeError('Support SLA upgrade did not certify the expected schema.')
             conn.commit()

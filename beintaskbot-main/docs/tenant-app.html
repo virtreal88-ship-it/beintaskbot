@@ -2435,7 +2435,7 @@ body[data-app-ui=kwid] .app-avatar-button{position:relative;border-radius:50%}
   async function loadTasks(refresh=false){if(window.tenantTaskFlow)return window.tenantTaskFlow.refreshSource('kommo');const b=$('tasksRefresh');if(refresh)setLoading(b,true);try{const d=await api('/api/platform/crm/tasks'+(refresh?'?refresh=1':''));state.tasks=d.tasks||[];if(window.tenantChakraCRM?.renderTasks)window.tenantChakraCRM.renderTasks(state.tasks);else $('tasksList').innerHTML=state.tasks.length?state.tasks.map(t=>`<div class="row"><div><div class="deal-title">${esc((t.text||'Tapşırıq').replace(/\n?\[CRM:[a-f0-9]{32}\]/g,''))}</div><div class="sub">${t.kommo_lead_id?'Sövdələşmə #'+esc(t.kommo_lead_id):'Sövdələşməsiz'}</div>${!t.completed?`<button type="button" class="outline" style="margin-top:8px" data-task-complete="${esc(t.kommo_task_id)}">Tamamla</button>`:''}</div><div class="hide-mobile sub">Tapşırıq #${esc(t.kommo_task_id)}</div><div class="hide-mobile"><span class="badge">${t.completed?'Tamamlandı':'Açıq'}</span></div><div class="sub">${date(t.due_at)}</div></div>`).join(''):'<div class="empty">Açıq tapşırıq yoxdur.</div>';notice('tasksNotice',d.warning);if(refresh&&!d.warning)window.tenantCrmSyncWatch?.()}catch(e){notice('tasksNotice',e.message)}finally{setLoading(b,false)}}
   let nativeTaskOptions=null,nativeTaskOptionsSerial=0,nativeTaskFormEpoch=0,nativeTaskSaving=false,nativeTaskPaused=false,nativeTaskDetailLoading=false,nativeTaskContactContext=null;
   let nativeTaskProfile=null,nativeTaskProfileKey='',nativeTaskStatus='loading',nativeTaskError='',nativeTaskDesiredResponsible='',nativeTaskReturnFocus=null,nativeTaskVersion='',nativeTaskHold='',nativeTaskFeedback='',nativeTaskReplayAllowed=false;
-  let nativeTaskOnClose=null;
+  let nativeTaskOnClose=null,nativeTaskBoundContact=null,nativeTaskContactCurrent=null;
   const nativeTaskCopy={
     ru:{create:'Создать задачу',edit:'Редактировать задачу',deal:'Сделка',customer:'Клиент',author:'Автор',text:'Задача',assignee:'Ответственный сотрудник',due:'Срок',cancel:'Отмена',save:'Сохранить',close:'Закрыть',retry:'Проверить ещё раз',choose:'Выберите сотрудника',self:'Ваша роль разрешает назначать задачи только себе. Выбор ограничен сервером.',loading:'Проверяем доступных исполнителей…',no_deals:'Нет доступной сделки для этой задачи. Проверьте доступ к сделкам.',no_eligible_members:'Для выбранной сделки нет сотрудников с нужным доступом. Сотрудники с неактивным доступом или без нужных прав в список не входят.',selection:'Прежний исполнитель больше недоступен. Выберите сотрудника из текущего списка.',error:'Не удалось проверить исполнителей. Введённые данные сохранены; повторите проверку.',auth:'Проверяем текущий доступ…',discard:'Есть несохранённые изменения. Закрыть форму?',task_access_revoked:'Доступ к задачам изменился. Введённые данные сохранены. Проверьте доступ и исполнителей ещё раз.',task_unavailable:'Эта задача больше недоступна. Проверьте доступ к задаче.',forbidden_assignment:'Назначение этому сотруднику запрещено. Проверьте текущий список исполнителей.',assignee_unavailable:'Сотрудник больше не может выполнять эту задачу. Проверьте список и выберите доступного исполнителя.',deal_unavailable:'Выбранная сделка больше недоступна. Проверьте доступ к сделке.',approval_required:'Для этого действия требуется согласование владельца.',scope_changed:'Сессия или права изменились. Проверьте текущий доступ ещё раз.',save_error:'Не удалось сохранить задачу. Введённые данные сохранены.'},
     az:{create:'Tapşırıq yarat',edit:'Tapşırığı redaktə et',deal:'Sövdələşmə',customer:'Müştəri',author:'Müəllif',text:'Tapşırıq',assignee:'Məsul əməkdaş',due:'Son tarix',cancel:'Ləğv et',save:'Yadda saxla',close:'Bağla',retry:'Yenidən yoxla',choose:'Əməkdaş seçin',self:'Rolunuz tapşırıqları yalnız özünüzə təyin etməyə icazə verir. Seçimi server məhdudlaşdırır.',loading:'Uyğun icraçılar yoxlanılır…',no_deals:'Bu tapşırıq üçün əlçatan sövdələşmə yoxdur. Sövdələşmələrə girişi yoxlayın.',no_eligible_members:'Seçilmiş sövdələşmə üçün lazımi girişi olan əməkdaş yoxdur. Girişi qeyri-aktiv və ya hüquqları çatışmayan əməkdaşlar siyahıya daxil edilmir.',selection:'Əvvəlki icraçı artıq əlçatan deyil. Cari siyahıdan əməkdaş seçin.',error:'İcraçıları yoxlamaq mümkün olmadı. Daxil etdiyiniz məlumatlar saxlanılıb; yenidən yoxlayın.',auth:'Cari giriş yoxlanılır…',discard:'Saxlanılmamış dəyişikliklər var. Forma bağlansın?',task_access_revoked:'Tapşırıqlara giriş dəyişib. Daxil etdiyiniz məlumatlar saxlanılıb. Girişi və icraçıları yenidən yoxlayın.',task_unavailable:'Bu tapşırıq artıq əlçatan deyil. Tapşırığa girişi yoxlayın.',forbidden_assignment:'Bu əməkdaşa təyin etməyə icazə yoxdur. Cari icraçı siyahısını yoxlayın.',assignee_unavailable:'Əməkdaş artıq bu tapşırığı yerinə yetirə bilmir. Siyahını yoxlayın və əlçatan icraçı seçin.',deal_unavailable:'Seçilmiş sövdələşmə artıq əlçatan deyil. Ona girişi yoxlayın.',approval_required:'Bu əməliyyat üçün sahibin təsdiqi tələb olunur.',scope_changed:'Sessiya və ya hüquqlar dəyişib. Cari girişi yenidən yoxlayın.',save_error:'Tapşırığı saxlamaq mümkün olmadı. Daxil etdiyiniz məlumatlar saxlanılıb.'},
@@ -2477,10 +2477,10 @@ body[data-app-ui=kwid] .app-avatar-button{position:relative;border-radius:50%}
         renderNativeTaskContact(nativeTaskCustomerBase);$('nativeTaskForm').dataset.dirty='true';
       }});
     }
-    const canOpen=picked&&Boolean(name||basePhone);
+    const canOpen=picked&&!nativeTaskBoundContact&&Boolean(name||basePhone);
     const caption=[name,basePhone].filter(Boolean).join(' · ')||labels.selected;
     link.hidden=!canOpen;display.hidden=canOpen;link.textContent=canOpen?caption:'';display.textContent=known&&!canOpen?caption:'';
-    const detach=$('nativeTaskCustomerDetach');detach.hidden=!picked||legacyEdit;detach.textContent=labels.detach;
+    const detach=$('nativeTaskCustomerDetach');detach.hidden=!picked||legacyEdit||!!nativeTaskBoundContact;detach.textContent=labels.detach;
   }
   $('nativeTaskCustomerLink').onclick=event=>{
     event.preventDefault();
@@ -2494,7 +2494,7 @@ body[data-app-ui=kwid] .app-avatar-button{position:relative;border-radius:50%}
     }
   };
   $('nativeTaskCustomerDetach').onclick=()=>{
-    if(!nativeTaskAllowed()||nativeTaskSaving||nativeTaskHold||$('nativeTaskId').value)return;
+    if(nativeTaskBoundContact||!nativeTaskAllowed()||nativeTaskSaving||nativeTaskHold||$('nativeTaskId').value)return;
     clearNativeCustomerSearch();nativeTaskPickedContact=null;nativeTaskCustomerQuery='';
     renderNativeTaskContact(nativeTaskCustomerBase);$('nativeTaskForm').dataset.dirty='true';$('nativeTaskCustomerPhone').focus();
   };
@@ -2563,7 +2563,7 @@ body[data-app-ui=kwid] .app-avatar-button{position:relative;border-radius:50%}
   });
   const nativeTaskFingerprint=data=>JSON.stringify([data?.member?.tenant_id,data?.member?.telegram_id,data?.member?.role,data?.member?.active,data?.member?.permissions,data?.member?.workflow,data?.capabilities,data?.role_permissions]);
   const nativeTaskViewAllowed=()=>!nativeTaskPaused&&!!nativeTaskProfile?.member?.tenant_id&&!!nativeTaskProfile?.member?.telegram_id&&nativeTaskProfile.member.active!==false&&(window.tenantTaskFlow?window.tenantTaskFlow.ready()&&window.tenantTaskFlow.sourceActions('native').view===true:nativeTaskProfile.capabilities?.modules?.tasks===true);
-  const nativeTaskAllowed=()=>nativeTaskViewAllowed()&&(!window.tenantTaskFlow||window.tenantTaskFlow.editorReady())&&(!window.tenantTaskFlow||window.tenantTaskFlow.sourceActions('native')[$('nativeTaskId').value?'update':'create']===true);
+  const nativeTaskAllowed=()=>(!nativeTaskContactCurrent||nativeTaskContactCurrent())&&nativeTaskViewAllowed()&&(!window.tenantTaskFlow||window.tenantTaskFlow.editorReady())&&(!window.tenantTaskFlow||window.tenantTaskFlow.sourceActions('native')[$('nativeTaskId').value?'update':'create']===true);
   const nativeTaskIdentity=()=>({expected_tenant_id:nativeTaskProfile.member.tenant_id,expected_user_id:String(nativeTaskProfile.member.telegram_id)});
   const nativeTaskCurrent=(serial,key,epoch)=>serial===nativeTaskOptionsSerial&&key===nativeTaskProfileKey&&epoch===nativeTaskFormEpoch&&nativeTaskAllowed();
   const nativeTaskSalesCopy={
@@ -2599,7 +2599,7 @@ body[data-app-ui=kwid] .app-avatar-button{position:relative;border-radius:50%}
     if(extra)form.querySelectorAll('[data-native-task-extra]').forEach(node=>node.textContent=extra[node.dataset.nativeTaskExtra]);
     $('nativeTaskReason').readOnly=$('nativeTaskText').readOnly||held||nativeTaskSaving||!canWrite;
     $('nativeTaskPriority').disabled=held||nativeTaskSaving||!canWrite;
-    const customerLocked=Boolean($('nativeTaskId').value)||held||nativeTaskSaving||!canWrite||!nativeTaskAllowed();
+    const customerLocked=Boolean(nativeTaskBoundContact||$('nativeTaskId').value)||held||nativeTaskSaving||!canWrite||!nativeTaskAllowed();
     $('nativeTaskCustomerPhone').readOnly=customerLocked;$('nativeTaskCustomerDetach').disabled=customerLocked;
     renderNativeTaskContact(nativeTaskCustomerBase);
     if($('nativeTaskCustomerPhone').readOnly)clearNativeCustomerSearch();
@@ -2636,11 +2636,15 @@ body[data-app-ui=kwid] .app-avatar-button{position:relative;border-radius:50%}
     link.title=deal?.title||'';
     link.onclick=id?event=>{event.preventDefault();if(nativeTaskAllowed()&&!nativeTaskSaving&&closeNativeTaskForm({restore:false}))void openNativeEntityCard('deal',id);}:null;
   }
-  function openNativeTaskCreate({deal=null,origin=null,onClose=null,initialText=''}={}){
+  function openNativeTaskCreate({deal=null,origin=null,contact=null,isCurrent=null,onClose=null,initialText=''}={}){
+    const saved=window.tenantTaskFlow?.pending('native')?.command;
+    if(contact&&(!/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(contact.id)||!isCurrent?.()||deal||origin||
+       saved&&(saved.customer_contact_id!==contact.id||saved.deal_id||saved.origin)))return false;
     if($('nativeTaskModal').classList.contains('show'))return false;
     resetNativeTaskForm();
     const flow=window.tenantTaskFlow,pending=flow?.pending('native');
     nativeTaskOrigin=pending?.command.origin||origin;
+    if(contact){nativeTaskBoundContact=contact.id;nativeTaskContactCurrent=isCurrent;nativeTaskPickedContact={...contact};}
     $('nativeTaskText').value=String(initialText||'').slice(0,3500);
     if(!pending){
       nativeTaskDesiredResponsible=String(nativeTaskProfile?.member?.telegram_id||'');
@@ -2654,7 +2658,7 @@ body[data-app-ui=kwid] .app-avatar-button{position:relative;border-radius:50%}
       const command=pending.command;
       $('nativeTaskRequest').value=command.request_id;
       $('nativeTaskText').value=command.text;
-      if(command.customer_contact_id)nativeTaskPickedContact={id:command.customer_contact_id};
+      if(command.customer_contact_id&&!nativeTaskBoundContact)nativeTaskPickedContact={id:command.customer_contact_id};
       renderNativeTaskContact(null);
       $('nativeTaskPriority').value=command.priority||'normal';
       $('nativeTaskReason').value=command.creation_reason||'';
@@ -2700,7 +2704,7 @@ body[data-app-ui=kwid] .app-avatar-button{position:relative;border-radius:50%}
   $('nativeTaskOptionsRetry').onclick=()=>nativeTaskDetailLoading?loadNativeTaskDetail():loadNativeTaskOptions();
   $('nativeTaskReplayOriginal').onclick=async()=>{const flow=window.tenantTaskFlow,pending=flow?.pending('native');if(!nativeTaskReplayAllowed||!pending||nativeTaskSaving)return;const epoch=nativeTaskFormEpoch,key=nativeTaskProfileKey;nativeTaskReplayAllowed=false;nativeTaskSaving=true;renderNativeTaskForm();try{const task=await flow.saveNative('',pending.command,undefined,{replay:true});if(key!==nativeTaskProfileKey||epoch!==nativeTaskFormEpoch||!nativeTaskAllowed())return;$('nativeTaskForm').dataset.dirty='false';closeNativeTaskForm({restore:false,task});resetNativeTaskForm();flow.confirmed('native',task);await flow.open('native',task.id,{push:false});}catch(error){if(key===nativeTaskProfileKey&&epoch===nativeTaskFormEpoch)nativeTaskFeedback=flow.labels().unknown;}finally{if(key===nativeTaskProfileKey&&epoch===nativeTaskFormEpoch){nativeTaskSaving=false;renderNativeTaskForm();}}};
   $('nativeTaskReloadCurrent').onclick=()=>{if(!confirm(nativeTaskLabels().discard))return;nativeTaskHold='';nativeTaskFeedback='';nativeTaskDetailLoading=true;return loadNativeTaskDetail()};
-  $('nativeTaskCheckSave').onclick=async()=>{const flow=window.tenantTaskFlow,pending=flow?.pending('native');if(!pending||nativeTaskSaving)return;const epoch=nativeTaskFormEpoch,key=nativeTaskProfileKey;nativeTaskSaving=true;nativeTaskReplayAllowed=false;renderNativeTaskForm();try{const outcome=await flow.checkRequest('native',pending.command.request_id);if(key!==nativeTaskProfileKey||epoch!==nativeTaskFormEpoch||!nativeTaskViewAllowed())return;if(outcome.state==='created'){flow.clearPending('native');$('nativeTaskForm').dataset.dirty='false';closeNativeTaskForm({restore:false,task:outcome.task});resetNativeTaskForm();flow.commandNotice(outcome);}else{nativeTaskReplayAllowed=outcome.state==='not_confirmed';nativeTaskFeedback=flow.labels()[outcome.state==='unknown'?'unknown':outcome.state==='rejected'?'rejected':'notConfirmed'];}}catch(error){if(key===nativeTaskProfileKey&&epoch===nativeTaskFormEpoch){nativeTaskFeedback=flow.labels().unknown;if(error.status===403||error.status===409)void flow.proveAccess();}}finally{if(key===nativeTaskProfileKey&&epoch===nativeTaskFormEpoch){nativeTaskSaving=false;renderNativeTaskForm();}}};
+  $('nativeTaskCheckSave').onclick=async()=>{const flow=window.tenantTaskFlow,pending=flow?.pending('native');if(!pending||nativeTaskSaving)return;const epoch=nativeTaskFormEpoch,key=nativeTaskProfileKey;nativeTaskSaving=true;nativeTaskReplayAllowed=false;renderNativeTaskForm();try{const outcome=await flow.checkRequest('native',pending.command.request_id);if(key!==nativeTaskProfileKey||epoch!==nativeTaskFormEpoch||!nativeTaskViewAllowed())return;if(outcome.state==='created'){if(nativeTaskBoundContact&&outcome.task?.contact_id!==nativeTaskBoundContact){nativeTaskFeedback=flow.labels().unknown;return;}flow.clearPending('native');$('nativeTaskForm').dataset.dirty='false';closeNativeTaskForm({restore:false,task:outcome.task});resetNativeTaskForm();flow.commandNotice(outcome);}else{nativeTaskReplayAllowed=outcome.state==='not_confirmed';nativeTaskFeedback=flow.labels()[outcome.state==='unknown'?'unknown':outcome.state==='rejected'?'rejected':'notConfirmed'];}}catch(error){if(key===nativeTaskProfileKey&&epoch===nativeTaskFormEpoch){nativeTaskFeedback=flow.labels().unknown;if(error.status===403||error.status===409)void flow.proveAccess();}}finally{if(key===nativeTaskProfileKey&&epoch===nativeTaskFormEpoch){nativeTaskSaving=false;renderNativeTaskForm();}}};
   $('nativeTaskSalesCallback').onchange=renderNativeTaskForm;
   $('nativeTaskResponsible').onchange=()=>{nativeTaskDesiredResponsible=$('nativeTaskResponsible').value;if(nativeTaskOptions?.assignment.status==='ready')nativeTaskStatus='ready';renderNativeTaskForm()};
   function invalidateNativeTaskAuth(){nativeTaskPaused=true;nativeTaskOptionsSerial++;nativeTaskDesiredResponsible=$('nativeTaskResponsible').value||nativeTaskDesiredResponsible;nativeTaskOptions=null;nativeTaskStatus='auth';$('nativeTaskResponsible').replaceChildren();$('nativeTaskModal').style.visibility='hidden';renderNativeTaskForm()}
@@ -2741,12 +2745,12 @@ body[data-app-ui=kwid] .app-avatar-button{position:relative;border-radius:50%}
       nativeTaskVersion=t.updated_at||'';nativeTaskDetailLoading=false;await loadNativeTaskOptions();
     }catch(error){if(nativeTaskCurrent(serial,key,epoch)){nativeTaskStatus='error';nativeTaskError=nativeTaskLabels()[error.message]?error.message:'error';renderNativeTaskForm()}}
   }
-  const resetNativeTaskForm=()=>{nativeTaskExitAfterSave=false;clearNativeCustomerSearch();nativeTaskPickedContact=null;nativeTaskCustomerBase=null;nativeTaskCustomerQuery=null;nativeTaskOrigin=null;nativeTaskOnClose=null;window.tenantTaskFlow?.beginEditor();nativeTaskFormEpoch++;nativeTaskOptionsSerial++;nativeTaskOptions=null;nativeTaskSaving=false;nativeTaskDetailLoading=false;nativeTaskDesiredResponsible='';nativeTaskStatus='loading';nativeTaskError='';nativeTaskVersion='';nativeTaskHold='';nativeTaskFeedback='';nativeTaskReplayAllowed=false;$('nativeTaskForm').reset();$('nativeTaskDeal').value='';renderNativeTaskDealLink(null);$('nativeTaskResponsible').replaceChildren();renderNativeTaskContact(null);nativeTaskContactContext=null;$('nativeTaskId').value='';$('nativeTaskRequest').value='';$('nativeTaskForm').dataset.dirty='false';renderNativeTaskForm()};
+  const resetNativeTaskForm=()=>{nativeTaskExitAfterSave=false;clearNativeCustomerSearch();nativeTaskPickedContact=null;nativeTaskCustomerBase=null;nativeTaskCustomerQuery=null;nativeTaskOrigin=null;nativeTaskBoundContact=null;nativeTaskContactCurrent=null;nativeTaskOnClose=null;window.tenantTaskFlow?.beginEditor();nativeTaskFormEpoch++;nativeTaskOptionsSerial++;nativeTaskOptions=null;nativeTaskSaving=false;nativeTaskDetailLoading=false;nativeTaskDesiredResponsible='';nativeTaskStatus='loading';nativeTaskError='';nativeTaskVersion='';nativeTaskHold='';nativeTaskFeedback='';nativeTaskReplayAllowed=false;$('nativeTaskForm').reset();$('nativeTaskDeal').value='';renderNativeTaskDealLink(null);$('nativeTaskResponsible').replaceChildren();renderNativeTaskContact(null);nativeTaskContactContext=null;$('nativeTaskId').value='';$('nativeTaskRequest').value='';$('nativeTaskForm').dataset.dirty='false';renderNativeTaskForm()};
   $('nativeTaskForm').onsubmit=async event=>{
     event.preventDefault();if(!$('nativeTaskForm').reportValidity()||$('nativeTaskSave').disabled||!nativeTaskAllowed()||!nativeTaskOptions||($('nativeTaskDeal').value||null)!==nativeTaskOptions.selected_deal_id||!nativeTaskOptions.members.some(row=>row.assignable!==false&&String(row.telegram_id)===$('nativeTaskResponsible').value))return;
     const epoch=nativeTaskFormEpoch,key=nativeTaskProfileKey,id=$('nativeTaskId').value,identity=nativeTaskIdentity();nativeTaskSaving=true;nativeTaskError='';renderNativeTaskForm();
     try{const due=$('nativeTaskDue').value?new Date($('nativeTaskDue').value).toISOString():null,body={text:$('nativeTaskText').value,responsible_id:$('nativeTaskResponsible').value,due_at:due,priority:$('nativeTaskPriority').value,...identity};
-      if(!id&&nativeTaskPickedContact)body.customer_contact_id=nativeTaskPickedContact.id;
+      if(!id&&(nativeTaskBoundContact||nativeTaskPickedContact))body.customer_contact_id=nativeTaskBoundContact||nativeTaskPickedContact.id;
       if($('nativeTaskSalesCallback').checked){
         const mode=$('nativeTaskSalesRequest').value;
         if(!nativeTaskSalesEligible()||!nativeTaskSalesModes.includes(mode))throw new Error('scope_changed');

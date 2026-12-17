@@ -17,6 +17,10 @@ on:
       - 'beintaskbot-main/docs/tenant-contacts-directory.js'
       - 'beintaskbot-main/docs/tenant-crm-sync.js'
       - 'beintaskbot-main/tests/*contacts_directory*'
+      - 'beintaskbot-main/tenant_support_customer_cases.py'
+      - 'beintaskbot-main/tests/test_support_customer_origin_pglite.py'
+      - 'beintaskbot-main/tests/test_support_customer_origin_postgres.py'
+      - 'beintaskbot-main/tests/test_contact_actions_browser.cjs'
       - 'beintaskbot-main/tests/test_crm_native_api.py'
       - 'beintaskbot-main/tests/test_crm_native_contacts.py'
       - 'beintaskbot-main/tests/test_crm_native_deal_api.py'
@@ -86,6 +90,8 @@ jobs:
         run: >-
           python -m pytest -q -rs
           tests/test_contacts_directory_postgres.py
+          tests/test_support_customer_origin_pglite.py
+          tests/test_support_customer_origin_postgres.py
           tests/test_task_client_dialogs_pglite.py
           tests/test_tenant_zernio_dialog_read.py
           tests/test_crm_native_api.py
@@ -98,6 +104,7 @@ jobs:
       - name: Current directory lifecycle and retained CRM navigation
         run: |
           node tests/test_contacts_directory_ui.cjs
+          node tests/test_contact_actions_browser.cjs
           node tests/test_tenant_crm_native_workflow_ui.cjs
           node tests/test_tenant_crm_native_modal_ui.cjs
           node tests/test_tenant_crm_sync_ui.cjs
