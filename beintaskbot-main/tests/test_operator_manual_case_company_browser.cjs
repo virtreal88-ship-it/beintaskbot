@@ -26,6 +26,9 @@ const installCompanyGate=()=>{
   if(route.pathname==='/api/platform/ai/support-tickets'&&post){
    state.attempts.push(JSON.parse(options.body));
    if(!state.confirmed)return response(409,{success:false,error:'Missing company from server',error_code:'support_dialog_company_required',scope_verified:true});
+   if(state.uncertain===1){state.uncertain=2;return response(200,{success:true,result:{readable:true}});}
+   if(state.uncertain===2){state.uncertain=3;return response(409,{success:false,error:'Synthetic conflict on check',scope_verified:true});}
+
   }
   return original(url,options);
  };
@@ -75,6 +78,23 @@ const installCompanyGate=()=>{
     assert.notEqual(saved[0].request_id,saved[1].request_id,'explicit server refusal starts a fresh attempt');
     assert.deepEqual({...saved[1],request_id:saved[0].request_id},saved[0]);
     assert.equal(await page.evaluate(()=>caseUI.calls.some(c=>c.path.endsWith('/chat/send'))),false);
+    await launch.click();await fill();
+    await page.evaluate(()=>{appealCompany.uncertain=1;});
+    await modal.locator('[type=submit]').click();
+    await modal.getByRole('status').filter({hasText:/unconfirmed/}).waitFor();
+    await page.keyboard.press('Escape');await modal.waitFor({state:'detached'});
+    assert.equal(await page.evaluate(()=>appealCompany.attempts.length),3);
+    await launch.click();
+    await modal.getByRole('status').filter({hasText:/unconfirmed/}).waitFor();
+    assert.equal(await modal.locator('[name=title]').inputValue(),'Printer problem');
+    await modal.locator('[type=submit]').click();
+    await modal.getByRole('status').filter({hasText:/Synthetic conflict/}).waitFor();
+    assert.equal(await modal.locator('[name=title]').isDisabled(),true);
+    await modal.locator('[type=submit]').click();
+    await modal.waitFor({state:'detached'});
+    const attempts=await page.evaluate(()=>appealCompany.attempts.slice(-3));
+    assert.equal(attempts.length,3);
+    assert.deepEqual(attempts[0],attempts[1]);assert.deepEqual(attempts[1],attempts[2]);
     await launch.click();await fill();
     await page.evaluate(()=>document.dispatchEvent(new Event('tenant-auth-pending')));
     await modal.waitFor({state:'detached'});

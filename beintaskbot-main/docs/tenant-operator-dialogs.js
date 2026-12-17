@@ -780,7 +780,10 @@
         if(!saved?.payload.description){
           if(!external&&sameDialog(route,currentDialog)&&route.lifecycle?.id===currentDialog.lifecycle?.id&&
             (currentDialog.lifecycle?.revision??0)>=(route.lifecycle?.revision??0))route={...route,...currentDialog};
-          if(!canCreateManualCase(route))return;
+          if(!canCreateManualCase(route)){
+            status.textContent=({ru:'Диалог изменился. Обращение не отправлено. Черновик сохранён в форме.',az:'Dialoq dəyişib. Müraciət göndərilməyib. Qaralama formadadır.',en:'The conversation changed. The case was not submitted. Your draft is still in the form.'})[i18n.language];
+            return;
+          }
           for(const [field,label] of [[caseTitle,'title'],[description,'description'],[employeeRequest,'employeeRequest']]){
             if(!field.value.trim()){field.setCustomValidity(caseCreationText(label));field.reportValidity();return;}
           }
@@ -821,16 +824,20 @@
           }
           if(owner===identity(member))document.dispatchEvent(new CustomEvent('tenant-support-changed'));
         }catch(error){
-          const rejected=[400,409,413,415].includes(error.status);
+          const rejected=!saved?.uncertain&&[400,409,413,415].includes(error.status);
           if(rejected){sessionStorage.removeItem(key);saved=null;}
+          else if(saved){
+            saved.uncertain=true;
+            try{sessionStorage.setItem(key,JSON.stringify(saved));}catch{}
+          }
           if(modal.isConnected&&same()){
-            companyNeeded=error.status===409&&error.errorCode===manualCompanyRequired;
+            companyNeeded=rejected&&error.status===409&&error.errorCode===manualCompanyRequired;
             if(rejected){caseTitle.disabled=false;description.disabled=false;employeeRequest.disabled=false;priority.disabled=false;submit.textContent=t('createTicket');}
             const toggle=$('operatorCompanyPanelOpen');
             chooseCompany.hidden=!(companyNeeded&&(external?typeof external.chooseCompany==='function':sameDialog(route,currentDialog)&&toggle?.isConnected&&!toggle.hidden&&!toggle.disabled));
             status.textContent=companyNeeded?manualCompanyText('required'):rejected?error.message:error.message+' '+manualCaseCopy('pending');
           }
-          if(!companyNeeded&&!external&&route.lifecycle_enabled&&error.status===409&&same()){
+          if(rejected&&!companyNeeded&&!external&&route.lifecycle_enabled&&error.status===409&&same()){
             // Keep editable fields on conflicts; only close after new
             // authority proves this exact episode no longer belongs to us.
             try{

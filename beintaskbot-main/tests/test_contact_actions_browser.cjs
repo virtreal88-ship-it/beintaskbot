@@ -34,7 +34,7 @@ function installCustomerActions({denied,withoutCompany,hiddenPages}){
   if(u.pathname==='/api/platform/ai/support-tickets'){
    if(method==='GET')return ok({result:{tickets:[],total:0,next_offset:null,members:[],channels:[]}});
    if(f.denyAppeal){f.denyAppeal=false;return response({success:false,error:'Company changed'},422);}
-   if(f.unknownAppeal){f.unknownAppeal=false;return response({success:false},503);}
+   if(f.unknownAppeal){f.unknownAppeal=false;await new Promise(resolve=>setTimeout(resolve,180));return ok({result:{readable:true}});}
    return ok({result:{readable:!hiddenPages,...!hiddenPages&&{ticket:{id:ticket,customer_contact_id:contact,customer_company_id:second}},
     create_receipt:{request_id:body.request_id,tenant_id:f.A,actor_id:'11',customer_contact_id:contact,customer_company_id:second}}});
   }
@@ -108,8 +108,14 @@ function installCustomerActions({denied,withoutCompany,hiddenPages}){
    assert.equal(await modal.locator('[name=description]').inputValue(),'Case description');
    await modal.locator('[name=company]').selectOption(second);
    await modal.locator('[type=submit]').click();
+   await modal.locator('form').evaluate(form=>form.dispatchEvent(new Event('submit',{cancelable:true})));
    await modal.getByRole('status').filter({hasText:/не подтверждено/}).waitFor();
    assert.equal(await modal.locator('[name=description]').isDisabled(),true);
+   await modal.getByRole('button',{name:'Закрыть',exact:true}).click();await modal.waitFor({state:'detached'});
+   assert.equal(await page.evaluate(()=>taskFlowFixture.writes.filter(item=>item.path.endsWith('/support-tickets')).length),2);
+   await createAppeal.click();
+   await modal.getByRole('status').filter({hasText:/не подтверждено/}).waitFor();
+   assert.equal(await modal.locator('[name=description]').inputValue(),'Case description');
    await modal.locator('[type=submit]').click();
    await page.locator('#nativeEntityCard.show [data-contact-creation-host] [role=status]').filter({hasText:'Обращение создано'}).waitFor();
    assert.equal(await page.locator('[data-contact-creation-host] a[href*="support_ticket_id="]').count(),hiddenPages?0:1);
