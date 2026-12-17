@@ -1375,3 +1375,50 @@ def test_task_whatsapp_link_persists_without_duplicate_and_hides_after_client_ch
         conn.execute("UPDATE saas_crm_native_contacts SET phone='+994501000000' WHERE id=%s::uuid",(CONTACT,))
     assert links.task_dialogs(profile,task_id)==[]
     assert not task_flow['provider'].calls
+
+
+@pytest.mark.parametrize('scoped', [False, True])
+def test_hidden_module_customer_task_create_proof_and_replay_are_contact_and_identity_bound(task_flow, monkeypatch, scoped):
+    f = task_flow
+    monkeypatch.setenv('TENANT_SCOPED_ACCESS_ENABLED', '1' if scoped else '0')
+    settings = {'hidden_module_pages': ['tasks', 'support']}
+    if scoped:
+        settings['access_scopes'] = {'tasks': {'view': 'none', 'create': 'self', 'update': 'none', 'delete': 'none'}}
+    with f['factory']() as conn:
+        conn.execute("UPDATE saas_tenant_members SET permissions='[\"tasks:create\",\"customers:view\"]' WHERE tenant_id=%s::uuid AND telegram_id=83", (A,))
+        conn.execute("UPDATE saas_tenant_workflow_policies SET value=jsonb_set(value, '{83}', %s::jsonb) WHERE tenant_id=%s::uuid AND policy_key='members'", (json.dumps(settings), A))
+    cookie = f['session'].issue(A, 83)
+    foreign_cookie = f['session'].issue(B, 22)
+    path = '/api/platform/crm/native/tasks'
+    intent = _identity(A, 83)
+    command = {'text': 'Create from this client only', 'deal_id': None, 'customer_contact_id': CONTACT,
+               'responsible_id': '83', 'request_id': _uuid('hidden-customer-task'), **intent}
+
+    async def scenario():
+        async with TestClient(TestServer(_app(f))) as http:
+            async def proof(cookie, query):
+                async with http.get(path, params=query, headers={'Cookie': f'{COOKIE_NAME}={cookie}'}) as response:
+                    return response.status, await response.json()
+            query = {'customer_create_options': CONTACT, **intent}
+            status, options = await proof(cookie, query)
+            assert status == 200, options
+            assert options['customer_create'] == {'contact_id': CONTACT, 'actor_id': '83', 'tenant_id': A}
+            assert options['deals'] == [] and 'tasks' not in options
+            assert [person['telegram_id'] for person in options['members']] == [83]
+            assert (await proof(cookie, {'customer_create_options': CONTACT}))[0] == 409
+            assert (await proof(foreign_cookie, query))[0] == 409
+            assert (await proof(foreign_cookie, {'customer_create_options': CONTACT, **_identity(B, 22)}))[0] == 404
+            assert (await proof(cookie, {**query, 'deal_id': DEALS[0]}))[0] == 409
+            status, result = await _post(http, cookie, {**command, 'responsible_id': '11'}, path=path)
+            assert status == 403, result
+            status, result = await _post(http, cookie, command, path=path)
+            assert status == 200, result
+            assert result['task']['contact_id'] == CONTACT
+            status, replay = await _post(http, cookie, command, path=path)
+            assert status == 200 and replay['task']['id'] == result['task']['id']
+            with f['factory']() as conn:
+                conn.execute("UPDATE saas_crm_native_contacts SET archived_at=now() WHERE tenant_id=%s::uuid AND id=%s::uuid", (A, CONTACT))
+            assert (await proof(cookie, query))[0] == 404
+            assert (await _post(http, cookie, command, path=path))[0] == 404
+    asyncio.run(scenario())
+    assert not f['provider'].calls

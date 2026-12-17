@@ -60,6 +60,22 @@ def handler(member_from_request, origin, logger):
                 return web.json_response({'success': False, 'error': 'invalid_id'}, status=400)
         try:
             _expected_identity(request, profile)
+            if 'operation_rights' in request.query:
+                # Inline create needs an action check, not a contact listing.
+                if (request.method != 'GET' or contact_id or request.query.get('operation_rights') != '1'
+                        or set(request.query) != {'operation_rights', 'expected_tenant_id', 'expected_user_id'}
+                        or any(len(request.query.getall(key)) != 1 for key in request.query)):
+                    raise ContactsDirectoryError('contacts_invalid_query')
+                actions = {name: policy.allows_action('customers', grant) for name, grant in
+                           (('view', 'view'), ('create', 'create'), ('update', 'update'),
+                            ('archive', 'delete'), ('assign', 'assign'))}
+                if not actions['view'] and not actions['create']:
+                    raise ContactsDirectoryError('contacts_forbidden', 403)
+                from tenant_scoped_access import scoped_access_enabled
+                actions.update(update_deals=policy.allows_action('deals', 'update'),
+                               scoped_relations=scoped_access_enabled())
+                return web.json_response({'success': True, 'actions': actions},
+                                         headers={'Cache-Control': 'no-store', 'Vary': 'Cookie'})
             if 'listing' in request.query:
                 if request.method != 'GET' or contact_id:
                     raise ContactsDirectoryError('contacts_invalid_query')

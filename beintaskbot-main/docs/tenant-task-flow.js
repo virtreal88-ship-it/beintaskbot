@@ -46,7 +46,7 @@
     if(!response.ok || !data || typeof data!=='object' || Array.isArray(data) || data.success!==true){
       const code=typeof data?.code==='string'?data.code:typeof data?.error==='string'&&/^[a-z_]{1,80}$/.test(data.error)?data.error:'task_unavailable';
       const error=Object.assign(new Error(code),{status:response.status,keepRequest:data?.keep_request,unknown:method!=='GET'&&(response.status>=500||response.ok||!data||data.success!==false||data.retry_same_request===true),code});
-      if(method!=='GET'&&(response.status===403||response.status===409&&code==='task_context_changed'))void proveAccess();
+      if(method!=='GET'&&!body?.customer_contact_id&&(response.status===403||response.status===409&&code==='task_context_changed'))void proveAccess();
       throw error;
     }
     return data;
@@ -1948,14 +1948,14 @@
   }
   async function createForNativeContact(contact,isCurrent,onClose){
     const scope=capture();
-    if(!uuid(contact?.id)||!current(scope)||!isCurrent()||window.tenantTaskBridge?.canCreate()!==true)return false;
-    const result=await read('native',{},scope);
-    const rights=result.sources?.find(item=>item.source==='native');
-    if(!current(scope)||!isCurrent()||result.source!=='native'||rights?.view!==true||rights.create!==true)return false;
+    if(!uuid(contact?.id)||!current(scope)||!isCurrent()||window.tenantTaskBridge?.canCreateCustomer()!==true)return false;
+    const result=await api('/api/platform/crm/native/tasks?customer_create_options='+encodeURIComponent(contact.id),{scope});
+    const proof=result.customer_create;
+    if(!current(scope)||!isCurrent()||proof?.contact_id!==contact.id||proof.tenant_id!==scope.expected_tenant_id||
+       proof.actor_id!==scope.expected_user_id)return false;
     const draft=pending('native');
     if(draft&&(draft.command.customer_contact_id!==contact.id||draft.command.deal_id||draft.command.origin))throw Error(text().unknown);
-    rows.native.page={...rows.native.page,sources:result.sources};
-    return window.tenantTaskBridge?.openCreate({contact,isCurrent,onClose});
+    return window.tenantTaskBridge?.openCreate({contact,isCurrent,onClose,customerOptions:result});
   }
   async function createFromDialog(isCurrent,origin,reload){
     const bridge=window.tenantTaskBridge,scope=capture();

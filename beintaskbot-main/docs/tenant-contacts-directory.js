@@ -172,7 +172,7 @@ function closeCard(){if(!ownedCard())return;if(formState?.embedded)return closeF
 function sourceCard(row){return '<p id="contactsCardSource">'+esc(row.kind==='legacy_deal_context'?t('context'):t(row.kind==='native_contact'?'native':'kommo'))+'</p>'+(row.kind!=='native_contact'?'<p>'+esc(t(row.kind==='legacy_deal_context'?'contextHistorical':'historical'))+'</p><p>'+esc(t(row.kind==='legacy_deal_context'?'contextHelp':'readOnly'))+'</p>':'')}
 function primaryCard(row){return sourceCard(row)+(window.tenantCompanyPriorityBadge?.(row.new_companies)||'')+'<div class="meta"><div><b>'+t('name')+'</b>'+esc(row.display_name||row.contact_name||row.lead_name||'—')+'</div><div><b>'+t('phone')+'</b>'+esc(row.phone||t('noPhone'))+'</div><div><b>'+t('email')+'</b>'+esc(row.email||t('noEmail'))+'</div><div><b>'+t('company')+'</b>'+esc(row.company_name||t('noCompany'))+'</div></div>'}
 async function openEntry(row,{push=true,legacyDealId=null,isCurrent}={}){if(!row||!active())return false;if(push)routeRevision++;if(row.kind==='native_contact')return openNative(row.id,{push,isCurrent});const token=cardShell(row,push,legacyDealId,isCurrent);if(!token)return false;try{const result=await api(listingPath({source:'kommo',search:'',offset:'0',...(legacyDealId?{legacy_deal_id:legacyDealId}:{row_key:row.key})}),{},token.scope);if(!cardCurrent(token))return false;const saved=result.data?.[0];if(!saved||saved.key!==row.key||!['kommo_contact','legacy_deal_context'].includes(saved.kind))throw Error('Directory target changed');token.row=saved;$('nativeEntityTitle').textContent=saved.display_name||saved.contact_name||saved.lead_name||t('title');$('nativeEntityBody').innerHTML=primaryCard(saved);$('nativeEntityBody').tabIndex=-1;$('nativeEntityBody').focus({preventScroll:true});return true}catch(error){if(cardCurrent(token))$('nativeEntityBody').innerHTML='<p id="contactsCardStatus" role="alert">'+esc(t('cardError'))+'</p>';return false}}
-async function nativeRights(s){const data=await api('/api/platform/crm/native/contacts?listing=1&source=native&limit=1',{},s);return data.actions||{}}
+async function nativeRights(s){const createOnly=profile?.capabilities?.actions?.customers?.view===false&&profile?.capabilities?.actions?.customers?.create===true;const hidden=profile?.capabilities?.hidden_module_pages?.includes('customers');const query=createOnly||hidden?'operation_rights=1':'listing=1&source=native&limit=1';const data=await api('/api/platform/crm/native/contacts?'+query,{},s);return data.actions||{}}
 function mountCallHistory(token){
  const body=$('nativeEntityBody'),tabs=body?.querySelector('.crm-relation-tabs');
  if(!body||!tabs||token.row.moizvonki_enabled!==true||tabs.querySelector('[data-contact-tab=calls]'))return;
@@ -264,7 +264,7 @@ function renderContactCreation(token){
  if(token.row.kind!=='native_contact'||!uuid(token.row.id)||token.row.actions?.view===false||
     $('nativeTaskModal')?.classList.contains('show')||document.querySelector('#contactCaseComposer[open]'))return;
  const task=window.tenantTaskFlow,support=window.tenantSupportInbox,copy=contactCreateCopy();
- const createTask=window.tenantTaskBridge?.canCreate()===true&&typeof task?.createForNativeContact==='function';
+ const createTask=window.tenantTaskBridge?.canCreateCustomer()===true&&typeof task?.createForNativeContact==='function';
  const createAppeal=support?.canCreateCustomer?.()===true;
  if(!createTask&&!createAppeal)return;
  const host=document.createElement('section'),actions=document.createElement('div'),status=document.createElement('p');
@@ -272,10 +272,12 @@ function renderContactCreation(token){
  host.append(actions,status);tabs.before(host);
  const valid=()=>cardCurrent(token)&&host.isConnected;
  function report(message){if(!valid())return;status.hidden=false;status.textContent=message;}
- function received(label,id,kind){
+ function received(label,id,kind,readable=true){
   if(!valid())return;
   report(label);
-  if(!uuid(id))return;
+  const module=kind==='task'?'tasks':'support',cap=profile?.capabilities;
+  if(!readable||!uuid(id)||cap?.hidden_module_pages?.includes(module)||cap?.pages?.[module]===false||
+     cap?.actions?.[module]?.view===false)return;
   const link=document.createElement('a');link.textContent=copy.open;
   const params=new URLSearchParams(kind==='task'?{view:'tasks',task_id:id,task_source:'native',task_tenant:profile.member.tenant_id}:{view:'support',support_ticket_id:id});
   link.href='/app?'+params;
@@ -297,7 +299,7 @@ function renderContactCreation(token){
   const opened=await task.createForNativeContact({id:token.row.id,display_name:token.row.display_name,phone:token.row.phone},valid,result=>{
    if(!valid())return;
    modal.classList.add('show');button.focus();
-   if(result)received(copy.taskSaved,result.id,'task');
+   if(result)received(copy.taskSaved,result.id,'task',result.capabilities?.view!==false);
   });
   if(opened&&valid())modal.classList.remove('show');
   return !!opened;

@@ -272,6 +272,7 @@
   let supportAuthPending=false,listSnapshot=null,listFlight=null,listDirty=false,lastListMarkup='';
   const visible=()=>$('view-support')?.classList.contains('active')===true;
   const allowed=()=>!supportAuthPending&&!!member&&member.active!==false&&
+    !accessCapabilities.hidden_module_pages?.includes('support')&&
     (window.tenantOperator?.hasRight('support')??(accessCapabilities.modules?.support===true));
   const listFreshFor=30000;
   const stableScope=value=>Array.isArray(value)?value.map(stableScope):value&&typeof value==='object'?

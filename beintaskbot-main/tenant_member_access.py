@@ -24,6 +24,30 @@ PAGE_MODULES = {
 }
 
 
+PERSONAL_MODULE_PAGES = tuple(page for page in PAGE_MODULES if page not in {'settings', 'profile'})
+
+def validate_hidden_module_pages(value):
+    if (not isinstance(value, list) or len(value) > len(PERSONAL_MODULE_PAGES)
+            or any(not isinstance(page, str) or page not in PERSONAL_MODULE_PAGES for page in value)
+            or len(set(value)) != len(value)):
+        raise ValueError('invalid hidden module pages')
+    return sorted(value)
+
+
+def hidden_module_pages(policy):
+    if policy.profile.get('role') == 'owner':
+        return []
+    try:
+        return validate_hidden_module_pages(policy.member_settings.get('hidden_module_pages', []))
+    except ValueError:
+        return []
+
+
+def presented_pages(pages, hidden_pages):
+    # Presentation is not an authorization check and cannot grant access.
+    return {page: available and page not in hidden_pages for page, available in pages.items()}
+
+
 def _policy(profile):
     # Local import avoids a cycle when public_capabilities calls this helper.
     from tenant_policy import TenantPolicy

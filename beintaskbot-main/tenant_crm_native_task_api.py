@@ -125,6 +125,13 @@ def handler(member_from_request,origin,logger):
                             target=await record_read_io.run(read_target,profile,task_id,kind,before)
                         return web.json_response({'success':True,'document':target},headers={'Cache-Control':'no-store'})
                     raise ValueError('invalid linked read')
+                if 'customer_create_options' in request.query:
+                    keys={'customer_create_options','expected_tenant_id','expected_user_id'}
+                    if task_id or set(request.query)!=keys or any(len(request.query.getall(k))!=1 for k in keys):
+                        raise NativeTaskAccessError('task_context_changed',409)
+                    options=await record_read_io.run(task_options,tenant,actor,policy.privileged,standalone=True,
+                      customer_contact_id=request.query['customer_create_options'])
+                    return web.json_response({'success':True,**_jsonable(options)},headers={'Cache-Control':'no-store','Vary':'Cookie'})
                 if not scoped_access_enabled() and not policy.allows_action('tasks','view'):
                     return web.json_response({'success':False,'error':'forbidden'},status=403,headers={'Cache-Control':'no-store'})
                 if not task_id and request.query.get('options')=='1':

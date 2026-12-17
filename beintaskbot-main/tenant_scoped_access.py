@@ -165,10 +165,11 @@ def preserve_workflow_access_scopes(previous, incoming):
         new = result.get(key, {})
         if not isinstance(old, dict) or not isinstance(new, dict):
             raise ValueError('member_access_requires_employee_editor')
-        old_scope = old.get('access_scopes', absent)
-        new_scope = new.get('access_scopes', absent)
-        if new_scope is not absent and new_scope != old_scope:
-            raise ValueError('member_access_requires_employee_editor')
-        if old_scope is not absent:
-            result.setdefault(key, {})['access_scopes'] = old_scope
+        for field in ('access_scopes', 'hidden_module_pages'):
+            old_value = old.get(field, absent)
+            new_value = new.get(field, absent)
+            if new_value is not absent and new_value != old_value:
+                raise ValueError('member_access_requires_employee_editor')
+            if old_value is not absent:
+                result.setdefault(key, {})[field] = old_value
     return result
