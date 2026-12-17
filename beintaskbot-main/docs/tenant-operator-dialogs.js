@@ -845,8 +845,8 @@
               const {dialog:fresh}=await api('dialogs/history?'+query);
               if(same()&&sameDialog(route,fresh)){
                 if(fresh.lifecycle?.id!==route.lifecycle?.id||!canCreateManualCase(fresh)){
-                  route={...route,...fresh};
-                  status.textContent=error.message;
+                  dispose();button.disabled=false;await openDialog(fresh,true);
+                  if(owner===identity(member)&&sameDialog(route,currentDialog)&&$('operatorChatError'))$('operatorChatError').textContent=error.message;
                 }else route={...route,...fresh};
               }
             }catch{}
