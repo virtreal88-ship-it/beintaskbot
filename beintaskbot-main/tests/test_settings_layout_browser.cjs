@@ -14,6 +14,10 @@ for(const width of [390,1440])for(const language of ['ru','az','en']){
  await page.goto('https://fixture.local/app?view=settings&lang='+language);
  await page.locator('#view-profile.active').waitFor();
  await selectAppLanguage(page,language);
+ await page.locator('[data-settings-tab=companies][aria-selected=true]').waitFor({state:'attached'});
+ const notifications=page.locator('#view-profile [data-settings-tab=notifications]');
+ if(await notifications.isVisible())await notifications.click();
+ else await page.locator('#view-profile > .app-tab-picker').selectOption({label:(await notifications.textContent()).trim()});
  await page.locator('.notification-preference-row').first().waitFor();
  await page.locator('.notification-channels input[type=checkbox]').first().waitFor({state:'attached'});
  assert.equal(await page.locator('.notification-channels input[type=checkbox]').count(),6);

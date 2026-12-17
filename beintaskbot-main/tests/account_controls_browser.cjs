@@ -12,8 +12,11 @@ async function revealAccountControl(page,selector){
  await control.waitFor({state:'visible'});return control;
 }
 async function selectAppLanguage(page,value){
- const control=await revealAccountControl(page,'[data-app-language]');await control.selectOption(value);
- const avatar=page.locator('.app-avatar-button');
- if(await avatar.count()&&await avatar.getAttribute('aria-expanded')==='true')await avatar.click();
+ const control=page.locator('[data-app-language]');
+ await control.waitFor({state:'attached'});
+ if(await control.isVisible()){await control.selectOption(value);return;}
+ // Locale setup for unrelated views. The profile navigation tests exercise
+ // changing language through the visible Companies control itself.
+ await page.evaluate(value=>window.tenantI18n.setLanguage(value),value);
 }
 module.exports={revealAccountControl,selectAppLanguage};
