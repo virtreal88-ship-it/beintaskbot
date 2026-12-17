@@ -23,6 +23,8 @@ ORIGIN = 'https://crm.pro.az'
 PACKAGE = 'az.pro.beinone.a01'
 CERTIFICATE = ('38:A0:07:B4:B1:8E:03:FF:2C:B0:4F:C4:CA:EC:EE:0C:'
                '1C:AF:05:26:7D:1B:D9:52:B9:B2:0C:D1:E5:58:A1:4A')
+ADDITIONAL_RELEASE_CERT_ENV = 'BEINONE_A01_ADDITIONAL_CERTIFICATE_SHA256'
+CERT_PATTERN = re.compile(r'(?:[0-9A-F]{2}:){31}[0-9A-F]{2}', re.ASCII)
 PREFIX = '/api/platform/mobile-native/a01'
 CALLBACK = '/mobile-native/a01/oauth/callback'
 TOKEN = re.compile(r'[A-Za-z0-9_-]{43}')
@@ -266,9 +268,15 @@ def register(app, *, origin, connect, browser_source):
 
     @gate
     async def association(_request, _scope):
+        fingerprints = [CERTIFICATE]
+        # Keep the existing installed release trusted during a planned rollover.
+        # Accept a single SHA-256 certificate, not an arbitrary statement or host.
+        additional = os.environ.get(ADDITIONAL_RELEASE_CERT_ENV, '')
+        if CERT_PATTERN.fullmatch(additional) and additional != CERTIFICATE:
+            fingerprints.append(additional)
         return web.json_response([{'relation': ['delegate_permission/common.handle_all_urls'],
             'target': {'namespace': 'android_app', 'package_name': PACKAGE,
-                       'sha256_cert_fingerprints': [CERTIFICATE]}}], headers=HEADERS)
+                       'sha256_cert_fingerprints': fingerprints}}], headers=HEADERS)
 
     @gate
     async def callback(_request, _scope):

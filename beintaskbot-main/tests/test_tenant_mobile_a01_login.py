@@ -189,6 +189,19 @@ def test_login_over_https_keeps_crm_data_closed(worker, monkeypatch, tmp_path):
             assert association == [{'relation': ['delegate_permission/common.handle_all_urls'],
                 'target': {'namespace': 'android_app', 'package_name': PACKAGE,
                            'sha256_cert_fingerprints': [PUBLIC_CERT]}}]
+            extra_var = 'BEINONE_A01_ADDITIONAL_CERTIFICATE_SHA256'
+            second_cert = ':'.join(['A5'] * 32)
+            for invalid in (PUBLIC_CERT, second_cert + '\n', second_cert + ',' + PUBLIC_CERT,
+                            'SHA256:' + second_cert, ':'.join(['ZZ'] * 32)):
+                monkeypatch.setenv(extra_var, invalid)
+                assert await (await client.get(links)).json() == association
+            monkeypatch.setenv(extra_var, second_cert)
+            dual = await client.get(links)
+            assert dual.headers['Cache-Control'] == 'no-store'
+            target = await dual.json()
+            assert target == [{'relation': ['delegate_permission/common.handle_all_urls'],
+                'target': {'namespace': 'android_app', 'package_name': PACKAGE,
+                           'sha256_cert_fingerprints': [PUBLIC_CERT, second_cert]}}]
             continuation = await client.get(approve, params=params, allow_redirects=False)
             assert continuation.status == 302
             local_login = continuation.headers['Location']
