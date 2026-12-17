@@ -264,7 +264,7 @@ function renderContactCreation(token){
  if(token.row.kind!=='native_contact'||!uuid(token.row.id)||token.row.actions?.view===false||
     $('nativeTaskModal')?.classList.contains('show')||document.querySelector('#contactCaseComposer[open]'))return;
  const task=window.tenantTaskFlow,support=window.tenantSupportInbox,copy=contactCreateCopy();
- const createTask=window.tenantTaskBridge?.canCreate()===true&&typeof task?.createForNativeContact==='function';
+ const createTask=window.tenantTaskBridge?.canCreateCustomer()===true&&typeof task?.createForNativeContact==='function';
  const createAppeal=support?.canCreateCustomer?.()===true;
  if(!createTask&&!createAppeal)return;
  const host=document.createElement('section'),actions=document.createElement('div'),status=document.createElement('p');
@@ -272,10 +272,12 @@ function renderContactCreation(token){
  host.append(actions,status);tabs.before(host);
  const valid=()=>cardCurrent(token)&&host.isConnected;
  function report(message){if(!valid())return;status.hidden=false;status.textContent=message;}
- function received(label,id,kind){
+ function received(label,id,kind,readable=true){
   if(!valid())return;
   report(label);
-  if(!uuid(id))return;
+  const module=kind==='task'?'tasks':'support',cap=profile?.capabilities;
+  if(!readable||!uuid(id)||cap?.hidden_module_pages?.includes(module)||cap?.pages?.[module]===false||
+     cap?.actions?.[module]?.view===false)return;
   const link=document.createElement('a');link.textContent=copy.open;
   const params=new URLSearchParams(kind==='task'?{view:'tasks',task_id:id,task_source:'native',task_tenant:profile.member.tenant_id}:{view:'support',support_ticket_id:id});
   link.href='/app?'+params;
@@ -297,7 +299,7 @@ function renderContactCreation(token){
   const opened=await task.createForNativeContact({id:token.row.id,display_name:token.row.display_name,phone:token.row.phone},valid,result=>{
    if(!valid())return;
    modal.classList.add('show');button.focus();
-   if(result)received(copy.taskSaved,result.id,'task');
+   if(result)received(copy.taskSaved,result.id,'task',result.capabilities?.view!==false);
   });
   if(opened&&valid())modal.classList.remove('show');
   return !!opened;

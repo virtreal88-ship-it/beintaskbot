@@ -121,7 +121,7 @@ def _creation_deal_allowed(policy,deal,actor_id):
       and (policy.profile.get('role')!='manager' or not deal or _in_manager_scope(policy,deal))))
 
 
-def _admit(cur,tenant_id,company,deal,responsible_id,actor_id=None,*,task=None,action='create'):
+def _admit(cur,tenant_id,company,deal,responsible_id,actor_id=None,*,task=None,action='create',customer_contact_id=None):
     ids=[int(responsible_id)]
     if actor_id is not None:ids.append(int(actor_id))
     if task and task.get('access_responsible_id'):ids.append(int(task['access_responsible_id']))
@@ -156,6 +156,12 @@ def _admit(cur,tenant_id,company,deal,responsible_id,actor_id=None,*,task=None,a
         if action=='create' and not policy.privileged and policy.requires_task_approval(
                 creator_id=int(actor_id),executor_id=int(responsible_id)):
             raise NativeTaskAccessError('approval_required')
+        if customer_contact_id:
+            _require_task_customer(cur,tenant_id,customer_contact_id,profiles[actor_id])
+            # Creating a standalone customer task for oneself must not require
+            # list or edit access. Other assignees keep the existing checks.
+            if not deal and int(responsible_id)==int(actor_id):
+                return int(actor_id)
     # An unchanged assigned member need not retain generic task update rights.
     if scoped_access_enabled() and task and int(task['responsible_id'])==int(responsible_id):
         return int(responsible_id)
@@ -274,6 +280,15 @@ def find_task_customers(tenant_id, actor_id, query, task_id=None):
             return {'customers':cur.fetchall(),'can_create_customer':policy.allows_action('customers','create')}
 
 
+def _require_task_customer(cur,tenant_id,contact_id,profile):
+    from tenant_crm_native_access import scoped_sql
+    scope,args=scoped_sql(profile,'customers','view','c')
+    cur.execute(f'''SELECT c.id FROM saas_crm_native_contacts c WHERE c.tenant_id=%s::uuid
+        AND c.id=%s::uuid AND c.archived_at IS NULL AND ({scope}) FOR SHARE OF c''',
+        [tenant_id,contact_id,*args])
+    if not cur.fetchone():raise NativeTaskAccessError('task_contact_unavailable',404)
+
+
 def create_task(tenant_id,deal_id,text,responsible_id,*,due_at=None,created_by=None,idempotency_key=None,
                 actor_id=None,origin=None,creation_reason='',priority='normal',tiktok_thread=None,connection=None,route_proof=None, reject_existing=False,sales=None,customer_name='',customer_phone='',customer_contact_id=None,feed_deal=None):
     deal_id=_id(deal_id,'deal id') if deal_id else None
@@ -367,7 +382,8 @@ def create_task(tenant_id,deal_id,text,responsible_id,*,due_at=None,created_by=N
                 scope=json.dumps([str(tenant_id),origin],sort_keys=True)
                 cur.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s,0))",('native-task-dialog:'+scope,))
             cur.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s,0))",(f'{tenant_id}:native-task:{key}',))
-            assignee=_admit(cur,tenant_id,company,deal,responsible_id,actor_id)
+            assignee=_admit(cur,tenant_id,company,deal,responsible_id,actor_id,
+                customer_contact_id=customer_contact_id)
             cur.execute("SELECT * FROM saas_crm_native_tasks WHERE tenant_id=%s::uuid AND idempotency_key=%s",(tenant_id,key))
             previous=cur.fetchone()
             if previous:
@@ -403,13 +419,6 @@ def create_task(tenant_id,deal_id,text,responsible_id,*,due_at=None,created_by=N
                 else:
                     context=inherit(cur,tenant_id,actor_id,origin,deal,tiktok_thread=tiktok_thread)
                 if customer_contact_id:
-                    from tenant_crm_native_access import scoped_sql
-                    contact_profile=_profiles(cur,tenant_id,company,[actor_id])[actor_id]
-                    contact_scope,contact_args=scoped_sql(contact_profile,'customers','view','c')
-                    cur.execute(f"""SELECT c.id FROM saas_crm_native_contacts c WHERE c.tenant_id=%s::uuid
-                        AND c.id=%s::uuid AND c.archived_at IS NULL AND ({contact_scope}) FOR SHARE OF c""",
-                        [tenant_id,customer_contact_id,*contact_args])
-                    if not cur.fetchone():raise NativeTaskAccessError('task_contact_unavailable',404)
                     context['contact_id']=customer_contact_id
                 task_id=str(uuid.uuid4())
                 cur.execute("""INSERT INTO saas_crm_native_tasks
@@ -481,7 +490,7 @@ def list_tasks(tenant_id,*,search='',responsible_id=None,scope=None,limit=100,ac
                 for row in rows:row['capabilities']=task_capabilities(policy,row,int(actor_id))
             return rows
 
-def task_options(tenant_id,actor_id,privileged=False,*,deal_id=None,task_id=None,standalone=False):
+def task_options(tenant_id,actor_id,privileged=False,*,deal_id=None,task_id=None,standalone=False,customer_contact_id=None):
     """The legacy privilege argument is not authority; resolve current rows."""
     actor_id=int(actor_id)
     with _connect() as conn:
@@ -493,8 +502,26 @@ def task_options(tenant_id,actor_id,privileged=False,*,deal_id=None,task_id=None
             policy=TenantPolicy(profiles.get(actor_id) or {})
             if not profiles.get(actor_id) or profiles[actor_id].get('active') is not True:
                 raise NativeTaskAccessError('task_access_revoked')
-            action=('update' if task_id else 'create') if scoped_access_enabled() else 'view'
+            action='create' if customer_contact_id is not None else ('update' if task_id else 'create') if scoped_access_enabled() else 'view'
             if not policy.allows_action('tasks',action):raise NativeTaskAccessError('task_access_revoked')
+            if customer_contact_id is not None:
+                contact_id=_id(customer_contact_id,'contact id')
+                _require_task_customer(cur,tenant_id,contact_id,profiles[actor_id])
+                if policy.has_scoped_access('tasks','create') and not policy.allows_resource('tasks','create',
+                        {'tenant_id':str(tenant_id),'responsible_member_id':actor_id,
+                         'responsible_department_id':profiles[actor_id].get('department_id')}):
+                    raise NativeTaskAccessError('task_access_revoked')
+                can_assign=task_can_assign_others(policy)
+                people=profiles.values() if can_assign else [profiles[actor_id]]
+                members=[{'telegram_id':person['telegram_id'],'display_name':person['display_name']}
+                         for person in people if (int(person['telegram_id'])==actor_id or _eligible(person,{})) and not (not policy.privileged and
+                         policy.requires_task_approval(creator_id=actor_id,executor_id=int(person['telegram_id'])))]
+                members.sort(key=lambda row:(row['display_name'],int(row['telegram_id'])))
+                return {'customer_create':{'contact_id':contact_id,'tenant_id':str(tenant_id),'actor_id':str(actor_id)},
+                        'deals':[],'members':members,'selected_deal_id':None,
+                        'assignment':{'scope':'tenant' if can_assign else 'self',
+                        'criterion':'active_tasks_assignment' if scoped_access_enabled() else 'active_tasks_view_update',
+                        'status':'ready' if members else 'no_eligible_members'}}
             args=[tenant_id]
             scope=''
             if not policy.privileged:

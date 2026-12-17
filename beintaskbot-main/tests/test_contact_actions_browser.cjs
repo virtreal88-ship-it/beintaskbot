@@ -15,14 +15,19 @@ function installCustomerActions({denied,withoutCompany,hiddenPages}){
   company_id:withoutCompany?null:primary,company_name:withoutCompany?'':'First company',companies:withoutCompany?[]:[{id:primary,name:'First company'},{id:second,name:'Second company'}],actions};
  Object.assign(f.profile.capabilities.modules,{customers:true,tasks:!denied,support:!denied});
  f.profile.capabilities.actions={customers:{view:true,update:true},tasks:{view:!denied,create:!denied},support:{view:!denied,create:!denied}};
- if(hiddenPages)f.profile.capabilities.pages={customers:true,tasks:false,support:false};
+ if(hiddenPages){
+  f.profile.member.role='operator';f.profile.member.permissions=['tasks:create','support:create','customers:view'];
+  f.profile.capabilities.pages={customers:true,tasks:false,support:false};
+  f.profile.capabilities.hidden_module_pages=['tasks','support'];
+  f.profile.capabilities.actions.tasks.view=false;f.profile.capabilities.actions.support.view=false;f.flags[0].view=false;
+ }
  if(denied)Object.assign(f.flags[0],{create:false});
- f.writes=[];f.denyAppeal=true;f.unknownAppeal=true;
+ f.writes=[];f.gets=[];f.denyAppeal=true;f.unknownAppeal=true;
  const response=(data,status=200)=>new Response(JSON.stringify(data),{status,headers:{'Content-Type':'application/json'}});
  const ok=data=>response({success:true,...data});
  window.fetch=async(input,opt={})=>{
   const u=new URL(input,location.href),method=opt.method||'GET',body=opt.body?JSON.parse(opt.body):null;
-  if(method!=='GET')f.writes.push({path:u.pathname,body});
+  if(method!=='GET')f.writes.push({path:u.pathname,body});else f.gets.push({path:u.pathname,query:u.search});
   if(u.pathname==='/api/platform/crm/native/contacts')return ok({data:[row],actions,sources:[{source:'native',view:true}],source:'native',offset:0,limit:40,shown:1,total:1,next_offset:null});
   if(u.pathname==='/api/platform/crm/native/contacts/'+contact)return ok({data:row});
   if(u.pathname==='/api/platform/crm/native/companies')return ok({companies:[]});
@@ -30,12 +35,17 @@ function installCustomerActions({denied,withoutCompany,hiddenPages}){
    if(method==='GET')return ok({result:{tickets:[],total:0,next_offset:null,members:[],channels:[]}});
    if(f.denyAppeal){f.denyAppeal=false;return response({success:false,error:'Company changed'},422);}
    if(f.unknownAppeal){f.unknownAppeal=false;return response({success:false},503);}
-   return ok({result:{readable:true,ticket:{id:ticket,customer_contact_id:contact,customer_company_id:second},
+   return ok({result:{readable:!hiddenPages,...!hiddenPages&&{ticket:{id:ticket,customer_contact_id:contact,customer_company_id:second}},
     create_receipt:{request_id:body.request_id,tenant_id:f.A,actor_id:'11',customer_contact_id:contact,customer_company_id:second}}});
+  }
+  if(u.pathname==='/api/platform/crm/native/tasks'&&u.searchParams.has('customer_create_options')){
+   if(denied||u.searchParams.get('customer_create_options')!==contact||u.searchParams.get('expected_tenant_id')!==f.A||u.searchParams.get('expected_user_id')!=='11')
+    return response({success:false,error:'task_contact_unavailable'},404);
+   return ok({customer_create:{contact_id:contact,tenant_id:f.A,actor_id:'11'},deals:[],members:[{telegram_id:11,display_name:'Employee'}],selected_deal_id:null,assignment:{scope:'self',criterion:'active_tasks_assignment',status:'ready'}});
   }
   if(u.pathname==='/api/platform/crm/native/tasks'&&method==='POST'){
    const res=await base(input,opt),result=await res.json();
-   if(result.task){result.task.contact_id=body.customer_contact_id;f.native[0].contact_id=body.customer_contact_id;}
+   if(result.task){if(hiddenPages)result.task.capabilities={view:false};result.task.contact_id=body.customer_contact_id;f.native[0].contact_id=body.customer_contact_id;}
    return ok(result);
   }
   return base(input,opt);
@@ -43,7 +53,7 @@ function installCustomerActions({denied,withoutCompany,hiddenPages}){
 }
 (async()=>{
  const browser=await chromium.launch({executablePath:process.env.CHROMIUM_EXECUTABLE_PATH||'/usr/bin/chromium',args:['--no-sandbox']});
- try{for(const [width,denied,withoutCompany,hiddenPages] of [[390,false],[1440,false],[390,true],[390,false,true,true]]){
+ try{for(const [width,denied,withoutCompany,hiddenPages] of [[390,false],[1440,false],[390,true],[390,false,true,true],[390,false,false,true]]){
   const page=await browser.newPage({viewport:{width,height:900},timezoneId:'Asia/Baku'});page.setDefaultTimeout(8000);
   const errors=[];page.on('pageerror',e=>errors.push(e.message));
   await page.addInitScript('('+installFixture.toString()+')({empty:true});('+installCustomerActions.toString()+')('+JSON.stringify({denied,withoutCompany,hiddenPages})+')');
@@ -79,7 +89,8 @@ function installCustomerActions({denied,withoutCompany,hiddenPages}){
    await page.locator('#nativeTaskText').fill('One task for the selected customer');
    await page.locator('#nativeTaskResponsible').selectOption('11');
    await page.locator(':is(#nativeTaskModal [data-crm-header-save],#nativeTaskSave):visible').click();
-   await page.locator('#nativeEntityCard.show [data-contact-creation-host] a[href*="task_id="]').waitFor();
+   await page.locator('#nativeEntityCard.show [data-contact-creation-host] [role=status]').filter({hasText:'Задача создана'}).waitFor();
+   assert.equal(await page.locator('[data-contact-creation-host] a[href*="task_id="]').count(),hiddenPages?0:1);
    const taskWrite=(await page.evaluate(()=>taskFlowFixture.writes)).find(item=>item.path==='/api/platform/crm/native/tasks');
    assert.equal(taskWrite.body.customer_contact_id,client);assert.equal(taskWrite.body.deal_id,null);
    await createAppeal.click();
@@ -100,7 +111,13 @@ function installCustomerActions({denied,withoutCompany,hiddenPages}){
    await modal.getByRole('status').filter({hasText:/не подтверждено/}).waitFor();
    assert.equal(await modal.locator('[name=description]').isDisabled(),true);
    await modal.locator('[type=submit]').click();
-   await page.locator('#nativeEntityCard.show [data-contact-creation-host] a[href*="support_ticket_id="]').waitFor();
+   await page.locator('#nativeEntityCard.show [data-contact-creation-host] [role=status]').filter({hasText:'Обращение создано'}).waitFor();
+   assert.equal(await page.locator('[data-contact-creation-host] a[href*="support_ticket_id="]').count(),hiddenPages?0:1);
+   if(hiddenPages){
+    const reads=await page.evaluate(()=>taskFlowFixture.gets);
+    assert.equal(reads.filter(item=>item.path==='/api/platform/ai/support-tickets'||item.path==='/api/platform/crm/tasks'||item.path.startsWith('/api/platform/crm/native/tasks')&&!item.query.includes('customer_create_options=')).length,0,JSON.stringify(reads));
+    assert.equal(reads.filter(item=>item.query.includes('customer_create_options=')).length,1);
+   }
    const attempts=await page.evaluate(()=>taskFlowFixture.writes.filter(item=>item.path.endsWith('/support-tickets')));
    assert.equal(attempts.length,3);assert.deepEqual(attempts[0].body.from_customer,{id:client,company_id:company});
    assert.deepEqual(attempts[1].body.from_customer,{id:client,company_id:second});
