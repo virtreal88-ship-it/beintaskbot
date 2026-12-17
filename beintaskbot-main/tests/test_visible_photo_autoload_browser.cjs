@@ -1,5 +1,6 @@
 /* Full application HTML/CSS, synthetic authenticated HTTP fixtures only. */
 const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'../.support-test-deps/node_modules/playwright');
+const {revealAccountControl}=require('./account_controls_browser.cjs');
 const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path');
 const root=path.join(__dirname,'..'),tenant='00000000-0000-0000-0000-000000000101',channel='00000000-0000-0000-0000-000000000201';
 const png=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aHZkAAAAASUVORK5CYII=','base64');
@@ -65,7 +66,8 @@ async function fixture(browser,width=390,withoutLocks=false,height=844){
     // TTL expiry/process-memory loss + clean app restart require one new upstream acquisition.
     cache.clear();const cold=await fixture(browser,width);try{await cold.open();await cold.photo('photo').locator('[data-media-preview=image]').waitFor();assert.equal(upstream.length,2);assert.equal(await cold.page.evaluate(()=>sessionStorage.getItem('tenant.audio-reload-intent.v1')),null);}finally{await cold.context.close();}
     await f.page.evaluate(()=>document.querySelector('[data-view="profile"]').click());
-    f.page.once('dialog',d=>d.accept());await f.page.locator('#logout').click();await f.page.locator('#fixtureLogin').waitFor();
+    const logout=await revealAccountControl(f.page,'#appUserMenu [data-app-logout]');
+    f.page.once('dialog',d=>d.accept());await logout.click();await f.page.locator('#fixtureLogin').waitFor();
     assert.equal(await f.page.locator('[data-media-preview]').count(),0,'logout removes private preview DOM');
     // Hold list hydration after navigation so re-login cannot rely on an immediate visibility check.
     let releaseDialogs;f.state.dialogsGate=new Promise(resolve=>{releaseDialogs=resolve;});
