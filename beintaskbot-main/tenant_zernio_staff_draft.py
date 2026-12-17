@@ -93,7 +93,7 @@ def route(*,member,canonical_origin,connection,env=None):
 
         try:
             result = generate_for_route(profile,"tiktok",scope.source_id,thread,request_id,evidence,context,
-                                        zernio_continuity=True)
+                                        zernio_continuity=True,staff_web_shared_budget=True)
         except DraftDailyLimit as error:
             if error.status == 429 and error.quota in {"requests", "tokens"}:
                 raise StaffDraftLimit("ai_daily_" + error.quota + "_limit") from None

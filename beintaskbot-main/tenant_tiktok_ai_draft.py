@@ -111,7 +111,7 @@ def generate_draft(profile, source, thread, request, history, *, review=False, e
 
 def generate_for_route(profile, provider, source, thread, request, messages, context, *,
                        review=False,tool_route=None,tool_evidence=None,recheck=None,native_text_review=None,
-                       zernio_continuity=False):
+                       zernio_continuity=False, staff_web_shared_budget=False):
     # The caller supplies a server-verified route/history and an access check
     # that is rerun before publishing a draft. This code cannot send messages.
     from tenant_ai_agent_safety import sanitize_draft, server_instructions
@@ -120,7 +120,7 @@ def generate_for_route(profile, provider, source, thread, request, messages, con
     connect_review = provider == 'connect' and review
     from tenant_ai_agent_key_policy import choose_api_credential, platform_model_allowed, platform_token_limit
     from tenant_ai_agent_models import company_ready
-    from tenant_ai_spend_budget import ensure_schema as ensure_spend, standard_response_fallback, reserve, settle
+    from tenant_ai_spend_budget import ensure_schema as ensure_spend, limit_microusd, standard_response_fallback, reserve, settle
     from tenant_chat_ai_provider import request_payload, generate
     from tenant_chat_ai_schema import ensure_schema
     from tenant_ai_crm_tool_runtime import (CONDITION_INSTRUCTIONS,audit_documents,automatic_documents,
@@ -128,6 +128,9 @@ def generate_for_route(profile, provider, source, thread, request, messages, con
     from tenant_ai_semantic_triggers import interpret
     from tenant_ai_intake import INSTRUCTIONS as INTAKE_INSTRUCTIONS, parse as parse_intake
 
+    if staff_web_shared_budget and (provider!='tiktok' or review or not zernio_continuity
+                                    or tool_route or tool_evidence or recheck or native_text_review is not None):
+        raise ValueError('only the staff TikTok web draft may use the shared monetary limit')
     if native_text_review is not None and (provider!='tiktok' or not review or tool_route or tool_evidence
                                            or not callable(native_text_review)):
         raise ValueError('exact text-only review evidence required')
@@ -249,7 +252,9 @@ def generate_for_route(profile, provider, source, thread, request, messages, con
                 FROM saas_chat_ai_runs WHERE tenant_id=%s::uuid AND usage_day=(now() AT TIME ZONE 'UTC')::date""", (tenant,))
             usage = cur.fetchone()
             meta = config.get('metadata') or {}
-            if usage['total'] >= int(meta.get('daily_limit') or 50) or usage['copilot'] >= int(meta.get('copilot_daily_limit') or 50):
+            request_limit_reached = (usage['total'] >= int(meta.get('daily_limit') or 50)
+                                     or usage['copilot'] >= int(meta.get('copilot_daily_limit') or 50))
+            if request_limit_reached and not (staff_web_shared_budget and limit_microusd(tenant)>0):
                 raise DraftDailyLimit("requests")
             company_key=''
             if company_ready(config):
@@ -297,12 +302,20 @@ def generate_for_route(profile, provider, source, thread, request, messages, con
                           + len(instructions.encode())-initial_instruction_size)
             reserved = reserve(cur,tenant,call_key,'operator_copilot',model,len(encoded)+4096+extra_size,cap,
                                **({'_bounded_prices':standard_prices} if standard_prices else {}))
+            # The exception to the daily request ceiling is contingent on a
+            # real monetary reservation in this very transaction. No open cap,
+            # unavailable price, or exhausted budget may dispatch an AI call.
+            if request_limit_reached and not reserved:
+                raise DraftDailyLimit("requests")
             if native_text_review is not None and not reserved:
                 raise TenantLinearError('ai_budget_required',409)
+            # A monetary-only request above the daily cap is still journaled,
+            # but must not consume another path's daily admission allowance.
+            reserved_calls = 0 if request_limit_reached else 1
             cur.execute("""INSERT INTO saas_chat_ai_runs(tenant_id,request_id,requested_by,lead_id,input_hash,
               config_version,status,reserved_calls,provider,channel_id,conversation_id)
-              VALUES(%s::uuid,%s::uuid,%s,0,%s,%s,'sending',1,%s,%s,%s)""",
-                        (tenant,request,actor,digest,version,provider,source,thread))
+              VALUES(%s::uuid,%s::uuid,%s,0,%s,%s,'sending',%s,%s,%s,%s)""",
+                        (tenant,request,actor,digest,version,reserved_calls,provider,source,thread))
     try:
         draft, usage = generate(api_key, model, 'reply', lines, '', instructions=instructions,
                                 max_output_tokens=cap, request_timeout=35, with_usage=True, strict_usage=True,

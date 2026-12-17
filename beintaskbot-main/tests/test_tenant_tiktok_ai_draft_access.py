@@ -28,6 +28,7 @@ def test_tiktok_draft_binds_agent_source_assignee_and_request(db, monkeypatch):
         (A,agent,json.dumps([{'provider':'tiktok','channel_id':source}])))
     db.commit()
     monkeypatch.setattr(drafts,'_connect',lambda:db)
+    monkeypatch.setattr('tenant_ai_spend_budget._connect',lambda:db)
     monkeypatch.setattr(drafts,'_fernet',lambda:cipher)
     provider=Mock(return_value=('Draft to review',{'input_tokens':20,'output_tokens':10,'total_tokens':30}))
     monkeypatch.setattr('tenant_chat_ai_provider.generate',provider)
@@ -67,6 +68,61 @@ def test_tiktok_draft_binds_agent_source_assignee_and_request(db, monkeypatch):
     provider.assert_called_once()
     history['messages'].append({'message':'operator','outgoing':True,'body':'Already sent'})
     assert drafts.generate_draft(profile,source,'thread',None,history,review=True)=={'available':False}
+    # Same tenant/day already exceeds this deliberately low request ceiling.
+    db.execute("""UPDATE saas_tenant_integrations SET metadata=jsonb_set(metadata,'{daily_limit}','1')
+                  WHERE tenant_id=%s::uuid AND provider='chat_ai'""",(A,));db.commit()
+    provider.reset_mock()
+    def staff():
+        return drafts.generate_for_route(profile,'tiktok',source,'thread',str(uuid4()),history['messages'],
+              lambda cur: drafts._context(cur,profile,source,respect_schedule=False),
+              zernio_continuity=True,staff_web_shared_budget=True)
+    monkeypatch.delenv('AI_TENANT_SPEND_LIMITS_MICROUSD',raising=False)
+    with pytest.raises(drafts.DraftDailyLimit) as no_budget:
+        staff()
+    assert no_budget.value.quota=='requests'
+    provider.assert_not_called()
+
+    monkeypatch.setenv('AI_TENANT_SPEND_LIMITS_MICROUSD',json.dumps({A:5_000_000}))
+    # Existing caller (including native) did not opt in.
+    with pytest.raises(drafts.DraftDailyLimit) as old_path:
+        drafts.generate_draft(profile,source,'thread',str(uuid4()),history)
+    assert old_path.value.quota=='requests'
+    provider.assert_not_called()
+    with monkeypatch.context() as overrides:
+        overrides.setattr('tenant_ai_spend_budget.reserve',lambda *_a,**_k:None)
+        with pytest.raises(drafts.DraftDailyLimit):
+            staff()
+    provider.assert_not_called()
+    assert staff()['text']=='Draft to review'
+    provider.assert_called_once()
+    assert db.query("""SELECT count(*) AS n FROM saas_ai_spend_reservations
+        WHERE tenant_id=%s::uuid AND kind='operator_copilot' AND state='settled'""",(A,))[0]['n']==1
+    assert db.query("""SELECT count(*) AS n FROM saas_chat_ai_runs
+        WHERE tenant_id=%s::uuid AND status='completed' AND reserved_calls=0""",(A,))[0]['n']==1
+    provider.reset_mock()
+    run=str(uuid4())
+    db.execute("INSERT INTO saas_tenant_webhook_events(tenant_id,fingerprint,provider) VALUES(%s::uuid,'quota-fixture','tiktok')",(A,))
+    db.execute("""INSERT INTO saas_ai_agent_jobs(tenant_id,agent_id,provider,conversation_id,chat_id,channel_id,
+                   lead_id,event_fingerprint,talk_id,due_at)
+               VALUES(%s::uuid,%s::uuid,'tiktok','synthetic','synthetic',%s,0,'quota-fixture','',now())""",(A,agent,source))
+    db.execute("""INSERT INTO saas_ai_agent_runs(tenant_id,id,agent_id,event_fingerprint,revision,model,state)
+               VALUES(%s::uuid,%s::uuid,%s::uuid,'quota-fixture',1,'gpt-6-luna','completed')""",(A,run,agent))
+    db.execute("""INSERT INTO saas_ai_agent_token_usage(tenant_id,id,run_id,agent_id,model,total_tokens)
+               VALUES(%s::uuid,%s::uuid,%s::uuid,%s::uuid,'gpt-6-luna',10)""",(A,str(uuid4()),run,agent));db.commit()
+    with monkeypatch.context() as overrides:
+        overrides.setattr('tenant_ai_agent_key_policy.choose_api_credential',lambda *_:('synthetic','platform'))
+        overrides.setattr('tenant_ai_agent_key_policy.platform_model_allowed',lambda *_:True)
+        overrides.setattr('tenant_ai_agent_key_policy.platform_token_limit',lambda *_:10)
+        with pytest.raises(drafts.DraftDailyLimit) as platform:
+            staff()
+        assert platform.value.quota=='tokens'
+    provider.assert_not_called()
+    db.execute("""INSERT INTO saas_tenant_workflow_policies(tenant_id,policy_key,value,updated_by)
+               VALUES(%s::uuid,'company_ai_spend_limit','{"cap_microusd":1}'::jsonb,11)""",(A,));db.commit()
+    with pytest.raises(TenantLinearError,match='ai_spend_budget_exhausted') as cap:
+        staff()
+    assert cap.value.status==429
+    provider.assert_not_called()
     db.execute('UPDATE saas_ai_agents SET enabled=FALSE WHERE id=%s',(agent,))
     db.commit()
     assert not drafts.availability(profile,source)['available']
