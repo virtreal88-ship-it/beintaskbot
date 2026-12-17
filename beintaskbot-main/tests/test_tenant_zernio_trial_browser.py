@@ -101,7 +101,7 @@ def test_owner_reads_both_existing_panes_and_never_polls_old_gateway(width,actio
                         return await route.fulfill(json={"work":work,"work_actions":work_actions,"can_reply":False})
                     if path.endswith("/dialogs"):
                         if "thread" not in q:
-                            if q.get("queue")=="completed":
+                            if q.get("queue")=="completed" or (q.get("queue")=="new" and work["state"]!="waiting"):
                                 return await route.fulfill(json={"dialogs":[],"next_before":None})
                             return await route.fulfill(json={"dialogs":[{"thread":THREAD,"journal_source_revision":REV,
                                 "title":THREAD,"peer":PEER,"last_message_at":"2026-12-05T13:00:00Z",
@@ -277,7 +277,18 @@ def test_owner_reads_both_existing_panes_and_never_polls_old_gateway(width,actio
                 accept=inbox.get_by_role("button",name="Принять диалог")
                 await accept.wait_for()
                 assert await inbox.locator("[data-zernio-detail-status]").inner_text()=="Новый"
+                if actions is True and width>900:
+                    async with page.expect_response(lambda res:
+                        res.url.startswith(ORIGIN+TRIAL+"dialogs?") and "queue=new" in res.url):
+                        await page.evaluate("""()=>{const filter=document.querySelector('#operatorLifecycle');
+                            filter.value='new';filter.dispatchEvent(new Event('change'));}""")
+                    queue_row=page.locator('[data-zernio-list-row]').filter(has_text=PEER["display_name"])
+                    await queue_row.wait_for()
                 await accept.click()
+                if actions is True and width>900:
+                    await queue_row.wait_for(state="hidden")
+                    await page.evaluate("""()=>{const filter=document.querySelector('#operatorLifecycle');
+                        filter.value='all';filter.dispatchEvent(new Event('change'));}""")
                 finish=inbox.get_by_role("button",name="Завершить диалог")
                 await finish.wait_for()
                 if actions is True:

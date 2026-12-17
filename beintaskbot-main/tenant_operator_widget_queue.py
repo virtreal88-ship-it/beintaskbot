@@ -258,9 +258,10 @@ def cards(cur, policy, mode, rollout, *, include_company_age=False):
              AND removal.channel_id=d.instance AND removal.conversation_id=d.identity
              AND removal.lead_id=d.chat_id AND removal.widget_inbound_id=d.latest_in)
          AND (%s OR (state IN ('accepted','closed') AND operator_id=%s) OR (%s AND state='waiting' AND operator_id IS NULL))
-         AND (%s='all' OR (state IN ('archive','closed'))=(%s='completed'))
+         AND CASE WHEN %s='new' THEN state='waiting' AND operator_id IS NULL
+                  ELSE (%s='all' OR (state IN ('archive','closed'))=(%s='completed')) END
        ORDER BY latest_at DESC NULLS LAST,chat_id DESC""",
-        (actor, full_view, tenant, instance, actor, full_view, actor, can_work, mode, mode),
+        (actor, full_view, tenant, instance, actor, full_view, actor, can_work, mode, mode, mode),
     )
     rows = cur.fetchall()
     _allow_provider_assignment(cur, tenant, instance, rows, fresh)

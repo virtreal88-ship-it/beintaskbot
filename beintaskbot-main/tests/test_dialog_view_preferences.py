@@ -54,7 +54,7 @@ def test_atomic_roundtrip_preserves_other_members_tenants_and_permissions(monkey
         initial={'17':{'permissions':['dialogs'],'notifications':{'x':True}},'18':{'role':'owner'}}
         for tenant in (A,B):
             database.query("INSERT INTO saas_tenant_workflow_policies VALUES(%s::uuid,'members',%s::jsonb,17,now())",(tenant,json.dumps(initial)))
-        value={**store.DEFAULTS,'channel':'connect:'+A,'agent':AGENT,'state':'manual','lifecycle':'completed'}
+        value={**store.DEFAULTS,'channel':'connect:'+A,'agent':AGENT,'state':'manual','lifecycle':'new'}
         assert store.preferences(PROFILE,value)==value
         assert store.preferences(PROFILE)==value
         selected={**value,'sources':['tiktok','connect','tiktok']}

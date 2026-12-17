@@ -1282,7 +1282,7 @@ def _colleague_listing(cur,tenant,policy,target,search,channel,lifecycle,offset,
         raise TenantLinearError('Диалог недоступен.',404)
     sql,params=projection(cur,policy,allow_closed_archive=True,search_overview=True,hide_removed=True)
     target_scope=sql_filter(target_policy,"'connect'","v.channel_id")
-    states={'all':['accepted','closed','dismissed'],'active':['accepted'],'completed':['closed','dismissed']}[lifecycle]
+    states={'all':['accepted','closed','dismissed'],'new':[],'active':['accepted'],'completed':['closed','dismissed']}[lifecycle]
     query=str(search or '')[:200].strip().casefold()
     cur.execute(sql+"""
       , selected AS MATERIALIZED (
@@ -1338,7 +1338,7 @@ def listing(profile,search='',channel='',agent='',state='',offset=0,*,all_rows=F
                    or not channel and source_filter <= {'connect','tiktok','instagram','operator_widget'})
         if not supported or all_rows or completion_preview or observed_operator_id is not None:
             raise TenantLinearError('Фильтр статуса компании доступен для WhatsApp, TikTok, Instagram и чата на сайте.',400)
-    if lifecycle not in {'active','all','completed'}: raise TenantLinearError('Некорректный режим диалогов.',400)
+    if lifecycle not in {'active','all','completed','new'}: raise TenantLinearError('Некорректный режим диалогов.',400)
     if state not in {'','automatic','manual','review','needs_assignment','attention','no_agent'}: raise TenantLinearError('Некорректный статус.')
     if type(page_size) is not int or not 1<=page_size<=50:
         raise TenantLinearError('Некорректный размер страницы.',400)
@@ -1391,7 +1391,7 @@ def listing(profile,search='',channel='',agent='',state='',offset=0,*,all_rows=F
             allow_closed_archive=interactive and (lifecycle=='completed' or employee_all or owner_overview or search_overview)
             sql,scopes=projection(cur, policy,include_read_cursors=include_read_cursors,
                 allow_closed_archive=allow_closed_archive,owner_overview=owner_overview,
-                search_overview=search_overview,hide_removed=True,hide_kommo=kommo_disconnected and lifecycle=='active');params=(tenant,tenant,*scopes,runtime_flag('AI_AGENTS_ENABLED'))
+                search_overview=search_overview,hide_removed=True,hide_kommo=kommo_disconnected and lifecycle in {'active','new'});params=(tenant,tenant,*scopes,runtime_flag('AI_AGENTS_ENABLED'))
             # All metadata and logical routes share one materialized, authorized projection.
             sql=sql.replace('visible AS (','visible AS MATERIALIZED (')
             from tenant_dialog_rollout import guard as rollout_guard
@@ -1583,10 +1583,15 @@ def listing(profile,search='',channel='',agent='',state='',offset=0,*,all_rows=F
                                    if group_work.active(group) and group_work.participant(group,actor)}
                     completed_groups={chat for chat, group in group_work_snapshots.items()
                                       if group_work.active(group) and group['actor_left']} - joined_groups
-                    excluded_groups=completed_groups if lifecycle=='active' else joined_groups
+                    excluded_groups=joined_groups if lifecycle=='completed' else completed_groups
                     rows=[r for r in rows if r['provider']!='connect' or r['conversation_id'] not in excluded_groups]
                 rows=[r for r in rows if ((r.get('lifecycle') or {}).get('state') in {'closed','dismissed'}) == (lifecycle=='completed')]
-            if history_pairs:
+            if lifecycle=='new':
+                # Use the same affirmed lifecycle as the card, before grouping,
+                # other filters and pagination; outbound-only history isn't new.
+                rows=[r for r in rows if r.get('lifecycle_enabled') is True
+                      and r['lifecycle'].get('state')=='waiting' and r['lifecycle'].get('has_inbound') is True]
+            if history_pairs or lifecycle=='new':
                 count=len({('group',r['conversation_id']) if r['provider']=='connect' and group_jid(r['conversation_id'])
                            else (r['provider'],r['channel_id'],r['lead_id']) for r in rows
                            if not r.get('archive_read_only') and r['display_state'] in {'human','paused','blocked','error'}})

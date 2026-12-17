@@ -795,7 +795,7 @@
   const ownerOverviewMode=()=>member?.role==='owner'&&(!!embeddedConversation||queueMode()==='all');
   let ownerOverviewWasActive=false;
   const rememberOwnerOverviewMode=()=>{ownerOverviewWasActive=ownerOverviewMode();};
-  function setQueueModes(){const select=$('operatorLifecycle');if(!select)return;const value=select.value||'all';select.innerHTML=['all','active','completed'].map(key=>`<option value="${key}">${({all:{ru:'Все диалоги',az:'Bütün dialoqlar',en:'All dialogues'},active:{ru:'В работе',az:'İşdə',en:'Active'},completed:{ru:'Завершённые',az:'Tamamlanmış',en:'Completed'}})[key][i18n.language]||key}</option>`).join('');select.value=value;select.setAttribute('aria-label',({ru:'Состояние очереди',az:'Növbənin vəziyyəti',en:'Queue state'})[i18n.language]||'Queue state');rememberOwnerOverviewMode();}
+  function setQueueModes(){const select=$('operatorLifecycle');if(!select)return;const value=select.value||'all';select.innerHTML=['all','new','active','completed'].map(key=>`<option value="${key}">${({all:{ru:'Все диалоги',az:'Bütün dialoqlar',en:'All dialogues'},new:{ru:'Новые',az:'Yeni',en:'New'},active:{ru:'В работе',az:'İşdə',en:'Active'},completed:{ru:'Завершённые',az:'Tamamlanmış',en:'Completed'}})[key][i18n.language]||key}</option>`).join('');select.value=value;select.setAttribute('aria-label',({ru:'Состояние очереди',az:'Növbənin vəziyyəti',en:'Queue state'})[i18n.language]||'Queue state');rememberOwnerOverviewMode();}
   function reconcileLifecycleRows(){
     const reconcile=route=>{
       rememberLifecycleListState(route,route.lifecycle);
@@ -806,7 +806,13 @@
         ...(['accepted','closed'].includes(state.state)?{missed_call_pending:false}:{})};
     };
     rows=rows.map(row=>row.group_sources?.length?{...reconcile(row),group_sources:row.group_sources.map(reconcile)}:reconcile(row));
-    const mode=queueMode(),matches=route=>mode==='all'||(mode==='completed'?['closed','dismissed'].includes(route.lifecycle?.state):!['closed','dismissed'].includes(route.lifecycle?.state)&&!(route.lifecycle_enabled&&route.lifecycle?.state==='waiting'&&route.lifecycle.has_inbound===false));
+    const mode=queueMode(),matches=route=>{
+      if(mode==='all')return true;
+      const life=route.lifecycle;
+      if(mode==='new')return route.lifecycle_enabled===true&&life?.state==='waiting'&&life.has_inbound===true;
+      const completed=['closed','dismissed'].includes(life?.state);
+      return mode==='completed'?completed:!completed&&!(route.lifecycle_enabled&&life?.state==='waiting'&&life.has_inbound===false);
+    };
     rows=rows.flatMap(row=>{
       if(!row.group_sources?.length)return matches(row)?[row]:[];
       const sources=row.group_sources.filter(matches);if(!sources.length)return [];if(sources.length===row.group_sources.length)return [row];

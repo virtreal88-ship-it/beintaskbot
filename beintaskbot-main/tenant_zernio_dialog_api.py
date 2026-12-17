@@ -40,7 +40,7 @@ def _arguments(query):
         raise TenantLinearError("invalid_request",400)
     args={"limit":int(limit)}
     if "queue" in fields:
-        if query["queue"] not in ("active","completed"):
+        if query["queue"] not in ("new","active","completed"):
             raise TenantLinearError("invalid_request",400)
         args["queue"]=query["queue"]
     if "company_age" in fields:

@@ -97,7 +97,7 @@ def _work_events(cur, scope, incarnation, thread):
 
 
 def _queue_states(queue):
-    return {"active": ["accepted"], "completed": ["closed","dismissed"]}.get(queue)
+    return {"new": ["waiting"], "active": ["accepted"], "completed": ["closed","dismissed"]}.get(queue)
 
 
 def _contact_filter(alias):

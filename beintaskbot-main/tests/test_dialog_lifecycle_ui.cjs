@@ -147,7 +147,8 @@ async function verifyOwnerOverview(){
  const tiktokMounts=[],instagramMounts=[];
  profile.capabilities.instagram_inbox='instagram-source';
  profile.capabilities.operator_widget=true;
- w.tenantInstagramDialogs={mount:(_member,source,_search,_queue,_own,_notice,age)=>instagramMounts.push({source,age}),close:()=>{}};
+ const instagramQueues=[];
+ w.tenantInstagramDialogs={mount:(_member,source,_search,queue,_own,_notice,age)=>{instagramMounts.push({source,age});instagramQueues.push(queue);},close:()=>{}};
  w.tenantZernioTrial={mount:(_member,source,_search,options)=>tiktokMounts.push({source,options}),hasActiveChat:()=>false};
  d.dispatchEvent(new w.CustomEvent('tenant-profile',{detail:profile}));
  await w.tenantOperator.refresh();
@@ -158,7 +159,7 @@ async function verifyOwnerOverview(){
  assert.equal(companyAge.value,'all');
  assert(!companyAge.disabled,'company filter is available with All sources');
  assert(d.querySelector('#operatorCompanyAgeHint').hidden);
- assert.deepEqual([...lifecycle.options].map(option=>option.value),['all','active','completed']);
+ assert.deepEqual([...lifecycle.options].map(option=>option.value),['all','new','active','completed']);
  const channel=d.querySelector('#operatorChannel');
  assert.equal(channel.closest('#operatorAdvanced'),d.querySelector('#operatorAdvanced'),'channel is available inside advanced filters');
  assert.deepEqual([...channel.options].map(option=>option.value),['','connect:a']);
@@ -197,6 +198,12 @@ async function verifyOwnerOverview(){
  assert(!allNew.has('sources'));assert.equal(allNew.get('company_age'),'new');
  assert.equal(tiktokMounts.at(-1).options.companyAge,'new');
  assert.equal(instagramMounts.at(-1).age,'new');
+ lifecycle.value='new';lifecycle.onchange();await tick();await tick();
+ const newDialogs=calls.filter(c=>c.url.pathname.endsWith('/dialogs')).at(-1).url.searchParams;
+ assert.equal(newDialogs.get('company_age'),'new');assert.equal(newDialogs.get('lifecycle'),'new');
+ assert.equal(tiktokMounts.at(-1).options.queue,'new');assert.equal(instagramQueues.at(-1),'new');
+ assert(calls.some(c=>c.url.pathname.endsWith('/dialogs/preferences')&&c.body?.lifecycle==='new'));
+ lifecycle.value='all';lifecycle.onchange();await tick();await tick();
  companyAge.value='old';companyAge.onchange();await tick();await tick();
  setSource('operator_widget');await tick();await tick();
  assert(!companyAge.disabled,'the company age filter works for the website chat source');

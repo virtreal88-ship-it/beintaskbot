@@ -88,6 +88,49 @@ def test_owner_all_observes_other_accepted_exactly_without_operative_access(read
     assert dialogs.history(PROFILE,'connect',41,CA,'client',owner_overview=True)['dialog']['lifecycle']['can_close']
 
 
+def test_new_filter_intersects_search_sources_and_paginates_only_waiting_inbound(readers):
+    from test_dialog_lifecycle_pglite import insert_message
+
+    def page(**extra):
+        return dialogs.listing(PROFILE,lifecycle='new',sources=('connect',),**extra)
+
+    assert [r['lead_id'] for r in page()['dialogs']]==[41]
+    command()
+    assert page()['dialogs']==[]
+    command('close',1)
+    assert page()['dialogs']==[]
+    command('start',2)
+    assert page()['dialogs']==[]
+    command('close',3)
+    fresh=insert_message(readers,'real-reopen-new-filter',created_at='2099-01-01T00:00:00Z')
+    with readers.cursor() as cur:
+        lifecycle.note_inbound(cur,A,CA,'client',fresh,'2099-01-01T00:00:00Z')
+    readers.commit()
+    assert [r['lead_id'] for r in page()['dialogs']]==[41]
+    readers.execute("""INSERT INTO saas_connect_conversations
+      (tenant_id,connect_channel_id,conversation_id,lead_id,contact_name,last_message_at)
+      SELECT %s::uuid,%s::uuid,'new-fixture-'||i,1000+i,'Fixture search',now()
+      FROM generate_series(1,5) i""",(A,CA))
+    readers.execute("""INSERT INTO saas_crm_messages
+      (id,tenant_id,kommo_lead_id,external_id,channel,direction,body)
+      SELECT gen_random_uuid(),%s::uuid,1000+i,'msg-'||i,%s,
+         CASE WHEN i=5 THEN 'outgoing' ELSE 'incoming' END,'Synthetic'
+      FROM generate_series(1,5) i""",(A,'connect:'+CA))
+    readers.execute("""INSERT INTO saas_dialog_workflows
+      (tenant_id,channel_id,conversation_id,id,state,operator_id,revision)
+      VALUES(%s::uuid,%s::uuid,'new-fixture-4',gen_random_uuid(),'accepted',33,1)""",(A,CA))
+    readers.commit()
+    filters={'search':'Fixture search','channel':'connect:'+CA,'page_size':2}
+    first=page(**filters)
+    second=page(offset=first['next_offset'],**filters)
+    assert first['total_count']==second['total_count']==3
+    assert len(first['dialogs'])==2 and second['next_offset'] is None
+    assert {r['lead_id'] for r in first['dialogs']+second['dialogs']}=={1001,1002,1003}
+    assert page(search='no match')['dialogs']==[]
+    assert dialogs.listing(PROFILE,lifecycle='new',sources=('operator_widget',))['dialogs']==[]
+    assert dialogs.listing(PROFILE,lifecycle='new',own_work=True)['dialogs']==[]
+
+
 def test_owner_all_source_filter_has_exact_count_over_multiple_pages(readers):
     readers.execute("""INSERT INTO saas_connect_conversations
       (tenant_id,connect_channel_id,conversation_id,lead_id,contact_name,last_message_at)
