@@ -192,7 +192,7 @@ def test_zernio_ai_draft_rechecks_exact_claim_and_returns_editable_text(setup, m
     db.commit()
     monkeypatch.setattr(ai,"_available",lambda *_:True)
     _fake_draft_history_provider(ai,db,monkeypatch)
-    current={"actor":31,"changes":False}
+    current={"actor":31,"changes":False,"error":None}
     calls=[]
 
     def context(cur,profile,source,*,respect_schedule,dialog_authority):
@@ -207,6 +207,8 @@ def test_zernio_ai_draft_rechecks_exact_claim_and_returns_editable_text(setup, m
         assert provider=="tiktok" and source==scope.source_id and thread=="new" and evidence
         with db.cursor() as cur:
             assert recheck(cur)[2]["manual_text_only"]
+            if current["error"]:
+                raise current["error"]
             if current["changes"]:
                 operator=_actor(cur,scope,31)
                 apply_work(cur,operator,"new",expected_revision=rev,action="close",expected_work_revision=2)
@@ -234,10 +236,21 @@ def test_zernio_ai_draft_rechecks_exact_claim_and_returns_editable_text(setup, m
             current["actor"]=31
             result=await client.post(ai.ENDPOINT,json=body,headers=headers)
             assert await result.json()=={"request_id":body["request_id"],"text":"Suggested synthetic sentence"}
+            for error, code, status in (
+                (ai.DraftDailyLimit("requests"),"ai_daily_requests_limit",429),
+                (ai.DraftDailyLimit("tokens"),"ai_daily_tokens_limit",429),
+                (ai.TenantLinearError("ai_spend_budget_exhausted",429),"ai_spend_budget_exhausted",429),
+                (ai.TenantLinearError("synthetic confidential detail",429),"unavailable",429),
+                (ai.TenantLinearError("ai_spend_budget_exhausted",503),"unavailable",503),
+            ):
+                current["error"]=error
+                denied=await client.post(ai.ENDPOINT,json={**body,"request_id":str(uuid4())},headers=headers)
+                assert denied.status==status and await denied.json()=={"error":code}
+            current["error"]=None
             current["changes"]=True
             changed=await client.post(ai.ENDPOINT,json={**body,"request_id":str(uuid4())},headers=headers)
             assert changed.status>=400 and "text" not in await changed.json()
-            assert len(calls)==2
+            assert len(calls)==7
     asyncio.run(exercise())
 
 
