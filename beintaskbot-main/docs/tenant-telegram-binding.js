@@ -17,9 +17,9 @@
     return data;
   };
   function visible() {
-    return card?.isConnected && !card.hidden &&
-      !!card.closest('#view-profile.active') &&
-      card.closest('#profile-company-settings')?.querySelector('[data-settings-tab=notifications][aria-selected=true]');
+    const profile = card?.closest('#view-profile.active');
+    return card?.isConnected && !card.hidden && !!profile &&
+      !!profile.querySelector('[data-settings-tab=notifications][aria-selected=true]');
   }
   async function refresh() {
     if (!visible() || hydrated || pending) return;
