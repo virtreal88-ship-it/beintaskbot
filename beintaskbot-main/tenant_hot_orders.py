@@ -12,6 +12,9 @@ from tenant_hot_order_reward_policy import service_reward
 from decimal import Decimal
 
 
+LIST_STATUSES = frozenset(('active','all','open','claimed','submitted','completed','cancelled'))
+
+
 class TenantHotOrderError(ValueError):
     def __init__(self, message: str, status: int = 400):
         super().__init__(message)
@@ -161,14 +164,53 @@ def order_company_badge(cur, profile, *, contact_id=None):
     return badge_join(profile, 'o.tenant_id', company_ref, [*contact_args, *linked_args])
 
 
-def list_orders(profile: dict, *, limit: int = 50, offset: int = 0, approvals_only: bool = False, order_id=None) -> dict:
+def list_preferences(profile, change=None):
+    from tenant_order_deal_links import current
+
+    if change is not None and (not isinstance(change,dict) or not change
+            or set(change) - {'status','mine'}
+            or ('status' in change and (not isinstance(change['status'],str) or change['status'] not in LIST_STATUSES))
+            or ('mine' in change and type(change['mine']) is not bool)):
+        raise TenantHotOrderError('Sifariş filtri düzgün deyil.')
+    with _connect() as conn:
+        ensure_hot_order_schema(conn)
+        with conn.cursor() as cur:
+            fresh, _ = current(cur, profile)
+            ident = (fresh['tenant_id'],fresh['telegram_id'])
+            if change is None:
+                cur.execute('SELECT status,mine FROM saas_hot_order_list_preferences WHERE tenant_id=%s AND telegram_id=%s', ident)
+                return cur.fetchone() or {'status':'active','mine':False}
+            status, mine = change.get('status'), change.get('mine')
+            cur.execute("""INSERT INTO saas_hot_order_list_preferences (tenant_id,telegram_id,status,mine)
+                VALUES(%s,%s,COALESCE(%s,'active'),COALESCE(%s,FALSE))
+                ON CONFLICT(tenant_id,telegram_id) DO UPDATE SET
+                    status=COALESCE(%s,saas_hot_order_list_preferences.status),
+                    mine=COALESCE(%s,saas_hot_order_list_preferences.mine)
+                RETURNING status,mine""", (*ident,status,mine,status,mine))
+            return cur.fetchone()
+
+
+def list_orders(profile: dict, *, limit: int = 50, offset: int = 0, approvals_only: bool = False,
+                order_id=None, status=None, mine=None) -> dict:
     policy = authorize(profile)
+    filtered = status is not None or mine is not None
+    if (status is not None and (not isinstance(status,str) or status not in LIST_STATUSES)
+            or mine is not None and type(mine) is not bool or filtered and (approvals_only or order_id is not None)):
+        raise TenantHotOrderError('Sifariş filtri düzgün deyil.')
     limit, offset = max(1, min(int(limit), 100)), max(0, min(int(offset), 100000))
     tenant = str(profile['tenant_id'])
     where, values = 'tenant_id=%s::uuid AND archived_at IS NULL', [tenant]
     if order_id is not None:
         where += ' AND id=%s::uuid'
         values.append(identity(order_id))
+    if status == 'active':
+        where += " AND status IN ('open','claimed','submitted')"
+    elif status not in (None,'all'):
+        where += ' AND status=%s'
+        values.append(status)
+    if mine:
+        where += ' AND COALESCE(responsible_id,claimed_by)=%s'
+        values.append(int(profile['telegram_id']))
     if approvals_only:
         if not policy.allowed('update'):
             raise TenantHotOrderError('Təsdiq üçün icazəniz yoxdur.', 403)
@@ -179,23 +221,29 @@ def list_orders(profile: dict, *, limit: int = 50, offset: int = 0, approvals_on
     with _connect() as conn:
         ensure_hot_order_schema(conn)
         with conn.cursor() as cur:
+            if filtered:
+                from tenant_order_deal_links import current
+                profile, policy = current(cur, profile)
+                order = priority_order(profile, 'hot_orders', 'priority.companies')
             cur.execute("SELECT count(*) AS total, count(*) FILTER (WHERE status='open' "
                         "AND claimed_by IS NULL) AS open_count FROM saas_hot_orders WHERE " + where, values)
             counts = cur.fetchone()
             total = int(counts['total'])
             open_count = int(counts.get('open_count', 0))
-            if order_id is not None and not approvals_only:
+            if (order_id is not None or filtered) and not approvals_only:
                 cur.execute("""SELECT count(*) AS open_count FROM saas_hot_orders
                     WHERE tenant_id=%s::uuid AND archived_at IS NULL AND status='open' AND claimed_by IS NULL""",
                             (tenant,))
                 open_count = int(cur.fetchone()['open_count'])
             badge, badge_args = order_company_badge(cur, profile)
+            # Sort the ordinary queue before pagination; review ordering is unchanged.
+            due_order = '' if approvals_only else 'o.due_date ASC NULLS LAST, '
             cur.execute('SELECT o.*, EXISTS(SELECT 1 FROM saas_hot_order_deal_links l '
                         'WHERE l.tenant_id=o.tenant_id AND l.order_id=o.id) AS has_deal, '
                         '(SELECT m.display_name FROM saas_tenant_members m '
                         'WHERE m.tenant_id=o.tenant_id AND m.telegram_id=COALESCE(o.responsible_id,o.claimed_by)) '
                         f'AS responsible_name, priority.companies AS new_companies FROM saas_hot_orders o {badge} WHERE ' + where +
-                        f' ORDER BY {order} o.created_at DESC,o.id DESC LIMIT %s OFFSET %s', [*badge_args,*values,limit,offset])
+                        f' ORDER BY {due_order}{order} o.created_at DESC,o.id DESC LIMIT %s OFFSET %s', [*badge_args,*values,limit,offset])
             rows = cur.fetchall()
     return {'orders':[public_row(row, policy) for row in rows], 'total':total, 'open_count':open_count, 'limit':limit, 'offset':offset}
 
