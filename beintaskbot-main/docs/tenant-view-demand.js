@@ -33,9 +33,16 @@
     !['created_at', 'updated_at', 'last_login_at', 'account_last_login_at', 'last_seen_at'].includes(key))
     .map(([key, value]) => [key, key === 'permissions' && Array.isArray(value) ? [...value].sort() : value]));
   const itemIdentity = (item, data) => employees(item) ? employeeIdentity(data) : fingerprint(data);
-  const freshness = (item, data) => employees(item) ? JSON.stringify(stable([
-    memberData(data?.member), Array.isArray(data?.members) ? data.members.map(memberData) : undefined
-  ])) : snapshot(data);
+  const freshness = (item, data) => {
+    // Notification preferences are scoped to the signed-in user and company.
+    // A company rename or account label refresh does not change either scope.
+    // Permission changes still reset the panel through itemIdentity().
+    if (item.host === 'chakra-notification-settings-root') return JSON.stringify(stable(data?.capabilities?.notification_events || []));
+    if (employees(item)) return JSON.stringify(stable([
+      memberData(data?.member), Array.isArray(data?.members) ? data.members.map(memberData) : undefined
+    ]));
+    return snapshot(data);
+  };
   const newsAvailable = data => !!(data?.member?.active === true && data.member.tenant_id && data.member.telegram_id
     && (data.member.tenant_status || 'active') === 'active' && data?.capabilities?.pages?.news !== false);
   const newsReviewAvailable = data => !!(newsAvailable(data) && data?.capabilities?.modules?.linear && (

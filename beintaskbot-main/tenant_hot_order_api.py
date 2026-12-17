@@ -32,7 +32,7 @@ def handler(context: HotOrderApiContext) -> Callable:
                 if not policy.allows("hot_orders"):
                     raise context.hot_order_error("İcazə yoxdur.", 403)
                 query = request.rel_url.query
-                if query.get("relation") or any(key in query for key in ("order_id","expected_tenant_id","expected_user_id")):
+                if query.get("relation") or any(key in query for key in ("order_id","status","mine","expected_tenant_id","expected_user_id")):
                     if (query.get("expected_tenant_id") != str(profile["tenant_id"])
                             or query.get("expected_user_id") != str(profile["telegram_id"])):
                         raise context.hot_order_error("Kabinet dəyişib. Səhifəni yeniləyin.",409)
@@ -44,6 +44,12 @@ def handler(context: HotOrderApiContext) -> Callable:
                         else:
                             result=await erp.catalog(profile,query)
                         return web.json_response({"success":True,**result},headers=headers)
+                    if query["relation"] == "preferences":
+                        from tenant_hot_orders import list_preferences
+                        if set(query) != {'relation','expected_tenant_id','expected_user_id'}:
+                            raise context.hot_order_error("Sifariş filtri düzgün deyil.")
+                        result = await asyncio.to_thread(list_preferences, profile)
+                        return web.json_response({"success":True,"preferences":result},headers=headers)
                     if query["relation"] == "assignees":
                         from tenant_hot_order_card import assignees
                         rows = await asyncio.to_thread(assignees,profile,query.get("order_id"))
@@ -66,6 +72,12 @@ def handler(context: HotOrderApiContext) -> Callable:
                 filters = {"approvals_only": True} if request.rel_url.query.get("approvals") == "1" else {}
                 if "order_id" in query:
                     filters["order_id"] = query["order_id"]
+                if "status" in query:
+                    filters["status"] = query["status"]
+                if "mine" in query:
+                    if query["mine"] not in ("0","1"):
+                        raise context.hot_order_error("Sifariş filtri düzgün deyil.")
+                    filters["mine"] = query["mine"] == "1"
                 result = await asyncio.to_thread(
                     context.list_orders, profile,
                     limit=int(request.rel_url.query.get("limit", "50")),
@@ -85,6 +97,14 @@ def handler(context: HotOrderApiContext) -> Callable:
                     {"success": False, "error": "Kabinet dəyişib. Səhifəni yeniləyin."},
                     status=409, headers=headers)
             action = data.get("action")
+            if action == "save_preferences":
+                from tenant_hot_orders import list_preferences
+                if request.method != "POST":
+                    raise context.hot_order_error("Sorğu metodu düzgün deyil.",405)
+                prefs = {key:value for key,value in data.items() if key not in {
+                    "action","expected_tenant_id","expected_user_id"}}
+                result = await asyncio.to_thread(list_preferences, profile, prefs)
+                return web.json_response({"success":True,"preferences":result},headers=headers)
             if action in ("save_erp_lines","export_erp_draft") and request.method != "POST":
                 raise context.hot_order_error("Sorğu metodu düzgün deyil.",405)
             required = {"create": "create", "delete": "delete"}.get(action, "update") if isinstance(action, str) else "update"

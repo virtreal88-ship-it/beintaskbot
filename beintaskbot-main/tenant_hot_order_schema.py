@@ -47,6 +47,14 @@ def ensure_hot_order_schema(conn) -> None:
             cur.execute('''CREATE INDEX IF NOT EXISTS saas_hot_orders_worker_idx
                 ON saas_hot_orders(tenant_id,claimed_by,created_at DESC,id)''')
             cur.execute('ALTER TABLE saas_hot_orders ADD COLUMN IF NOT EXISTS archived_at TIMESTAMPTZ NULL')
+            cur.execute("""CREATE TABLE IF NOT EXISTS saas_hot_order_list_preferences (
+                tenant_id UUID NOT NULL, telegram_id BIGINT NOT NULL,
+                status TEXT NOT NULL DEFAULT 'active'
+                    CHECK (status IN ('active','all','open','claimed','submitted','completed','cancelled')),
+                mine BOOLEAN NOT NULL DEFAULT FALSE, PRIMARY KEY(tenant_id,telegram_id),
+                FOREIGN KEY (tenant_id,telegram_id) REFERENCES saas_tenant_members(tenant_id,telegram_id)
+                    ON DELETE CASCADE
+            )""")
             migrate_erp(cur)
             migrate_hot_order_notices(cur)
             migrate_hot_order_completion(cur)
