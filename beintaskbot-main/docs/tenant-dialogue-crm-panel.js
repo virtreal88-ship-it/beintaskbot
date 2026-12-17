@@ -254,7 +254,7 @@
     .operator-dialog-crm-contact-choice{justify-self:start;min-height:32px}.operator-dialog-crm-company-choices{display:grid;gap:6px;padding:8px;border:1px solid var(--line);border-radius:8px}.operator-dialog-crm-company-choices button{justify-self:start}.operator-dialog-crm-company-choices button[aria-pressed=true]{border-color:var(--brand);color:var(--brand)}
     .operator-dialog-crm-errors{padding:7px 10px;border-inline-start:3px solid var(--danger,#b44)}
   `;document.head.append(style);
-  function mountDocuments({host,route,member,isCurrent,onTask,title,onReady,onEntry,expectedRevision}){
+  function mountDocuments({host,route,member,isCurrent,onTask,title,onReady,onEntry,expectedRevision,chooseCompany}){
     const ctrl=new AbortController();
     const active=()=>isCurrent()&&host.isConnected&&!ctrl.signal.aborted;
     const local=(ru,az,en)=>({ru,az,en}[window.tenantI18n?.language]||ru);
@@ -263,7 +263,11 @@
         signal:ctrl.signal,headers:{'Content-Type':'application/json'},body:JSON.stringify({
           expected_tenant_id:member.tenant_id,expected_user_id:member.telegram_id,route,
           ...(expectedRevision&&{expected_route_revision:expectedRevision}),...fields})});
-      if(!r.ok)throw Error(String(r.status));
+      if(!r.ok){
+        const body=await r.json().catch(()=>null),error=Error(String(r.status));
+        error.status=r.status;error.errorCode=body?.error_code||body?.error;
+        throw error;
+      }
       const value=await r.json();return value.result||value;
     }
     const kindLabels={deals:text('deals'),tasks:text('tasks'),tickets:local('Обращения','Müraciətlər','Cases'),
@@ -287,7 +291,7 @@
       }else if(key==='tasks'&&onTask&&window.tenantTaskBridge?.canCreate()){
         trigger=button(window.tenantTaskBridge.label(),()=>onTask(revision));
       }else if(key==='tickets'&&window.tenantOperator?.canCreateSupport?.()){
-        trigger=button(local('Создать обращение','Müraciət yarat','Create case'),()=>window.tenantOperator.openManualCaseCreate(route,trigger,active,{revision,create,refresh}));
+        trigger=button(local('Создать обращение','Müraciət yarat','Create case'),()=>window.tenantOperator.openManualCaseCreate(route,trigger,active,{revision,create,refresh,chooseCompany}));
       }
       if(trigger){trigger.className='outline';section.append(trigger);}
     }
