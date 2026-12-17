@@ -369,45 +369,53 @@ def list_deals(tenant_id, search='', limit=50, *, actor_id=None, offset=0, pipel
             return message_previews(cur,message_policy,native_previews(cur,tenant_id,rows))
 
 
+def workflow_options(cur, tenant_id, profile, *, internal_only=False):
+    """Canonical stage visibility without disclosing CRM contacts or the roster."""
+    cur.execute("""SELECT p.pipeline_id,p.name AS pipeline_name,s.stage_id,s.name AS stage_name,s.sort_order,
+               s.settings->>'color' AS color,
+               p.settings->>'staff_editor_telegram_id' AS staff_pipeline_creator,
+               (p.settings->>'provider'='beintaskbot'
+                OR (COALESCE(p.settings->>'provider','')='' AND p.pipeline_id !~ '^[1-9][0-9]*$')) AS is_internal_stage,
+                s.settings->'visible' IS DISTINCT FROM 'false'::jsonb AS placement_visible,
+               (%s AND (p.settings->>'provider'='beintaskbot'
+                OR (COALESCE(p.settings->>'provider','')='' AND p.pipeline_id !~ '^[1-9][0-9]*$'))) AS can_manage_columns
+        FROM saas_tenant_pipelines p JOIN saas_tenant_pipeline_stages s
+        USING (tenant_id,pipeline_id) WHERE p.tenant_id=%s::uuid AND p.active=TRUE
+        AND ((COALESCE(p.settings->>'provider','') NOT IN ('kommo','kommo_manual')
+             AND NOT (COALESCE(p.settings->>'provider','')=''
+                 AND p.pipeline_id ~ '^[1-9][0-9]*$'
+                 AND EXISTS(SELECT 1 FROM saas_tenant_integrations i WHERE i.tenant_id=p.tenant_id
+                            AND i.provider IN ('kommo','kommo_manual'))))
+             OR EXISTS(SELECT 1 FROM saas_tenant_integrations i WHERE i.tenant_id=p.tenant_id
+                       AND i.provider IN ('kommo','kommo_manual') AND i.status='connected'))
+        ORDER BY p.name,p.pipeline_id,s.sort_order,s.name,s.stage_id""",(bool(profile and profile.get('role') == 'owner'), tenant_id))
+    from tenant_kommo_native_placement import can_target_internal_pipeline
+    from tenant_board_columns import (can_see_staff_created_pipeline, staff_pipeline_create_allowed, staff_pipeline_edit_allowed,
+                                      staff_stage_layout_allowed)
+    staff_editor = staff_pipeline_create_allowed(profile)
+    workflows=[]
+    for row in cur.fetchall():
+        internal=row.pop('is_internal_stage'); visible=row.pop('placement_visible')
+        allowed=internal and (row['can_manage_columns'] or visible) and can_target_internal_pipeline(profile,row['pipeline_id'])
+        creator = row.pop('staff_pipeline_creator')
+        if internal_only and (not internal or not visible):
+            continue
+        if internal and not can_see_staff_created_pipeline(profile, row['pipeline_id'], creator):
+            continue
+        edit_pipeline = internal and staff_pipeline_edit_allowed(profile, row['pipeline_id'], creator)
+        layout_grant = edit_pipeline if staff_editor else staff_stage_layout_allowed(profile, row['pipeline_id'])
+        edit_layout = internal and visible and row['stage_name'].strip().casefold() not in ('неразобранное', 'unsorted') and layout_grant
+        workflows.append({**row,'can_place_kommo':bool(allowed),'can_edit_stage_layout':bool(edit_layout),
+                          'can_edit_native_pipeline':bool(edit_pipeline)})
+    return workflows,staff_editor
+
+
 def deal_options(tenant_id, *, actor_id=None, action='view'):
     with _connect() as conn:
         _ensure_schema(conn)
         with conn.cursor() as cur:
             profile = current_access(cur, tenant_id, actor_id, 'deals', action)
-            cur.execute("""SELECT p.pipeline_id,p.name AS pipeline_name,s.stage_id,s.name AS stage_name,s.sort_order,
-                       s.settings->>'color' AS color,
-                       p.settings->>'staff_editor_telegram_id' AS staff_pipeline_creator,
-                       (p.settings->>'provider'='beintaskbot'
-                        OR (COALESCE(p.settings->>'provider','')='' AND p.pipeline_id !~ '^[1-9][0-9]*$')) AS is_internal_stage,
-                        s.settings->'visible' IS DISTINCT FROM 'false'::jsonb AS placement_visible,
-                       (%s AND (p.settings->>'provider'='beintaskbot'
-                        OR (COALESCE(p.settings->>'provider','')='' AND p.pipeline_id !~ '^[1-9][0-9]*$'))) AS can_manage_columns
-                FROM saas_tenant_pipelines p JOIN saas_tenant_pipeline_stages s
-                USING (tenant_id,pipeline_id) WHERE p.tenant_id=%s::uuid AND p.active=TRUE
-                AND ((COALESCE(p.settings->>'provider','') NOT IN ('kommo','kommo_manual')
-                     AND NOT (COALESCE(p.settings->>'provider','')=''
-                         AND p.pipeline_id ~ '^[1-9][0-9]*$'
-                         AND EXISTS(SELECT 1 FROM saas_tenant_integrations i WHERE i.tenant_id=p.tenant_id
-                                    AND i.provider IN ('kommo','kommo_manual'))))
-                     OR EXISTS(SELECT 1 FROM saas_tenant_integrations i WHERE i.tenant_id=p.tenant_id
-                               AND i.provider IN ('kommo','kommo_manual') AND i.status='connected'))
-                ORDER BY p.name,p.pipeline_id,s.sort_order,s.name,s.stage_id""",(bool(profile and profile.get('role') == 'owner'), tenant_id))
-            from tenant_kommo_native_placement import can_target_internal_pipeline
-            from tenant_board_columns import (can_see_staff_created_pipeline, staff_pipeline_create_allowed, staff_pipeline_edit_allowed,
-                                              staff_stage_layout_allowed)
-            staff_editor = staff_pipeline_create_allowed(profile)
-            workflows=[]
-            for row in cur.fetchall():
-                internal=row.pop('is_internal_stage'); visible=row.pop('placement_visible')
-                allowed=internal and (row['can_manage_columns'] or visible) and can_target_internal_pipeline(profile,row['pipeline_id'])
-                creator = row.pop('staff_pipeline_creator')
-                if internal and not can_see_staff_created_pipeline(profile, row['pipeline_id'], creator):
-                    continue
-                edit_pipeline = internal and staff_pipeline_edit_allowed(profile, row['pipeline_id'], creator)
-                layout_grant = edit_pipeline if staff_editor else staff_stage_layout_allowed(profile, row['pipeline_id'])
-                edit_layout = internal and visible and row['stage_name'].strip().casefold() not in ('неразобранное', 'unsorted') and layout_grant
-                workflows.append({**row,'can_place_kommo':bool(allowed),'can_edit_stage_layout':bool(edit_layout),
-                                  'can_edit_native_pipeline':bool(edit_pipeline)})
+            workflows,staff_editor=workflow_options(cur,tenant_id,profile)
             cur.execute("SELECT telegram_id,display_name FROM saas_tenant_members WHERE tenant_id=%s::uuid AND active=TRUE ORDER BY display_name",(tenant_id,))
             members=cur.fetchall()
             scoped_contact_selection = profile is not None and any(

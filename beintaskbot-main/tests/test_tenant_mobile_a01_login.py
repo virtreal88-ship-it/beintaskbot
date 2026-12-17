@@ -169,6 +169,7 @@ def test_login_over_https_keeps_crm_data_closed(worker, monkeypatch, tmp_path):
                 assert response.status == expected, await response.text()
                 if expected != 200:
                     return None
+                assert "Открыть BeinOne</a>" in await response.text()
                 href = urlsplit(unescape(re.search(r'href="([^"]+)"', await response.text()).group(1)))
                 assert href.scheme + '://' + href.netloc == ORIGIN and href.path == CALLBACK
                 query = parse_qs(href.query)
@@ -212,7 +213,10 @@ def test_login_over_https_keeps_crm_data_closed(worker, monkeypatch, tmp_path):
             page = await client.get(approve, params=params, headers=owner_cookie)
             assert page.status == 200
             assert page.headers['Referrer-Policy'] == 'strict-origin'
-            assert (await client.get(CALLBACK)).status == 200
+            consent_markup=await page.text()
+            assert '<title>Вход в BeinOne</title>' in consent_markup and 'BeinOne A01' not in consent_markup
+            callback_page=await client.get(CALLBACK)
+            assert callback_page.status == 200 and 'BeinOne A01' not in await callback_page.text()
             employee_code = await consent(employee_cookie)
             employee_session = await trade(employee_code)
             assert employee_session.status == 200
@@ -320,6 +324,9 @@ def test_employee_whatsapp_draft_isolated_from_other_company_and_revoked_members
                 direction,channel,body,happened_at,raw)
                 VALUES (%s,%s,%s,%s,'incoming',%s,%s,now(),%s::jsonb)""",
                 (ident,company,lead,str(ident),'connect:'+source,body,json.dumps(raw)))
+        # Make the retained tombstone newest so the WA roster must conceal it.
+        conn.execute("""UPDATE saas_crm_messages SET happened_at=now()+interval '1 second'
+            WHERE tenant_id=%s AND kommo_lead_id=2 AND raw->'message_deleted'='true'::jsonb""",(tenant,))
         conn.execute("INSERT INTO saas_ai_agent_settings(tenant_id,enabled) VALUES(%s,true)", (tenant,))
         conn.execute("""INSERT INTO saas_ai_agents(id,tenant_id,name,created_by,enabled,mode,model,scopes)
             VALUES(%s,%s,'Synthetic owner draft agent',%s,true,'manual','gpt-4.1-mini',%s::jsonb)""",
@@ -364,7 +371,14 @@ def test_employee_whatsapp_draft_isolated_from_other_company_and_revoked_members
             auth={'Authorization':'Bearer '+(await exchanged.json())['token']}
             entry=PREFIX+'/dialogs/2'
             listed=await (await client.get(PREFIX+'/dialogs',headers=auth)).json()
-            assert '2' in {dialog['id'] for dialog in listed['dialogs']}
+            row=next(dialog for dialog in listed['dialogs'] if dialog['id']=='2')
+            assert row['source']=='WhatsApp' and row['at'] and row['preview']==''
+            assert 'Deleted synthetic text' not in repr(listed)
+            assert 'Other tenant stays private' not in repr(listed)
+            with connect() as conn:
+                conn.execute("UPDATE saas_crm_messages SET happened_at=now()+interval '2 seconds' WHERE id=%s",(inbound,))
+            listed=await (await client.get(PREFIX+'/dialogs',headers=auth)).json()
+            assert next(dialog for dialog in listed['dialogs'] if dialog['id']=='2')['preview']=='Only this synthetic text'
             view=await (await client.get(entry+'/history',headers=auth)).json()
             assert view['draft_only'] and not view['work']['can_ai_draft']
             assert sorted(row['text'] for row in view['messages'])==['','Only this synthetic text']

@@ -6,10 +6,53 @@ on:
       - '.github/workflows/beinsystems-operator-login.yml'
       - 'beintaskbot-main/tenant_operator_widget*.py'
       - 'beintaskbot-main/tenant_mobile_a01_*.py'
+      - 'beintaskbot-main/tenant_crm_notice_store.py'
+      - 'beintaskbot-main/tenant_instagram_notices.py'
+      - 'beintaskbot-main/requirements.txt'
+      - 'requirements.txt'
       - 'beintaskbot-main/tenant_platform_schema_identity.py'
       - 'beintaskbot-main/tenant_dialog_reply_draft.py'
       - 'beintaskbot-main/docs/auth.html'
       - 'beintaskbot-main/tests/test_tenant_mobile_a01_login.py'
+      - 'beintaskbot-main/tenant_mobile_a01_work.py'
+      - 'beintaskbot-main/tenant_mobile_a01_sources.py'
+      - 'beintaskbot-main/tests/test_tenant_mobile_a01_sources.py'
+      - 'beintaskbot-main/tenant_mobile_a01_comments.py'
+      - 'beintaskbot-main/tenant_mobile_a01_comment_actions.py'
+      - 'beintaskbot-main/tenant_chat_attachment_api.py'
+      - 'beintaskbot-main/tenant_instagram_comments.py'
+      - 'beintaskbot-main/tenant_instagram_work.py'
+      - 'beintaskbot-main/tenant_zernio_comments_api.py'
+      - 'beintaskbot-main/tenant_zernio_direct_work_api.py'
+      - 'beintaskbot-main/tenant_zernio_staff_reply.py'
+      - 'beintaskbot-main/tests/test_tenant_mobile_a01_*.py'
+      - 'beintaskbot-main/tenant_chat_send_service.py'
+      - 'beintaskbot-main/tenant_chat_send_store.py'
+      - 'beintaskbot-main/tenant_dialog_lifecycle.py'
+      - 'beintaskbot-main/tenant_call_recordings.py'
+      - 'beintaskbot-main/tenant_whatsapp_native_reactions.py'
+      - 'beintaskbot-main/tenant_customer_media_service.py'
+      - 'beintaskbot-main/tenant_customer_voice_service.py'
+      - 'beintaskbot-main/tenant_dialog_crm_relations.py'
+      - 'beintaskbot-main/tenant_dialog_group_work.py'
+      - 'beintaskbot-main/tenant_operator_dialog_removal.py'
+      - 'beintaskbot-main/tenant_personal_dialog_reminders.py'
+      - 'beintaskbot-main/tenant_shared_dialog_reminders.py'
+      - 'beintaskbot-main/tenant_support_dialog_company.py'
+      - 'beintaskbot-main/tenant_support_inbox_store.py'
+      - 'beintaskbot-main/tenant_operator_dialogs.py'
+      - 'beintaskbot-main/tests/test_tenant_mobile_a01_work.py'
+      - 'beintaskbot-main/tenant_mobile_a01_crm.py'
+      - 'beintaskbot-main/tenant_mobile_a01_crm_create.py'
+      - 'beintaskbot-main/tenant_mobile_a01_crm_appeal.py'
+      - 'beintaskbot-main/tenant_mobile_a01_crm_deal.py'
+      - 'beintaskbot-main/tenant_crm_native_deals.py'
+      - 'beintaskbot-main/tenant_support_dialog_company.py'
+      - 'beintaskbot-main/tenant_support_inbox_store.py'
+      - 'beintaskbot-main/tests/test_tenant_mobile_a01_crm_create.py'
+      - 'beintaskbot-main/tests/test_tenant_mobile_a01_crm.py'
+      - 'beintaskbot-main/tenant_mobile_a01_source_crm.py'
+      - 'beintaskbot-main/tests/test_tenant_mobile_a01_source_crm.py'
       - 'beintaskbot-main/docs/tenant-dialog-source-tabs.js'
       - 'beintaskbot-main/tests/test_operator_widget*'
       - 'beintaskbot-main/tenant_beinsystems_operator.py'
@@ -66,11 +109,21 @@ jobs:
       - name: Install test dependencies
         run: |
           python -m pip install -r requirements.txt pytest
+          command -v ffmpeg >/dev/null || (sudo apt-get update && sudo apt-get install -y ffmpeg)
           npm install --prefix .support-test-deps --no-save jsdom@26.1.0 @electric-sql/pglite@0.6.0
       - name: Run Operator Python and PostgreSQL regressions
         run: python -m pytest -q tests/test_operator_widget.py tests/test_operator_widget_queue.py tests/test_operator_widget_sender.py tests/test_beinsystems_operator.py tests/test_beinsystems_operator_postgres.py tests/test_beinsystems_operator_first_batch.py tests/test_beinsystems_operator_first_batch_postgres.py tests/test_tenant_web_routes.py
+      - name: Create separate native push test database
+        run: |
+          python - <<'PYTHON'
+          import psycopg
+          with psycopg.connect("host=127.0.0.1 port=5432 user=postgres password=postgres dbname=postgres", autocommit=True) as conn:
+              conn.execute("CREATE DATABASE native_push_fixture")
+          PYTHON
       - name: Verify employee APK login and dialog isolation over HTTPS
-        run: python -m pytest -q tests/test_tenant_mobile_a01_login.py
+        env:
+          BEINONE_A01_PUSH_FIXTURE_DSN: host=127.0.0.1 port=5432 user=postgres password=postgres dbname=native_push_fixture
+        run: python -m pytest -q tests/test_tenant_mobile_a01_login.py tests/test_tenant_mobile_a01_work.py tests/test_tenant_mobile_a01_sources.py tests/test_tenant_mobile_a01_comments.py tests/test_tenant_mobile_a01_media.py tests/test_tenant_mobile_a01_source_actions.py tests/test_tenant_zernio_public_reply_api.py tests/test_tenant_zernio_public_reply_dispatch.py tests/test_tenant_mobile_a01_message_actions.py tests/test_tenant_mobile_a01_crm.py tests/test_tenant_mobile_a01_source_crm.py tests/test_tenant_mobile_a01_source_media.py tests/test_tenant_mobile_a01_push_binding.py tests/test_tenant_mobile_a01_push_instagram.py tests/test_tenant_mobile_a01_push_notices.py tests/test_tenant_mobile_a01_push_runtime.py tests/test_tenant_mobile_a01_upload.py tests/test_tenant_mobile_a01_bell.py tests/test_tenant_mobile_a01_crm_create.py tests/test_tenant_mobile_a01_groups.py tests/test_tenant_mobile_a01_filters.py tests/test_tenant_mobile_a01_menu.py tests/test_tenant_mobile_a01_reminders.py tests/test_tenant_mobile_a01_recordings.py
       - name: Run Operator settings UI regression
         run: |
           node tests/test_operator_widget_queue_ui.cjs

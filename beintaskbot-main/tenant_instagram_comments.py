@@ -93,8 +93,10 @@ def project(profile,page):
                 'can_reply':allowed(current,'update'),'can_delete':allowed(current,'delete')}
 
 
-def dispatch(profile,data,proof=None):
-    with _connect() as conn,conn.cursor() as cur:
+def dispatch(profile,data,proof=None,*,connect=None,native_guard=None):
+    with (connect or _connect)() as conn,conn.cursor() as cur:
+        if native_guard is not None:
+            native_guard(cur)
         action=data.get('target_action',data['action'])
         right={'delete':'delete','mark_read':'view'}.get(action,'update')
         _,actor,current=principal(cur,profile,right)

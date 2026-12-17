@@ -8,3 +8,5 @@ pywebpush>=2.0.0
 psycopg[binary]>=3.2,<3.3
 pypdf>=5.0,<7.0
 Pillow>=11.0,<13
+
+google-auth>=2.35,<3

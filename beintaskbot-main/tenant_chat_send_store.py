@@ -154,13 +154,15 @@ def quote_target(cur,tenant,command,connection):
     return value
 
 
-def reserve(session, command, *, validate_route=None):
+def reserve(session, command, *, validate_route=None, native_guard=None):
     with _connect() as conn:
         ensure_schema(conn)
         with conn.cursor() as cur:
             from tenant_consultation_chat_media import authorize as case_authorize, reserve as case_reserve
             case_binding=case_authorize(cur,session,command)
             profile, connection, integration = authority(cur, session, command['lead_id'],case_binding=case_binding)
+            if native_guard is not None and connection!=native_guard(cur):
+                raise TenantLinearError('a01_reply_context_changed',409)
             _guard_support_reply(cur, session, command, connection)
             quote=quote_target(cur,profile['tenant_id'],command,connection)
             key = (profile['tenant_id'], int(profile['telegram_id']), command['request_id'])
@@ -223,8 +225,11 @@ def mark_sending(item, route):
         with conn.cursor() as cur:
             from tenant_consultation_chat_media import authorize as case_authorize, guard as case_guard, state as case_state
             session={'tenant_id':item['key'][0],'telegram_id':item['key'][1]}
+            a01_guard=item.get('a01_guard')
             case_binding=case_authorize(cur,session,item['command'])
             profile, connection, integration = authority(cur,session,item['command']['lead_id'],case_binding=case_binding)
+            if a01_guard is not None and (connection!=item['connection'] or connection!=a01_guard(cur)):
+                raise TenantLinearError('a01_reply_context_changed',409)
             _guard_support_reply(cur, profile, item['command'], connection)
             from tenant_dialog_rollout import guard
             rollout = guard(cur, profile['tenant_id'])
@@ -265,6 +270,10 @@ def mark_sending(item, route):
             if item.get('quote') and connection[0]=='connect' and (credentials.get('native') or quoted_once_scope(profile['tenant_id'],connection[1])):
                 route={**route,'quote_protocol':True,'quote_message_id':item['command']['quote_message_id'],'quote_channel_id':connection[1],
                     'quote_conversation_id':connection[2],'quoted_external_message_id':item['quote']}
+                if item.get('a01_guard') is not None:
+                    native_context = item['command']['a01_context']
+                    route['a01_quote_context'] = {'episode':native_context['episode'],
+                                                  'revision':native_context['revision']}
             from tenant_dialog_lifecycle import enabled as lifecycle_enabled, _row as lifecycle_row
             if connection[0]=='connect' and not separate_case_delivery(case_binding) and lifecycle_enabled(cur, profile['tenant_id']):
                 episode=lifecycle_row(cur,profile['tenant_id'],connection[1],connection[2])
@@ -320,6 +329,9 @@ def quoted_status_credentials(item):
         ensure_schema(conn)
         with conn.cursor() as cur:
             profile,connection,integration=authority(cur,{'tenant_id':item['key'][0],'telegram_id':item['key'][1]},item['command']['lead_id'])
+            native_guard = item.get('a01_guard')
+            if native_guard is not None and connection != native_guard(cur):
+                raise TenantLinearError('a01_quote_scope_changed', 409)
             if connection!=item['connection'] or integration.get('provider')!='connect':
                 raise TenantLinearError('İstinad edilən dialoq dəyişib.',409)
             if quote_target(cur,profile['tenant_id'],item['command'],connection)!=item.get('quote'):
@@ -333,6 +345,9 @@ def record_quoted_delivery(item,message_id,status):
         ensure_schema(conn)
         with conn.cursor() as cur:
             profile,connection,_=authority(cur,{'tenant_id':item['key'][0],'telegram_id':item['key'][1]},item['command']['lead_id'])
+            native_guard = item.get('a01_guard')
+            if native_guard is not None and connection != native_guard(cur):
+                raise TenantLinearError('a01_quote_scope_changed', 409)
             if connection!=item['connection'] or connection[0]!='connect':
                 raise TenantLinearError('İstinad edilən dialoq dəyişib.',409)
             cur.execute("UPDATE saas_chat_send_receipts SET route=route||%s::jsonb,updated_at=now() WHERE tenant_id=%s::uuid AND actor_id=%s AND request_id=%s::uuid AND state='accepted' AND message_id=%s",
@@ -356,6 +371,9 @@ def accept_quoted_lookup(item,message_id):
         ensure_schema(conn)
         with conn.cursor() as cur:
             profile,connection,_=authority(cur,{'tenant_id':item['key'][0],'telegram_id':item['key'][1]},item['command']['lead_id'])
+            native_guard = item.get('a01_guard')
+            if native_guard is not None and connection != native_guard(cur):
+                raise TenantLinearError('a01_quote_scope_changed', 409)
             if connection!=item['connection'] or quote_target(cur,profile['tenant_id'],item['command'],connection)!=item['quote']:
                 raise TenantLinearError('İstinad edilən dialoq dəyişib.',409)
             cur.execute("UPDATE saas_chat_send_receipts SET state='accepted',message_id=%s,updated_at=now() WHERE tenant_id=%s::uuid AND actor_id=%s AND request_id=%s::uuid AND state IN ('sending','unknown')",(message_id,*item['key']))
@@ -461,6 +479,7 @@ def dispatch_guarded(item, expected_credentials, callback, *args, group_voice=Fa
         with conn.cursor() as cur:
             from tenant_consultation_chat_media import authorize as case_authorize, guard as case_guard
             session={'tenant_id':item['key'][0],'telegram_id':item['key'][1]}
+            a01_guard=item.get('a01_guard')
             case_binding=case_authorize(cur,session,item.get('command',{}))
             if item.get('command',{}).get('consultation_id'):
                 cur.execute('SELECT route FROM saas_chat_send_receipts WHERE tenant_id=%s::uuid AND actor_id=%s AND request_id=%s::uuid',item['key'])
@@ -469,12 +488,14 @@ def dispatch_guarded(item, expected_credentials, callback, *args, group_voice=Fa
             rollout=guard(cur,item['key'][0])
             # Preserve the original unscoped legacy final-dispatch behavior,
             # but never outside the shared activation barrier.
-            if not case_binding and not group_voice and not item.get('command',{}).get('support_ticket_id') and not rollout.enforced and not scoped_access_enabled() and item.get('connection',[None])[0]=='connect':
+            if a01_guard is None and not case_binding and not group_voice and not item.get('command',{}).get('support_ticket_id') and not rollout.enforced and not scoped_access_enabled() and item.get('connection',[None])[0]=='connect':
                 from tenant_whatsapp_native_transport import guard_dispatch
                 guard_dispatch(cur,item['key'][0],expected_credentials)
                 dispatch_credentials={**expected_credentials,'_native_cursor':cur,'native_actor_id':item['key'][1]} if expected_credentials.get('native') else expected_credentials
                 return callback(dispatch_credentials,*args,**kwargs)
             profile,connection,integration=authority(cur,session,item['command']['lead_id'],case_binding=case_binding)
+            if a01_guard is not None and (connection!=item['connection'] or connection!=a01_guard(cur)):
+                raise TenantLinearError('a01_reply_context_changed',409)
             _guard_support_reply(cur, profile, item['command'], connection)
             from tenant_dialog_rollout import guard
             rollout = guard(cur, profile['tenant_id'])

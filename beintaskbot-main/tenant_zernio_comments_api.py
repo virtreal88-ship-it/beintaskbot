@@ -88,6 +88,33 @@ def _operation(query):
                       "after":_cursor(query.get("after")), "limit":int(limit), "expected_revision":rev}
 
 
+def read_authorized(cur, profile, scope, reader, kwargs, env):
+    """Shared current-source ACL and recovery selection for browser and native reads."""
+    # Independent default-off flag. Before activation apply the
+    # recovery migration, validate provider shapes and observe recovery
+    # and query cost. This GET never fetches provider data or migrates.
+    # Without the table, keep the current signed-only response/cursors.
+    subject = None
+    if profile.get("role") != "owner":
+        subject = principal(cur,profile,scope)
+    selected = reader
+    options = {}
+    history = recovery_view.enabled(env) and recovery_view.ready(cur)
+    if history:
+        selected = recovery_view.posts if reader is posts else recovery_view.comments
+        options["allow_history"] = True
+        if subject is not None:
+            options["authorize_key"] = lambda *_: subject.route
+    elif subject is not None:
+        options["context"] = lambda *_,**__: (subject.route[:3], subject.incarnation, {"role":profile["role"]})
+        # Public comments belong to the assigned source, not a Direct claim.
+        options["authorize"] = lambda _cur,_current,tenant,source,account,inc,*_: (
+            (tenant,source,account,inc)==subject.route)
+    result = selected(cur, profile, scope.source_id, scope.account_id, scope.incarnation,
+                      fresh_scope=scope, **options, **kwargs)
+    return result, subject
+
+
 def worker_route(*, member, canonical_origin, env=None, connection=None):
     env = os.environ if env is None else env
     scope = configured_receiver(env)
@@ -105,28 +132,7 @@ def worker_route(*, member, canonical_origin, env=None, connection=None):
             # Keep fresh profile/binding share locks for this request only.
             cur.execute("SET LOCAL lock_timeout='1500ms'")
             cur.execute("SET LOCAL statement_timeout='5s'")
-            # Independent default-off flag. Before activation apply the
-            # recovery migration, validate provider shapes and observe recovery
-            # and query cost. This GET never fetches provider data or migrates.
-            # Without the table, keep the current signed-only response/cursors.
-            subject = None
-            if profile.get("role") != "owner":
-                subject = principal(cur,profile,scope)
-            selected = reader
-            options = {}
-            history = recovery_view.enabled(env) and recovery_view.ready(cur)
-            if history:
-                selected = recovery_view.posts if reader is posts else recovery_view.comments
-                options["allow_history"] = True
-                if subject is not None:
-                    options["authorize_key"] = lambda *_: subject.route
-            elif subject is not None:
-                options["context"] = lambda *_,**__: (subject.route[:3], subject.incarnation, {"role":profile["role"]})
-                # Public comments belong to the assigned source, not a Direct claim.
-                options["authorize"] = lambda _cur,_current,tenant,source,account,inc,*_: (
-                    (tenant,source,account,inc)==subject.route)
-            result = selected(cur, profile, scope.source_id, scope.account_id, scope.incarnation,
-                              fresh_scope=scope, **options, **kwargs)
+            result, subject = read_authorized(cur, profile, scope, reader, kwargs, env)
             if (reader is comments and (subject is None or can_reply(subject))
                     and env.get("ZERNIO_TIKTOK_PUBLIC_REPLY_ENABLED")=="1"):
                 from tenant_zernio_public_reply_dispatch import approved_scope

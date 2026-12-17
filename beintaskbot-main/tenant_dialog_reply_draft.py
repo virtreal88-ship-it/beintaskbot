@@ -153,7 +153,7 @@ def draft(profile, command, *, native_guard=None, native_messages=None):
     provider,channel,conversation,lead,review=_command(command)
     route=(provider,channel,conversation,lead)
     if native_guard is not None or native_messages is not None:
-        if provider != 'connect' or review or not callable(native_guard) or not isinstance(native_messages,list):
+        if provider not in {'connect','operator_widget'} or review or not callable(native_guard) or not isinstance(native_messages,list):
             raise TenantLinearError('ai_permission_required',403)
     accepted=None
     episode_identity=None

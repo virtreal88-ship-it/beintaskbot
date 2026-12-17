@@ -108,6 +108,16 @@ def _ingest(cur,tenant,source,previous,page):
                     VALUES(%s,%s,%s,%s,'Instagram','Yeni mesaj','/app?view=dialogs&instagram_notice='||%s)""",
                     (str(uuid4()),tenant,actor,'instagram_incoming:'+event_id,event_id))
             if 'push' in channels:
+                from tenant_mobile_a01_login import configured as native_scope
+                from tenant_mobile_a01_push_instagram import plan_instagram
+                from tenant_mobile_a01_push_runtime import usable
+                if usable() and (a01 := native_scope()) is not None:
+                    from psycopg.errors import UndefinedTable
+                    try:
+                        with cur.connection.transaction():
+                            plan_instagram(cur,a01,event_id,tenant,actor,event)
+                    except UndefinedTable:
+                        pass
                 cur.execute("""INSERT INTO saas_crm_notice_deliveries(tenant_id,event_id,recipient_id,channel,endpoint_hash)
                     SELECT %s,%s,b.telegram_id,'push',b.endpoint_hash FROM saas_member_push_devices b
                     JOIN saas_push_devices d USING(endpoint_hash) WHERE b.tenant_id=%s AND b.telegram_id=%s

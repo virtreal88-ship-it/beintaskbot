@@ -172,13 +172,15 @@ def persist(cur,tenant,actor,b,selected,manifest,wav,bundle,*,encoded_audio=None
     return {'id':record_id,'duplicate':False}
 
 
-def load(profile, record_id, *, with_type=False):
+def load(profile, record_id, *, with_type=False, native_guard=None, metadata_only=False):
     try:record_id=str(uuid.UUID(str(record_id)))
     except ValueError:raise TenantLinearError('Запись недоступна.',404) from None
     with _connect() as conn, conn.cursor() as cur:
         # Tenant filter precedes any row inspection. Fresh membership and route
         # authorization are required even when the ID is already known.
-        cur.execute('''SELECT * FROM saas_test_call_recordings WHERE tenant_id=%s::uuid AND id=%s::uuid''',
+        fields=('id,tenant_id,channel_id,conversation_id,lead_id,browser_call_id,expires_at,audio_type,'
+                'encrypted IS NOT NULL AS contains_audio') if metadata_only else '*'
+        cur.execute('SELECT '+fields+' FROM saas_test_call_recordings WHERE tenant_id=%s::uuid AND id=%s::uuid',
                     (str(profile.get('tenant_id')),record_id))
         row=cur.fetchone()
         if not row:raise TenantLinearError('Запись недоступна.',404)
@@ -194,9 +196,11 @@ def load(profile, record_id, *, with_type=False):
                 raise TenantLinearError('Адрес записи изменился.',409)
         else:
             _authorize(cur,profile,row)
-        if not row['encrypted'] or timestamp(row['expires_at'])<=datetime.now(timezone.utc):
+        if native_guard is not None:
+            native_guard(cur,row)
+        if not (row.get('contains_audio') if metadata_only else row.get('encrypted')) or timestamp(row['expires_at'])<=datetime.now(timezone.utc):
             raise TenantLinearError('Срок хранения записи истёк.',410)
-        audio=_fernet().decrypt(bytes(row['encrypted']))
+        audio=None if metadata_only else _fernet().decrypt(bytes(row['encrypted']))
     audio_type='audio/ogg' if row.get('audio_type')=='audio/ogg' else 'audio/wav'
     return (audio,audio_type) if with_type else audio
 

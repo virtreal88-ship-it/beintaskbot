@@ -4,6 +4,7 @@ from datetime import datetime
 import hashlib
 import json
 import time
+import re
 from uuid import UUID, NAMESPACE_URL, uuid5
 from phone_evidence import install as install_phone_evidence, index_pending as index_phone_evidence
 import direct_media
@@ -184,6 +185,30 @@ class Inbox:
             events=[{'thread':r['thread'],'mid':r['message'],'peer':r['peer'],'ts':r['ts'],'seen':r['first_seen_us']}
                     for r in rows if r['confirmed'] and r['first_seen_us']>=since and since<=r['ts']<=r['first_seen_us']+300_000_000]
             return {'generation':current,'after':rows[-1]['seq'] if rows else after,'since':since,'events':events}
+
+    def notice_preview(self, actor, thread, message, generation, peer):
+        """Project one attested still-unread inbound, never a later chat message."""
+        if (not 1 <= len(thread) <= 512 or not 1 <= len(message) <= 1024
+                or not 1 <= len(peer) <= 128 or not re.fullmatch('[0-9a-f]{32}', generation)
+                or any(ord(ch) < 33 or ord(ch) == 127 for ch in thread + message + peer)):
+            raise ValueError('invalid_notice_route')
+        with closing(self.source.connect()) as db:
+            db.execute("BEGIN")
+            self.check_route(db, thread, {'generation': generation, 'peer': peer})
+            row=db.execute("""SELECT m.kind,m.body,m.ts,t.username
+                FROM messages m JOIN incoming_receipts a ON a.thread=m.thread AND a.message=m.id
+                JOIN threads t ON t.id=m.thread
+                LEFT JOIN reads r ON r.thread=t.id AND r.actor=?
+                LEFT JOIN incoming_receipts ra ON ra.thread=r.thread AND ra.message=r.id
+                WHERE m.thread=? AND m.id=? AND m.sender=t.peer AND m.direction='incoming' AND m.kind<>'deleted'
+                  AND m.ts>t.provider_seen
+                  AND (m.ts,a.first_seen_us,m.id)>(coalesce(r.ts,0),coalesce(ra.first_seen_us,0),coalesce(r.id,''))""",
+                (actor,thread,message)).fetchone()
+            if not row:
+                raise LookupError('unknown_or_read_notice')
+            return {'source':'instagram','thread':thread,'mid':message,'generation':generation,'peer':peer,
+                    'sender':str(row['username'] or '')[:80],'text':str(row['body'] or '')[:180],
+                    'kind':str(row['kind'] or '')[:32],'ts':row['ts']}
 
     def dialogs(self, offset, limit, actor='', thread=None, *, connection=None):
         from contextlib import nullcontext

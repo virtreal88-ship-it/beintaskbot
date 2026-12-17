@@ -418,8 +418,10 @@ def history(profile, params, before=None):
     }
 
 
-def read(profile, params):
+def read(profile, params, *, native_guard=None):
     with operator._connect() as db, db.cursor() as cur:
+        if native_guard is not None:
+            native_guard(cur)
         row, actor, policy = authorized(cur, profile, params, waiting=True)
         if (_unassigned(row) and not widget_allowed(policy.profile)
                 and int(params["message_id"]) != row["latest_in"]):
@@ -458,8 +460,10 @@ def targets(cur, tenant, actor, instance, *, online_only=False, allow_offline=Fa
     return result
 
 
-def transfer_candidates(profile, params):
+def transfer_candidates(profile, params, *, native_guard=None):
     with operator._connect() as db, db.cursor() as cur:
+        if native_guard is not None:
+            native_guard(cur)
         row, actor, policy = authorized(cur, profile, params, update=True)
         if (
             row["state"] != "accepted"

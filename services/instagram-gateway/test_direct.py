@@ -324,3 +324,54 @@ def test_gateway_dispatch_cancel_does_not_free_send_lock(direct,monkeypatch):
             await task
         assert not direct.lock.locked()
     asyncio.run(exercise())
+
+def test_exact_private_notice_projection_checks_read_peer_message_and_generation(direct,monkeypatch):
+    inbox=direct.inbox
+    now=int(time.time())
+    monkeypatch.setattr(time,'time_ns',lambda:(now+2)*10**9)
+    row=page(now)
+    first=row['messages']['data'][0]
+    row['messages']['data'].append({**first,'id':'m_02','created_time':now+1,'message':'Second notice'})
+    inbox.save_page(None,[row],None,{'42'})
+    current=inbox.page_identity()['generation']
+    first_data=inbox.notice_preview('7',row['id'],'m_01',current,'7')
+    second_data=inbox.notice_preview('7',row['id'],'m_02',current,'7')
+    assert first_data['text']=='Hello' and second_data['text']=='Second notice'
+    assert first_data['ts']<second_data['ts']
+    assert set(first_data)=={'source','thread','mid','generation','peer','sender','text','kind','ts'}
+    inbox.read('7',row['id'],'m_01',{'generation':current,'peer':'7'})
+    with pytest.raises(LookupError):
+        inbox.notice_preview('7',row['id'],'m_01',current,'7')
+    assert inbox.notice_preview('8',row['id'],'m_01',current,'7')['text']=='Hello'
+    assert inbox.notice_preview('7',row['id'],'m_02',current,'7')['text']=='Second notice'
+    for msg, generation, peer in (('wrong',current,'7'),('m_02','0'*32,'7'),('m_02',current,'8')):
+        with pytest.raises(LookupError):
+            inbox.notice_preview('7',row['id'],msg,generation,peer)
+
+
+def test_push_notice_http_is_private_actor_scoped_and_read_only(direct):
+    import asyncio
+    from aiohttp.test_utils import TestClient, TestServer
+    from gateway import create_app
+    row=page()
+    direct.inbox.save_page(None,[row],None,{'42'})
+    generation=direct.inbox.page_identity()['generation']
+    headers={'Authorization':'Bearer '+'t'*48,'X-Tenant-Id':'tenant',
+             'X-Source-Id':'source','X-Operator-Id':'17'}
+    params={'notice_thread':row['id'],'notice_message':'m_01','notice_generation':generation,'notice_peer':'7'}
+    async def exercise():
+        async with TestClient(TestServer(create_app(direct.provider,'t'*48,'tenant','source'))) as client:
+            assert (await client.get('/v1/dialogs',params=params)).status in (401,403)
+            assert (await client.get('/v1/dialogs',params=params,headers={**headers,'X-Tenant-Id':'other'})).status==403
+            assert (await client.get('/v1/dialogs',params=params,headers={**headers,'X-Operator-Id':'0'})).status==403
+            result=await client.get('/v1/dialogs',params=params,headers=headers)
+            assert result.status==200 and result.headers['Cache-Control']=='no-store'
+            assert (await result.json())['text']=='Hello'
+            # GET did not mark the conversation read.
+            again=await client.get('/v1/dialogs',params=params,headers=headers)
+            assert again.status==200
+            result=await client.post('/v1/dialogs',headers=headers,json={'thread':row['id'],'read_through':'m_01',
+                       'proof':{'generation':generation,'peer':'7'}})
+            assert result.status==200
+            assert (await client.get('/v1/dialogs',params=params,headers=headers)).status==404
+    asyncio.run(exercise())

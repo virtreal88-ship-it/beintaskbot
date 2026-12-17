@@ -8,9 +8,15 @@ from tenant_linear_policy import TenantLinearError
 from tenant_connect_transport import ConnectPreflightError, send as send_connect, record_outbound as record_connect_outbound, quoted_delivery_status, quoted_once_scope
 
 
-async def run(session, data, request, wait_slot, logger):
+async def run(session, data, request, wait_slot, logger, *, native_guard=None, native_context=None):
     try:
-        item=await asyncio.to_thread(reserve,session,command(data))
+        normalized=command(data)
+        if native_guard is not None:
+            normalized['a01_context']=native_context
+            item=await asyncio.to_thread(reserve,session,normalized,native_guard=native_guard)
+            item['a01_guard']=native_guard
+        else:
+            item=await asyncio.to_thread(reserve,session,normalized)
     except TenantLinearError as error:
         if isinstance(data,dict) and data.get('quote_message_id') and getattr(error,'delivery_phase',None)!='not_sent':
             error.keep_request=True
@@ -83,6 +89,10 @@ async def _quoted_status(item,message_id):
         credentials=await asyncio.to_thread(quoted_status_credentials,item)
         credentials={**credentials,'tenant_id':item['key'][0]}
         status=await asyncio.to_thread(quoted_delivery_status,credentials,message_id,item['command']['request_id'],item['quote'])
+        if item.get('a01_guard') is not None:
+            current = await asyncio.to_thread(quoted_status_credentials, item)
+            if {**current, 'tenant_id':item['key'][0]} != credentials:
+                return {'quote_protocol':True,'delivery_state':'unknown','provider_accepted':False,'delivered':False,'retry_safe':False}
         if status.get('message_id'):
             if status.get('provider_accepted'):
                 await asyncio.to_thread(record_connect_outbound,item['key'][0],item['command']['lead_id'],credentials,item['command']['text'],status['message_id'],author=(item.get('profile') or {}).get('display_name') or str(item['key'][1]),actor=item['key'][1],quoted_message_id=item['quote'],**({'receipt':{

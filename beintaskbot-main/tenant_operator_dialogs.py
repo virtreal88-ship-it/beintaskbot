@@ -1324,7 +1324,7 @@ def _kommo_explicitly_disconnected(cur, tenant):
 
 def listing(profile,search='',channel='',agent='',state='',offset=0,*,all_rows=False,completion_preview=False,lifecycle="active",include_read_cursors=False,combine_history=False,
             owner_overview=False,search_overview=False,allow_mixed_history_card=False,observed_operator_id=None,
-            include_message_revision=False,defer_busy_groups=False,own_work=False,work_operator_id=None,page_size=50,sources=(),company_age='all',unread_only=False,include_unread_count=False):
+            include_message_revision=False,defer_busy_groups=False,own_work=False,work_operator_id=None,page_size=50,sources=(),company_age='all',unread_only=False,include_unread_count=False,native_direct_only=False,native_groups=False):
     from tenant_dialog_company_status import validate_company_age
     from tenant_dialog_source_filter import validate_dialog_sources
     source_filter=frozenset(validate_dialog_sources(sources))
@@ -1746,6 +1746,12 @@ def listing(profile,search='',channel='',agent='',state='',offset=0,*,all_rows=F
                 matched_connect={id(row) for row,key in cards if statuses.get(key)==company_age}
                 rows=[row for row in rows if id(row) in matched_connect or (row.get('provider')=='operator_widget'
                     and (row.get('channel_id'),row.get('lead_id'),row.get('conversation_id')) in widget_age_matches)]
+            if native_direct_only:
+                from tenant_mobile_a01_dialog import DIRECT_ADDRESS
+                from tenant_mobile_a01_groups import eligible_filtered_groups
+                groups=eligible_filtered_groups(cur,tenant,actor,rows) if native_groups else set()
+                rows=[r for r in rows if r['provider']=='connect' and
+                      (DIRECT_ADDRESS.fullmatch(str(r.get('conversation_id') or '')) or id(r) in groups)]
             # Count cards against the same authorized, fully filtered folded
             # set as the Unread view, without a second list query.
             def is_unread(row):
@@ -1929,7 +1935,7 @@ def mark_all_read(profile, payload=None):
             'unread_before':int(snapshot.get('unread_count') or 0)}
 
 
-def linked_support_rows(cur, tenant, policy, channel, conversation_ids, *, active_only=False):
+def linked_support_rows(cur, tenant, policy, channel, conversation_ids, *, active_only=False, max_rows=None):
     """Support projection for an already-authorized exact dialogue."""
     from tenant_support_access import predicate
     scope, params = predicate(policy)
@@ -1938,7 +1944,7 @@ def linked_support_rows(cur, tenant, policy, channel, conversation_ids, *, activ
     # The support inbox predicate authorizes both active and resolved cases.
     # Never match a chat assignee, another source, or an unverified identity.
     active_filter = " AND t.status IN ('new','waiting','in_progress')" if active_only else ''
-    limit = '' if active_only else ' LIMIT 1'
+    limit = ' LIMIT %s' if max_rows is not None else '' if active_only else ' LIMIT 1'
     cur.execute("""SELECT t.id::text,t.title,t.description,t.status
       FROM saas_support_tickets t
       WHERE t.tenant_id=%s::uuid AND t.channel_id=%s::uuid AND t.conversation_id=ANY(%s::text[])
@@ -1946,7 +1952,7 @@ def linked_support_rows(cur, tenant, policy, channel, conversation_ids, *, activ
       ORDER BY (t.status<>'resolved') DESC,
         CASE WHEN t.status='resolved' THEN COALESCE(t.resolved_at,t.updated_at,t.created_at)
              ELSE t.created_at END DESC,t.id DESC"""+limit,
-      (tenant,channel,list(conversation_ids),*params))
+      (tenant,channel,list(conversation_ids),*params, *((max_rows,) if max_rows is not None else ())))
     return cur.fetchall()
 
 

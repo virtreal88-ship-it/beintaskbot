@@ -150,11 +150,14 @@ def _accepted(cur, identity, provider):
       WHERE tenant_id=%s::uuid AND actor_id=%s AND request_id=%s::uuid""", (provider,*identity))
 
 
-def reserve(session, lead, message, request_id, emoji):
+def reserve(session, lead, message, request_id, emoji, *, native_guard=None, native_context=None):
     identity = _identity(session, request_id)
     with _connect() as conn, conn.cursor() as cur:
         route,key = _authorize(cur,session,lead,message)
         binding = _binding(route,key)
+        if native_guard is not None:
+            native_guard(cur, lead, message, route, key, native_context)
+            binding['a01_context'] = native_context
         cur.execute("""INSERT INTO saas_whatsapp_reaction_operations
           (tenant_id,actor_id,request_id,lead_id,message_id,target,emoji)
           VALUES(%s::uuid,%s,%s::uuid,%s,%s::uuid,%s::jsonb,%s)
@@ -167,18 +170,23 @@ def reserve(session, lead, message, request_id, emoji):
     return identity, binding, created
 
 
-def send(session, lead, message_id, request_id, emoji):
+def send(session, lead, message_id, request_id, emoji, *, native_guard=None, native_context=None):
     from tenant_whatsapp_native_transport import submit
 
     lead, message = int(str(lead)), str(uuid.UUID(str(message_id)))
     if not 0 < lead < 2**63 or not isinstance(emoji,str) or emoji not in EMOJI | {''}:
         raise ValueError('reaction')
-    identity,binding,created = reserve(session,lead,message,request_id,emoji)
+    args = {'native_guard':native_guard,'native_context':native_context} if native_guard is not None else {}
+    identity,binding,created = reserve(session,lead,message,request_id,emoji,**args)
     if not created:
-        return status(session,lead,request_id)
+        return status(session,lead,request_id,**({'native_guard':native_guard} if native_guard else {}))
     with _connect() as conn, conn.cursor() as cur:
         route,key = _authorize(cur,session,lead,message)
-        if _binding(route,key) != binding:
+        current = _binding(route,key)
+        if native_guard is not None:
+            native_guard(cur, lead, message, route, key, native_context)
+            current['a01_context'] = native_context
+        if current != binding:
             raise TenantLinearError('reaction_source_changed',409)
         # Serialize reactions from different employees against the same account and message.
         cur.execute('SELECT pg_advisory_xact_lock(hashtextextended(%s,0))',
@@ -191,7 +199,7 @@ def send(session, lead, message_id, request_id, emoji):
         return {'state':'accepted','emoji':emoji}
 
 
-def status(session, lead, request_id):
+def status(session, lead, request_id, *, native_guard=None):
     from tenant_whatsapp_native_transport import lookup
 
     lead,identity = int(str(lead)),_identity(session,request_id)
@@ -207,7 +215,14 @@ def status(session, lead, request_id):
         if not row or row['lead_id'] != lead:
             raise TenantLinearError('reaction_request_unavailable',404)
         route,key = _authorize(cur,session,lead,row['message_id'])
-        if _binding(route,key) != row['target']:
+        current = _binding(route,key)
+        context = row['target'].get('a01_context')
+        if bool(context) != bool(native_guard):
+            raise TenantLinearError('reaction_request_unavailable',404)
+        if native_guard is not None:
+            native_guard(cur, lead, row['message_id'], route, key, context)
+            current['a01_context'] = context
+        if current != row['target']:
             raise TenantLinearError('reaction_source_changed',409)
         observed = _observed(cur,row['target'])
         if not row['provider_id']:

@@ -381,10 +381,12 @@ def _automatic_resume_target(cur,key,current,w):
     return candidates[0]['id'] if len(candidates)==1 else None
 
 
-def operate(profile,mode,page,expected_source,data,forward=None):
+def operate(profile,mode,page,expected_source,data,forward=None,*,native_guard=None,observe=True):
     """A final send holds the same source/member and route locks as transfer and close."""
     dialog=page['dialog']
     with _connect() as conn,conn.cursor() as cur:
+        if native_guard is not None:
+            native_guard(cur)
         tenant,actor,current=principal(cur,profile,required_action(mode,data))
         if not dialog.get('peer') and mode=='history':
             controls_only=_unidentified(current,dialog.get('generation'))
@@ -395,7 +397,9 @@ def operate(profile,mode,page,expected_source,data,forward=None):
         key=route_key(current,dialog['id'],dialog.get('peer'),dialog.get('generation'))
         if expected_source!=key[-1]:
             raise TenantLinearError('external_route_changed',409)
-        w=_observe(cur,key,_read_locked(cur,key),dialog)
+        w=_read_locked(cur,key)
+        if observe or mode not in {'attachment','receipt'}:
+            w=_observe(cur,key,w,dialog)
         if mode=='work':
             digest=hashlib.sha256(json.dumps(data,sort_keys=True).encode()).hexdigest()
             cur.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s,0))",
