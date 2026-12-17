@@ -111,7 +111,7 @@ def generate_draft(profile, source, thread, request, history, *, review=False, e
 
 def generate_for_route(profile, provider, source, thread, request, messages, context, *,
                        review=False,tool_route=None,tool_evidence=None,recheck=None,native_text_review=None,
-                       zernio_continuity=False, staff_web_shared_budget=False):
+                       zernio_continuity=False, staff_web_shared_budget=False, staff_web_diagnostic=None):
     # The caller supplies a server-verified route/history and an access check
     # that is rerun before publishing a draft. This code cannot send messages.
     from tenant_ai_agent_safety import sanitize_draft, server_instructions
@@ -121,13 +121,15 @@ def generate_for_route(profile, provider, source, thread, request, messages, con
     from tenant_ai_agent_key_policy import choose_api_credential, platform_model_allowed, platform_token_limit
     from tenant_ai_agent_models import company_ready
     from tenant_ai_spend_budget import ensure_schema as ensure_spend, limit_microusd, standard_response_fallback, reserve, settle
-    from tenant_chat_ai_provider import request_payload, generate
+    from tenant_chat_ai_provider import request_payload, generate, safe_failure_code
     from tenant_chat_ai_schema import ensure_schema
     from tenant_ai_crm_tool_runtime import (CONDITION_INSTRUCTIONS,audit_documents,automatic_documents,
                                             claim_document_approval,model_rules,prepare,propose)
     from tenant_ai_semantic_triggers import interpret
     from tenant_ai_intake import INSTRUCTIONS as INTAKE_INSTRUCTIONS, parse as parse_intake
 
+    if staff_web_diagnostic is not None and (not staff_web_shared_budget or not callable(staff_web_diagnostic)):
+        raise ValueError('only the staff TikTok web draft may report these diagnostics')
     if staff_web_shared_budget and (provider!='tiktok' or review or not zernio_continuity
                                     or tool_route or tool_evidence or recheck or native_text_review is not None):
         raise ValueError('only the staff TikTok web draft may use the shared monetary limit')
@@ -316,10 +318,14 @@ def generate_for_route(profile, provider, source, thread, request, messages, con
               config_version,status,reserved_calls,provider,channel_id,conversation_id)
               VALUES(%s::uuid,%s::uuid,%s,0,%s,%s,'sending',%s,%s,%s,%s)""",
                         (tenant,request,actor,digest,version,reserved_calls,provider,source,thread))
+    draft_stage='provider'
     try:
         draft, usage = generate(api_key, model, 'reply', lines, '', instructions=instructions,
                                 max_output_tokens=cap, request_timeout=35, with_usage=True, strict_usage=True,
                                 **tier, **({'extra_context':extra} if extra else {}))
+        draft_stage='output'
+        if usage is None and staff_web_diagnostic is not None:
+            staff_web_diagnostic('accounting','usage_unconfirmed')
         matched = intake = None
         if tool_plan:
             if intake_enabled:
@@ -333,7 +339,13 @@ def generate_for_route(profile, provider, source, thread, request, messages, con
         result = {'text':sanitize_draft(draft,agent['language'])[:6000], 'agent_name':agent['name']}
         if review:
             result.update({'available':True, 'source_message_id':latest_id})
-    except Exception:
+    except Exception as error:
+        if staff_web_diagnostic is not None:
+            # The two exact messages originate in our provider adapter; do not
+            # forward arbitrary upstream exceptions or data.
+            code = ('incomplete_output' if draft_stage=='provider' and type(error) is ValueError
+                    and error.args==('Incomplete chat AI response',) else safe_failure_code(error))
+            staff_web_diagnostic(draft_stage,code)
         with _connect() as conn, conn.cursor() as cur:
             cur.execute("""UPDATE saas_chat_ai_runs SET status='unknown',updated_at=now()
                 WHERE tenant_id=%s::uuid AND request_id=%s::uuid""", (tenant,request))

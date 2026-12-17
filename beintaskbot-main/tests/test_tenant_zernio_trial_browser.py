@@ -455,7 +455,7 @@ def test_owner_reads_both_existing_panes_and_never_polls_old_gateway(width,actio
 
 
 @pytest.mark.parametrize("width",[1366,390])
-@pytest.mark.parametrize("offer",[False,True,"pilot","pilot-timeout","reply","reply-timeout","reply-stale","contact","company","draft","draft-requests","draft-tokens","draft-budget","draft-unknown","review","image","read-no-reply-proof"])
+@pytest.mark.parametrize("offer",[False,True,"pilot","pilot-timeout","reply","reply-timeout","reply-stale","contact","company","draft","draft-requests","draft-tokens","draft-budget","draft-unknown","draft-503","draft-history","review","image","read-no-reply-proof"])
 def test_staff_work_hints_and_revocation(width,offer):
     async def browser_test():
         docs=ROOT/"docs"
@@ -557,6 +557,9 @@ def test_staff_work_hints_and_revocation(width,offer):
                                 "draft-budget":"ai_spend_budget_exhausted","draft-unknown":"private unknown detail"}
                         if offer in limits:
                             return await route.fulfill(status=429,json={"error":limits[offer]})
+                        if offer in {"draft-503","draft-history"}:
+                            return await route.fulfill(status=503,json={"error":
+                                "draft_not_confirmed" if offer=="draft-503" else "draft_history_unavailable"})
                         if len(ai_calls)==2:
                             await draft_gate.wait()
                         return await route.fulfill(json={"request_id":data["request_id"],"text":"Черновик ИИ"})
@@ -800,10 +803,12 @@ def test_staff_work_hints_and_revocation(width,offer):
                 labels={"draft-requests":"Исчерпан дневной лимит запросов к ИИ.",
                         "draft-tokens":"Исчерпан дневной лимит токенов ИИ.",
                         "draft-budget":"Исчерпан бюджет компании на ИИ.",
-                        "draft-unknown":"Не удалось подготовить черновик ИИ."}
+                        "draft-unknown":"Не удалось подготовить черновик ИИ.",
+                        "draft-503":"ИИ не подтвердил результат. Можно ответить вручную.",
+                        "draft-history":"Не удалось загрузить историю TikTok для черновика."}
                 await ai_button.click()
                 await inbox.get_by_text(labels[offer],exact=True).wait_for()
-                assert await ai_button.is_disabled() == (offer!="draft-unknown")
+                assert await ai_button.is_disabled() == (offer not in {"draft-unknown","draft-history"})
                 assert not await composer.input_value() and len(ai_calls)==1 and not sends
                 await composer.fill("Ручной ответ")
                 assert not await inbox.locator("[data-zernio-reply] button[type=submit]").is_disabled()

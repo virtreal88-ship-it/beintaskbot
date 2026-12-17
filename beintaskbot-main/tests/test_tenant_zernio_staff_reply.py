@@ -2,6 +2,7 @@
 import asyncio
 from datetime import datetime, timedelta, timezone
 import json
+import time
 from uuid import uuid4
 
 from aiohttp import web
@@ -192,7 +193,8 @@ def test_zernio_ai_draft_rechecks_exact_claim_and_returns_editable_text(setup, m
     db.commit()
     monkeypatch.setattr(ai,"_available",lambda *_:True)
     _fake_draft_history_provider(ai,db,monkeypatch)
-    current={"actor":31,"changes":False,"error":None}
+    current={"actor":31,"changes":False,"error":None,"slow":False}
+    monkeypatch.setattr(ai.session_io,'deadline',0.05)
     calls=[]
 
     def context(cur,profile,source,*,respect_schedule,dialog_authority):
@@ -201,8 +203,10 @@ def test_zernio_ai_draft_rechecks_exact_claim_and_returns_editable_text(setup, m
         assert dialog_authority(cur,scope.tenant_id,31,str(uuid4())) is False
         return scope.tenant_id,31,{"manual_text_only":True},{"id":"fixture"}
 
-    def draft(profile,provider,source,thread,request_id,evidence,recheck,*,zernio_continuity,staff_web_shared_budget):
-        assert zernio_continuity and staff_web_shared_budget
+    def draft(profile,provider,source,thread,request_id,evidence,recheck,*,zernio_continuity,staff_web_shared_budget,staff_web_diagnostic):
+        assert zernio_continuity and staff_web_shared_budget and staff_web_diagnostic is ai.draft_diagnostic
+        if current["slow"]:
+            time.sleep(0.15)  # Beyond the scaled session deadline, not the draft pool.
         calls.append((provider,source,thread))
         assert provider=="tiktok" and source==scope.source_id and thread=="new" and evidence
         with db.cursor() as cur:
@@ -234,7 +238,10 @@ def test_zernio_ai_draft_rechecks_exact_claim_and_returns_editable_text(setup, m
             assert (await client.post(ai.ENDPOINT,json={**body,"expected_user_id":"32"},headers=headers)).status>=400
             assert not calls
             current["actor"]=31
+            current["slow"]=True
             result=await client.post(ai.ENDPOINT,json=body,headers=headers)
+            current["slow"]=False
+            assert result.status==200
             assert await result.json()=={"request_id":body["request_id"],"text":"Suggested synthetic sentence"}
             for error, code, status in (
                 (ai.DraftDailyLimit("requests"),"ai_daily_requests_limit",429),
@@ -242,6 +249,7 @@ def test_zernio_ai_draft_rechecks_exact_claim_and_returns_editable_text(setup, m
                 (ai.TenantLinearError("ai_spend_budget_exhausted",429),"ai_spend_budget_exhausted",429),
                 (ai.TenantLinearError("synthetic confidential detail",429),"unavailable",429),
                 (ai.TenantLinearError("ai_spend_budget_exhausted",503),"unavailable",503),
+                (ai.TenantLinearError("ai_draft_unavailable",503),"draft_not_confirmed",503),
             ):
                 current["error"]=error
                 denied=await client.post(ai.ENDPOINT,json={**body,"request_id":str(uuid4())},headers=headers)
@@ -250,7 +258,7 @@ def test_zernio_ai_draft_rechecks_exact_claim_and_returns_editable_text(setup, m
             current["changes"]=True
             changed=await client.post(ai.ENDPOINT,json={**body,"request_id":str(uuid4())},headers=headers)
             assert changed.status>=400 and "text" not in await changed.json()
-            assert len(calls)==7
+            assert len(calls)==8
     asyncio.run(exercise())
 
 
@@ -417,8 +425,8 @@ def test_owner_draft_uses_reply_permission_and_ignores_agent_mode(setup,monkeypa
         assert ai.offer(cur,profile,scope,page,env)
         assert not ai.offer(cur,profile,scope,page,{**env,OWNER_FLAG:'0'})
     calls=[]
-    def generate(who,provider,source,thread,request,messages,recheck,*,zernio_continuity,staff_web_shared_budget):
-        assert zernio_continuity and staff_web_shared_budget
+    def generate(who,provider,source,thread,request,messages,recheck,*,zernio_continuity,staff_web_shared_budget,staff_web_diagnostic):
+        assert zernio_continuity and staff_web_shared_budget and staff_web_diagnostic is ai.draft_diagnostic
         with db.cursor() as cur: assert recheck(cur)[3]['mode']==mode
         calls.append(thread)
         return {'text':'Synthetic editable draft'}
@@ -458,3 +466,12 @@ def test_manual_history_recovery_rejects_unproven_provider_text(field,value):
          'sentAt':now.isoformat(),'senderId':'synthetic-business','attachments':[],'isDeleted':False}
     assert verified_message({'messages':[row]},candidate,'synthetic-account',now=now)
     assert verified_message({'messages':[{**row,field:value}]},candidate,'synthetic-account',now=now) is None
+
+
+def test_staff_draft_diagnostics_never_log_unapproved_strings(caplog):
+    import tenant_zernio_staff_draft as ai
+    ai.draft_diagnostic('provider','provider_http_429_rate_limit')
+    ai.draft_diagnostic('provider','synthetic private prompt or API key')
+    ai.draft_diagnostic('synthetic private stage','provider_timeout')
+    assert [row.getMessage() for row in caplog.records]==[
+        'tiktok_staff_draft stage=provider code=provider_http_429_rate_limit']
