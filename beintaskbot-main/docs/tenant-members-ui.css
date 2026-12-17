@@ -53,7 +53,12 @@
 
 #staffMemberModal .staff-work-options{margin-top:12px;padding-top:10px;border-top:1px solid var(--line)}
 #staffMemberModal .staff-permission-card>label{margin-top:10px}
-#staffMemberModal .staff-notifications fieldset{display:flex;flex-wrap:wrap;gap:6px 20px}
+#staffMemberModal .staff-notifications .notification-matrix{min-width:0;max-width:100%}
+#staffMemberModal .staff-notifications table{width:100%;border-collapse:collapse;table-layout:auto}
+#staffMemberModal .staff-notifications :is(th,td){padding:8px 4px;text-align:center;border-bottom:1px solid var(--line);overflow-wrap:anywhere}
+#staffMemberModal .staff-notifications th:first-child{text-align:start;width:50%}
+#staffMemberModal .staff-notifications thead th{font-size:.82em;color:var(--muted);font-weight:600}
+#staffMemberModal .staff-notifications tbody th{font-weight:500}
 
 /* Keep localized CRUD captions readable on narrow phones. */
 @media(max-width:420px){

@@ -250,6 +250,38 @@ function receiptValid(data,row,create){const applied=data?.applied;return !!appl
 async function saveForm(form,command,row,pane){const current=formOperation(form),button=form.querySelector('[type=submit]'),removal=form.querySelector('[data-staff-remove-member]');if(!current()||button.disabled||form.dataset.assignPending==='true'||form.dataset.blocked==='true'||form.dataset.applied==='true')return;saveNotice='';if($('staffSaveStatus'))$('staffSaveStatus').textContent='';clearErrors(form);button.disabled=true;if(removal)removal.disabled=true;pendingWrites.set(form,{row,pane});let applied=false;try{const result=await api('/api/platform/members',{method:'POST',body:JSON.stringify(command)});if(!current())return;if(!receiptValid(result,row,!row)){form.dataset.blocked='true';form.querySelector('#staffSaveError').textContent=employeeWords().unknown;reviewButton(form,row,pane);return}applied=true;form.dataset.applied='true';wipeSecrets(form);dirty=false;saveNotice=row?employeeWords().saved:employeeWords().created;form.querySelector('#staffSaveError').textContent=saveNotice;if($('staffSaveStatus'))$('staffSaveStatus').textContent=saveNotice;const loaded=await load();if(!current())return;if(loaded){close()}else{saveNotice=employeeWords().savedReadError;form.querySelector('#staffSaveError').textContent=saveNotice;if($('staffSaveStatus'))$('staffSaveStatus').textContent=saveNotice}}catch(error){if(!current())return;if(![400,403,404,409].includes(error.status)){form.dataset.blocked='true';form.querySelector('#staffSaveError').textContent=employeeWords().unknown;reviewButton(form,row,pane)}else showError(form,error,row,pane)}finally{pendingWrites.delete(form);if(current()&&!applied&&form.dataset.blocked!=='true'){button.disabled=false;if(removal)removal.disabled=false}}}
 function creationDepartmentField(options){if(!options)return '';const w=scopeWords();return `<section class="staff-section"><label>${esc(w.departmentLabel)}<select name="department_id" ${options.department_required?'required':''}>${options.department_required?'':`<option value="">${esc(w.noDepartment)}</option>`}${options.departments.map(item=>`<option value="${esc(item.id)}">${esc(item.name)}</option>`).join('')}</select>${fieldError('department_id')}</label></section>`}
 function openInvite(options){if(!managed()||!visible()||!canCreate())return;if(capabilities.employee_creation_scoped===true&&!options){const revision=++modalRevision,version=epoch;void api('/api/platform/members?options=create').then(result=>{if(version!==epoch||revision!==modalRevision||!managed()||!visible()||!canCreate())return;if(!Array.isArray(result.creation_options?.departments)||!Array.isArray(result.creation_options?.permission_keys))throw Error(employeeWords().invalid);openInvite(result.creation_options)}).catch(error=>{if(version===epoch&&revision===modalRevision&&$('staffSaveStatus'))$('staffSaveStatus').textContent=error.message||employeeWords().invalid});return;}const c=copy(),w=employeeWords();modal.querySelector('#staffModalTitle').textContent=c.add;modal.querySelector('#staffModalBody').innerHTML=`<form id="staffInviteForm">${accountFields()}${accessFields()}${creationDepartmentField(options)}<section class="staff-section"><h3>${c.numbers}</h3><p class="sub">${w.waAfter}</p></section>${passwordSection()}${errorMarkup()}${actions()}</form>`;const form=modal.querySelector('form');if(options){form.querySelectorAll('[data-permission]').forEach(input=>{if(!options.permission_keys.includes(input.value)){input.checked=false;input.disabled=true}})}modal.querySelector('[data-staff-cancel]').onclick=close;form.addEventListener('input',()=>{form.elements.namedItem('display_name').value=[form.elements.namedItem('first_name').value.trim(),form.elements.namedItem('last_name').value.trim()].filter(Boolean).join(' ')});form.onsubmit=event=>{event.preventDefault();if(!formOperation(form)())return;const data=new FormData(form);if(data.get('password')!==data.get('confirm_password')){clearErrors(form);form.querySelector('[data-field-error=confirm_password]').textContent=employeeWords().mismatch;return}void saveForm(form,{action:'provision_member_account',...writeIdentity(),...(options?{department_id:data.get('department_id')||null}:{}),first_name:data.get('first_name'),last_name:data.get('last_name'),login:data.get('login'),email:data.get('email'),phone:data.get('phone'),role:data.get('role'),permissions:[...form.querySelectorAll('[data-permission]:checked')].map(node=>node.value),password:data.get('password'),confirm_password:data.get('confirm_password')},null,'profile')};open()}
+function employeeNotificationTable(work){
+ const groups=[...work.querySelectorAll('fieldset')];
+ if(!groups.length)return null;
+ const [event,internal]=({ru:['Событие','В кабинете'],az:['Hadisə','Kabinetdə'],en:['Event','In-app']})[window.tenantI18n?.language]||['Event','In-app'];
+ const channels=['internal','push','telegram'].filter(channel=>work.querySelector('[data-work-channel="'+channel+'"]'));
+ const labels={internal,push:'Web Push',telegram:'Telegram'};
+ const notifications=document.createElement('section');
+ notifications.className='staff-section staff-notifications';
+ const matrix=document.createElement('div');
+ matrix.className='notification-matrix';
+ const table=document.createElement('table');
+ table.setAttribute('aria-label',workWords().notifications);
+ const header=table.createTHead().insertRow();
+ const head=(row,label,scope)=>{const th=document.createElement('th');th.scope=scope;th.textContent=label;row.append(th)};
+ head(header,event,'col');
+ channels.forEach(channel=>head(header,labels[channel],'col'));
+ const body=table.createTBody();
+ groups.forEach(group=>{
+  const name=group.querySelector('legend').textContent;
+  const row=body.insertRow();
+  head(row,name,'row');
+  channels.forEach(channel=>{
+   const td=row.insertCell();
+   const input=group.querySelector('[data-work-channel="'+channel+'"]');
+   if(input){input.setAttribute('aria-label',name+' · '+labels[channel]);td.append(input);}
+   else td.textContent='—';
+  });
+ });
+ matrix.append(table);
+ notifications.append(matrix);
+ return notifications;
+}
 function installEmployeeTabs(form, selfAdmin=false){
  form.classList.add('staff-tabbed-form');
  const words=({ru:['Данные','Права','Kommo'],az:['Məlumatlar','Hüquqlar','Kommo'],en:['Details','Permissions','Kommo']})[window.tenantI18n?.language]||['Details','Permissions','Kommo'];
@@ -269,9 +301,8 @@ function installEmployeeTabs(form, selfAdmin=false){
   const card=key=>{let node=area.querySelector('[data-permission-card="'+key+'"]');if(!node){node=document.createElement('fieldset');node.className='staff-permission-card';node.dataset.permissionCard=key;node.innerHTML='<legend>'+esc(accessPageLabel(key))+'</legend>';area.append(node)}return node};
   const groups={ai_enabled:'dialogs',ai_agents_manage:'ai_agents',creation_requires_admin:'tasks',completion_requires_admin:'tasks',deal_completion_requires_admin:'deals'};
   work.querySelectorAll('[data-work-setting]').forEach(input=>{const target=card(groups[input.dataset.workSetting]);let options=target.querySelector('.staff-work-options');if(!options){options=document.createElement('div');options.className='staff-work-options grid';target.append(options)}options.append(input.closest('label'))});
-  const notifications=document.createElement('section');notifications.className='staff-section staff-notifications';notifications.innerHTML='<h3>'+esc(workWords().notifications)+'</h3>';
-  work.querySelectorAll('fieldset').forEach(group=>notifications.append(group));
-  if(notifications.querySelector('fieldset'))panels.find(panel=>panel.dataset.staffPane==='notifications').append(notifications);
+  const notifications=employeeNotificationTable(work);
+  if(notifications)panels.find(panel=>panel.dataset.staffPane==='notifications').append(notifications);
   const error=work.querySelector('[data-field-error="work_settings"]');if(error)panels[1].append(error);
   work.remove();
  }
