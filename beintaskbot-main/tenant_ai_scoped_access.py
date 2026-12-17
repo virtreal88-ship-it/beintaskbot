@@ -202,7 +202,7 @@ def configuration_options(cur, current):
     cur.execute('''SELECT p.pipeline_id,p.name AS pipeline_name,s.stage_id,s.name
       FROM saas_tenant_pipelines p JOIN saas_tenant_pipeline_stages s
         ON s.tenant_id=p.tenant_id AND s.pipeline_id=p.pipeline_id
-      WHERE p.tenant_id=%s::uuid AND p.active=TRUE ORDER BY p.pipeline_id,s.sort_order,s.stage_id''', (tenant,))
+      WHERE p.tenant_id=%s::uuid AND p.active=TRUE AND s.system_final_outcome IS NULL ORDER BY p.pipeline_id,s.sort_order,s.stage_id''', (tenant,))
     pipelines, stages = {}, []
     for row in cur.fetchall():
         try:

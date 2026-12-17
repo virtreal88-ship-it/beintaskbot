@@ -36,6 +36,7 @@ const sameLabel = text => typeof text === 'string'
 export function coalesceDealColumns(columns) {
   const labels=new Map();
   for(const column of columns){
+    if(column.pipelineRecord?.original_pipeline_id&&column.stageRecord?.system_final===true)continue;
     const pipeline=sameLabel(column.pipelineRecord?.name), stage=sameLabel(column.stageRecord?.name);
     if(!pipeline||!stage)continue;
     const key=JSON.stringify([pipeline,stage]);

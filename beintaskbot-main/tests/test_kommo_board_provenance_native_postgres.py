@@ -100,7 +100,8 @@ def test_sync_and_local_column_changes_never_move_deals(board, monkeypatch):
     local('native','own','rename_pipeline',name='Our pipeline')
     local('native','own','edit_stage',stage_id='new',name='Our stage',color='#ffffff')
     result = local('native','own','move_stage',stage_id='next',anchor_id='new',position='before')
-    assert [row['stage_id'] for row in result['stages']]==['next','new']
+    assert [row['stage_id'] for row in result['stages'] if not row.get('system_final')]==['next','new']
+    assert {row['outcome'] for row in result['stages'] if row.get('system_final')}=={'won','lost'}
     assert result['name']=='Our pipeline' and result['stages'][1]['color']=='#ffffff'
     with pytest.raises(columns.ColumnError,match='stage_outside_pipeline'):
         local('kommo','20','move_stage',stage_id='202',anchor_id='211',position='before')

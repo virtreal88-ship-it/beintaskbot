@@ -16,6 +16,8 @@ on:
       - 'beintaskbot-main/tenant_policy.py'
       - 'beintaskbot-main/tenant_web_assets.py'
       - 'beintaskbot-main/docs/tenant-app.html'
+      - 'beintaskbot-main/docs/tenant-native-deal-outcome.js'
+      - 'beintaskbot-main/tests/test_native_deal_final_stages_browser.cjs'
       - 'beintaskbot-main/docs/*task*.js'
       - 'beintaskbot-main/docs/tenant-crm-sync.js'
       - 'beintaskbot-main/tests/test_crm_sync_live_ui.cjs'
@@ -122,6 +124,7 @@ jobs:
           node tests/test_kommo_board_columns.mjs
           node tests/test_deal_stage_style_browser.cjs
           node tests/test_native_deal_stage_visibility_browser.cjs
+          node tests/test_native_deal_final_stages_browser.cjs
           node tests/test_task_top_line_browser.cjs
           node tests/test_task_source_picker_ui.cjs
           node tests/test_task_source_picker_browser.cjs

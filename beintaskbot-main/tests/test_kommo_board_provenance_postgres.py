@@ -186,7 +186,8 @@ def test_create_internal_pipeline_and_first_stage_once(board, monkeypatch):
         columns.save(A,11,{**command,'source':'kommo'})
     first=columns.save(A,11,command)
     assert first==columns.save(A,11,command)
-    assert first['stages']==[{'stage_id':'first','name':'Intake','color':None}]
+    assert [row for row in first['stages'] if not row.get('system_final')]==[{'stage_id':'first','name':'Intake','color':None}]
+    assert {row['outcome'] for row in first['stages'] if row.get('system_final')}=={'won','lost'}
     with pytest.raises(columns.ColumnError,match='pipeline_already_exists'):
         columns.save(A,11,{**command,'name':'Cannot replace'})
     board.execute("""INSERT INTO saas_tenant_pipelines(tenant_id,pipeline_id,name)
@@ -198,7 +199,7 @@ def test_create_internal_pipeline_and_first_stage_once(board, monkeypatch):
     board.commit()
     rows=deal_options(A,actor_id=11)['workflows']
     assert not any(row['pipeline_id']=='987654321' for row in rows)
-    assert [(row['pipeline_name'],row['stage_name']) for row in rows if row['pipeline_id']==command['pipeline_id']]==[('New sales','Intake')]
+    assert [(row['pipeline_name'],row['stage_name']) for row in rows if row['pipeline_id']==command['pipeline_id'] and not row.get('system_final')]==[('New sales','Intake')]
 
 
 def test_owner_can_add_and_edit_internal_stages(board, monkeypatch):
@@ -213,8 +214,8 @@ def test_owner_can_add_and_edit_internal_stages(board, monkeypatch):
         columns.save(A,11,{**command,'source':'kommo'})
     result=columns.save(A,11,command)
     assert result==columns.save(A,11,command)
-    assert [s['name'] for s in result['stages']]==['Intake','Proposal']
+    assert [s['name'] for s in result['stages'] if not s.get('system_final')]==['Intake','Proposal']
     with pytest.raises(columns.ColumnError,match='stage_already_exists'):
         columns.save(A,11,{**command,'name':'Different'})
     result=columns.save(A,11,{**scope,'action':'edit_stage','stage_id':command['stage_id'],'name':'Quote','color':'#123456'})
-    assert result['stages'][-1]=={'stage_id':command['stage_id'],'name':'Quote','color':'#123456'}
+    assert [s for s in result['stages'] if not s.get('system_final')][-1]=={'stage_id':command['stage_id'],'name':'Quote','color':'#123456'}

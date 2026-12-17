@@ -109,7 +109,7 @@ def _choices(cur,current,relation,task_writable):
     if can_move:
         cur.execute("""SELECT stage_id,name FROM saas_tenant_pipeline_stages
           WHERE tenant_id=%s::uuid AND pipeline_id=%s
-            AND settings->'visible' IS DISTINCT FROM 'false'::jsonb
+            AND system_final_outcome IS NULL AND settings->'visible' IS DISTINCT FROM 'false'::jsonb
             AND LOWER(TRIM(name)) NOT IN ('неразобранное','unsorted')
           ORDER BY sort_order,stage_id""",(current['tenant_id'],deal['pipeline_id']))
         stages=cur.fetchall()
@@ -177,7 +177,7 @@ def _check(cur,current,relation,value):
     if (time.isoformat() if hasattr(time,'isoformat') else time)!=value['expected_updated_at']:
         raise CRMAccessError('deal_conflict',409)
     cur.execute("""SELECT 1 FROM saas_tenant_pipeline_stages WHERE tenant_id=%s::uuid
-      AND pipeline_id=%s AND stage_id=%s AND settings->'visible' IS DISTINCT FROM 'false'::jsonb
+      AND pipeline_id=%s AND stage_id=%s AND system_final_outcome IS NULL AND settings->'visible' IS DISTINCT FROM 'false'::jsonb
       AND LOWER(TRIM(name)) NOT IN ('неразобранное','unsorted') FOR SHARE""",
       (current['tenant_id'],deal['pipeline_id'],value['stage_id']))
     if not cur.fetchone():

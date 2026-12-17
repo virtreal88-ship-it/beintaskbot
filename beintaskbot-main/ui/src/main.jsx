@@ -1,3 +1,4 @@
+import '../../docs/tenant-native-deal-outcome.js';
 import QRCode from 'qrcode';
 window.tenantRenderPairingQR = text => QRCode.toDataURL(text, {width:320, margin:2, errorCorrectionLevel:'M'});
 import {useDealCardActivation} from './deal-card-activation.js';
@@ -15,7 +16,7 @@ import {cardDragFootprint, kanbanDropColumn} from "./kanban-drop.js";
 import {dealColumns,visibleDealColumns,dealDropStage,dealSettingsGroups} from "./deal-columns.js";
 import {stageStyle} from "./deal-stage-style.js";
 import {DealStageBadge, DealStageSelect} from "./deal-stage-badge.jsx";
-import {BoardPipelineTools, useBoardColumnTools} from "./board-column-tools.jsx";
+import {BoardPipelineTools, SystemFinalStageRow, useBoardColumnTools} from "./board-column-tools.jsx";
 import { AIDashboard } from "./ai-dashboard.jsx";
 import { WhatsAppIntegration } from "./whatsapp-integration.jsx";
 import { InstagramConnection } from "./instagram-connection.jsx";
@@ -731,13 +732,14 @@ const nativeDealDisplay = (row, previous=null) => ({...previous, _nativeDeal:row
   pipeline_id:nativeDealPipeline(row.pipeline_id), status_id:row.stage_id, stage_name:row.stage_name ?? previous?.stage_name,
   pipeline_name:row.pipeline_name, contact_name:row.contact_name, phone:row.phone||row.contact_phone,
   last_message:row.last_message, last_message_kind:row.last_message_kind, last_note:row.last_note, source_updated_at:row.updated_at, synced_at:row.created_at});
-function nativeDealCatalog(workflows){
+function nativeDealCatalog(workflows,language){
   const grouped=new Map();
-  for(const row of workflows||[]){
+  for(const row of window.tenantNativeDealOutcome.orderedWorkflows(workflows||[])){
     const id=String(row.pipeline_id);
     if(!grouped.has(id))grouped.set(id,{pipeline_id:nativeDealPipeline(id),original_pipeline_id:id,
       name:row.pipeline_name,can_manage_columns:row.can_manage_columns,can_edit_native_pipeline:row.can_edit_native_pipeline===true,stages:[]});
-    grouped.get(id).stages.push({stage_id:row.stage_id,name:row.stage_name,color:row.color,can_edit_stage_layout:row.can_edit_stage_layout===true});
+    grouped.get(id).stages.push({stage_id:row.stage_id,name:window.tenantNativeDealOutcome.stageLabel(row,language),color:row.color,can_edit_stage_layout:row.can_edit_stage_layout===true,system_final:row.system_final===true,outcome:row.outcome,can_rename_stage:row.can_rename_stage===true,can_color_stage:row.can_color_stage===true,
+      name_customized:row.name_customized===true,default_name:row.default_name});
   }
   return [...grouped.values()];
 }
@@ -1134,23 +1136,27 @@ function DealsView({ rows = [], customer = false, onOpen, feed }) {
   const kommoColumnTools=useBoardColumnTools('kommo',saveKommoColumns);
   const nativeColumnTools=useBoardColumnTools('native',pipeline=>feed?.onNativeColumnsSaved?.(pipeline));
   const columnBusy=saving||kommoColumnTools.busy||nativeColumnTools.busy;
-  const nativeCatalog = useMemo(()=>nativeDealCatalog(feed?.nativeWorkflows),[feed?.nativeWorkflows]);
+  const nativeCatalog = useMemo(()=>nativeDealCatalog(feed?.nativeWorkflows,language),[feed?.nativeWorkflows,language]);
   const fullRows = useMemo(()=>feed?[...rows.map(placedKommoDisplay),...feed.nativeRows.map(row=>nativeDealDisplay(row)),...(feed.savedNative||[]).map(row=>nativeDealDisplay(row))]:rows,[rows,feed?.nativeRows,feed?.savedNative]);
   const click = key => feed?onOpen(String(key).slice(0,String(key).indexOf('|')),String(key).slice(String(key).indexOf('|')+1)):onOpen(key);
   const catalog = loadKommo ? data?.catalog || [] : [];
   const allCatalog=[...catalog,...nativeCatalog];
+  const outcome=feed?.nativeOutcome||'open',terminal=window.tenantNativeDealOutcome;
   const isUnsorted=name=>['неразобранное','unsorted'].includes(String(name||'').normalize('NFKC').trim().toLowerCase());
-  const unsortedKeys=new Set(allCatalog.flatMap(p=>(p.stages||[]).filter(stage=>isUnsorted(stage.name)).map(stage=>String(p.pipeline_id)+':'+stage.stage_id)));
-  const boardRows=fullRows.filter(row=>!unsortedKeys.has(String(row.pipeline_id)+':'+row.status_id)&&!isUnsorted(row.stage_name));
-  const fullCatalog=allCatalog.map(p=>({...p,stages:(p.stages||[]).filter(stage=>!isUnsorted(stage.name))}));
+  const ordinaryInbox=stage=>!terminal.finalOutcome(stage)&&isUnsorted(stage.name);
+  const unsortedKeys=new Set(allCatalog.flatMap(p=>(p.stages||[]).filter(ordinaryInbox).map(stage=>String(p.pipeline_id)+':'+stage.stage_id)));
+  const boardRows=fullRows.filter(row=>!unsortedKeys.has(String(row.pipeline_id)+':'+row.status_id)&&
+    (row._nativeDeal?.closure_outcome||!isUnsorted(row.stage_name))&&(!row._nativeDeal||terminal.rowMatches(row._nativeDeal,outcome)));
+  const fullCatalog=allCatalog.map(p=>({...p,stages:(p.stages||[]).filter(stage=>!ordinaryInbox(stage))}));
 
   const selectedPipeline=feed?.pipeline||'all';
   const explicit=selectedPipeline!=='all';
   const chosen=explicit?fullCatalog.find(p=>dealPipelineKey(p)===selectedPipeline):null;
-  const filteredCatalog=explicit?(chosen?[chosen]:[]):fullCatalog;
+  const selectedCatalog=explicit?(chosen?[chosen]:[]):fullCatalog;
+  const filteredCatalog=selectedCatalog.map(p=>p.original_pipeline_id?{...p,stages:p.stages.filter(stage=>terminal.columnMatches(stage,outcome))}:p);
   const filteredRows=explicit?boardRows.filter(row=>chosen&&String(row.pipeline_id)===String(chosen.pipeline_id)):boardRows;
   const groups=fullCatalog.map(pipeline=>({pipeline}));
-  const settingsGroups=dealSettingsGroups(filteredCatalog);
+  const settingsGroups=dealSettingsGroups(selectedCatalog);
   const pipelineTarget=document.getElementById("dealPipelineControls");
 
   if (customer) return <DealTable rows={rows} customer onOpen={onOpen} />;
@@ -1162,7 +1168,7 @@ function DealsView({ rows = [], customer = false, onOpen, feed }) {
 
   const nativeStageKey=(p,stage)=>JSON.stringify([String(p.original_pipeline_id),String(stage.stage_id)]);
   const nativeBoardHidden=nativeCatalog.flatMap(p=>p.stages
-    .filter(stage=>nativeHidden.includes(nativeStageKey(p,stage)))
+    .filter(stage=>!terminal.finalOutcome(stage)&&nativeHidden.includes(nativeStageKey(p,stage)))
     .map(stage=>String(p.pipeline_id)+':'+stage.stage_id));
   const visibleKeys = new Set(visibleDealColumns(filteredRows,filteredCatalog,[...hidden,...nativeBoardHidden],
     feed?.sources.includes('native')&&feed?.sources.includes('kommo')).flatMap(column=>column.rows.map(dealCardKey)));
@@ -1188,10 +1194,10 @@ function DealsView({ rows = [], customer = false, onOpen, feed }) {
             aria-label={language==='ru'?'Найти этап':language==='en'?'Find stage':'Mərhələ axtar'}/>}
           <Stack maxH="55vh" overflowY="auto">
           {settingsGroups.map(({pipeline:primary,pipelines,entries})=>{
-            const editable=(pipelines||[primary]).find(p=>p.can_manage_columns===true||
-              (!!p.original_pipeline_id&&(p.can_edit_native_pipeline===true||p.stages.some(stage=>stage.can_edit_stage_layout===true))));
-            const native=!!editable?.original_pipeline_id;
-            const pipeline=native?{...editable,pipeline_id:editable.original_pipeline_id}:editable;
+            const candidates=pipelines||[primary];
+            const editable=candidates.filter(p=>p.can_manage_columns===true||
+              (!!p.original_pipeline_id&&(p.can_edit_native_pipeline===true||p.stages.some(stage=>stage.can_edit_stage_layout===true||
+                stage.can_rename_stage===true||stage.can_color_stage===true))));
             const q=stageQuery.trim().toLocaleLowerCase();
             const matches=entry=>[primary.name,...(entry.aliases||[entry]).flatMap(alias=>[alias.pipelineRecord.name,alias.stageRecord.name])]
               .some(value=>String(value||'').toLocaleLowerCase().includes(q));
@@ -1199,10 +1205,19 @@ function DealsView({ rows = [], customer = false, onOpen, feed }) {
             return <Box key={String(primary.pipeline_id)} data-pipeline-settings-id={String(primary.original_pipeline_id||primary.pipeline_id)} borderBottomWidth="1px" borderColor="app.line" pb="2">
               <Flex align="center" justify="space-between" gap="2" mb="1">
                 <Text fontWeight="600" fontSize="sm">{primary.name}</Text>
-                {pipeline&&<BoardPipelineTools tools={native?nativeColumnTools:kommoColumnTools} pipeline={pipeline} source={native?'native':'kommo'}/>}
+                <Flex gap="1" wrap="wrap" justify="flex-end">{editable.map(p=>{
+                  const native=Boolean(p.original_pipeline_id);
+                  const sourceLabel=candidates.length>1?(native?'BeinOne':'Kommo'):undefined;
+                  return <BoardPipelineTools key={p.pipeline_id} tools={native?nativeColumnTools:kommoColumnTools}
+                    pipeline={native?{...p,pipeline_id:p.original_pipeline_id}:p} source={native?'native':'kommo'} sourceLabel={sourceLabel}/>;
+                })}</Flex>
               </Flex>
               {entries.filter(matches).map(entry=>{
                 const {stageRecord:stage,key,appearance}=entry;
+                if(terminal.finalOutcome(stage))return <Box key={key} borderRadius="md" px="2" py="1">
+                  <SystemFinalStageRow tools={nativeColumnTools} pipeline={{pipeline_id:entry.pipelineRecord.original_pipeline_id}}
+                    stage={stage} appearance={appearance} language={language} settingsKey={String(stage.stage_id)}/>
+                </Box>;
                 const aliases=entry.aliases||[entry];
                 const kommoKeys=aliases.filter(x=>!x.pipelineRecord.original_pipeline_id).map(x=>x.key);
                 const nativeKeys=aliases.filter(x=>x.pipelineRecord.original_pipeline_id).map(x=>nativeStageKey(x.pipelineRecord,x.stageRecord));

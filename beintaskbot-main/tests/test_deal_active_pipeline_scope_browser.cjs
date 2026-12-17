@@ -10,7 +10,9 @@ function funnelScope(granted){
  const row=(pipeline_id,pipeline_name,stage_id,stage_name,editable)=>({pipeline_id,pipeline_name,stage_id,stage_name,
    can_manage_columns:false,can_edit_native_pipeline:editable,can_edit_stage_layout:editable,can_place_kommo:editable});
  const stages=[row('1','Sales','10','New',granted),row('1','Sales','11','Native qualified',granted),
-   row('2','Other','20','Outside',false)];
+   row('2','Other','20','Outside',false),
+   {...row('2','Other','other-lost','Other Lost',false),system_final:true,outcome:'lost'},
+   {...row('2','Other','other-won','Other Won',false),system_final:true,outcome:'won'}];
  const own={id:'10000000-0000-4000-8000-000000000105',title:'Own deal outside catalog',pipeline_id:'9',stage_id:'90',stage_name:'Own stage'};
  const native={id:'10000000-0000-4000-8000-000000000101',title:'Native scoped',pipeline_id:'1',stage_id:'10',stage_name:'New',
    pipeline_name:'Sales',actions:{view:true,update:true},updated_at:'2026-12-08T10:01:00Z'};
@@ -104,7 +106,8 @@ function funnelScope(granted){
    if(!(await trigger.isVisible()))await card.getByRole('tab',{name:'Данные',exact:true}).click();
    assert.match(await card.locator('.deal-stage-combined-value').innerText(),/Outside/u,'direct card displays its real current stage');
    await trigger.click();
-   assert.equal(await card.getByRole('option',{name:'Outside',exact:true}).count(),0,'no out-of-funnel target on directly opened deal');
+   assert.equal(await card.getByRole('option',{name:'Outside',exact:true}).count(),0,'no ordinary out-of-funnel target on directly opened deal');
+   assert.deepEqual((await card.locator('.deal-stage-menu-group button').allTextContents()).slice(-2),['Успешная сделка✓','Закрыто — отменилось✓'],'direct deal still exposes its own authorized typed finals');
    await page.evaluate(()=>{
      sessionStorage.removeItem('crm:open-deal-card:v1');
      sessionStorage.setItem('scope-pipeline','native|missing');

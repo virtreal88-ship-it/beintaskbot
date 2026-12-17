@@ -120,9 +120,10 @@ def _staff_pipeline_save(cur, tenant, actor, command, profile):
             raise ColumnError('stage_outside_pipeline', 409)
         if action == 'edit_stage' and command.get('name', '').casefold() in ('неразобранное', 'unsorted'):
             raise ColumnError('invalid_column_name')
-        result = _save_native(cur, tenant, command, actor=actor)
+        result = _save_native(cur, tenant, command, actor=actor, final_color_grant=True)
     rows = _native_pipeline(cur, tenant, pid, include_stage_visibility=True)['stages']
-    result['stages'] = [{**_public_native_stage(row), 'can_edit_stage_layout': True}
+    result['stages'] = [{**_public_native_stage(row), 'can_edit_stage_layout': not row.get('system_final_outcome'),
+                             **({'can_rename_stage': True, 'can_color_stage': True} if row.get('system_final_outcome') else {})}
                         for row in rows if row['visible']
                         and row['name'].strip().casefold() not in ('неразобранное', 'unsorted')]
     result.update(can_manage_columns=False, can_edit_native_pipeline=True)
@@ -170,7 +171,11 @@ def _staff_layout_save(cur, tenant, actor, command):
     result = _save_native(cur, tenant, command, actor=actor)
     result['can_manage_columns'] = False
     for item in result['stages']:
-        item['can_edit_stage_layout'] = str(item['stage_id']) in visible
+        permitted = str(item['stage_id']) in visible
+        item['can_edit_stage_layout'] = permitted and not item.get('system_final')
+        if item.get('system_final'):
+            item['can_rename_stage'] = permitted
+            item['can_color_stage'] = False
     audit_value = {'pipeline_id': pid, **({ 'name': command['name'] } if rename else
                                          {'anchor_id': command['anchor_id'], 'position': command['position']})}
     cur.execute("""INSERT INTO saas_tenant_audit_events
@@ -330,9 +335,10 @@ def _native_pipeline(cur, tenant, pid, *, include_stage_visibility=False):
     pipeline = cur.fetchone()
     if not pipeline:
         raise ColumnError('pipeline_unavailable', 404)
-    cur.execute("""SELECT stage_id,name,settings->>'color' AS color,
+    cur.execute("""SELECT stage_id,name,settings->>'color' AS color,system_final_outcome,
           settings->'visible' IS DISTINCT FROM 'false'::jsonb AS visible FROM saas_tenant_pipeline_stages
-        WHERE tenant_id=%s::uuid AND pipeline_id=%s ORDER BY sort_order,name,stage_id FOR UPDATE""", (tenant, pid))
+        WHERE tenant_id=%s::uuid AND pipeline_id=%s ORDER BY (system_final_outcome IS NOT NULL),
+            CASE system_final_outcome WHEN 'won' THEN 0 WHEN 'lost' THEN 1 END NULLS LAST, sort_order,name,stage_id FOR UPDATE""", (tenant, pid))
     stages = cur.fetchall()
     if not include_stage_visibility:
         stages = [_public_native_stage(stage) for stage in stages]
@@ -340,7 +346,9 @@ def _native_pipeline(cur, tenant, pid, *, include_stage_visibility=False):
 
 
 def _public_native_stage(stage):
-    return {key: stage[key] for key in ('stage_id', 'name', 'color')}
+    from tenant_native_final_stages import stage_metadata
+    return {**{key:stage[key] for key in ('stage_id','name','color')},
+            **stage_metadata(stage.get('system_final_outcome'), stage['name'])}
 
 
 def _check_stage_configuration(cur, tenant, pid, sid):
@@ -375,7 +383,9 @@ def _stage_delete_plan(cur, tenant, actor, pipeline, sid):
     source = next((item for item in stages if item['stage_id'] == sid), None)
     if not source:
         raise ColumnError('stage_outside_pipeline', 409)
-    survivors = [item for item in stages if item['stage_id'] != sid
+    if source.get('system_final_outcome'):
+        raise ColumnError('system_final_stage',409)
+    survivors = [item for item in stages if item['stage_id'] != sid and not item.get('system_final_outcome')
                  and item['name'].strip().casefold() not in {'неразобранное', 'unsorted'}]
     if not survivors:
         raise ColumnError('last_pipeline_stage', 409)
@@ -510,7 +520,7 @@ def _delete_native_stage(cur, tenant, actor, pipeline, command):
         (str(uuid.uuid4()), tenant, actor, sid, _json(payload)))
 
 
-def _save_native(cur, tenant, command, *, actor=None, staff_create=False):
+def _save_native(cur, tenant, command, *, actor=None, staff_create=False, final_color_grant=False):
     pid, action = command['pipeline_id'], command['action']
     if action == 'create_pipeline':
         cur.execute("""INSERT INTO saas_tenant_pipelines(tenant_id,pipeline_id,name,settings)
@@ -534,6 +544,15 @@ def _save_native(cur, tenant, command, *, actor=None, staff_create=False):
         return pipeline
     pipeline = _native_pipeline(cur, tenant, pid,
                                 include_stage_visibility=action in ('preview_delete_stage', 'delete_stage'))
+    protected={row['stage_id'] for row in pipeline['stages'] if row.get('system_final') or row.get('system_final_outcome')}
+    final_rename = (action == 'edit_stage' and command.get('stage_id') in protected
+                    and set(command) == {'source', 'action', 'pipeline_id', 'stage_id', 'name'})
+    final_color = (final_color_grant and action == 'edit_stage' and command.get('stage_id') in protected
+                   and set(command) == {'source', 'action', 'pipeline_id', 'stage_id', 'color'})
+    if (command.get('stage_id') in protected or command.get('anchor_id') in protected) and not (final_rename or final_color):
+        raise ColumnError('system_final_stage',409)
+    if final_rename and command['name'].casefold() in ('неразобранное', 'unsorted'):
+        raise ColumnError('invalid_column_name')
     if action == 'preview_delete_stage':
         preview, _, _ = _stage_delete_plan(cur, tenant, actor, pipeline, command['stage_id'])
         return {**pipeline, 'stages': [_public_native_stage(stage) for stage in pipeline['stages']],
@@ -552,18 +571,24 @@ def _save_native(cur, tenant, command, *, actor=None, staff_create=False):
             cur.execute("""INSERT INTO saas_tenant_pipeline_stages
                 (tenant_id,pipeline_id,stage_id,name,stage_type,sort_order,settings)
                 SELECT %s::uuid,%s,%s,%s,'open',COALESCE(MAX(sort_order),0)+1,'{"visible":true}'::jsonb
-                FROM saas_tenant_pipeline_stages WHERE tenant_id=%s::uuid AND pipeline_id=%s""",
+                FROM saas_tenant_pipeline_stages WHERE tenant_id=%s::uuid AND pipeline_id=%s AND system_final_outcome IS NULL""",
                 (tenant, pid, command['stage_id'], command['name'], tenant, pid))
     elif action == 'edit_stage':
         if not any(str(row['stage_id']) == command['stage_id'] for row in pipeline['stages']):
             raise ColumnError('stage_outside_pipeline', 409)
+        if final_rename:
+            from tenant_native_final_stages import authorize_rename
+            authorize_rename(cur, tenant, pid, command['stage_id'], command['name'])
+        elif final_color:
+            from tenant_native_final_stages import authorize_color
+            authorize_color(cur, tenant, pid, command['stage_id'], command['color'])
         cur.execute("""UPDATE saas_tenant_pipeline_stages
             SET name=COALESCE(%s,name),settings=CASE WHEN %s THEN (settings-'color')||%s::jsonb ELSE settings END,updated_at=now()
             WHERE tenant_id=%s::uuid AND pipeline_id=%s AND stage_id=%s""",
             (command.get('name'), 'color' in command, _json({'color': command['color']} if command.get('color') else {}),
              tenant, pid, command['stage_id']))
     elif action == 'move_stage':
-        order = _new_order(pipeline['stages'], command)
+        order = _new_order([row for row in pipeline['stages'] if row['stage_id'] not in protected], command)
         if order is not None:
             cur.execute("""UPDATE saas_tenant_pipeline_stages s SET sort_order=ordered.position,updated_at=now()
                 FROM unnest(%s::text[]) WITH ORDINALITY AS ordered(id,position)
@@ -640,7 +665,10 @@ def save(tenant, actor, command):
             if not current or current['status'] != 'active' or current['role'] != 'owner' or current['active'] is not True:
                 result = _staff_layout_save(cur, tenant, actor, command)
             elif command['source'] == 'native':
-                result = _save_native(cur, tenant, command, actor=actor)
+                result = _save_native(cur, tenant, command, actor=actor, final_color_grant=True)
+                for item in result['stages']:
+                    if item.get('system_final'):
+                        item.update(can_rename_stage=True, can_color_stage=True, can_edit_stage_layout=False)
             else:
                 if not binding:
                     raise ColumnError('pipeline_unavailable', 409)

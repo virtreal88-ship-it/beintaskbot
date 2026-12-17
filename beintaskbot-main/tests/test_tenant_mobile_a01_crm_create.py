@@ -90,7 +90,8 @@ def test_native_wa_task_persists_canonical_link_on_retry(worker,monkeypatch):
             from tenant_mobile_a01_crm_deal import FLAG as DEAL
             monkeypatch.setenv(DEAL,'true')
             with connect() as conn:
-                conn.execute("INSERT INTO saas_tenant_pipelines(tenant_id,pipeline_id,name) VALUES(%s,'local-1','Internal Pipeline')",(tenant,))
+                conn.execute("INSERT INTO saas_tenant_pipelines(tenant_id,pipeline_id,name,settings) VALUES(%s,'local-1','Internal Pipeline',jsonb_build_object('provider','beintaskbot'))",(tenant,))
+                assert conn.execute("SELECT count(*) AS total FROM saas_tenant_pipeline_stages WHERE tenant_id=%s AND pipeline_id='local-1' AND system_final_outcome IS NOT NULL",(tenant,)).fetchone()['total']==2
                 conn.execute("INSERT INTO saas_tenant_pipeline_stages(tenant_id,pipeline_id,stage_id,name) VALUES(%s,'local-1','new','New stage')",(tenant,))
             dto=await client.get(avatar,headers=headers)
             assert dto.status==200,await dto.text()

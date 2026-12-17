@@ -91,6 +91,10 @@ def handler(member_from_request,origin,logger,*,company_relation=False):
                     return web.json_response({'success':True,**_jsonable(result)},headers={'Cache-Control':'no-store'})
                 if not policy.allows_action('deals','view'):
                     return web.json_response({'success':False,'error':'forbidden'},status=403,headers={'Cache-Control':'no-store'})
+                outcome=request.query.get('outcome')
+                if outcome is not None and (len(request.query.getall('outcome'))!=1 or outcome not in ('open','all','won','lost')):
+                    raise ValueError('invalid outcome')
+                outcome_options={'outcome':outcome} if outcome is not None else {}
                 if deal_id and request.query.get('board_row') == '1':
                     if not {'expected_tenant_id', 'expected_user_id'} <= request.query.keys():
                         raise CRMContextError('contacts_context_changed', 409)
@@ -98,7 +102,7 @@ def handler(member_from_request,origin,logger,*,company_relation=False):
                     if pipeline is not None and (not 1 <= len(pipeline) <= 180 or pipeline != pipeline.strip() or not pipeline.isprintable()):
                         raise ValueError('invalid_pipeline')
                     rows = await record_read_io.run(list_deals, tenant_id, request.query.get('search', ''),
-                        1, actor_id=actor, pipeline_id=pipeline, deal_id=deal_id)
+                        1, actor_id=actor, pipeline_id=pipeline, deal_id=deal_id, **outcome_options)
                     return web.json_response({'success': True, 'deal': _jsonable(rows[0]) if rows else None},
                                              headers={'Cache-Control': 'no-store'})
                 if deal_id and request.query.get('notes')=='1':
@@ -123,7 +127,7 @@ def handler(member_from_request,origin,logger,*,company_relation=False):
                     offset, limit = int(raw[0]), 50
                     deals = await record_read_io.run(list_deals, tenant_id, request.query.get('search', ''),
                                                     limit + 1, actor_id=actor, offset=offset,
-                                                    **({'pipeline_id':pipeline} if pipeline is not None else {}))
+                                                    **outcome_options, **({'pipeline_id':pipeline} if pipeline is not None else {}))
                     result = {'deals': deals[:limit],
                               'next_offset': offset + limit if len(deals) > limit else None}
                 return web.json_response({'success':True, **_jsonable(result)},headers={'Cache-Control':'no-store'})
@@ -191,7 +195,7 @@ def handler(member_from_request,origin,logger,*,company_relation=False):
                     result = await asyncio.to_thread(move_deal_stage, tenant_id, deal_id,
                         data['stage_id'], expected_updated_at=data['expected_updated_at'], actor_id=actor,
                         **({'pipeline_id':data['pipeline_id']} if 'pipeline_id' in data else {}),
-                        **({'local_only':True} if local_only else {}))
+                        allow_system_terminal=True, **({'local_only':True} if local_only else {}))
                 if result is None:
                     return web.json_response({'success':False,'error':'not_found'},status=404,
                         headers={'Cache-Control':'no-store'})
@@ -214,7 +218,14 @@ def handler(member_from_request,origin,logger,*,company_relation=False):
                         if not isinstance(data[key], str):
                             raise ValueError('invalid client details')
                         fields[key] = data[key]
-                result=await asyncio.to_thread(update_deal,tenant_id,deal_id,**fields,actor_id=actor)
+                terminal={'allow_system_terminal':True} if {'expected_tenant_id','expected_user_id'} <= request.query.keys() else {}
+                if 'expected_updated_at' in data:
+                    if not terminal:
+                        raise CRMContextError('contacts_context_changed', 409)
+                    if not isinstance(data['expected_updated_at'], str):
+                        raise ValueError('invalid deal revision')
+                    fields['expected_updated_at'] = data['expected_updated_at']
+                result=await asyncio.to_thread(update_deal,tenant_id,deal_id,**fields,actor_id=actor,**terminal)
             else:
                 if {'dialog_phone', 'operator_company','source_task_id'} & data.keys() and not {
                         'expected_tenant_id', 'expected_user_id'} <= set(request.query):
@@ -240,7 +251,8 @@ def handler(member_from_request,origin,logger,*,company_relation=False):
                     from tenant_crm_native_task_api import _sales_deal_proof
                     fields['sales_task_version']=data['expected_source_task_updated_at']
                     fields['sales_route_proof']=await _sales_deal_proof(profile,fields['source_task_id'])
-                result=await asyncio.to_thread(create_deal,tenant_id,**fields,deal_id=data.get('id'),actor_id=actor)
+                terminal={'allow_system_terminal':True} if fields.get('standard_form') is True else {}
+                result=await asyncio.to_thread(create_deal,tenant_id,**fields,deal_id=data.get('id'),actor_id=actor,**terminal)
             if deal_id and result is None: return web.json_response({'success':False,'error':'not_found'},status=404)
             try:
                 from tenant_crm_sync_outbox import enqueue_change
