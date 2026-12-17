@@ -98,7 +98,7 @@
     @keyframes crm-deal-spin{to{transform:rotate(360deg)}}
     @media(prefers-reduced-motion:reduce){.crm-deal-spinner{animation:none}}
   </style>
-  <link rel="modulepreload" href="/assets/tenant-chakra-ui.js?v=all-outcomes-1">
+  <link rel="modulepreload" href="/assets/tenant-chakra-ui.js">
   <script src="/assets/tenant-search-inputs.js"></script>
   <link rel="stylesheet" href="/assets/tenant-agent-library.css">
   <link rel="stylesheet" href="/assets/tenant-ai-testing.css">
@@ -403,7 +403,7 @@ main { --crm-table-gutter-savings: clamp(6px, 2vw, 26px); }
 </div>
 <script data-app-startup>
 (() => {
-  const uiModulePath = '/assets/tenant-chakra-ui.js?v=all-outcomes-1';
+  const uiModulePath = '/assets/tenant-chakra-ui.js';
   const root = document.documentElement;
   const status = document.getElementById('appStartupStatus');
   const retry = document.getElementById('appStartupRetry');
@@ -833,8 +833,9 @@ body[data-app-ui=kwid] .app-avatar-button{position:relative;border-radius:50%}
   // Without the optional asset, retain the old native list and hide the selector.
   const dealOutcome=window.tenantNativeDealOutcome||{
     copy:()=>({filter:'BeinOne statusu',open:'Aktiv',all:'Aktiv və bağlanmış',won:'Uğurlu',lost:'Ləğv edilmiş'}),
-    finalOutcome:()=>null,stageLabel:row=>row?.stage_name||row?.name||'',orderedWorkflows:rows=>rows,
-    columnMatches:(_,mode)=>mode==='open',rowMatches:row=>row?.closure_outcome==null,
+    finalOutcome:row=>row?.system_final===true&&['won','lost'].includes(row.outcome)?row.outcome:null,
+    stageLabel:row=>row?.stage_name||row?.name||'',orderedWorkflows:rows=>rows,
+    columnMatches:(row,mode)=>mode==='open'&&row?.system_final!==true,rowMatches:row=>row?.closure_outcome==null,
   };
   const nativeStageLabel=row=>dealOutcome.stageLabel(row,window.tenantI18n?.language);
   const nativeDealStageKey=(pipeline,stage)=>JSON.stringify([String(pipeline),String(stage)]);
@@ -888,14 +889,14 @@ body[data-app-ui=kwid] .app-avatar-button{position:relative;border-radius:50%}
   }
   function renderNativeOutcome(){
     const label=$('nativeDealOutcomeFilter'),field=$('nativeDealOutcome'),copy=dealOutcome.copy(window.tenantI18n?.language);
-    label.hidden=!showsDealSource('native')||!nativeDealBoardCatalog.workflows.some(dealOutcome.finalOutcome);
+    label.hidden=!window.tenantNativeDealOutcome||!showsDealSource('native')||!nativeDealBoardCatalog.workflows.some(dealOutcome.finalOutcome);
     $('nativeDealOutcomeLabel').textContent=copy.filter;
     for(const option of field.options)option.textContent=copy[option.value];
     field.value=nativeDealOutcome;
   }
   $('nativeDealOutcome').onchange=()=>{
     const value=$('nativeDealOutcome').value;
-    if(!showsDealSource('native')||!['open','all','won','lost'].includes(value)||value===nativeDealOutcome)return;
+    if(!window.tenantNativeDealOutcome||!showsDealSource('native')||!['open','all','won','lost'].includes(value)||value===nativeDealOutcome)return;
     nativeDealOutcome=value;
     ++nativeDealsSerial;nativeDealsBusy=false;nativeDealsOffset=null;dealLoaded.native=false;dealFeeds.native=[];
     renderDealFeeds();
@@ -3376,7 +3377,7 @@ body[data-app-ui=kwid] .app-avatar-button{position:relative;border-radius:50%}
  <script src="/assets/tenant-members-ui.js"></script>
 <script src="/assets/tenant-dialog-source-members.js"></script>
 <script src="/assets/tenant-telegram-binding.js"></script>
-<script type="module" src="/assets/tenant-chakra-ui.js?v=all-outcomes-1"></script>
+<script type="module" src="/assets/tenant-chakra-ui.js"></script>
 <script src="/assets/tenant-pwa.js"></script>
 <script src="/assets/tenant-horizontal-scroll.js"></script>
 <script src="/assets/tenant-mobile-crm-toolbar.js"></script>

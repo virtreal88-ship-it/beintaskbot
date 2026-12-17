@@ -14,7 +14,7 @@ function installSearchServer() {
   window.fetch = async (url, options) => {
     const {pathname, searchParams} = new URL(url, location.origin);
     const nativeRead = pathname === '/api/platform/crm/native/deals';
-    if (!nativeRead && pathname !== '/api/platform/crm/deals') return base(url, options);
+    if ((nativeRead && searchParams.get('options') === '1') || (!nativeRead && pathname !== '/api/platform/crm/deals')) return base(url, options);
     const search = (searchParams.get('search') || '').toLowerCase();
     window.searchRequests.push({pathname, search});
     if (window.failDealRead) return new Response('{}', {status: 503});
