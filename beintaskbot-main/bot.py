@@ -18630,6 +18630,10 @@ def _register_tenant_web_routes(app_web: web.Application) -> None:
         # instead of failing the entire public HTTP server at startup.
         legacy_member=None,
     ))
+    from tenant_mobile_a01_login import register as register_a01_login
+    from tenant_platform_core import _connect as connect_a01_login
+    register_a01_login(app_web, origin=CANONICAL_WEB_ORIGIN, connect=connect_a01_login,
+                       browser_source=_tenant_browser_session.source)
     app_web.router.add_post("/api/platform/register", auth_api["register"])
     app_web.router.add_post("/api/platform/login", auth_api["login"])
     app_web.router.add_post('/api/platform/auth/email/register', auth_api['email_register'])
@@ -19039,7 +19043,8 @@ async def start_webhook_server():
     _register_tenant_web_routes(app_web)
     # Voice shutdown needs a bounded window to close OpenAI and ElevenLabs
     # transports before aiohttp force-closes remaining request handlers.
-    runner = web.AppRunner(app_web, shutdown_timeout=30)
+    from tenant_mobile_a01_login import A01AccessLogger
+    runner = web.AppRunner(app_web, shutdown_timeout=30, access_log_class=A01AccessLogger)
     await runner.setup()
     site = web.TCPSite(runner, "0.0.0.0", WEBHOOK_PORT)
     await site.start()

@@ -102,6 +102,13 @@ def migrate_identity_schema(cur) -> None:
         )
     """)
     cur.execute("CREATE INDEX IF NOT EXISTS saas_browser_sessions_actor_idx ON saas_tenant_browser_sessions(tenant_id,actor_id,expires_at DESC) WHERE revoked_at IS NULL")
+    cur.execute("""CREATE TABLE IF NOT EXISTS saas_a01_mobile_auth (
+        digest TEXT PRIMARY KEY,
+        browser_id UUID NOT NULL REFERENCES saas_tenant_browser_sessions(id) ON DELETE CASCADE,
+        challenge TEXT,
+        expires_at TIMESTAMPTZ NOT NULL
+    )""")
+    cur.execute("CREATE INDEX IF NOT EXISTS saas_a01_mobile_auth_expiry ON saas_a01_mobile_auth(expires_at)")
     cur.execute("""
         CREATE TABLE IF NOT EXISTS saas_tenant_members (
             tenant_id UUID NOT NULL REFERENCES saas_tenants(id) ON DELETE CASCADE,
