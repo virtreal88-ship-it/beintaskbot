@@ -7,6 +7,7 @@ import requests
 import uuid
 from tenant_chat_ai_schema import ensure_schema
 from tenant_chat_ai_provider import ChatAIProviderError, generate
+from tenant_wa_copilot_response import WaCopilotResponseError
 from tenant_linear_policy import TenantLinearError, identifier
 from tenant_operator_access import access, assert_route
 from tenant_platform import _connect, _fernet
@@ -16,6 +17,9 @@ _MODEL_ID = re.compile(r'^[A-Za-z0-9_.:-]{1,100}$')
 _LOGGER = logging.getLogger(__name__)
 
 def _provider_failure_message(error):
+    if isinstance(error, WaCopilotResponseError):
+        from tenant_wa_copilot_response import public_failure
+        return public_failure(error)
     if isinstance(error, ChatAIProviderError):
         messages = {
             'invalid_credentials': 'Chat AI отклонил ключ доступа. Проверьте ключ в настройках компании.',
@@ -591,7 +595,11 @@ def _case_description_output(text):
         raise TenantLinearError('AI не вернул описание в нужном формате.',503) from None
 
 
-def run(profile, data, *, consultation_reply_id=None, developer_question=None,case_description=False,case_ticket_id=None,case_developer_chat_id=None):
+def run_web_dialog(profile, data):
+    return run(profile,data,web_dialog=True)
+
+
+def run(profile, data, *, consultation_reply_id=None, developer_question=None,case_description=False,case_ticket_id=None,case_developer_chat_id=None,web_dialog=False):
     if isinstance(data,dict) and 'saved_only' in data and data['saved_only'] is not True:raise TenantLinearError('Invalid saved-only mode.',400)
     if isinstance(data,dict) and data.get('saved_only') is True:
         if consultation_reply_id is not None:raise TenantLinearError('Saved-only mode cannot replace consultation evidence.',409)
@@ -773,6 +781,9 @@ def run(profile, data, *, consultation_reply_id=None, developer_question=None,ca
     execution=context['execution'];lines=context['lines'];request=context['request'];prompt=context['instructions']
     extra=context['extra_context'];images=context['images'];context_usage=context['context_usage'];knowledge=context['knowledge'];turns=context['turns']
     text = None
+    wa_web = bool(web_dialog and not (consultation_reply_id or developer_question or case_description
+                                     or case_ticket_id or case_developer_chat_id))
+    stage = 'preflight'
     try:
         mode = 'reply' if command['mode'] == 'reply' else 'summary'
         # All modes recheck assignment/model immediately before paid text I/O.
@@ -787,7 +798,11 @@ def run(profile, data, *, consultation_reply_id=None, developer_question=None,ca
             manifest.check(lines)
             with _connect() as conn:
                 with conn.cursor() as cur:manifest.validate(cur,tenant,command['channel_id'],command['lead_id'],lines=lines)
-        from tenant_ai_spend_budget import account_response
+        if wa_web:
+            from tenant_wa_copilot_response import account_wa_response as account_response
+        else:
+            from tenant_ai_spend_budget import account_response
+        stage = 'provider_or_admission'
         text, usage = account_response(tenant, 'operator-text:'+command['request_id'], 'operator_copilot',
                                generate, secret['api_key'], model, mode, lines, request,
                                instructions=prompt, extra_context=extra,
@@ -796,6 +811,7 @@ def run(profile, data, *, consultation_reply_id=None, developer_question=None,ca
                                **({'request_timeout':15,'before_dispatch':lambda wire:execution.check()} if case_description else
                                   {'before_dispatch':coverage_guard} if manifest else
                                   {'before_dispatch':lambda wire:execution.check()} if question_state is not None else {}))
+        stage = 'local_postprocessing'
         if manifest:manifest.check(lines)
         if not text or not text.strip():
             raise ValueError('empty copilot response')
@@ -807,6 +823,11 @@ def run(profile, data, *, consultation_reply_id=None, developer_question=None,ca
         else:
             formatted=_case_description_output(text) if case_description else None
     except Exception as error:
+        if isinstance(error, WaCopilotResponseError):
+            _LOGGER.warning('wa_copilot_response_error correlation_id=%s outcome=%s usage_reported=%s',
+                            uuid.uuid4(),error.outcome,error.usage is not None)
+        elif wa_web and not isinstance(error,(ChatAIProviderError,TenantLinearError,requests.RequestException)):
+            _LOGGER.warning('wa_copilot_local_error correlation_id=%s stage=%s',uuid.uuid4(),stage)
         if isinstance(error, ChatAIProviderError):
             # Safe operational metadata only: never log tenant/user identifiers,
             # prompts, provider bodies, credentials, or conversation content.

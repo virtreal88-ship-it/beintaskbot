@@ -14,7 +14,7 @@ from tenant_ai_group_coordination import configure as configure_group, register_
 from tenant_operator_assignment import options as assignment_options, assign as assign_agent, bulk_preview as assignment_bulk_preview, bulk_apply as assignment_bulk_apply
 from tenant_operator_continuation import options as continuation_options, grant as grant_continuation
 from tenant_operator_legacy import options as legacy_options, recover as recover_legacy
-from tenant_operator_copilot import run as run_copilot
+from tenant_operator_copilot import run_web_dialog as run_copilot
 from tenant_connect_avatars import get_avatar
 from tenant_group_participants import get_participants
 from tenant_read_timing import ReadTiming

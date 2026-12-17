@@ -186,7 +186,7 @@ def request_payload(model, mode, lines, draft, *, instructions=None, extra_conte
     return wire
 
 
-def generate(key, model, mode, lines, draft, *, instructions=None, extra_context=None, images=None, with_usage=False, max_output_tokens=1800, request_timeout=60, before_dispatch=None, service_tier=None, strict_usage=False):
+def generate(key, model, mode, lines, draft, *, instructions=None, extra_context=None, images=None, with_usage=False, max_output_tokens=1800, request_timeout=60, before_dispatch=None, service_tier=None, strict_usage=False, wa_manual_outcome=False):
     """Generate one draft for both the Chat AI and the existing AI Agents.
 
     Agents add tenant-scoped instructions, knowledge context and verified image
@@ -200,6 +200,10 @@ def generate(key, model, mode, lines, draft, *, instructions=None, extra_context
         timeout=(min(5,request_timeout), request_timeout), allow_redirects=False)
     if response.status_code != 200:
         raise ChatAIProviderError(response.status_code, _provider_error_category(response))
+    if wa_manual_outcome:
+        from tenant_wa_copilot_response import parse
+        text,usage=parse(response)
+        return (text,usage) if with_usage else text
     payload = response.json()
     if payload.get('status') != 'completed':
         raise ValueError('Incomplete chat AI response')
