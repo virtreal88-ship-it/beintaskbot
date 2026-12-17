@@ -18721,6 +18721,7 @@ def _register_tenant_web_routes(app_web: web.Application) -> None:
         save_workflow=save_tenant_workflow_config,
         crm_request=_tenant_kommo_request,
         role_permissions=ROLE_PERMISSIONS,
+        canonical_origin=CANONICAL_WEB_ORIGIN,
         platform_error=TenantPlatformError,
         logger=logger,
     ))

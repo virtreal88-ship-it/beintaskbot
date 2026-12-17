@@ -32,6 +32,7 @@ on:
       - 'beintaskbot-main/tests/test_tenant_linear_employee_settings.cjs'
       - 'beintaskbot-main/tests/test_employee_settings*'
       - 'beintaskbot-main/tests/test_tenant_workflow*'
+      - 'beintaskbot-main/tests/test_order_compensation_sparse*'
       - 'beintaskbot-main/tenant_members_api.py'
       - 'beintaskbot-main/tenant_account_store.py'
       - 'beintaskbot-main/tenant_browser_session.py'
@@ -100,6 +101,7 @@ jobs:
           tests/test_crm_native_tasks.py
           tests/test_native_task_assignee_access.py
           tests/test_tenant_workflow_sparse_postgres.py
+          tests/test_order_compensation_sparse_postgres.py
           tests/test_tenant_workflow_api.py
           tests/test_tenant_workflow_storage.py
           tests/test_tenant_member_store.py
@@ -126,6 +128,7 @@ jobs:
           node tests/test_employee_auth_curtain_ui.cjs
           node tests/test_native_company_relation_ui.cjs
           node tests/test_tenant_workflow_ui.cjs
+          PLAYWRIGHT_MODULE="$PWD/.support-test-deps/node_modules/playwright" CHROMIUM_PATH="$CHROMIUM_EXECUTABLE_PATH" node tests/test_order_compensation_sparse_browser.cjs
           node tests/test_tenant_settings_tabs_ui.cjs
           node tests/test_tenant_telegram_binding_ui.cjs
           node tests/test_tenant_linear_employee_settings.cjs

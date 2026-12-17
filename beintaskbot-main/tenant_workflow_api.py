@@ -15,6 +15,7 @@ class WorkflowApiContext:
     role_permissions: dict
     platform_error: type[Exception]
     logger: object
+    canonical_origin: str = ''
 
 
 def _owner(context: WorkflowApiContext, request: web.Request) -> dict | None:
@@ -41,6 +42,30 @@ def handlers(context: WorkflowApiContext) -> dict[str, Callable]:
                     context.load_workflow, tenant_id=tenant_id, owner_id=owner_id)
             else:
                 data = await _object_body(request)
+                if 'order_compensation' in data:
+                    headers={'Cache-Control':'no-store'}
+                    if (not context.canonical_origin
+                            or request.headers.get('Origin') != context.canonical_origin
+                            or request.content_type != 'application/json'):
+                        return web.json_response({'success':False,'error':'Sorğunun mənbəyi düzgün deyil.'},
+                                                 status=403,headers=headers)
+                    toggle = data['order_compensation']
+                    if (set(data) != {'order_compensation','expected_tenant_id','expected_user_id'}
+                            or not isinstance(toggle,dict) or set(toggle) != {'expected','enabled'}
+                            or any(type(toggle[key]) is not bool for key in toggle)
+                            or toggle['expected'] is toggle['enabled']):
+                        return web.json_response({'success':False,'error':'Workflow məlumatı düzgün deyil.'},
+                                                 status=400,headers=headers)
+                    if data['expected_tenant_id'] != tenant_id or data['expected_user_id'] != str(owner_id):
+                        return web.json_response({'success':False,'error':'Kabinet dəyişib. Səhifəni yeniləyin.'},
+                                                 status=409,headers=headers)
+                    from tenant_workflow_store import OrderCompensationConflict, save_order_compensation
+                    try:
+                        result = await asyncio.to_thread(save_order_compensation, tenant_id=tenant_id,
+                                                         owner_id=owner_id, **toggle)
+                    except OrderCompensationConflict as error:
+                        return web.json_response({'success':False,'error':str(error)},status=409,headers=headers)
+                    return web.json_response({'success':True,'order_compensation':result},headers=headers)
                 policies = data.get('policies')
                 orders = policies.get('hot_orders') if isinstance(policies, dict) else None
                 if isinstance(orders, dict) and 'compensation_enabled' in orders:
