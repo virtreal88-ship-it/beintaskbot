@@ -110,6 +110,13 @@
       (row.stages || []).forEach(stage => {element.querySelector(`[data-stage="${CSS.escape(String(stage.stage_id))}"] [data-stage-type]`).value=stage.stage_type || 'open';});
     });
     $('wf-pipelines').querySelectorAll('[data-add-stage]').forEach(button=>button.onclick=()=>{const pipeline=rows.find(row=>String(row.pipeline_id)===button.dataset.addStage);if(!pipeline)return;pipeline.stages.push({stage_id:String(nextLocalId()),name:'Yeni mərhələ',sort_order:pipeline.stages.length,stage_type:'open',settings:{visible:true}});catalog.pipelines=[...catalog.pipelines.filter(row=>String(row.pipeline_id)!==String(pipeline.pipeline_id)),pipeline];render();});
+    const priority = rules.new_company_priority || {enabled:false,days:30,queues:[]};
+    const priorityCopy = ({
+      ru:['Приоритет новых компаний','Включить','Дней с начала работы','Очереди','Компании','Клиенты','Диалоги','Обращения','Сделки','Задачи','Заказы'],
+      az:['Yeni şirkətlərin prioriteti','Aktiv et','İşə başladıqdan sonra gün sayı','Növbələr','Şirkətlər','Müştərilər','Dialoqlar','Müraciətlər','Sövdələşmələr','Tapşırıqlar','Sifarişlər'],
+      en:['New company priority','Enable','Days from start date','Queues','Companies','Contacts','Conversations','Support cases','Leads','Tasks','Orders']
+    })[window.tenantI18n?.language || 'az'];
+    const priorityQueues = ['companies','customers','dialogs','support','deals','tasks','hot_orders'];
     $('wf-rules').innerHTML=`
       <fieldset data-company-priority-settings>
         <legend>${escape(priorityCopy[0])}</legend>
