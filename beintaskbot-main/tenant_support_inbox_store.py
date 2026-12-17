@@ -82,7 +82,7 @@ def route(cur, tenant, channel, conversation, lead_id=None):
     return dict(value)
 
 
-def create_in_transaction(cur, tenant, channel, conversation, reason, event_key, *, actor=None, title='', description='', source='ai_handoff', lead_id=None, message_ids=None, bounded_episode=False, episode_id=None, expected_revision=None, priority='normal', next_steps='', original_description=None, employee_request='', manual_input_hash=None, reject_duplicate=False):
+def create_in_transaction(cur, tenant, channel, conversation, reason, event_key, *, actor=None, title='', description='', source='ai_handoff', lead_id=None, message_ids=None, bounded_episode=False, episode_id=None, expected_revision=None, priority='normal', next_steps='', original_description=None, employee_request='', manual_input_hash=None, reject_duplicate=False, require_dialog_company=False):
     """Caller initializes schema first; ticket and handoff commit together. No provider calls."""
     from tenant_dialog_lifecycle import enabled as lifecycle_enabled
     lifecycle = lifecycle_enabled(cur, tenant)
@@ -180,6 +180,9 @@ def create_in_transaction(cur, tenant, channel, conversation, reason, event_key,
           FOR UPDATE''', (tenant,episode_id,conversation,channel,actor,shared))
         episode=cur.fetchone()
         if not episode:raise TenantLinearError('Текущий цикл диалога не подтверждён.',409)
+    if require_dialog_company:
+        from tenant_support_dialog_company import require_connect
+        require_connect(cur, tenant, dialog_policy, ('connect', selected['lead_id'], channel, conversation))
     if not description:
         cur.execute('''SELECT body FROM saas_crm_messages WHERE tenant_id=%s::uuid AND kommo_lead_id=%s
           AND channel=%s AND direction='incoming' AND body<>''
@@ -1014,7 +1017,7 @@ def _attach_case_materials(profile,ticket_id,message_ids,*,media_only):
     return {'ticket_id':ticket_id,'attached_message_ids':keys,'attached_count':len(keys)}
 
 
-def create(profile, data):
+def create(profile, data, *, require_dialog_company=False):
     if isinstance(data,dict) and 'from_customer' in data:
         from tenant_support_customer_cases import create as create_customer_case
         return create_customer_case(profile,data)
@@ -1064,7 +1067,7 @@ def create(profile, data):
                 title=title.strip(),description=description.strip(),source='manual',lead_id=data.get('lead_id'),message_ids=data.get('message_ids'),
                 episode_id=data.get('episode_id'),expected_revision=data.get('expected_revision'),
                 priority=priority,next_steps=next_steps.strip(),original_description=original.strip(),
-                employee_request=employee_request.strip(),manual_input_hash=input_hash)
+                employee_request=employee_request.strip(),manual_input_hash=input_hash,require_dialog_company=require_dialog_company)
             if receipt['created']:
                 audit={'request_id':request_id, 'episode_id':data.get('episode_id'),
                        'lead_id':data.get('lead_id'), 'channel_id':data.get('channel_id'),

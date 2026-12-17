@@ -38,7 +38,7 @@
     const controls=el('section'),phoneHost=el('section'),records=el('section'),notice=el('p');
     notice.setAttribute('role','status');host.replaceChildren(phoneHost,controls,records,notice);
     const active=()=>!signal?.aborted&&isCurrent()&&records.isConnected;
-    let epoch=0,phone,revision,refreshDocs;
+    let epoch=0,phone,revision,refreshDocs,companyPicker;
     async function run(trigger,operation){
       if(!active()||trigger.disabled)return;
       trigger.disabled=true;notice.textContent='';
@@ -78,7 +78,7 @@
       }
     }
     function showManagement(data,request,reload){
-      controls.replaceChildren();
+      companyPicker=null;controls.replaceChildren();
       if(!data.can_manage)return;
       if(data.suggested_deals?.length){
         controls.append(el('h3',c('Сделки клиента','Müştərinin sövdələşmələri','Customer deals')));
@@ -136,6 +136,7 @@
         createBox.append(form);
       }
       choose.onchange=changeKind;query.oninput=()=>{searchEpoch++;matches.replaceChildren();};changeKind();
+      companyPicker=()=>{choose.value='company';changeKind();query.focus({preventScroll:true});};
     }
     function ready(data,request,reload){
       const ticket=++epoch;revision=data.route_revision;refreshDocs=reload;
@@ -146,7 +147,12 @@
         }
       }).catch(()=>{if(active()&&epoch===ticket){phoneHost.textContent=failed();showManagement(data,request,reload);}});
     }
-    const binding=window.tenantDialogCrm.mountDocuments({host:records,route:identity,expectedRevision:route.source_revision,member,isCurrent:active,title:row.title,
+    function chooseCompany(restore, label){
+      if(!active()||!companyPicker)return null;
+      const back=button(label,restore);back.dataset.manualCaseCompanyBack='';host.insertBefore(back,controls);
+      companyPicker();return ()=>back.remove();
+    }
+    const binding=window.tenantDialogCrm.mountDocuments({host:records,route:identity,expectedRevision:route.source_revision,member,isCurrent:active,title:row.title,chooseCompany,
       onReady:ready,onTask:rev=>window.tenantTaskFlow?.createFromDialog(active,
         {kind:'dialog',provider:'instagram',channel_id:identity.channel_id,conversation_id:identity.conversation_id,source_revision:rev},
         ()=>{if(active())refreshDocs?.();}),

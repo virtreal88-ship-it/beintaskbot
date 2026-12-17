@@ -651,25 +651,57 @@
     az:{title:'Müraciətin başlığı',description:'Müraciətin təsviri',employeeRequest:'Əməkdaşdan nə tələb olunur',savedWithoutAccess:'Müraciət yaradıldı. Baxış icazəniz yoxdur.',priority:'Prioritet',normal:'Adi',high:'Yüksək',urgent:'Təcili'},
     en:{title:'Case title',description:'Case description',employeeRequest:'What the employee needs to do',savedWithoutAccess:'Case created. You do not have permission to view it.',priority:'Priority',normal:'Normal',high:'High',urgent:'Urgent'}
   }[i18n.language]||{})[key]||key;
+  const manualCompanyRequired='support_dialog_company_required';
+  const manualCompanyText=key=>({
+    ru:{required:'Сначала выберите компанию в этом диалоге. Заполненные поля сохранены.',choose:'Выбрать компанию',back:'Вернуться к обращению'},
+    az:{required:'Əvvəlcə bu dialoqda şirkəti seçin. Doldurulmuş sahələr saxlanılıb.',choose:'Şirkəti seç',back:'Müraciətə qayıt'},
+    en:{required:'Choose a company in this dialogue first. Your changes are kept.',choose:'Choose company',back:'Return to case'}
+  }[i18n.language]||{})[key]||key;
   const manualCaseFlights=new Set();
   const canCreateManualCase=route=>!route?.lifecycle_enabled||(route.can_send===true&&route.lifecycle?.state==='accepted'&&String(route.lifecycle.operator_id)===String(member?.telegram_id)&&typeof route.lifecycle.id==='string'&&!!route.lifecycle.id&&Number.isSafeInteger(route.lifecycle.revision)&&route.lifecycle.revision>=0);
   function manualCaseKey(route){
-    const key='tenant.operator.manual-case.'+identity(member)+'.'+String(route.lead_id);
-    if(route.lifecycle?.id){
-      const previous=key+'.'+JSON.stringify([route.channel_id,route.conversation_id,route.lifecycle.id]);
-      try{if(sessionStorage.getItem(key)===null&&sessionStorage.getItem(previous)!==null)return previous;}catch{}
-    }
-    return key;
+    const legacy='tenant.operator.manual-case.'+identity(member)+'.'+String(route.lead_id);
+    const scoped=legacy+'.'+JSON.stringify([route.provider||'connect',route.channel_id,route.conversation_id,route.lifecycle?.id||null]);
+    try{
+      if(sessionStorage.getItem(scoped)!==null)return scoped;
+      // Recover pre-existing unresolved commands only after the exact payload
+      // proof below. New intents never use these lead-only keys.
+      const previous=route.lifecycle?.id&&legacy+'.'+JSON.stringify([route.channel_id,route.conversation_id,route.lifecycle.id]);
+      for(const key of [previous,legacy]){
+        const payload=key&&JSON.parse(sessionStorage.getItem(key)||'null')?.payload;
+        if(payload&&payload.channel_id===route.channel_id&&payload.conversation_id===route.conversation_id&&
+          (!payload.episode_id||payload.episode_id===route.lifecycle?.id))return key;
+      }
+    }catch{}
+    return scoped;
   }
   function hasPendingManualCase(route){
     try{return sessionStorage.getItem(manualCaseKey(route))!==null;}catch{return false;}
   }
   const canOpenManualCase=route=>canCreateManualCase(route)||hasPendingManualCase(route);
+  function openManualCaseCompany(route,same,restore){
+    if(!same()||!sameDialog(route,currentDialog)||!inDialogsView())return null;
+    const toggle=$('operatorCompanyPanelOpen');
+    if(!toggle?.isConnected||toggle.hidden||toggle.disabled)return null;
+    if(!$('operatorCompanyPanel')?.open)toggle.click();
+    const panel=$('operatorCompanyPanel'),header=panel?.querySelector('.operator-client-panel-header');
+    if(!panel?.open||!header)return null;
+    const back=document.createElement('button');back.type='button';back.textContent=manualCompanyText('back');
+    back.dataset.manualCaseCompanyBack='';header.append(back);
+    const close=$('operatorCompanyPanelClose');
+    const observer=new MutationObserver(()=>{if(!panel.open||!panel.isConnected)restore();});
+    observer.observe(panel,{attributes:true,attributeFilter:['open']});
+    back.onclick=()=>{close?.click();restore();};
+    $('operatorCompanyTab-main')?.click();
+    (panel.querySelector('#operatorDialogueCompanyPicker input:not([hidden])')||back).focus({preventScroll:true});
+    return ()=>{observer.disconnect();back.remove();};
+  }
   async function openManualCaseCreate(source,button,isCurrent,external=null){
     if(button.disabled||$('operatorCreateCaseModal')||!canCreateSupport()||!hasRight('dialogs')||!canOpenManualCase(source))return;
     button.disabled=true;
-    const owner=identity(member),key=external?JSON.stringify(['external-case',owner,source.channel_id,source.conversation_id,external.revision]):manualCaseKey(source);
-    const same=()=>owner===identity(member)&&canCreateSupport()&&hasRight('dialogs')&&isCurrent();
+    const owner=identity(member),version=epoch,key=external?JSON.stringify(['external-case',owner,source.provider,source.channel_id,source.conversation_id,external.revision]):manualCaseKey(source);
+    let invalidated=false,ownedModal=null;
+    const same=()=>!invalidated&&version===epoch&&owner===identity(member)&&canCreateSupport()&&hasRight('dialogs')&&isCurrent();
     try{
       let saved;try{saved=JSON.parse(sessionStorage.getItem(key)||'null');}catch{throw Error(manualCaseCopy('mismatch'));}
       let route={...source};
@@ -677,7 +709,7 @@
       if(!same())return;
       if(route.provider&&(external?!['tiktok','instagram'].includes(route.provider):route.provider!=='connect')||!route.channel_id||!route.conversation_id||String(route.lead_id)!==String(source.lead_id))throw Error(manualCaseCopy('mismatch'));
       if(saved&&(!saved.payload||String(saved.payload.expected_tenant_id)!==String(member.tenant_id)||String(saved.payload.expected_user_id)!==String(member.telegram_id)||String(saved.payload.lead_id)!==String(route.lead_id)||saved.payload.channel_id!==route.channel_id||saved.payload.conversation_id!==route.conversation_id))throw Error(manualCaseCopy('mismatch'));
-      const modal=document.createElement('div');modal.id='operatorCreateCaseModal';modal.className='operator-complete-modal';
+      const modal=ownedModal=document.createElement('div');modal.id='operatorCreateCaseModal';modal.className='operator-complete-modal';
       const card=document.createElement('section');card.className='operator-complete-card';card.setAttribute('role','dialog');card.setAttribute('aria-modal','true');card.setAttribute('aria-labelledby','operatorCreateCaseTitle');
       const title=document.createElement('h2');title.id='operatorCreateCaseTitle';title.textContent=t('createTicket');
       const form=document.createElement('form'),intro=document.createElement('p');intro.textContent=manualCaseCopy('intro');
@@ -698,11 +730,13 @@
         const option=document.createElement('option');option.value=value;option.textContent=caseCreationText(value);priority.append(option);
       }
       priorityLabel.append(priority);
-      const actions=document.createElement('div'),submit=document.createElement('button'),cancel=document.createElement('button');
+      const actions=document.createElement('div'),submit=document.createElement('button'),cancel=document.createElement('button'),chooseCompany=document.createElement('button');
       actions.className='operator-complete-actions';
       submit.type='submit';submit.className='primary';submit.textContent=t('createTicket');
       cancel.type='button';cancel.className='outline';cancel.textContent=manualCaseCopy('cancel');
-      actions.append(submit,cancel);form.append(intro,caseTitleLabel,descriptionLabel,requestLabel,priorityLabel,status,actions);
+      chooseCompany.type='button';chooseCompany.className='outline';chooseCompany.hidden=true;
+      chooseCompany.textContent=manualCompanyText('choose');
+      actions.append(submit,chooseCompany,cancel);form.append(intro,caseTitleLabel,descriptionLabel,requestLabel,priorityLabel,status,actions);
       card.append(title,form);modal.append(card);document.body.append(modal);
       const paintSaved=()=>{
         if(!saved)return;
@@ -715,16 +749,37 @@
         submit.textContent=manualCaseCopy('check');submit.disabled=manualCaseFlights.has(key);
         status.textContent=manualCaseCopy('pending');
       };paintSaved();
-      let posting=false;
+      let posting=false,companyNeeded=false,companyNavigation=null;
       for(const field of [caseTitle,description,employeeRequest]){
-        field.oninput=()=>{field.setCustomValidity('');status.textContent='';};
+        field.oninput=()=>{field.setCustomValidity('');if(!companyNeeded)status.textContent='';};
       }
-      const dispose=()=>{modal.remove();document.removeEventListener('keydown',onKey,true);for(const type of ['tenant-profile','tenant-auth-invalid','tenant-chat-close','tenant-view'])document.removeEventListener(type,onScope);};const onScope=()=>{if(!same())dispose();};
+      const scopes=['tenant-profile','tenant-auth-invalid','tenant-auth-pending','tenant-chat-render','tenant-chat-close','tenant-view'];
+      const leaveCompany=()=>{const stop=companyNavigation;companyNavigation=null;stop?.();};
+      const dispose=()=>{leaveCompany();modal.remove();document.removeEventListener('keydown',onKey,true);
+        for(const type of scopes)document.removeEventListener(type,onScope);};
+      const onScope=event=>{
+        if(['tenant-auth-invalid','tenant-auth-pending'].includes(event.type)||event.type==='tenant-view'&&event.detail?.view!=='dialogs')invalidated=true;
+        if(!same()){dispose();button.disabled=false;}
+      };
+      const restore=()=>{
+        if(!modal.isConnected||!modal.hidden)return;
+        leaveCompany();if(!same()){dispose();return;}
+        modal.hidden=false;modal.style.removeProperty('display');modal.inert=false;
+        chooseCompany.focus({preventScroll:true});
+      };
+      chooseCompany.onclick=()=>{
+        if(posting||!companyNeeded||!same())return;
+        modal.hidden=true;modal.style.display='none';modal.inert=true;
+        const stop=external?external.chooseCompany?.(restore,manualCompanyText('back')):openManualCaseCompany(route,same,restore);
+        if(typeof stop==='function')companyNavigation=stop;else restore();
+      };
       const close=()=>{if(posting)return;dispose();if(same()){button.disabled=false;button.focus();}};cancel.onclick=close;modal.onclick=event=>{if(event.target===modal)close();};
-      const onKey=event=>{if(!modal.isConnected)return;if(event.key==='Escape'){event.preventDefault();event.stopPropagation();close();}else if(event.key==='Tab'){const controls=[...card.querySelectorAll('button,input,select,textarea')].filter(node=>!node.disabled&&!node.hidden);if(!controls.length)return;const first=controls[0],last=controls.at(-1);if(event.shiftKey&&document.activeElement===first){event.preventDefault();last.focus();}else if(!event.shiftKey&&document.activeElement===last){event.preventDefault();first.focus();}else if(!card.contains(document.activeElement)){event.preventDefault();first.focus();}}};document.addEventListener('keydown',onKey,true);for(const type of ['tenant-profile','tenant-auth-invalid','tenant-chat-close','tenant-view'])document.addEventListener(type,onScope);
+      const onKey=event=>{if(!modal.isConnected||modal.hidden)return;if(event.key==='Escape'){event.preventDefault();event.stopPropagation();close();}else if(event.key==='Tab'){const controls=[...card.querySelectorAll('button,input,select,textarea')].filter(node=>!node.disabled&&!node.hidden);if(!controls.length)return;const first=controls[0],last=controls.at(-1);if(event.shiftKey&&document.activeElement===first){event.preventDefault();last.focus();}else if(!event.shiftKey&&document.activeElement===last){event.preventDefault();first.focus();}else if(!card.contains(document.activeElement)){event.preventDefault();first.focus();}}};document.addEventListener('keydown',onKey,true);for(const type of scopes)document.addEventListener(type,onScope);
       form.onsubmit=async event=>{
         event.preventDefault();if(posting||manualCaseFlights.has(key)||!same())return;
         if(!saved?.payload.description){
+          if(!external&&sameDialog(route,currentDialog)&&route.lifecycle?.id===currentDialog.lifecycle?.id&&
+            (currentDialog.lifecycle?.revision??0)>=(route.lifecycle?.revision??0))route={...route,...currentDialog};
           if(!canCreateManualCase(route))return;
           for(const [field,label] of [[caseTitle,'title'],[description,'description'],[employeeRequest,'employeeRequest']]){
             if(!field.value.trim()){field.setCustomValidity(caseCreationText(label));field.reportValidity();return;}
@@ -735,14 +790,15 @@
           const proposed={...saved,payload:{...base,...content}};
           try{sessionStorage.setItem(key,JSON.stringify(proposed));saved=proposed;}catch{status.textContent=manualCaseCopy('storage');return;}
         }
-        paintSaved();posting=true;manualCaseFlights.add(key);submit.disabled=true;cancel.disabled=true;
+        companyNeeded=false;chooseCompany.hidden=true;paintSaved();posting=true;manualCaseFlights.add(key);submit.disabled=true;cancel.disabled=true;
         try{
           const payload=saved.payload;
           if(external){
             await external.create('ticket',payload.request_id,{title:payload.title,description:payload.description,
               priority:payload.priority,next_steps:payload.employee_request});
-            sessionStorage.removeItem(key);dispose();document.dispatchEvent(new CustomEvent('tenant-support-changed'));
-            external.refresh();return;
+            sessionStorage.removeItem(key);dispose();
+            if(same()){document.dispatchEvent(new CustomEvent('tenant-support-changed'));external.refresh();}
+            return;
           }
           const {result:created}=await rawApi(endpoint+'support-tickets',{method:'POST',body:JSON.stringify(payload),
             signal:window.AbortSignal?.timeout?.(20000)});
@@ -767,20 +823,32 @@
         }catch(error){
           const rejected=[400,409,413,415].includes(error.status);
           if(rejected){sessionStorage.removeItem(key);saved=null;}
-          if(route.lifecycle_enabled&&error.status===409&&same()){
-            dispose();button.disabled=false;await openDialog(currentDialog||route,true);
-            if(owner===identity(member)&&sameDialog(route,currentDialog)&&$('operatorChatError'))$('operatorChatError').textContent=error.message;
-            return;
-          }
-          if(modal.isConnected){
+          if(modal.isConnected&&same()){
+            companyNeeded=error.status===409&&error.errorCode===manualCompanyRequired;
             if(rejected){caseTitle.disabled=false;description.disabled=false;employeeRequest.disabled=false;priority.disabled=false;submit.textContent=t('createTicket');}
-            status.textContent=rejected?error.message:error.message+' '+manualCaseCopy('pending');
+            const toggle=$('operatorCompanyPanelOpen');
+            chooseCompany.hidden=!(companyNeeded&&(external?typeof external.chooseCompany==='function':sameDialog(route,currentDialog)&&toggle?.isConnected&&!toggle.hidden&&!toggle.disabled));
+            status.textContent=companyNeeded?manualCompanyText('required'):rejected?error.message:error.message+' '+manualCaseCopy('pending');
+          }
+          if(!companyNeeded&&!external&&route.lifecycle_enabled&&error.status===409&&same()){
+            // Keep editable fields on conflicts; only close after new
+            // authority proves this exact episode no longer belongs to us.
+            try{
+              const query=new URLSearchParams({provider:'connect',lead_id:route.lead_id,channel_id:route.channel_id,conversation_id:route.conversation_id});
+              const {dialog:fresh}=await api('dialogs/history?'+query);
+              if(same()&&sameDialog(route,fresh)){
+                if(fresh.lifecycle?.id!==route.lifecycle?.id||!canCreateManualCase(fresh)){
+                  dispose();button.disabled=false;await openDialog(fresh,true);
+                  if(owner===identity(member)&&sameDialog(route,currentDialog)&&$('operatorChatError'))$('operatorChatError').textContent=error.message;
+                }else route={...route,...fresh};
+              }
+            }catch{}
           }
         }finally{posting=false;manualCaseFlights.delete(key);if(modal.isConnected){submit.disabled=false;cancel.disabled=false;if(!card.contains(document.activeElement))cancel.focus();}}
       };
       (saved?cancel:caseTitle).focus();
     }catch(error){if(same()){const status=$('operatorChatError')||$('supportNotice');if(status)status.textContent=error.message;button.disabled=false;}}
-    finally{if(!same()){$('operatorCreateCaseModal')?.remove();button.disabled=false;}}
+    finally{if(!same()){ownedModal?.remove();button.disabled=false;}}
   }
 
   const lifecycleText=key=>({takeover:{ru:'Забрать себе',az:'Üzərimə götür',en:'Take over'},dismiss:{ru:'Риторический вопрос',az:'Ritorik sual',en:'Rhetorical question'},accept:{ru:'Принять диалог',az:'Dialoqu qəbul et',en:'Accept dialogue'},start:{ru:'Начать диалог',az:'Dialoqa başla',en:'Start dialogue'},close:{ru:'Завершить',az:'Tamamla',en:'Complete'},transfer:{ru:'Передать',az:'Ötür',en:'Transfer'},recipient:{ru:'Сотрудник',az:'Əməkdaş',en:'Employee'},episode:{ru:'Завершённое обращение',az:'Tamamlanmış müraciət',en:'Completed request'},cancel:{ru:'Отмена',az:'Ləğv et',en:'Cancel'},case:{ru:'Отправить в кейсы',az:'Hallara göndər',en:'Send to cases'},casePublished:{ru:'Кейс опубликован для назначенного агента.',az:'Hal təyin edilmiş agent üçün dərc edildi.',en:'Case published for the assigned agent.'},caseDone:{ru:'Черновик кейса создан. Публикации не было.',az:'Halın qaralaması yaradıldı. Dərc edilmədi.',en:'Case draft created. Nothing was published.'},caseBudget:{ru:'AI проверит выбранное обращение. Подтверждённое решение публикуется только для назначенного агента при наличии ваших прав; иначе сохраняется черновик с причиной. Используется действующий AI-бюджет, без дополнительного платного анализа вложений.',az:'AI seçilmiş müraciəti yoxlayacaq. Təsdiqlənmiş həll yalnız hüquqlarınız olduqda təyin edilmiş agent üçün dərc edilir, əks halda səbəbi ilə qaralama saxlanılır. Mövcud AI büdcəsi istifadə olunur; əlavələrə əlavə ödəniş yoxdur.',en:'AI checks only the selected completed request. Proven solutions publish to the assigned agent only with your existing permissions; otherwise a draft explains why. Uses the existing AI budget without additional paid attachment analysis.'},casePending:{ru:'Анализ ещё не завершён. Повторное нажатие проверит тот же запрос, без нового платного запуска.',az:'Təhlil hələ tamamlanmayıb. Təkrar klik eyni sorğunu yoxlayır, yeni ödənişli iş başlatmır.',en:'Analysis is not complete. Clicking again checks the same request without a new paid run.'},caseUnsuitable:{ru:'AI не нашёл материала, пригодного для обучения. Кейс не создан.',az:'AI təlim üçün uyğun material tapmadı. Hal yaradılmadı.',en:'AI found no suitable learning material. No case was created.'},caseFailed:{ru:'Черновик не создан. Новый платный запуск не выполнялся. Проверьте результат анализа в диагностике.',az:'Qaralama yaradılmadı. Yeni ödənişli iş başladılmadı. Təhlilin nəticəsini diaqnostikada yoxlayın.',en:'No draft was created. No new paid run was started. Review the analysis diagnostic.'},unavailable:{ru:'Диалог больше недоступен в вашей очереди.',az:'Dialoq artıq növbənizdə əlçatan deyil.',en:'Dialogue is no longer available in your queue.'},retry:{ru:'Повторить проверку',az:'Yenidən yoxla',en:'Check again'}}[key]?.[i18n.language]||key);
@@ -1454,7 +1522,7 @@
       error.status=response.status;
       error.keepRequest=payload.keep_request!==false;
       error.deliveryPhase=payload.delivery_phase;
-      error.errorCode=payload.error_code;
+      error.errorCode=payload.error_code||payload.code;
       throw error;
     }
     if(payload.cache_page?.read_window_ms){
@@ -5954,7 +6022,7 @@
     const listen=(type,fn,capture=false)=>{document.addEventListener(type,fn,capture);listeners.push(()=>document.removeEventListener(type,fn,capture));};
     listen('keydown',event=>{
       if(event.key!=='Escape'||(!card.open&&!companyPanel?.open)||event.defaultPrevented||
-         document.querySelector('#operatorLifecycleModal,#operatorCreateCaseModal,#nativeDealModal.show,dialog[open]:not(#operatorClientCard,#operatorCompanyPanel)'))return;
+         document.querySelector('#operatorLifecycleModal,#operatorCreateCaseModal:not([hidden]),#nativeDealModal.show,dialog[open]:not(#operatorClientCard,#operatorCompanyPanel)'))return;
       if(event.target.closest?.('[data-company-set-picker]')?.querySelector('#operatorCompanySetSearch:not([hidden])'))return;
       event.preventDefault();event.stopImmediatePropagation();
       if(card.open)close();else dismissCompany();

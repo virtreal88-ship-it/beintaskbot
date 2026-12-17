@@ -7,6 +7,7 @@ from tenant_crm_native_deal_api import _jsonable
 from tenant_crm_native_access import CRMAccessError
 from tenant_crm_native_tasks import NativeTaskAccessError
 from tenant_linear_policy import TenantLinearError
+from tenant_support_dialog_company import COMPANY_REQUIRED
 from tenant_external_dialog_route import verify
 from tenant_external_dialog_documents import operate
 from worker_crm_capacity import session_io,with_capacity_response
@@ -64,7 +65,8 @@ def handler(member,origin,logger):
                 result=await session_io.run(operate,profile,proof,{k:v for k,v in data.items() if k not in {'route','expected_tenant_id','expected_user_id'}})
             return web.json_response({'success':True,'result':_jsonable(result)},headers={'Cache-Control':'no-store'})
         except (TenantLinearError,CRMAccessError,NativeTaskAccessError) as error:
-            return web.json_response({'success':False,'error':str(error)},status=error.status,headers={'Cache-Control':'no-store'})
+            return web.json_response({'success':False,'error':str(error),
+                **({'error_code':COMPANY_REQUIRED,'code':COMPANY_REQUIRED} if str(error)==COMPANY_REQUIRED else {})},status=error.status,headers={'Cache-Control':'no-store'})
         except (ValueError,TypeError,KeyError):
             return web.json_response({'success':False,'error':'invalid_document_request'},status=400,headers={'Cache-Control':'no-store'})
         except Exception:

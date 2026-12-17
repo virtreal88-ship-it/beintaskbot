@@ -5,6 +5,7 @@ from aiohttp import web
 from worker_crm_capacity import CapacityUnavailable, WorkPool, record_read_io, session_io
 from tenant_ai_agents_api import _origin, _expected, _json_dumps
 from tenant_linear_policy import TenantLinearError
+from tenant_support_dialog_company import COMPANY_REQUIRED
 from tenant_support_inbox_store import listing, list_dialog_cases, detail, create, update, delete, complete, attach_case_media, available_case_media, attach_case_messages, available_case_messages
 from tenant_support_inbox_summary import regenerate
 
@@ -132,7 +133,12 @@ def handler(member_from_request, origin, logger, resource):
                     from tenant_operator_copilot import format_saved_case_description
                     result=await description_io.run(format_saved_case_description,profile,request.match_info['ticket_id'],payload)
                 elif resource=='tickets' and request.method=='POST':
-                    result = await asyncio.to_thread(create,profile,payload)
+                    # Only manual dialogue submissions use the company fence.
+                    # Keep the legacy shared call for customer/deal and route-less input.
+                    manual_dialog = not {'from_customer','from_deal'}.intersection(payload) and bool(
+                        {'channel_id','conversation_id','lead_id'}.intersection(payload))
+                    result = await asyncio.to_thread(create,profile,payload,
+                        **({'require_dialog_company':True} if manual_dialog else {}))
                 elif resource=='ticket_developer_link' and request.method=='POST':
                     from tenant_support_case_developer import link
                     result=await asyncio.to_thread(link,profile,request.match_info['ticket_id'],payload)
@@ -167,6 +173,7 @@ def handler(member_from_request, origin, logger, resource):
         except TenantLinearError as error:
             scoped_denial = scope_verified and error.status == 403 and resource in {'ticket_description', 'tickets'}
             return web.json_response({'success':False,'error':str(error),
+                **({'error_code':COMPANY_REQUIRED,'code':COMPANY_REQUIRED} if str(error)==COMPANY_REQUIRED else {}),
                 **({'scope_verified':True} if scoped_denial else {})},status=error.status,headers=headers)
         except (TypeError,ValueError,KeyError):
             return web.json_response({'success':False,'error':'Некорректный запрос.'},status=400,headers=headers)

@@ -411,6 +411,9 @@ def operate(profile,proof,data,*,zernio=False):
                     if str(replay['route_id'])!=route_id or replay['input_hash']!=digest:raise TenantLinearError('request_id_conflict',409)
                     result={'id':str(replay['document_id']),'kind':replay['kind'],'created':False}
                 else:
+                    if kind=='ticket':
+                        from tenant_support_dialog_company import require_external
+                        require_external(cur,tenant,current,proof,route_id)
                     row=_create(conn,cur,tenant,actor,current,kind,fields,request_id,route_id,proof)
                     document_id=str(row['id'])
                     _link(cur,tenant,actor,route_id,(kind,document_id),explicit_refs)
