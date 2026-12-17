@@ -9,7 +9,7 @@
   <link rel="apple-touch-icon" href="/app/apple-touch-icon.png?v=beinone">
   <meta name="apple-mobile-web-app-title" content="BeinOne">
   <title>BeinOne</title>
-  <link rel="preload" as="script" fetchpriority="high" href="/assets/tenant-request-coordinator.js?v=profile-focus-1">
+  <link rel="preload" as="script" fetchpriority="high" href="/assets/tenant-request-coordinator.js">
   <link rel="preload" as="script" fetchpriority="high" href="/assets/tenant-dialog-online-cache.js">
   <link rel="preload" as="script" fetchpriority="high" href="/assets/tenant-operator-dialogs.js">
   <script>
@@ -98,7 +98,7 @@
     @keyframes crm-deal-spin{to{transform:rotate(360deg)}}
     @media(prefers-reduced-motion:reduce){.crm-deal-spinner{animation:none}}
   </style>
-  <link rel="modulepreload" href="/assets/tenant-chakra-ui.js?v=profile-quick-actions-2">
+  <link rel="modulepreload" href="/assets/tenant-chakra-ui.js">
   <script src="/assets/tenant-search-inputs.js"></script>
   <link rel="stylesheet" href="/assets/tenant-agent-library.css">
   <link rel="stylesheet" href="/assets/tenant-ai-testing.css">
@@ -403,7 +403,7 @@ main { --crm-table-gutter-savings: clamp(6px, 2vw, 26px); }
 </div>
 <script data-app-startup>
 (() => {
-  const uiModulePath = '/assets/tenant-chakra-ui.js?v=profile-quick-actions-2';
+  const uiModulePath = '/assets/tenant-chakra-ui.js';
   const root = document.documentElement;
   const status = document.getElementById('appStartupStatus');
   const retry = document.getElementById('appStartupRetry');
@@ -689,8 +689,8 @@ body[data-app-ui=kwid] .app-avatar-button{position:relative;border-radius:50%}
 <script src="/assets/tenant-operator-i18n.js"></script>
 <script src="/assets/tenant-crm-save-receipt.js"></script>
 <script src="/assets/tenant-crm-sync-history.js"></script>
-<script src="/assets/tenant-request-coordinator.js?v=profile-focus-1"></script>
-<script src="/assets/tenant-view-demand.js?v=independent-profile-notices-1"></script>
+<script src="/assets/tenant-request-coordinator.js"></script>
+<script src="/assets/tenant-view-demand.js"></script>
 <script>
 (()=>{
   const startupQuery=new URLSearchParams(location.search),nativeDraftRequested=startupQuery.get('native_deal_draft')==='1';
@@ -3189,7 +3189,7 @@ body[data-app-ui=kwid] .app-avatar-button{position:relative;border-radius:50%}
 <script src="/assets/tenant-customer-voice-store.js?v=2"></script>
 <script src="/assets/tenant-customer-voice-ui.js?v=5"></script>
 <script src="/assets/tenant-browser-calls.js"></script>
-<script src="/assets/tenant-call-sources.js?v=company-settings-4"></script>
+<script src="/assets/tenant-call-sources.js"></script>
 <script src="/assets/tenant-dialog-composer.js?v=3"></script>
 <script src="/assets/tenant-dialog-quick-replies.js"></script>
 <script src="/assets/tenant-dialog-reply-templates.js"></script>
@@ -3204,7 +3204,7 @@ body[data-app-ui=kwid] .app-avatar-button{position:relative;border-radius:50%}
 <script src="/assets/tenant-owner-asr-comparison.js"></script>
 <script src="/assets/tenant-saved-only-copilot.js"></script>
 <script src="/assets/tenant-case-chat-media.js"></script>
-<script src="/assets/tenant-summary-language.js?v=profile-language-cards-4"></script>
+<script src="/assets/tenant-summary-language.js"></script>
 <script src="/assets/tenant-support-inbox.js"></script>
 <script src="/assets/tenant-knowledge-campaigns.js"></script>
 <script src="/assets/tenant-knowledge-candidates.js"></script>
@@ -3223,13 +3223,13 @@ body[data-app-ui=kwid] .app-avatar-button{position:relative;border-radius:50%}
 <script src="/assets/tenant-task-completion.js"></script>
 <script src="/assets/tenant-deal-completion.js"></script>
 <script src="/assets/tenant-diagnostics.js"></script>
-<script src="/assets/tenant-push.js?v=matrix-push-toggle-1"></script>
-<script src="/assets/tenant-workspace.js?v=profile-quick-actions-3"></script>
+<script src="/assets/tenant-push.js"></script>
+<script src="/assets/tenant-workspace.js"></script>
 <script src="/assets/tenant-profile-work-status.js"></script>
  <script src="/assets/tenant-members-ui.js"></script>
 <script src="/assets/tenant-dialog-source-members.js"></script>
-<script src="/assets/tenant-telegram-binding.js?v=compact-connect-1"></script>
-<script type="module" src="/assets/tenant-chakra-ui.js?v=profile-quick-actions-2"></script>
+<script src="/assets/tenant-telegram-binding.js"></script>
+<script type="module" src="/assets/tenant-chakra-ui.js"></script>
 <script src="/assets/tenant-pwa.js"></script>
 <script src="/assets/tenant-horizontal-scroll.js"></script>
 <script src="/assets/tenant-mobile-crm-toolbar.js"></script>

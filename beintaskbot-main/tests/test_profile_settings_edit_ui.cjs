@@ -4,7 +4,7 @@ const {JSDOM}=require('../.support-test-deps/node_modules/jsdom');
 const base=path.resolve(__dirname,'../docs');
 const read=name=>fs.readFileSync(path.join(base,name),'utf8');
 const settle=async()=>{for(let i=0;i<9;i++)await new Promise(resolve=>setImmediate(resolve));};
-const d=new JSDOM(read('tenant-app.html'),{url:'https://fixture.invalid/app?view=profile',runScripts:'outside-only',pretendToBeVisual:true});
+const d=new JSDOM(read('tenant-app.html'),{url:'https://fixture.invalid/app?view=profile&profileSection=notifications',runScripts:'outside-only',pretendToBeVisual:true});
 const {window:w}=d,doc=w.document;
 const profile={member:{tenant_id:'test-only',telegram_id:11,role:'owner',active:true},capabilities:{modules:{settings:true}}};
 w.Headers=Headers;

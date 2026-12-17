@@ -238,7 +238,7 @@
   const settingsLanguage=()=>settingsCopy[window.tenantI18n?.language||document.documentElement.lang]||settingsCopy.az;
   const initialSection=new URL(location.href).searchParams.get('profileSection');
   let desiredSection=groups.includes(initialSection)?initialSection:(location.hash==='#workflowPanel'?'workflow':null);
-  let section=desiredSection||'notifications';
+  let section=desiredSection||'companies';
   function rememberSection(next){
     desiredSection=next;
     if(!profileView?.classList.contains('active'))return;
