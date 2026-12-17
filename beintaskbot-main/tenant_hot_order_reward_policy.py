@@ -1,5 +1,6 @@
 """Fixed per-service AZN rewards; absent/zero means no automatic accrual."""
 from decimal import Decimal, InvalidOperation
+import re
 
 
 def reward_amount(value: object = '0.00') -> int:
@@ -12,6 +13,34 @@ def reward_amount(value: object = '0.00') -> int:
         return int(amount * 100)
     except (InvalidOperation, ValueError, OverflowError):
         raise ValueError('Xidmət haqqı sıfır və ya müsbət AZN məbləği olmalıdır (iki qəpik rəqəmi).') from None
+
+
+def installation_amount(value: object) -> int:
+    if not isinstance(value, str) or re.fullmatch(r'[0-9]{1,9}(?:\.[0-9]{1,2})?', value) is None:
+        raise ValueError('Montaj haqqını AZN ilə yazın, məsələn 25.00.')
+    return reward_amount(value)
+
+
+MAX_REWARD_MINOR = 99_999_999_999
+
+
+def delivery_reward_minor(value: object) -> int | None:
+    if value is None or value == '':
+        return None
+    if not isinstance(value, str) or re.fullmatch(r'[0-9]{1,9}(?:\.[0-9]{1,2})?', value) is None:
+        raise ValueError('Çatdırılma haqqını AZN ilə yazın, məsələn 25.00.')
+    return reward_amount(value)
+
+
+def combined_reward_minor(base: int, delivery: int | None) -> int:
+    total = base + (delivery or 0)
+    if not 0 <= total <= MAX_REWARD_MINOR:
+        raise ValueError('Xidmət və çatdırılma haqqının cəmi icazə verilən həddi keçir.')
+    return total
+
+
+def format_reward(minor: int) -> str:
+    return format(Decimal(minor) / 100, '.2f')
 
 
 def service_reward(settings: dict, service_id: str) -> int:

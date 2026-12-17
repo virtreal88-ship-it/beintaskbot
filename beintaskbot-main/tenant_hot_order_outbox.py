@@ -12,7 +12,8 @@ def eligible(profile: dict, order: dict, channel: str, event: str = EVENT, targe
     policy = TenantPolicy(profile)
     hot = HotOrderPolicy(policy)
     authorized = hot.can_claim(order) if event==EVENT else (
-        hot.can_review(order) if event=='hot_order_completion_requested' else
+        hot.can_review(order) and (target is None or target==profile.get('telegram_id'))
+        if event=='hot_order_completion_requested' else
         event=='hot_order_completion_decided' and target==profile.get('telegram_id')
         and order.get('status') in {'claimed','completed'} and hot.can_view(order))
     return (profile.get('tenant_status') in {'active','onboarding','ready_for_integration'}
@@ -21,7 +22,7 @@ def eligible(profile: dict, order: dict, channel: str, event: str = EVENT, targe
 
 
 def profiles(cur, tenant: str, *, after: int = 0, recipient: int | None = None) -> list[dict]:
-    cur.execute('''SELECT m.*,t.status AS tenant_status,t.modules,t.notification_rules
+    cur.execute('''SELECT m.*,t.status AS tenant_status,t.modules,t.notification_rules,t.owner_telegram_id AS company_owner_id
         FROM saas_tenant_members m JOIN saas_tenants t ON t.id=m.tenant_id
         WHERE m.tenant_id=%s::uuid AND m.active=TRUE AND m.telegram_id>%s
           AND (%s::bigint IS NULL OR m.telegram_id=%s::bigint)
@@ -35,15 +36,19 @@ def expand_events() -> int:
     with _connect() as conn:
         ensure_hot_order_schema(conn)
         with conn.cursor() as cur:
-            cur.execute('''SELECT e.*,o.status,o.service_id,o.claimed_by,o.responsible_id,o.updated_at AS current_version
+            cur.execute('''SELECT e.*,o.status,o.service_id,o.claimed_by,o.responsible_id,(o.installation_rates IS NOT NULL) AS piecework,o.delivery_reward_minor IS NOT NULL AS has_delivery,o.compensation_v2,o.updated_at AS current_version
                 FROM saas_hot_order_events e JOIN saas_hot_orders o ON o.tenant_id=e.tenant_id AND o.id=e.order_id
                 WHERE e.expanded=FALSE ORDER BY e.created_at LIMIT 10 FOR UPDATE OF e SKIP LOCKED''')
             events = cur.fetchall()
             for event in events:
                 tenant = str(event['tenant_id'])
                 order = {'tenant_id':tenant,'status':event['status'],'service_id':event['service_id'],
-                         'claimed_by':event.get('claimed_by'),'responsible_id':event.get('responsible_id')}
-                candidates = profiles(cur,tenant,after=event['recipient_cursor']) if (
+                         'claimed_by':event.get('claimed_by'),'responsible_id':event.get('responsible_id'),
+                         'installation_rates':{} if event.get('piecework') else None,
+                         'delivery_reward_minor':0 if event.get('has_delivery') else None,
+                         'compensation_v2':event.get('compensation_v2')}
+                recipient = event.get('target_recipient') if event.get('event')=='hot_order_completion_requested' else None
+                candidates = profiles(cur,tenant,after=event['recipient_cursor'],recipient=recipient) if (
                     event['current_version']==event['order_version']) else []
                 for profile in candidates:
                     user = profile['telegram_id']
@@ -77,7 +82,7 @@ def claim_delivery(channel: str) -> dict | None:
         with conn.cursor() as cur:
             cur.execute('''UPDATE saas_hot_order_deliveries SET status='unknown',updated_at=now()
                 WHERE channel=%s AND status='sending' AND updated_at<now()-interval '5 minutes' ''',(channel,))
-            cur.execute('''SELECT d.*,e.order_version,e.event,e.target_recipient,o.claimed_by,o.responsible_id,o.status AS order_status,o.service_id,o.updated_at AS current_version,
+            cur.execute('''SELECT d.*,e.order_version,e.event,e.target_recipient,o.claimed_by,o.responsible_id,o.status AS order_status,o.service_id,(o.installation_rates IS NOT NULL) AS piecework,o.delivery_reward_minor IS NOT NULL AS has_delivery,o.compensation_v2,o.updated_at AS current_version,
                 p.subscription,p.owner_telegram_id,b.active AS device_active
                 FROM saas_hot_order_deliveries d
                 JOIN saas_hot_order_events e ON e.tenant_id=d.tenant_id AND e.id=d.event_id
@@ -93,7 +98,10 @@ def claim_delivery(channel: str) -> dict | None:
                 return None
             tenant = str(item['tenant_id'])
             order = {'tenant_id':tenant,'status':item['order_status'],'service_id':item['service_id'],
-                     'claimed_by':item.get('claimed_by'),'responsible_id':item.get('responsible_id')}
+                     'claimed_by':item.get('claimed_by'),'responsible_id':item.get('responsible_id'),
+                     'installation_rates':{} if item.get('piecework') else None,
+                     'delivery_reward_minor':0 if item.get('has_delivery') else None,
+                     'compensation_v2':item.get('compensation_v2')}
             candidates = profiles(cur,tenant,recipient=item['recipient_id'])
             allowed = bool(candidates and item['current_version']==item['order_version'] and eligible(candidates[0],order,channel,item.get('event',EVENT),item.get('target_recipient')))
             if channel=='push':

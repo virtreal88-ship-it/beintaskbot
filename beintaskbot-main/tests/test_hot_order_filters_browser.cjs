@@ -34,6 +34,14 @@ function installOrders(){
   if(String(body?.expected_user_id??query.expected_user_id)!==user)return json({error:'Wrong context'},409);
   if(body?.action==='save_preferences'){const {status,mine}=body;if(status)state.prefs[user].status=status;
     if(typeof mine==='boolean')state.prefs[user].mine=mine;return json({preferences:state.prefs[user]});}
+  if(body?.action==='reopen'){
+    if(state.stage!=='cancelled'||body.order_id!==cancelled||body.expected_updated_at!==version)return json({error:'Invalid reopen'},409);
+    state.stage='claimed';return json({order:make(cancelled)});
+  }
+  if(relation==='detail'){
+    const order=make(query.order_id);
+    return json({order,editable:order.status==='claimed',contact:{label:'Synthetic contact',id:'contact-1',phone:'12345'}});
+  }
   if(relation==='preferences')return json({preferences:state.prefs[user]});
   if(state.rejectList&&!relation)return json({error:'Denied'},403);
   if(state.held&&query.status==='open'){
@@ -160,6 +168,24 @@ function installOrders(){
    await filter.selectOption('cancelled');
    await rows.locator('.hot-order-title').filter({hasText:'Cancelled fixture'}).waitFor();
    assert.equal(await rows.locator('[data-new-company-badge], [data-order-deadline]').count(),0);
+   await rows.locator('.hot-order-title').filter({hasText:'Cancelled fixture'}).click();
+   const card=page.locator('#hotOrderCard');
+   const state=card.getByRole('combobox',{name:'Статус'});
+   await state.locator('option[value=reopen]').waitFor({state:'attached'});
+   assert.equal(await state.locator('option[value=reopen]').textContent(),'В работе');
+   assert.ok(await card.getByRole('combobox',{name:'Ответственный'}).isDisabled());
+   await state.selectOption('reopen');
+   await card.locator('[data-crm-header-save]').click();
+   await state.locator('option[value=""]').filter({hasText:'В работе'}).waitFor({state:'attached'});
+   assert.equal(await state.locator('option[value=reopen]').count(),0);
+   assert.ok(await card.getByRole('combobox',{name:'Ответственный'}).isDisabled());
+   const sent=await page.evaluate(()=>ordersFixture.requests.flatMap(r=>r.body?.action==='reopen'?[r.body]:[]));
+   assert.equal(sent.length,1);assert.equal(String(sent[0].expected_user_id),'20');
+   assert.equal(sent[0].expected_updated_at,'2026-12-15T19:00:00+00:00');
+   assert.equal('responsible_id' in sent[0],false);
+   await card.locator('[data-crm-header-close]').click();
+   console.log('PASS reopen through Orders card, locked executor, viewport '+width);
+
    await mine.click();await page.waitForFunction(()=>ordersFixture.prefs[20].mine===true);
    await page.evaluate(()=>{ordersFixture.held=true;});
    await filter.selectOption('open');await page.waitForFunction(()=>ordersFixture.captured===true);
@@ -174,7 +200,7 @@ function installOrders(){
    await page.evaluate(()=>ordersFixture.releases.open());
    assert.doesNotMatch(await rows.textContent(),/STALE ORDERS/);
    const posts=await page.evaluate(()=>ordersFixture.requests.flatMap(r=>r.body?[r.body]:[]));
-   assert.ok(posts.length>0&&posts.every(p=>p.action==='save_preferences'));
+   assert.ok(posts.length>0&&posts.every(p=>['save_preferences','reopen'].includes(p.action)));
    assert.ok(posts.every(p=>!Object.hasOwn(p,'status')||!Object.hasOwn(p,'mine')));
    await filter.selectOption('active');
    await page.evaluate(()=>{ordersFixture.rejectList=true;});await page.locator('#hotOrderRefresh').click();

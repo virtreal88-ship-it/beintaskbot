@@ -2,22 +2,22 @@
 (() => {
   const copy=()=>({
     ru:{order:'Заказ',create:'Новый заказ',retry:'Проверить сохранение',main:'Данные заказа',contact:'Клиент',company:'Компания',deal:'Сделка',dialog:'Диалог',complete:'Выполнено',
-      price:'Цена заказа',reward:'Вознаграждение',description:'Описание',responsible:'Ответственный',unassigned:'Не назначен',chooseService:'Выбрать услугу',products:'Товары',due:'Дата исполнения',claim:'Взять в работу',claimUnavailable:'Для принятия заказа нужны право на услугу и доступ к назначению.',cancelOrder:'Отменить заказ',deleteOrder:'Удалить',deleteConfirm:'Удалить заказ из списка? История и начисления сохранятся.',openDeal:'Открыть сделку',commands:'Действия заказа',
-      normal:'Обычный',urgent:'Срочный',phone:'Телефон',address:'Адрес',service:'Услуга',status:'Статус',
+      price:'Цена заказа',reward:'Вознаграждение',description:'Описание',responsible:'Ответственный',unassigned:'Не назначен',chooseService:'Выбрать услугу',products:'Товары',due:'Дата исполнения',claim:'Взять в работу',claimUnavailable:'Для принятия заказа нужны право на услугу и доступ к назначению.',cancelOrder:'Отменить заказ',reopenConfirm:'Вернуть заказ в работу?',deleteOrder:'Удалить',deleteConfirm:'Удалить заказ из списка? История и начисления сохранятся.',openDeal:'Открыть сделку',commands:'Действия заказа',
+      normal:'Обычный',urgent:'Срочный',phone:'Телефон',location:'Доставка',locationNone:'Не выбрана',address:'Улица, дом',service:'Услуга',status:'Статус',
       open:'Открыт',claimed:'В работе',submitted:'На согласовании',completed:'Завершён',cancelled:'Отменён',
       search:'Найти',attach:'Прикрепить',remove:'Убрать',none:'Нет связанной записи',noDialogs:'Нет доступных диалогов',
       choose:'Выберите запись',required:'Прикрепите клиента или компанию из CRM.',
       save:'Сохранить',cancel:'Отмена',close:'Закрыть',loading:'Загрузка…',error:'Не удалось получить данные.'},
     az:{order:'Sifariş',create:'Yeni sifariş',retry:'Eyni sorğunu yoxla',main:'Sifariş məlumatları',contact:'Müştəri',company:'Şirkət',deal:'Sövdələşmə',dialog:'Dialoq',complete:'Tamamlandı',
-      price:'Sifarişin qiyməti',reward:'Mükafat',description:'Təsvir',responsible:'Məsul şəxs',unassigned:'Təyin edilməyib',chooseService:'Xidmət seçin',products:'Məhsullar',due:'İcra tarixi',claim:'İşə götür',claimUnavailable:'Sifarişi qəbul etmək üçün xidmət və təyinat üzrə icazəniz olmalıdır.',cancelOrder:'Sifarişi ləğv et',deleteOrder:'Sil',deleteConfirm:'Sifariş siyahıdan silinsin? Tarixçə və hesablanmış məbləğlər saxlanacaq.',openDeal:'Sövdələşməni aç',commands:'Sifariş əməliyyatları',
-      normal:'Normal',urgent:'Təcili',phone:'Telefon',address:'Ünvan',service:'Xidmət',status:'Status',
+      price:'Sifarişin qiyməti',reward:'Mükafat',description:'Təsvir',responsible:'Məsul şəxs',unassigned:'Təyin edilməyib',chooseService:'Xidmət seçin',products:'Məhsullar',due:'İcra tarixi',claim:'İşə götür',claimUnavailable:'Sifarişi qəbul etmək üçün xidmət və təyinat üzrə icazəniz olmalıdır.',cancelOrder:'Sifarişi ləğv et',reopenConfirm:'Sifariş yenidən icraya qaytarılsın?',deleteOrder:'Sil',deleteConfirm:'Sifariş siyahıdan silinsin? Tarixçə və hesablanmış məbləğlər saxlanacaq.',openDeal:'Sövdələşməni aç',commands:'Sifariş əməliyyatları',
+      normal:'Normal',urgent:'Təcili',phone:'Telefon',location:'Çatdırılma',locationNone:'Seçilməyib',address:'Küçə, ev',service:'Xidmət',status:'Status',
       open:'Açıq',claimed:'İcradadır',submitted:'Təsdiq gözləyir',completed:'Tamamlanıb',cancelled:'Ləğv edilib',
       search:'Axtar',attach:'Bağla',remove:'Ayır',none:'Bağlı qeyd yoxdur',noDialogs:'Əlçatan dialoq yoxdur',
       choose:'Qeyd seçin',required:'CRM-dən müştəri və ya şirkət seçin.',
       save:'Saxla',cancel:'Ləğv et',close:'Bağla',loading:'Yüklənir…',error:'Məlumat alınmadı.'},
     en:{order:'Order',create:'New order',retry:'Check previous save',main:'Order details',contact:'Customer',company:'Company',deal:'Deal',dialog:'Conversation',complete:'Complete',
-      price:'Order price',reward:'Reward',description:'Description',responsible:'Responsible',unassigned:'Unassigned',chooseService:'Select a service',products:'Products',due:'Due date',claim:'Take in progress',claimUnavailable:'Taking this order requires permission for the service and assignment.',cancelOrder:'Cancel order',deleteOrder:'Delete',deleteConfirm:'Delete the order from the list? History and recorded credits will be kept.',openDeal:'Open deal',commands:'Order actions',
-      normal:'Normal',urgent:'Urgent',phone:'Phone',address:'Address',service:'Service',status:'Status',
+      price:'Order price',reward:'Reward',description:'Description',responsible:'Responsible',unassigned:'Unassigned',chooseService:'Select a service',products:'Products',due:'Due date',claim:'Take in progress',claimUnavailable:'Taking this order requires permission for the service and assignment.',cancelOrder:'Cancel order',reopenConfirm:'Return this order to in progress?',deleteOrder:'Delete',deleteConfirm:'Delete the order from the list? History and recorded credits will be kept.',openDeal:'Open deal',commands:'Order actions',
+      normal:'Normal',urgent:'Urgent',phone:'Phone',location:'Delivery',locationNone:'Not selected',address:'Street and building',service:'Service',status:'Status',
       open:'Open',claimed:'In progress',submitted:'Pending approval',completed:'Completed',cancelled:'Cancelled',
       search:'Find',attach:'Link',remove:'Remove',none:'No linked record',noDialogs:'No accessible conversations',
       choose:'Select a record',required:'Link a CRM contact or company.',save:'Save',
@@ -552,19 +552,20 @@
     }
     async function doAction(action,order,syncActions){
       if(!alive()||saving||!order.actions?.[action])return;
-      if(action!=='claim'&&!confirm(action==='delete'?c.deleteConfirm:c.cancelOrder+'?'))return;
+      if(action!=='claim'&&!confirm(action==='delete'?c.deleteConfirm:action==='reopen'?c.reopenConfirm:c.cancelOrder+'?'))return;
       saving=true;menu.open=false;syncActions();
+      let resynced=false;
       try{
-        const result=await request(endpoint,{...fields,action,order_id:id});
+        const result=await request(endpoint,{...fields,action,order_id:id,...(action==='reopen'?{expected_updated_at:order.updated_at}:{})});
         if(!alive())return;
-        const applied=action==='delete'?result.order?.deleted:result.order?.status===(action==='claim'?'claimed':'cancelled');
+        const applied=action==='delete'?result.order?.deleted:result.order?.status===(['claim','reopen'].includes(action)?'claimed':'cancelled');
         if(!applied||result.order.id!==id)throw Error(c.error);
         options.changed();
         saving=false;
         if(action==='delete')close();
-        else await load();
+        else {await load();resynced=true;}
       }catch(error){if(alive())status.textContent=error.message;}
-      finally{if(alive()){saving=false;syncActions();}}
+      finally{if(alive()){saving=false;if(!resynced)syncActions();}}
     }
     function renderEditor(order){
       heading.querySelector('[data-new-company-badge]')?.remove();
@@ -574,10 +575,28 @@
       const state=order.status||'open';
       statusSelect.replaceChildren(new Option(c[state]||state,''));
       if(!creation&&order.actions?.cancel)statusSelect.append(new Option(c.cancelled,'cancel'));
+      if(!creation&&order.actions?.reopen)statusSelect.append(new Option(c.claimed,'reopen'));
       statusSelect.onchange=()=>syncActions();
-      reward.hidden=creation&&order.reward_amount==null;
+      const installerView=order.installation_stage!=null;
+      const amount=installerView?order.installation_amount:order.reward_amount;
+      reward.hidden=amount==null;
+      const stageLabels=({
+        ru:{installation:'Установка',project:'Ведение проекта',result:'Результат установки',rate:'Сумма мастера'},
+        az:{installation:'Quraşdırma',project:'Layihənin idarə edilməsi',result:'Quraşdırmanın nəticəsi',rate:'Ustanın haqqı'},
+        en:{installation:'Installation',project:'Project work',result:'Installation outcome',rate:'Installer amount'}
+      })[window.tenantI18n?.language||'az'];
       const rewardAmount=new Intl.NumberFormat(window.tenantI18n?.language||'az',{maximumFractionDigits:2});
-      reward.textContent=c.reward+' '+rewardAmount.format(Number(order.reward_amount||0))+' ₼';
+      const pricing=window.tenantHotOrderReward;
+      const savedReward=pricing?.contract(order);
+      const paidInstallation=order.installation_stage==='project';
+      if(savedReward&&order.total_reward_amount!=null&&(!installerView||amount!=null)){
+        reward.hidden=false;
+        reward.textContent=pricing.copy().total+': '+pricing.money(order.total_reward_amount);
+      }else reward.textContent=(installerView?stageLabels?.rate||c.reward:c.reward)+' '+rewardAmount.format(Number(amount||0))+' ₼';
+      const rewardDetails=node('p',undefined,'sub');
+      rewardDetails.dataset.orderRewardBreakdown='';
+      rewardDetails.setAttribute('aria-live','polite');
+      rewardDetails.hidden=true;
       save.disabled=true;
       relations=createFields({fields,current:alive,initial:{...detail,price:order.price??detail.deal?.budget},
         locked:!editable||!!pending,dealLocked:detail.has_deal,onRelated:related,onChange:()=>syncActions()});
@@ -633,14 +652,26 @@
           assignee.disabled=false;
         }).catch(error=>{if(alive()&&form.isConnected)status.textContent=error.message;});
       }
+      const locations=options.capabilities?.hot_orders?.locations;
+      const currentLocation=order.location?.id||order.location_id||'';
+      const location=node('select');
+      location.name='location_id';location.setAttribute('aria-label',c.location);
+      location.append(new Option(c.locationNone,''));
+      for(const option of (Array.isArray(locations)?locations:[]))
+        location.append(new Option(option.id===currentLocation&&order.location?.name?order.location.name:option.name,option.id));
+      if(currentLocation&&!Array.from(location.options).some(option=>option.value===currentLocation))
+        location.append(new Option(order.location?.name||currentLocation,currentLocation));
+      location.value=currentLocation;
+      location.disabled=!editable||!!pending||!Array.isArray(locations)||(!locations.length&&!currentLocation);
+      if(editable&&Array.isArray(locations)&&(locations.length||currentLocation))values.location_id=location;
       relations.root.replaceChildren(contactField,companyField,field(c.phone,phone),field(c.responsible,assignee),
-        dealField,inputField('address',500),relations.priceLabel,inputField('due_date',10));
+        dealField,field(c.location,location),relations.priceLabel,inputField('due_date',10));
       menuItems.replaceChildren();
       if(detail.deal)menuItems.append(button(c.openDeal,()=>related('deal',detail.deal)));
       for(const [action,label] of [['delete',c.deleteOrder]])if(order.actions?.[action])
         menuItems.append(button(label,()=>{if(!isDirty())void doAction(action,order,syncActions);}));
       menu.hidden=!menuItems.childElementCount;
-      form.append(relations.root,inputField('description',8000,true));
+      form.append(relations.root,rewardDetails,inputField('description',8000,true));
       if(noService){
         const help=node('p',creation.serviceHelp.hint,'sub');
         if(creation.serviceHelp.settings){
@@ -654,6 +685,13 @@
         }
         form.append(help);
       }
+      if(installerView&&stageLabels){
+        const project=node('div',undefined,'hot-text');
+        project.dataset.orderInstallationStage=order.installation_stage;
+        project.append(node('b',stageLabels[order.installation_stage]));
+        if(order.installation_result)project.append(node('p',stageLabels.result+': '+order.installation_result,'hot-text'));
+        form.append(project);
+      }
       if(order.result_text)form.append(node('p',order.result_text,'hot-text'));
       let completion,claim;
       if(!creation&&['open','claimed','completed'].includes(state)){
@@ -664,7 +702,10 @@
           if(!order.actions?.claim)claim.title=c.claimUnavailable;
           group.append(claim);
         }else{
-          completion=button(c.complete,()=>document.dispatchEvent(new CustomEvent('tenant-hot-order-command',{
+          const stageText=order.installation_stage==='project'
+            ? ({ru:'На финальное подтверждение',az:'Yekun təsdiqə göndər',en:'Submit for final approval'})[window.tenantI18n?.language||'az']
+            : c.complete;
+          completion=button(stageText||c.complete,()=>document.dispatchEvent(new CustomEvent('tenant-hot-order-command',{
             detail:{action:'complete',row:order}
           })));
           group.append(completion);
@@ -682,9 +723,27 @@
       function syncActions(){
         if(!form.isConnected)return;
         const dirty=snapshot()!==initial;
-        const cancelling=statusSelect.value==='cancel';
+        const cancelling=['cancel','reopen'].includes(statusSelect.value);
         const customer=relations.selected('contact');
         phone.value=customer?.phone??(customer&&customer.id===detail.contact?.id?order.phone||'':'');
+        if(pricing){
+          const option=(Array.isArray(locations)?locations:[]).find(item=>item.id===location.value);
+          const previewFee=option?.delivery_reward_amount;
+          const selectedService=creation?.services.find(item=>item.id===values.service_id?.value);
+          const previewInstallation=selectedService?.installation_rates!=null;
+          const previewBase=creation?(previewInstallation?selectedService.installation_rates[location.value]:selectedService?.reward_amount):amount;
+          let breakdown='';
+          if(creation&&previewFee!=null){
+            breakdown=pricing.line(previewBase,previewFee,pricing.sum(previewBase,previewFee),previewInstallation);
+          }else if(savedReward&&location.value!==currentLocation&&!paidInstallation){
+            breakdown=previewFee==null?pricing.copy().draft:
+              installerView?pricing.line(null,previewFee,null,true):pricing.line(amount,previewFee,pricing.sum(amount,previewFee));
+          }else if(savedReward){
+            breakdown=pricing.line(amount,order.delivery_reward_amount,installerView&&amount==null?null:order.total_reward_amount,installerView);
+          }
+          rewardDetails.textContent=breakdown;
+          rewardDetails.hidden=!breakdown;
+        }
         statusSelect.disabled=(!cancelling&&dirty)||!!pending||saving||statusSelect.options.length<2;
         for(const item of menuItems.querySelectorAll('button'))item.disabled=isDirty()||saving;
         save.hidden=!editable&&!cancelling;
@@ -700,13 +759,14 @@
       form.oninput=syncActions;form.onchange=syncActions;syncActions();
       form.onsubmit=async event=>{
         event.preventDefault();if(!alive()||save.disabled)return;
-        if(statusSelect.value==='cancel'){await doAction('cancel',order,syncActions);return;}
+        if(['cancel','reopen'].includes(statusSelect.value)){await doAction(statusSelect.value,order,syncActions);return;}
         if(!editable)return;
         if(!pending){
           const refs=relations.read();
           if(!creation&&refs.customerChanged&&!Object.keys(refs.customer).length){status.textContent=c.required;return;}
           const input=readValues();
           if(!creation&&input.responsible_id===currentAssignee)delete input.responsible_id;
+          if((creation&&!input.location_id)||(!creation&&input.location_id===currentLocation))delete input.location_id;
           const common={...fields,request_id:crypto.randomUUID(),...input};
           if(creation){
             pending={...common,action:'create',client_name:refs.label.slice(0,120),customer:refs.customer};

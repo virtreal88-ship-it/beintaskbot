@@ -7,8 +7,11 @@ from decimal import Decimal
 from uuid import uuid4
 
 from tenant_crm_native_access import scoped_sql
+from tenant_hot_order_catalog import remember_location
 from tenant_hot_order_schema import ensure_hot_order_schema
-from tenant_hot_orders import TenantHotOrderError, identity, public_row
+from tenant_hot_orders import (TenantHotOrderError, identity, public_row,
+                               location_delivery_reward, order_location_id, resolve_order_location)
+from tenant_hot_order_reward_policy import combined_reward_minor
 from tenant_dialog_crm_relations import related_dialogs_for_deal
 from tenant_order_deal_links import _linked, _order, current, insert_link, reference, require_deal
 from tenant_platform import _connect
@@ -66,6 +69,26 @@ def assignees(profile, order_id=None):
                 FROM saas_tenant_members WHERE tenant_id=%s::uuid AND active
                 ORDER BY lower(display_name),telegram_id""",(fresh['tenant_id'],))
             return cur.fetchall()
+
+
+def installation_assignees(profile, order_id):
+    with _connect() as conn:
+        ensure_hot_order_schema(conn)
+        with conn.cursor() as cur:
+            fresh,policy=current(cur,profile,action='update')
+            if not policy.is_company_owner() or not policy.allowed('view'):
+                raise TenantHotOrderError('İcazə yoxdur.',403)
+            row=_visible(cur,policy,identity(order_id),lock=True)
+            if (row.get('installation_rates') is None or row.get('installation_approved_at') is not None
+                    or not policy.can_review(row)):
+                raise TenantHotOrderError('Montaj təsdiqləməyə hazır deyil.',409)
+            cur.execute("""SELECT * FROM saas_tenant_members WHERE tenant_id=%s::uuid
+                AND active AND telegram_id<>%s ORDER BY lower(display_name),telegram_id""",
+                (fresh['tenant_id'],fresh['company_owner_id']))
+            from tenant_hot_order_policy import HotOrderPolicy
+            return [{'id':str(member['telegram_id']),'label':member['display_name']} for member in cur.fetchall()
+                    if HotOrderPolicy(TenantPolicy({**fresh,**member})).allowed('update')
+                    and HotOrderPolicy(TenantPolicy({**fresh,**member})).allowed('view')]
 
 
 def deal_budget(deal_row):
@@ -304,7 +327,7 @@ def update(profile, data):
     ident,request = identity(data.get('order_id')),identity(data.get('request_id'))
     fields = {}
     for key,limit in (('description',8000),('address',500),('phone',80)):
-        if key=='phone' and key not in data:
+        if key in {'phone','address'} and key not in data:
             continue
         value = data.get(key)
         if not isinstance(value,str) or len(value.strip())>limit or (key=='description' and not value.strip()):
@@ -312,6 +335,8 @@ def update(profile, data):
         fields[key]=value.strip()
     if 'due_date' in data:
         fields['due_date'] = due_date(data['due_date'])
+    if 'location_id' in data:
+        fields['location_id'] = order_location_id(data['location_id'])
     if 'responsible_id' in data:
         fields['responsible_id'] = responsible_id(data['responsible_id'])
     if 'priority' in data:
@@ -347,8 +372,20 @@ def update(profile, data):
                 return public_row(row,policy)
             if public_row(row)['updated_at']!=version:
                 raise TenantHotOrderError('Sifariş dəyişib. Səhifəni yeniləyin.',409)
+            location = row.get('location')
+            delivery = row.get('delivery_reward_minor')
+            if 'location_id' in fields and fields['location_id'] != (location or {}).get('id'):
+                location = resolve_order_location(policy.settings, fields['location_id'])
+                if row.get('compensation_v2') and not row.get('installation_approved_at'):
+                    if not policy.compensation_enabled():
+                        raise TenantHotOrderError('Çatdırılma qeydə alınıb. Yeni tarif seçimi deaktivdir.', 409,
+                                                  'hot_order_delivery_snapshot_locked')
+                    delivery = location_delivery_reward(policy.settings, location)
+                if row.get('installation_rates') is None:
+                    combined_reward_minor(int(row.get('reward_minor') or 0), delivery)
+                remember_location(cur, fresh['tenant_id'], ident, (row.get('location') or {}).get('id'))
             if 'responsible_id' in fields:
-                if row['status']!='open':
+                if row['status'] != 'open':
                     raise TenantHotOrderError('Sifariş artıq icradadır.',409)
                 verify_responsible(cur,fresh['tenant_id'],fields['responsible_id'])
             inherited = {}
@@ -363,13 +400,13 @@ def update(profile, data):
                 add_missing_customer(customer,inherited)
             cur.execute("""UPDATE saas_hot_orders SET description=%s,address=%s,phone=%s,priority=%s,price_minor=%s,due_date=%s,responsible_id=%s,
                 client_name=%s,contact_id=%s,company_id=%s,updated_at=clock_timestamp(),
-                edit_request_id=%s,edit_fingerprint=%s WHERE tenant_id=%s AND id=%s RETURNING *""",
-                (fields['description'],fields['address'],fields.get('phone',row['phone']),fields.get('priority',row['priority']),fields['price_minor'],
+                location=%s::jsonb,delivery_reward_minor=%s,edit_request_id=%s,edit_fingerprint=%s WHERE tenant_id=%s AND id=%s RETURNING *""",
+                (fields['description'],fields.get('address',row['address']),fields.get('phone',row['phone']),fields.get('priority',row['priority']),fields['price_minor'],
                  fields.get('due_date',row.get('due_date')),fields.get('responsible_id',row.get('responsible_id')),
                  customer['label'] if customer else row['client_name'],
                  customer.get('contact_id') if customer else row.get('contact_id') or inherited.get('contact_id'),
                  customer.get('company_id') if customer else row.get('company_id') or inherited.get('company_id'),
-                 request,digest,fresh['tenant_id'],ident))
+                 json.dumps(location) if location else None,delivery,request,digest,fresh['tenant_id'],ident))
             saved = cur.fetchone()
             cur.execute("""INSERT INTO saas_tenant_audit_events
                 (id,tenant_id,actor_telegram_id,action,entity_type,entity_id,payload)

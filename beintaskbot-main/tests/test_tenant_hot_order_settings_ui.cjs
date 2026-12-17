@@ -1,14 +1,15 @@
 const fs=require('node:fs'),vm=require('node:vm'),assert=require('node:assert/strict');
 const source=fs.readFileSync(require('node:path').join(__dirname,'../docs/tenant-hot-order-settings.js'),'utf8');
-const context={window:{}};vm.createContext(context);vm.runInContext(source,context);
+const context={window:{tenantI18n:{language:'az'}}};vm.createContext(context);vm.runInContext(source,context);
 const ui=context.window.tenantHotOrderSettings;
 const rendered=ui.render({services:[{id:'stable',name:'<unsafe>',active:false}],create_roles:[],claim_roles:[]});
 assert.ok(rendered.includes('&lt;unsafe&gt;'));assert.ok(rendered.includes('Bank köçürməsi edilmir'));
 assert.ok(rendered.includes('data-hot-reward'));assert.ok(rendered.includes('value="0.00"'));
 assert.ok(!rendered.includes('data-hot-roles'));
-assert.ok(rendered.includes('data-hot-completion checked'));
+assert.ok(rendered.includes('data-hot-piecework'));
+assert.ok(rendered.includes('data-delivery-reward'));
 const row={dataset:{hotService:'stable'},querySelector:key=>key==='[data-hot-name]' ? {value:' Renamed '} : key==='[data-hot-reward]' ? {value:'25.50'} : {checked:false}};
-const root={querySelectorAll:()=>[row],querySelector:()=>({selectedOptions:[],checked:false})};
+const root={querySelectorAll:(selector)=>selector==='[data-hot-service]'?[row]:[],querySelector:()=>({selectedOptions:[],checked:false})};
 const next=ui.read(root,{services:[{id:'stable',name:'Before',custom:'keep'}],create_roles:['admin'],claim_roles:['master'],unrelated:true});
 assert.ok(!('create_roles' in next) && !('claim_roles' in next));
 assert.equal(next.services[0].id,'stable');assert.equal(next.services[0].name,'Renamed');

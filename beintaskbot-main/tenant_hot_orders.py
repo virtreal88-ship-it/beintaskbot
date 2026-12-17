@@ -5,10 +5,10 @@ import uuid
 
 from tenant_platform import _connect
 from tenant_policy import TenantPolicy
-from tenant_hot_order_policy import HotOrderPolicy
+from tenant_hot_order_policy import HotOrderPolicy, order_locations, valid_location_id
 from tenant_hot_order_schema import ensure_hot_order_schema
 from tenant_hot_order_notice_schema import enqueue_hot_order_notice
-from tenant_hot_order_reward_policy import service_reward
+from tenant_hot_order_reward_policy import combined_reward_minor, delivery_reward_minor, format_reward, installation_amount, service_reward
 from decimal import Decimal
 
 
@@ -16,9 +16,46 @@ LIST_STATUSES = frozenset(('active','all','open','claimed','submitted','complete
 
 
 class TenantHotOrderError(ValueError):
-    def __init__(self, message: str, status: int = 400):
+    def __init__(self, message: str, status: int = 400, code: str | None = None):
         super().__init__(message)
         self.status = status
+        self.code = code
+
+
+def order_location_id(value: object) -> str | None:
+    if value is None or value == '':
+        return None
+    if not valid_location_id(value):
+        raise TenantHotOrderError('Şəhər və ya rayon seçin.')
+    return value
+
+
+def resolve_order_location(settings: dict, ident: str | None) -> dict | None:
+    if ident is None:
+        return None
+    location = next((row for row in order_locations(settings, active_only=True) if row['id'] == ident), None)
+    if location is None:
+        raise TenantHotOrderError('Bu şəhər və ya rayon artıq siyahıda deyil.', 409, 'hot_order_location_unavailable')
+    return location
+
+
+def location_delivery_reward(settings: dict, location: dict | None) -> int | None:
+    ident = (location or {}).get('id')
+    configured = next((row for row in settings.get('locations', []) if row['id'] == ident), {})
+    return delivery_reward_minor(configured.get('delivery_reward_amount'))
+
+
+def visible_order_reward(row: dict, policy: HotOrderPolicy) -> bool:
+    if not policy.owns_tenant(row):
+        return False
+    actor = str(policy.policy.profile.get('telegram_id'))
+    if row.get('installation_rates') is not None:
+        installer = (row.get('installation_installer_id') if row.get('installation_approved_at') is not None
+                     else row.get('claimed_by') or row.get('responsible_id'))
+        return policy.is_company_owner() or (installer is not None and actor == str(installer))
+    recipient = row.get('responsible_id') or row.get('claimed_by')
+    return (policy.is_company_owner() or (recipient is not None and actor == str(recipient))
+            or policy.can_review(row))
 
 
 def identity(value: object) -> str:
@@ -38,7 +75,10 @@ def authorize(profile: dict, action='view') -> HotOrderPolicy:
 def public_row(row: dict, policy: HotOrderPolicy | None = None) -> dict:
     result = {key: (value.isoformat() if hasattr(value, 'isoformat') else str(value) if isinstance(value, uuid.UUID) else value)
             for key, value in row.items() if key not in {'fingerprint','request_id','archived_at',
-                'price_minor','contact_id','company_id','operator_company_ref','edit_request_id','edit_fingerprint'}}
+                'price_minor','contact_id','company_id','operator_company_ref','edit_request_id','edit_fingerprint',
+                'installation_rates','installation_installer_id','installation_result','installation_paid_minor',
+                'installation_paid_location','installation_approved_at','installation_reward_entry_id',
+                'reward_minor','delivery_reward_minor','installation_paid_delivery_minor','compensation_v2','reward_entry_id'}}
     if row.get('responsible_id') is not None:
         result['responsible_id'] = str(row['responsible_id'])
     if row.get('due_date') is not None:
@@ -49,18 +89,54 @@ def public_row(row: dict, policy: HotOrderPolicy | None = None) -> dict:
         result['actions'] = {'claim':policy.can_claim(row), 'cancel':policy.can_cancel(row),
             'complete':policy.can_complete(row),'approve':policy.can_review(row),'reject':policy.can_review(row),
             'delete':policy.can_delete(row),
-            'release':policy.can_release(row)}
+            'release':policy.can_release(row),'reopen':policy.can_reopen(row)}
         result['service_name'] = next((service['name'] for service in policy.settings.get('services', [])
                                        if service['id'] == row.get('service_id')), row.get('service_id',''))
-    result['reward_amount'] = format(Decimal(int(result.pop('reward_minor', 0)))/100, '.2f')
+    visible_reward = policy is not None and visible_order_reward(row, policy)
+    if visible_reward:
+        if 'reward_entry_id' in row:
+            result['reward_entry_id'] = str(row['reward_entry_id']) if row['reward_entry_id'] else None
+        base = int(row.get('reward_minor') or 0)
+        delivery = row.get('delivery_reward_minor')
+        result['reward_amount'] = format_reward(base)
+        result['delivery_reward_amount'] = format_reward(delivery) if delivery is not None else None
+        result['total_reward_amount'] = format_reward(base + (delivery or 0))
+    if row.get('installation_rates') is not None:
+        approved = row.get('installation_approved_at') is not None
+        result['installation_stage'] = 'project' if approved else 'installation'
+        paid = row.get('installation_reward_entry_id') is not None
+        settled_without_credit = (approved and row.get('status') == 'completed'
+            and row.get('installation_paid_minor') == 0 and not row.get('installation_paid_delivery_minor'))
+        result['installation_approved'] = approved
+        if visible_reward:
+            result['installation_paid'] = paid
+            result['installation_settled'] = paid or settled_without_credit
+            result.pop('reward_amount', None)
+        result.pop('reward_entry_id', None)
+        if policy:
+            actor = policy.policy.profile.get('telegram_id')
+            private = visible_reward
+            if private:
+                rates = row['installation_rates']
+                amount = (format_reward(row['installation_paid_minor']) if approved else
+                          rates.get((row.get('location') or {}).get('id')))
+                result['installation_amount'] = amount
+                delivery = row.get('installation_paid_delivery_minor') if approved else row.get('delivery_reward_minor')
+                result['delivery_reward_amount'] = format_reward(delivery) if delivery is not None else None
+                result['total_reward_amount'] = (
+                    format_reward(installation_amount(amount) + (delivery or 0))
+                    if amount is not None else None)
+            assignee = row.get('responsible_id') or row.get('claimed_by')
+            if approved and (private or assignee is not None and str(actor) == str(assignee) and policy.can_view(row)):
+                result['installation_result'] = row['installation_result']
     return result
 
 
-def audit(cur, profile: dict, order_id: str, action: str) -> None:
+def audit(cur, profile: dict, order_id: str, action: str, payload: dict | None = None) -> None:
     event_id = uuid.uuid4()
     cur.execute('''INSERT INTO saas_tenant_audit_events (id,tenant_id,actor_telegram_id,action,entity_type,entity_id,payload)
         VALUES (%s,%s::uuid,%s,%s,'hot_order',%s,%s::jsonb)''',
-        (event_id, str(profile['tenant_id']), int(profile['telegram_id']), 'hot_order_' + action, order_id, '{}'))
+        (event_id, str(profile['tenant_id']), int(profile['telegram_id']), 'hot_order_' + action, order_id, json.dumps(payload or {})))
     if action in {'create','release'}:
         enqueue_hot_order_notice(cur,str(profile['tenant_id']),order_id,str(event_id))
 
@@ -91,6 +167,8 @@ def create_order(profile: dict, data: dict) -> dict:
     if 'responsible_id' in data:
         from tenant_hot_order_card import responsible_id
         payload['responsible_id'] = responsible_id(data['responsible_id'])
+    if 'location_id' in data and (location_id := order_location_id(data['location_id'])) is not None:
+        payload['location_id'] = location_id
     if payload['priority'] not in ('normal', 'urgent'):
         raise TenantHotOrderError('Prioritet düzgün deyil.')
     if payload['service_id'] not in {row['id'] for row in policy.services()}:
@@ -122,16 +200,37 @@ def create_order(profile: dict, data: dict) -> dict:
                 add_missing_customer(customer,deal_customer(cur,fresh,deal_row))
                 if 'price' not in data:
                     order_price=price_minor(deal_budget(deal_row))
+            # Idempotent retries must survive a later removal of the selected location.
+            if payload.get('location_id'):
+                cur.execute('''SELECT * FROM saas_hot_orders
+                    WHERE tenant_id=%s::uuid AND created_by=%s AND request_id=%s::uuid''', (tenant, user, request_id))
+                previous = cur.fetchone()
+                if previous:
+                    if previous['fingerprint'] != fingerprint:
+                        raise TenantHotOrderError('Bu sorğu ID-si başqa sifariş üçün istifadə edilib.', 409)
+                    if previous.get('archived_at') is not None:
+                        raise TenantHotOrderError('Sifariş silinib.', 410)
+                    return public_row(previous, policy)
+            location = resolve_order_location(policy.settings, payload.get('location_id'))
+            service_private = next(s for s in policy.settings['services'] if s['id']==payload['service_id'])
+            # Enrollment is allowed only for new orders in the explicitly opted-in tenant.
+            enrolled = policy.compensation_enabled()
+            installation = service_private.get('installation_rates') if enrolled else None
+            delivery = location_delivery_reward(policy.settings, location) if enrolled else None
+            base = 0 if installation is not None else service_reward(policy.settings, payload['service_id'])
+            if installation is None:
+                combined_reward_minor(base, delivery)
             cur.execute('''INSERT INTO saas_hot_orders
                 (tenant_id,id,request_id,fingerprint,status,service_id,client_name,description,phone,address,priority,
-                 reward_minor,created_by,price_minor,contact_id,company_id,due_date,responsible_id)
-                VALUES (%s::uuid,%s::uuid,%s::uuid,%s,'open',%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)
+                 reward_minor,created_by,price_minor,contact_id,company_id,due_date,responsible_id,location,installation_rates,delivery_reward_minor,compensation_v2)
+                VALUES (%s::uuid,%s::uuid,%s::uuid,%s,'open',%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s::jsonb,%s::jsonb,%s,%s)
                 ON CONFLICT (tenant_id,created_by,request_id) DO NOTHING RETURNING *''',
                 (tenant, order_id, request_id, fingerprint, payload['service_id'],
                  customer.get('label') or payload['client_name'] or f'Sifariş #{order_id[:8]}',
                  payload['description'], payload['phone'], payload['address'], payload['priority'],
-                 service_reward(policy.settings, payload['service_id']), user,order_price,
-                 customer.get('contact_id'),customer.get('company_id'),payload.get('due_date'),payload.get('responsible_id')))
+                 base, user,order_price,
+                 customer.get('contact_id'),customer.get('company_id'),payload.get('due_date'),payload.get('responsible_id'),
+                 json.dumps(location) if location else None, json.dumps(installation) if installation is not None else None,delivery,enrolled))
             row = cur.fetchone()
             if row:
                 if deal:
@@ -212,8 +311,6 @@ def list_orders(profile: dict, *, limit: int = 50, offset: int = 0, approvals_on
         where += ' AND COALESCE(responsible_id,claimed_by)=%s'
         values.append(int(profile['telegram_id']))
     if approvals_only:
-        if not policy.allowed('update'):
-            raise TenantHotOrderError('Təsdiq üçün icazəniz yoxdur.', 403)
         where += " AND status='submitted' AND claimed_by IS DISTINCT FROM %s"
         values.append(profile['telegram_id'])
     from tenant_new_company_priority import priority_order
@@ -221,10 +318,14 @@ def list_orders(profile: dict, *, limit: int = 50, offset: int = 0, approvals_on
     with _connect() as conn:
         ensure_hot_order_schema(conn)
         with conn.cursor() as cur:
-            if filtered:
+            if filtered or approvals_only:
                 from tenant_order_deal_links import current
                 profile, policy = current(cur, profile)
                 order = priority_order(profile, 'hot_orders', 'priority.companies')
+            if approvals_only and not policy.can_review_queue():
+                raise TenantHotOrderError('Təsdiq üçün icazəniz yoxdur.', 403)
+            if approvals_only and not policy.is_company_owner():
+                where += " AND installation_rates IS NULL AND delivery_reward_minor IS NULL AND compensation_v2 IS NOT TRUE"
             cur.execute("SELECT count(*) AS total, count(*) FILTER (WHERE status='open' "
                         "AND claimed_by IS NULL) AS open_count FROM saas_hot_orders WHERE " + where, values)
             counts = cur.fetchone()
@@ -271,6 +372,40 @@ def delete_order(profile: dict, order_id: str) -> dict:
                 audit(cur, fresh, order_id, 'delete')
         conn.commit()
     return {'id':order_id,'deleted':True}
+
+
+def reopen_order(profile, data):
+    from tenant_scoped_access_store import read_access_profile
+    from tenant_order_deal_links import current
+
+    ident = identity(data.get('order_id'))
+    version = data.get('expected_updated_at')
+    if not isinstance(version,str) or not 1<=len(version)<=64:
+        raise TenantHotOrderError('Sifarişin versiyası düzgün deyil.')
+    tenant = str(profile['tenant_id'])
+    with _connect() as conn:
+        ensure_hot_order_schema(conn)
+        with conn.cursor() as cur:
+            fresh, policy = current(cur, profile, action='update')
+            cur.execute('SELECT * FROM saas_hot_orders WHERE tenant_id=%s::uuid AND id=%s::uuid FOR UPDATE', (tenant,ident))
+            row = cur.fetchone()
+            if not row or not policy.owns_tenant(row):
+                raise TenantHotOrderError('Sifariş tapılmadı.', 404)
+            if not policy.can_reopen(row) or public_row(row)['updated_at'] != version:
+                raise TenantHotOrderError('Sifariş dəyişib. Səhifəni yeniləyin.', 409)
+            executor = row.get('claimed_by') or row.get('responsible_id') or int(fresh['telegram_id'])
+            if str(executor) != str(fresh['telegram_id']):
+                prior = read_access_profile(cur, tenant, executor, lock=True)
+                if not prior or not HotOrderPolicy(TenantPolicy(prior)).allowed('update'):
+                    raise TenantHotOrderError('İcraçı əlçatan deyil.',409)
+            cur.execute("""UPDATE saas_hot_orders SET status='claimed',claimed_by=%s,responsible_id=%s,
+                claimed_at=clock_timestamp(),updated_at=clock_timestamp()
+                WHERE tenant_id=%s::uuid AND id=%s::uuid AND status='cancelled' RETURNING *""",
+                (executor,executor,tenant,ident))
+            changed = cur.fetchone()
+            audit(cur,fresh,ident,'reopen',{'from_status':'cancelled','to_status':'claimed','executor_id':executor})
+        conn.commit()
+    return public_row(changed,policy)
 
 
 def change_order(profile: dict, *, order_id: str, action: str) -> dict:

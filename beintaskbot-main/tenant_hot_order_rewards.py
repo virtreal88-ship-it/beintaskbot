@@ -3,14 +3,34 @@ import hashlib
 import json
 import uuid
 from decimal import Decimal
+from tenant_hot_order_reward_policy import combined_reward_minor
+
+
+def accrue_installation_reward(cur, profile: dict, order: dict) -> str | None:
+    if (order.get('status') != 'completed' or order.get('installation_approved_at') is None
+            or order.get('installation_rates') is None):
+        raise ValueError('Final order and installation approval required')
+    # Older orders were credited during handoff. Keep their original entry as
+    # the payment evidence and never insert a second credit on project closure.
+    if order.get('installation_reward_entry_id') is not None:
+        return None
+    amount = combined_reward_minor(order['installation_paid_minor'], order.get('installation_paid_delivery_minor'))
+    return _credit(cur, profile, order, amount, order['installation_installer_id'],
+                   'Montaj haqqı · ', installation=True) if amount else None
 
 
 def accrue_reward(cur, profile: dict, order: dict) -> str | None:
-    amount = int(order.get('reward_minor') or 0)
-    if order.get('status') != 'completed' or amount == 0:
+    if order.get('status') != 'completed' or order.get('installation_rates') is not None:
         return None
+    amount = combined_reward_minor(int(order.get('reward_minor') or 0), order.get('delivery_reward_minor'))
+    if not amount:
+        return None
+    return _credit(cur, profile, order, amount, order.get('responsible_id') or order.get('claimed_by'),
+                   'İsti sifariş üzrə xidmət haqqı · ')
+
+
+def _credit(cur, profile, order, amount, recipient, note, *, installation=False):
     tenant = str(profile['tenant_id'])
-    recipient = order.get('responsible_id') or order.get('claimed_by')
     if str(order.get('tenant_id')) != tenant or not recipient or not 0 < amount <= 99999999999:
         raise ValueError('Reward identity/amount mismatch')
     member, actor, order_id = int(recipient), int(profile['telegram_id']), str(order['id'])
@@ -28,9 +48,10 @@ def accrue_reward(cur, profile: dict, order: dict) -> str | None:
     cur.execute('''INSERT INTO saas_finance_entries
         (tenant_id,id,member_id,actor_id,request_id,fingerprint,kind,amount_minor,note,hot_order_id)
         VALUES (%s::uuid,%s::uuid,%s,%s,%s::uuid,%s,'credit',%s,%s,%s::uuid)''',
-        (tenant,entry,member,actor,request,stamp,amount,'İsti sifariş üzrə xidmət haqqı · '+order_id,order_id))
-    cur.execute('''UPDATE saas_hot_orders SET reward_entry_id=%s::uuid
-        WHERE tenant_id=%s::uuid AND id=%s::uuid''', (entry,tenant,order_id))
+        (tenant,entry,member,actor,request,stamp,amount,note+order_id,order_id))
+    update_sql = ('UPDATE saas_hot_orders SET installation_reward_entry_id=%s::uuid' if installation else
+                  'UPDATE saas_hot_orders SET reward_entry_id=%s::uuid')
+    cur.execute(update_sql + ' WHERE tenant_id=%s::uuid AND id=%s::uuid', (entry,tenant,order_id))
     cur.execute('''INSERT INTO saas_tenant_audit_events
         (id,tenant_id,actor_telegram_id,action,entity_type,entity_id,payload)
         VALUES (%s::uuid,%s::uuid,%s,'finance_hot_order_reward','finance_entry',%s,%s::jsonb)''',

@@ -33,7 +33,7 @@ class RewardPolicyTests(unittest.TestCase):
     def test_public_row_uses_snapshot_not_current_tariff(self):
         fixture = queue.QueueTests(); fixture.setUp()
         fixture.profile['workflow']['policies']['hot_orders']['services'][0]['reward_amount'] = '99.00'
-        row = {**fixture.order, 'reward_minor':2550}
+        row = {**fixture.order, 'reward_minor':2550, 'responsible_id':20}
         result = fixture.service.public_row(row, fixture.service.authorize(fixture.profile))
         self.assertEqual(result['reward_amount'], '25.50')
         self.assertNotIn('reward_minor', result)
@@ -49,7 +49,7 @@ class RewardPolicyTests(unittest.TestCase):
     def test_creation_snapshots_server_tariff_and_ignores_forged_amount(self):
         fixture = queue.QueueTests(); fixture.setUp()
         fixture.profile['workflow']['policies']['hot_orders']['services'][0]['reward_amount'] = '25.50'
-        fixture.cur.fetchone.return_value = {**fixture.order, 'reward_minor':2550}
+        fixture.cur.fetchone.return_value = {**fixture.order, 'reward_minor':2550, 'responsible_id':20}
         result = fixture.service.create_order(fixture.profile, {**fixture.data,'reward_minor':90000,'reward_amount':'900'})
         self.assertEqual(fixture.cur.execute.call_args_list[0].args[1][10:12], (2550,20))
         self.assertEqual(result['reward_amount'], '25.50')
@@ -59,7 +59,7 @@ class RewardPolicyTests(unittest.TestCase):
         payload = {**{k:fixture.data[k] for k in ('service_id','client_name','description')},'phone':'','address':'','priority':'normal'}
         stamp = hashlib.sha256(json.dumps(payload,sort_keys=True).encode()).hexdigest()
         fixture.profile['workflow']['policies']['hot_orders']['services'][0]['reward_amount'] = '99.00'
-        fixture.cur.fetchone.side_effect = [None,{**fixture.order,'fingerprint':stamp,'reward_minor':2550}]
+        fixture.cur.fetchone.side_effect = [None,{**fixture.order,'fingerprint':stamp,'reward_minor':2550,'responsible_id':20}]
         result = fixture.service.create_order(fixture.profile, fixture.data)
         self.assertEqual(result['reward_amount'],'25.50')
         self.assertEqual(fixture.cur.execute.call_count,2)
@@ -127,7 +127,7 @@ class RewardCompletionTests(unittest.TestCase):
         self.fixture.row['reward_minor'] = 2550
 
     def test_approve_settles_snapshot_in_same_commit_before_command_receipt(self):
-        f = self.fixture; f.profile = queue.fixtures.person('owner'); f.row['status']='submitted'; f.row['claimed_by']=21
+        f = self.fixture; f.profile = queue.fixtures.person('owner'); f.profile['company_owner_id']=f.profile['telegram_id']; f.row['status']='submitted'; f.row['claimed_by']=21
         f.profile['workflow']['policies']['hot_orders']['services'][0]['reward_amount']='99.00'
         f.data['action']='approve'
         f.cur.fetchone.side_effect=[f.row,None,{**f.row,'status':'completed'},{'active':True},None]
