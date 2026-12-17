@@ -169,17 +169,17 @@ def reserve(cur, scope):
     key='voice-test:'+s['request_id']
     tenant_hold=reserve_tenant(cur,s['tenant_id'],key,'realtime_voice_test',MODEL,128000,32819,
                                track_uncapped=True,_bounded_prices=(11_000_000,22_000_000))
-    cur.execute('''SELECT id,kind,model,reserved_microusd,state FROM saas_ai_spend_reservations
+    cur.execute('''SELECT id,kind,model,reserved_microusd,state,created_at FROM saas_ai_spend_reservations
       WHERE tenant_id=%s AND id=%s''',(s['tenant_id'],tenant_hold))
     existing=cur.fetchone()
     if (not existing or existing['kind']!='realtime_voice_test' or existing['model']!=MODEL or
         existing['reserved_microusd']!=HOLD or existing['state']!='reserved'):
         raise TenantLinearError('voice_test_tenant_hold_conflict',409)
     cur.execute('''INSERT INTO saas_voice_test_hold(request_id,tenant_id,session_id,actor_id,channel_id,conversation_id,
-      executor,response_number,fingerprint,quote_version,model,reserved_microusd,tenant_reservation_id,state)
-      VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,'reserved') RETURNING *''',
+      executor,response_number,fingerprint,quote_version,model,reserved_microusd,tenant_reservation_id,state,created_at)
+      VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,'reserved',%s) RETURNING *''',
       (s['request_id'],s['tenant_id'],s['session_id'],s['actor_id'],s['channel_id'],s['conversation_id'],s['executor'],
-       s['response_number'],fp,QUOTE,MODEL,HOLD,tenant_hold))
+       s['response_number'],fp,QUOTE,MODEL,HOLD,tenant_hold,existing['created_at']))
     return cur.fetchone()
 
 
@@ -199,9 +199,9 @@ def claim(cur,scope):
         raise TenantLinearError('voice_test_quote_changed',409)
     # Existing tenant cap may have changed after reservation. Keep lock order
     # consistent with reserve and validate both ledgers immediately pre-claim.
-    from tenant_ai_spend_budget import limit_microusd
+    from tenant_ai_spend_budget import limit_microusd, _company_limit, _period, _used
     cur.execute('SELECT pg_advisory_xact_lock(hashtextextended(%s,0))',('tenant-ai-spend:'+s['tenant_id'],))
-    cur.execute('''SELECT kind,model,reserved_microusd,state FROM saas_ai_spend_reservations
+    cur.execute('''SELECT kind,model,reserved_microusd,state,created_at FROM saas_ai_spend_reservations
       WHERE tenant_id=%s AND id=%s AND call_key=%s FOR UPDATE''',
       (s['tenant_id'],row['tenant_reservation_id'],'voice-test:'+s['request_id']))
     tenant_hold=cur.fetchone()
@@ -210,10 +210,9 @@ def claim(cur,scope):
         raise TenantLinearError('voice_test_tenant_hold_conflict',409)
     tenant_cap=limit_microusd(s['tenant_id'])
     if tenant_cap:
-        cur.execute('''SELECT COALESCE(sum(CASE WHEN state IN ('reserved','unknown') THEN reserved_microusd
-          ELSE COALESCE(actual_microusd,reserved_microusd) END),0) AS used FROM saas_ai_spend_reservations WHERE tenant_id=%s''',
-          (s['tenant_id'],))
-        if int(cur.fetchone()['used'])>tenant_cap:raise TenantLinearError('ai_spend_budget_exhausted',429)
+        cap,_=_company_limit(cur,s['tenant_id'],tenant_cap)
+        period=_period(cur,s['tenant_id'],tenant_hold['created_at'])
+        if _used(cur,s['tenant_id'],period)>cap:raise TenantLinearError('ai_spend_budget_exhausted',429)
     # Existing generic release/settle operate only on `reserved`. Moving this
     # tenant hold to `unknown` under the same lock before the global claim
     # prevents those paths from releasing or undercounting a dispatched call.
@@ -248,9 +247,9 @@ def issue_dispatch(cur,scope):
         raise TenantLinearError('voice_test_dispatch_scope_conflict',409)
     cur.execute(_GLOBAL_USAGE_SQL)
     if int(cur.fetchone()['used'])>CAP:raise TenantLinearError('voice_test_budget_exhausted',429)
-    from tenant_ai_spend_budget import limit_microusd
+    from tenant_ai_spend_budget import limit_microusd, _company_limit, _period, _used
     cur.execute('SELECT pg_advisory_xact_lock(hashtextextended(%s,0))',('tenant-ai-spend:'+s['tenant_id'],))
-    cur.execute('''SELECT kind,model,reserved_microusd,state,actual_microusd FROM saas_ai_spend_reservations
+    cur.execute('''SELECT kind,model,reserved_microusd,state,actual_microusd,created_at FROM saas_ai_spend_reservations
       WHERE tenant_id=%s AND id=%s AND call_key=%s FOR UPDATE''',
       (s['tenant_id'],row['tenant_reservation_id'],'voice-test:'+s['request_id']))
     hold=cur.fetchone()
@@ -259,10 +258,9 @@ def issue_dispatch(cur,scope):
         raise TenantLinearError('voice_test_tenant_hold_conflict',409)
     tenant_cap=limit_microusd(s['tenant_id'])
     if tenant_cap:
-        cur.execute('''SELECT COALESCE(sum(CASE WHEN state IN ('reserved','unknown') THEN reserved_microusd
-          ELSE COALESCE(actual_microusd,reserved_microusd) END),0) AS used FROM saas_ai_spend_reservations WHERE tenant_id=%s''',
-          (s['tenant_id'],))
-        if int(cur.fetchone()['used'])>tenant_cap:raise TenantLinearError('ai_spend_budget_exhausted',429)
+        cap,_=_company_limit(cur,s['tenant_id'],tenant_cap)
+        period=_period(cur,s['tenant_id'],hold['created_at'])
+        if _used(cur,s['tenant_id'],period)>cap:raise TenantLinearError('ai_spend_budget_exhausted',429)
     cur.execute("UPDATE saas_voice_test_hold SET state='dispatching',updated_at=now() WHERE request_id=%s AND fingerprint=%s AND state='claimed' RETURNING *",
                 (s['request_id'],_fingerprint(s)))
     return cur.fetchone()
@@ -292,10 +290,10 @@ def _restore_tenant_hold(cur,scope,row):
         # Normally the FK prevents a missing hold. This path is only for a
         # damaged/incompletely migrated DB: reconstruct exact immutable scope.
         cur.execute('''INSERT INTO saas_ai_spend_reservations
-          (tenant_id,id,call_key,kind,model,reserved_microusd,state)
-          VALUES(%s,%s,%s,'realtime_voice_test',%s,%s,'unknown')
+          (tenant_id,id,call_key,kind,model,reserved_microusd,state,created_at)
+          VALUES(%s,%s,%s,'realtime_voice_test',%s,%s,'unknown',%s)
           ON CONFLICT DO NOTHING RETURNING id''',
-          (scope['tenant_id'],expected_id,key,row['model'],amount))
+          (scope['tenant_id'],expected_id,key,row['model'],amount,row['created_at']))
         return 'recreated' if cur.fetchone() else 'conflict'
     if len(matches)!=1:return 'conflict'
     existing=matches[0]
