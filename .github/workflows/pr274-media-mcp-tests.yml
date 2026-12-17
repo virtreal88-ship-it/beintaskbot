@@ -132,6 +132,7 @@ jobs:
           tests/test_ai_crm_tools_sources.py
           tests/test_instagram_ai.py
           tests/test_company_ai_spend_limit.py
+          tests/test_wa_web_copilot_responses.py
           tests/test_simulation_production_pricing.py
           tests/test_instagram_automatic_worker.py
           tests/test_instagram_transcription.py
