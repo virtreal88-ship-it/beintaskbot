@@ -190,9 +190,10 @@ function aiManagementInCrud(row){
  return Array.isArray(actions)&&['view','create','update','delete'].every(action=>actions.includes(action));
 }
 function workSettingVisible(row,key){
- if(legacyApprovalOverride(key))return false;
+ const allowedForRole=row.role!=='owner'||!['ai_enabled','ai_agents_manage'].includes(key);
+ if(!allowedForRole||legacyApprovalOverride(key))return false;
  if(key==='ai_agents_manage')return row.role==='admin'&&!aiManagementInCrud(row);
- return key!=='ai_enabled'||row.role!=='owner';
+ return true;
 }
 function crudLabel(module){
  if(module!=='ai_agents')return accessPageLabel(module);

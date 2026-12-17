@@ -118,6 +118,7 @@
     })[window.tenantI18n?.language || 'az'];
     const priorityQueues = ['companies','customers','dialogs','support','deals','tasks','hot_orders'];
     $('wf-rules').innerHTML=`
+      <p class="wf-hint">${escape(({ru:'Доступ к воронкам и ИИ: Компания → Сотрудники → карточка сотрудника → Права.',az:'Vərəqlərə və süni intellektə giriş: Şirkət → Əməkdaşlar → əməkdaş kartı → Hüquqlar.',en:'Pipeline and AI access: Company → Employees → employee card → Rights.'})[window.tenantI18n?.language] || 'Vərəqlərə və süni intellektə giriş: Şirkət → Əməkdaşlar → əməkdaş kartı → Hüquqlar.')}</p>
       <fieldset data-company-priority-settings>
         <legend>${escape(priorityCopy[0])}</legend>
         <label class="wf-check"><input type="checkbox" data-priority-enabled ${priority.enabled?'checked':''}>${escape(priorityCopy[1])}</label>
