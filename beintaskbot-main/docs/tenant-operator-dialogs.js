@@ -4445,7 +4445,12 @@
     // Missing metadata does not prove a sender role or a system event.
     if(!m.author_type)return m.author_name||({ru:'Отправитель',az:'Göndərən',en:'Sender'})[i18n.language]||'Sender';
     if(m.author_type==='linked_phone')return 'WhatsApp';
-    if(m.author_type==='ai')return t('aiAgent');
+    if(m.author_type==='ai'){
+      if(m.direction==='outgoing'&&m.automation_kind==='repeat_contact'){
+        return ({ru:'ИИ · Повторный контакт',az:'AI · Təkrar əlaqə',en:'AI · Follow-up'})[i18n.language]||'AI · Follow-up';
+      }
+      return t('aiAgent');
+    }
     if(m.sending_number)return `${m.author_name||t('operator')} · ${m.sending_number}`;
     if(m.author_type==='operator'){
       if(m.author_name==='Unknown sender')return m.author_name;

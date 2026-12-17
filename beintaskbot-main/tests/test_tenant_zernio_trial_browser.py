@@ -115,7 +115,9 @@ def test_owner_reads_both_existing_panes_and_never_polls_old_gateway(width,actio
                             "messages":[{"message":"m1","body":"Synthetic DM <img src=x>","sent_at":"2026-12-05T13:00:00Z",
                                          "sender":"opaque-private-sender-id","attachments":[]},
                                         {"message":"m2","body":"Observed response","sent_at":"2026-12-05T13:00:01Z",
-                                         "outgoing":1,"delivery_state":"read","quoted_id":"m1","attachments":[{"kind":"image"}]},*newly_arrived],
+                                         "outgoing":1,"delivery_state":"read","quoted_id":"m1","attachments":[{"kind":"image"}]},
+                                        {"message":"m-follow-up","body":"Synthetic repeat","sent_at":"2026-12-05T13:00:01Z",
+                                         "outgoing":1,"author_type":"ai","automation_kind":"repeat_contact"},*newly_arrived],
                             "read_only":True,"next_before":None,
                             "operator_events":work_events,
                             "ai_activity_events":[{"id":"ai-task-1","kind":"ai_task_created","at":"2026-12-05T13:00:01Z"}],
@@ -223,8 +225,10 @@ def test_owner_reads_both_existing_panes_and_never_polls_old_gateway(width,actio
             await page.get_by_text("Synthetic DM <img src=x>",exact=True).first.wait_for()
             inbox=page.locator("#operatorConversationContent")
             assert await inbox.locator('article.operator-message[data-direction="incoming"]').count()==1
-            assert await inbox.locator('article.operator-message[data-direction="outgoing"]').count()==1
-            assert await inbox.locator('article.operator-message [data-copy-message]').count()==2
+            assert await inbox.locator('article.operator-message[data-direction="outgoing"]').count()==2
+            assert await inbox.locator('article.operator-message [data-copy-message]').count()==3
+            assert await inbox.locator('[data-message-id="m-follow-up"] .operator-message-origin').inner_text()=="ИИ · Повторный контакт"
+            assert await inbox.locator('[data-message-id="m2"] .operator-message-origin').inner_text()=="Оператор"
             assert await inbox.locator('[data-quote-jump="m1"]').count()==1
             assert await inbox.locator('[data-message-day]').count()==1
             assert not await inbox.locator('.operator-history-date:visible').count()

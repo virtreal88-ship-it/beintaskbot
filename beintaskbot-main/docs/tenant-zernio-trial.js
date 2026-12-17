@@ -603,10 +603,12 @@
   }
   function normalizeMessage(message, view) {
     const outgoing=message.outgoing===1;
+    const followUp=outgoing&&message.author_type==='ai'&&message.automation_kind==='repeat_contact';
     return {
       id:message.message,provider_message_id:message.message,
       direction:outgoing?'outgoing':'incoming',
-      author_type:outgoing?'operator':'customer',
+      author_type:followUp?'ai':outgoing?'operator':'customer',
+      automation_kind:followUp?'repeat_contact':null,
       author_name:outgoing?words()[10]:participantName(view.peer),
       happened_at:message.sent_at,
       body:typeof message.body==='string'?message.body:'',

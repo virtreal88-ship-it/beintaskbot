@@ -225,11 +225,13 @@ def history(cur,profile,source,account,incarnation,thread,*,expected_revision=No
     if before is not None or after is not None:
         params=_cursor(before if latest_first else after,revision)
         clause="AND (sent_at,platform_message_id)"+("<" if latest_first else ">")+"(%s,%s)"
-    extra,extra_params,stable=history_union(cur,scope,inc,thread)
+    extra,extra_params,stable=history_union(cur,scope,inc,thread,include_attribution=True)
     msg_id="coalesce(reply_key.stable_id,m.platform_message_id)" if stable else "m.platform_message_id"
     stamp="coalesce(reply_key.stable_at,m.sent_at)" if stable else "m.sent_at"
+    repeat="coalesce(reply_key.repeat_contact,false)" if stable else "false"
     cur.execute(f"""SELECT * FROM (
-         SELECT {msg_id} AS platform_message_id,m.direction,{stamp} AS sent_at,m.body,m.sender_id,m.quote_id,m.attachments
+         SELECT {msg_id} AS platform_message_id,m.direction,{stamp} AS sent_at,m.body,m.sender_id,m.quote_id,m.attachments,
+                {repeat} AS repeat_contact
          FROM saas_zernio_tiktok_messages m {stable} WHERE {_SCOPE} AND conversation_id=%s
          {extra}
          ) detail WHERE TRUE {clause}
@@ -246,7 +248,8 @@ def history(cur,profile,source,account,incarnation,thread,*,expected_revision=No
         messages.append({"message":r["platform_message_id"],"sender":r["sender_id"],
                          "body":r["body"],"outgoing":int(r["direction"]=="outgoing"),
                          "sent_at":_time(r["sent_at"]),"quoted_id":r["quote_id"],
-                         "attachments":media,"media_ready":False})
+                         "attachments":media,"media_ready":False,
+                         **({"author_type":"ai","automation_kind":"repeat_contact"} if r.get("repeat_contact") else {})})
     def key(row):
         return _key(revision,row["sent_at"],row["platform_message_id"])
     from tenant_zernio_unread import ready as unread_ready
@@ -364,12 +367,14 @@ def staff_history(cur, profile, receiver, thread, *, expected_revision=None, bef
     if before is not None or after is not None:
         cursor_params = _cursor(before if latest_first else after,revision)
         clause = "AND (sent_at,platform_message_id)"+("<" if latest_first else ">")+"(%s,%s)"
-    extra,extra_params,stable=history_union(cur,subject.route[:3],subject.incarnation,thread)
+    extra,extra_params,stable=history_union(cur,subject.route[:3],subject.incarnation,thread,include_attribution=True)
     msg_id="coalesce(reply_key.stable_id,m.platform_message_id)" if stable else "m.platform_message_id"
     stamp="coalesce(reply_key.stable_at,m.sent_at)" if stable else "m.sent_at"
+    repeat="coalesce(reply_key.repeat_contact,false)" if stable else "false"
     cur.execute(f"""WITH binding AS ({_STAFF_BINDING})
         SELECT * FROM (
-        SELECT {msg_id} AS platform_message_id,m.direction,{stamp} AS sent_at,m.body,m.sender_id,m.quote_id,m.attachments
+        SELECT {msg_id} AS platform_message_id,m.direction,{stamp} AS sent_at,m.body,m.sender_id,m.quote_id,m.attachments,
+                {repeat} AS repeat_contact
         FROM saas_zernio_tiktok_messages m JOIN binding b USING(tenant_id,source_id,account_id) {stable}
         WHERE m.conversation_id=%s AND {_STAFF_MESSAGE_PROOF}
         {extra}
@@ -387,7 +392,8 @@ def staff_history(cur, profile, receiver, thread, *, expected_revision=None, bef
         media = [{"kind":a.get("kind"),"mime":a.get("mime"),"available":False} for a in (row["attachments"] or [])]
         messages.append({"message":row["platform_message_id"],"sender":row["sender_id"],"body":row["body"],
             "outgoing":int(row["direction"]=="outgoing"),"sent_at":_time(row["sent_at"]),
-            "quoted_id":row["quote_id"] if row["quote_id"] in visible else None,"attachments":media,"media_ready":False})
+            "quoted_id":row["quote_id"] if row["quote_id"] in visible else None,"attachments":media,"media_ready":False,
+            **({"author_type":"ai","automation_kind":"repeat_contact"} if row.get("repeat_contact") else {})})
 
     def key(row):
         return _key(revision,row["sent_at"],row["platform_message_id"])
