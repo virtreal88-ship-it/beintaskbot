@@ -259,7 +259,7 @@ const contactCreateCopy=()=>({
 }[window.tenantI18n?.language]||{task:'Create task',appeal:'Create case',taskSaved:'Task created',appealSaved:'Case created',open:'Open'});
 function renderContactCreation(token){
  const body=$('nativeEntityBody'),tabs=body?.querySelector('.crm-relation-tabs');
- if(!tabs)return;
+ if(!tabs||document.querySelector('#contactCaseComposer[open]'))return;
  body.querySelector('[data-contact-creation-host]')?.remove();
  if(token.row.kind!=='native_contact'||!uuid(token.row.id)||token.row.actions?.view===false||
     $('nativeTaskModal')?.classList.contains('show')||document.querySelector('#contactCaseComposer[open]'))return;
@@ -270,10 +270,11 @@ function renderContactCreation(token){
  const host=document.createElement('section'),actions=document.createElement('div'),status=document.createElement('p');
  host.dataset.contactCreationHost='';actions.className='crm-relation-tabs';status.setAttribute('role','status');status.hidden=true;
  host.append(actions,status);tabs.before(host);
- const valid=()=>cardCurrent(token)&&host.isConnected;
- function report(message){if(!valid())return;status.hidden=false;status.textContent=message;}
+ const valid=()=>cardCurrent(token);
+ function report(message){if(!valid())return;const target=body.querySelector('[data-contact-creation-host] [role=status]');if(target){target.hidden=false;target.textContent=message;}}
  function received(label,id,kind,readable=true){
   if(!valid())return;
+  token.creationReceipt={id,kind,readable};
   report(label);
   const module=kind==='task'?'tasks':'support',cap=profile?.capabilities;
   if(!readable||!uuid(id)||cap?.hidden_module_pages?.includes(module)||cap?.pages?.[module]===false||
@@ -281,7 +282,7 @@ function renderContactCreation(token){
   const link=document.createElement('a');link.textContent=copy.open;
   const params=new URLSearchParams(kind==='task'?{view:'tasks',task_id:id,task_source:'native',task_tenant:profile.member.tenant_id}:{view:'support',support_ticket_id:id});
   link.href='/app?'+params;
-  status.append(' · ',link);
+  body.querySelector('[data-contact-creation-host] [role=status]')?.append(' · ',link);
  }
  function action(kind,handler){
   const button=document.createElement('button');button.type='button';button.className='outline';
@@ -293,6 +294,10 @@ function renderContactCreation(token){
    catch(error){report(error.message||t('saveError'));}
    finally{if(valid())button.disabled=false;}
   };actions.append(button);
+ }
+ if(token.creationReceipt){
+  const {id,kind,readable}=token.creationReceipt;
+  received(kind==='task'?copy.taskSaved:copy.appealSaved,id,kind,readable);
  }
  if(createTask)action('task',async button=>{
   const modal=$('nativeEntityCard');
