@@ -92,6 +92,14 @@ def _assigned(history, actor):
     return work.get('state') == 'accepted' and str(work.get('operator')) == str(actor)
 
 
+class DraftDailyLimit(TenantLinearError):
+    """Preserve the shared error contract while identifying the quota internally."""
+
+    def __init__(self, quota):
+        super().__init__("ai_daily_limit", 429)
+        self.quota = quota
+
+
 def generate_draft(profile, source, thread, request, history, *, review=False, evidence=None):
     if not _assigned(history, profile['telegram_id']):
         raise TenantLinearError('ai_dialog_assignment_required', 409)
@@ -242,7 +250,7 @@ def generate_for_route(profile, provider, source, thread, request, messages, con
             usage = cur.fetchone()
             meta = config.get('metadata') or {}
             if usage['total'] >= int(meta.get('daily_limit') or 50) or usage['copilot'] >= int(meta.get('copilot_daily_limit') or 50):
-                raise TenantLinearError('ai_daily_limit', 429)
+                raise DraftDailyLimit("requests")
             company_key=''
             if company_ready(config):
                 try:
@@ -259,7 +267,7 @@ def generate_for_route(profile, provider, source, thread, request, messages, con
                 from tenant_ai_testing_budget import TOKEN_USAGE_SQL
                 cur.execute(TOKEN_USAGE_SQL,(tenant,tenant))
                 if int((cur.fetchone() or {}).get('tokens') or 0)>=token_limit:
-                    raise TenantLinearError('ai_daily_limit',429)
+                    raise DraftDailyLimit("tokens")
             extra = {**greeting, **({'semantic_trigger_candidates':model_rules(tool_plan)} if tool_plan else {})}
             initial_instruction_size=len(instructions.encode())
             if tool_plan:

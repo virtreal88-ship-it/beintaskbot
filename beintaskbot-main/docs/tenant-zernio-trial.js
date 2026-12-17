@@ -1043,8 +1043,8 @@
     if(view.draftButton){
       const unavailable=({ru:'ИИ-черновик недоступен для этого диалога',az:'Bu dialoq üçün AI qaralaması əlçatan deyil',en:'AI drafting is unavailable for this conversation'})[window.tenantI18n?.language]||'AI drafting is unavailable for this conversation';
       const label=view.draftButton.getAttribute('aria-label');
-      view.draftButton.title=view.canDraft?label:unavailable;
-      view.draftButton.disabled=!view.canDraft||!!(view.mutating||view.pending||view.drafting)||!!(view.replyInput.value.trim()||view.replyImage);
+      view.draftButton.title=view.draftLimit||(view.canDraft?label:unavailable);
+      view.draftButton.disabled=!!view.draftLimit||!view.canDraft||!!(view.mutating||view.pending||view.drafting)||!!(view.replyInput.value.trim()||view.replyImage);
     }
     view.replySend.disabled=!!(view.mutating||view.pending||view.reply.hidden||!(view.replyInput.value.trim()||view.replyImage)
       ||unconfirmed.has(view.draftKey));
@@ -1059,6 +1059,12 @@
       az:['Süni intellekt qaralama hazırlayır…','Süni intellekt qaralaması hazırlanmadı.'],
       en:['Preparing AI draft…','Could not prepare an AI draft.']})[window.tenantI18n?.language]||
       ['ИИ готовит черновик…','Не удалось подготовить черновик ИИ.'];
+    const quota=({
+      ru:['Исчерпан дневной лимит запросов к ИИ.','Исчерпан дневной лимит токенов ИИ.','Исчерпан бюджет компании на ИИ.'],
+      az:['Süni intellekt üçün gündəlik sorğu limiti bitib.','Süni intellekt üçün gündəlik token limiti bitib.','Şirkətin süni intellekt büdcəsi bitib.'],
+      en:['The daily AI request limit has been reached.','The daily AI token limit has been reached.','The company’s AI budget has been reached.']
+    })[window.tenantI18n?.language]||['Исчерпан дневной лимит запросов к ИИ.','Исчерпан дневной лимит токенов ИИ.','Исчерпан бюджет компании на ИИ.'];
+    const quotaCodes=['ai_daily_requests_limit','ai_daily_tokens_limit','ai_spend_budget_exhausted'];
     const button=view.draftButton, label=button.title;
     view.drafting=true;button.title=brief[0];button.setAttribute('aria-busy','true');updateReplyButton(view);
     try {
@@ -1068,6 +1074,15 @@
           channel_id:ctx.source,thread:view.row.thread,expected_source_revision:view.row.journal_source_revision,
           expected_work_revision:revision,request_id})});
       if(!stillAllowed())return;
+      if(response.status===429){
+        const blocked=await response.json();
+        if(!stillAllowed())return;
+        const index=quotaCodes.indexOf(blocked?.error);
+        if(index<0)throw new Error('draft');
+        view.draftLimit=quota[index];
+        setText(view.workStatus,view.draftLimit);view.workStatus.hidden=false;
+        return;
+      }
       const result=response.ok?await response.json():null;
       if(!stillAllowed()||view.replyInput.value.trim())return;
       if(result?.request_id!==request_id||typeof result.text!=='string'||!result.text.trim())throw new Error('draft');

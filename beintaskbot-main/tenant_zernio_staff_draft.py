@@ -8,7 +8,7 @@ from psycopg import Error as PostgresError
 
 from tenant_ai_agents_api import _expected
 from tenant_linear_policy import TenantLinearError
-from tenant_tiktok_ai_draft import _context, agent_status, generate_for_route
+from tenant_tiktok_ai_draft import DraftDailyLimit, _context, agent_status, generate_for_route
 from tenant_zernio_direct_fresh_guard import direct_client
 from tenant_zernio_reply_context import combine, local_history, provider_page
 from tenant_zernio_staff_send_pilot import ScopedSession
@@ -20,6 +20,10 @@ from worker_crm_capacity import session_io, with_capacity_response
 
 FLAG = "ZERNIO_TIKTOK_STAFF_DRAFT_ENABLED"
 ENDPOINT = "/api/platform/integrations/tiktok/zernio/dialogs/draft"
+
+
+class StaffDraftLimit(Exception):
+    """Only limits raised by the authenticated, route-bound generation path."""
 
 
 def enabled(env):
@@ -87,8 +91,17 @@ def route(*,member,canonical_origin,connection,env=None):
                 raise TenantLinearError("dialog_changed",409)
             return _agent(cur,profile,scope,thread,revision,work_revision,actor,allow_owner=env.get(OWNER_FLAG)=="1")
 
-        result = generate_for_route(profile,"tiktok",scope.source_id,thread,request_id,evidence,context,
-                                    zernio_continuity=True)
+        try:
+            result = generate_for_route(profile,"tiktok",scope.source_id,thread,request_id,evidence,context,
+                                        zernio_continuity=True)
+        except DraftDailyLimit as error:
+            if error.status == 429 and error.quota in {"requests", "tokens"}:
+                raise StaffDraftLimit("ai_daily_" + error.quota + "_limit") from None
+            raise
+        except TenantLinearError as error:
+            if error.status == 429 and str(error) == "ai_spend_budget_exhausted":
+                raise StaffDraftLimit("ai_spend_budget_exhausted") from None
+            raise
         return result["text"]
 
     @with_capacity_response
@@ -119,6 +132,8 @@ def route(*,member,canonical_origin,connection,env=None):
             text = await session_io.run(run,profile,_id(data["thread"]),data["expected_source_revision"],
                                         _positive(data["expected_work_revision"]),request_id)
             return respond(200,request_id=request_id,text=text)
+        except StaffDraftLimit as error:
+            return respond(429,error=str(error))
         except TenantLinearError as error:
             return respond(error.status,error="dialog_changed" if str(error)=="dialog_changed" else "unavailable")
         except (ValueError,TypeError,KeyError,RecursionError):
