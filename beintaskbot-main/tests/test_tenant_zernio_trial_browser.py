@@ -49,7 +49,8 @@ def test_owner_reads_both_existing_panes_and_never_polls_old_gateway(width,actio
             options={"executable_path":executable} if executable else {}
             browser=await tools.chromium.launch(**options,args=["--no-sandbox"])
             browser_instances.append(browser)
-            page=await browser.new_page(viewport={"width":width,"height":850},is_mobile=width<900,has_touch=width<900)
+            page=await browser.new_page(viewport={"width":width,"height":850},is_mobile=width<900,has_touch=width<900,
+                                        timezone_id="Asia/Baku")
             page.on("pageerror",lambda error:print("TIKTOK_BROWSER_ERROR",str(error)))
             page.set_default_timeout(8000)
             if actions:
@@ -120,7 +121,10 @@ def test_owner_reads_both_existing_panes_and_never_polls_old_gateway(width,actio
                                          "outgoing":1,"author_type":"ai","automation_kind":"repeat_contact"},*newly_arrived],
                             "read_only":True,"next_before":None,
                             "operator_events":work_events,
-                            "ai_activity_events":[{"id":"ai-task-1","kind":"ai_task_created","at":"2026-12-05T13:00:01Z"}],
+                            "ai_activity_events":[{"id":"ai-task-1","kind":"ai_task_created","at":"2026-12-05T13:00:01Z"},
+                                {"id":"ai-handoff-1","kind":"ai_dialog_transferred",
+                                 "at":"2026-12-05T18:47:00Z","trigger_name":"Цена",
+                                 "reason":"trigger_reply_sent_then_handoff"}],
                             **({"work":work,"work_actions":work_actions} if actions else {})})
                     if "post" not in q:
                         return await route.fulfill(json={"posts":[{"video":"1234","title":"Synthetic post","source_revision":REV}],"next_before":None})
@@ -238,6 +242,10 @@ def test_owner_reads_both_existing_panes_and_never_polls_old_gateway(width,actio
             assert await inbox.get_by_text('Вложение недоступно').count()==1
             if actions:
                 await inbox.get_by_text("AI создал задачу",exact=True).wait_for()
+                handoff=inbox.locator('[data-timeline-event="ai-handoff-1"]')
+                assert await handoff.text_content()=="AI передал диалог · Цена · Передано после ответа AI · 05.12.2026, 22:47"
+                assert await handoff.locator("time").get_attribute("datetime")=="2026-12-05T18:47:00Z"
+                assert await handoff.evaluate("node=>node.scrollWidth<=node.clientWidth+1")
             assert await page.get_by_role("link",name="Открыть профиль в TikTok").is_visible()
             focus=await page.evaluate("""()=>{
               const root=document.querySelector('#operatorConversationContent .operator-dialog-shell');

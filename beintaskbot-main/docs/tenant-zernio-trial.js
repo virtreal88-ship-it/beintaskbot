@@ -78,7 +78,7 @@
     }
     [data-zernio-direct] .zernio-internal-comment textarea{flex:1;min-width:0;min-height:34px;max-height:96px;resize:vertical;border:0!important;outline:0!important;box-shadow:none!important;background:transparent}
     [data-zernio-direct] .zernio-internal-comment [role=status]{margin:0;font-size:12px;color:var(--muted)}
-    [data-zernio-direct] .zernio-system-event{align-self:center;max-width:92%;margin:5px auto;padding:3px 9px;border-radius:8px;background:color-mix(in srgb,var(--paper) 82%,transparent);color:var(--muted);font-size:12px;text-align:center}
+    [data-zernio-direct] .zernio-system-event{align-self:center;max-width:92%;margin:5px auto;padding:3px 9px;border-radius:8px;background:color-mix(in srgb,var(--paper) 82%,transparent);color:var(--muted);font-size:12px;text-align:center;overflow-wrap:anywhere}
     [data-zernio-direct] .zernio-system-event [data-internal-comment-body]{display:block;margin-top:3px;color:var(--ink);white-space:pre-wrap;overflow-wrap:anywhere;text-align:start}
     [data-zernio-direct] .operator-composer-actions{display:flex;align-items:center;gap:6px;flex-wrap:nowrap;width:100%}
     [data-zernio-direct] .operator-composer-actions button{flex:none}
@@ -675,10 +675,16 @@
         trigger_handoff_without_reply:['AI не подготовил ответ','AI cavab hazırlamadı','The AI did not produce a reply'],
       };
       const reason=reasons[item.reason]?.[({ru:0,az:1,en:2})[language]??0];
-      node.append(el('span',item.trigger_name+(reason?' · '+reason:'')));
+      node.append(' · ',el('span',item.trigger_name+(reason?' · '+reason:'')));
     }
     const time=el('time');time.dateTime=String(item.at||'');
-    const parsed=new Date(item.at);time.textContent=Number.isNaN(parsed.getTime())?'':parsed.toLocaleTimeString([], {hour:'2-digit',minute:'2-digit'});
+    const parsed=new Date(time.dateTime);
+    if(Number.isFinite(parsed.getTime())){
+      const locale={ru:'ru-RU',az:'az-AZ',en:'en-GB'}[language]||'ru-RU';
+      time.textContent=parsed.toLocaleString(locale,{year:'numeric',month:'2-digit',day:'2-digit',
+        hour:'2-digit',minute:'2-digit',hourCycle:'h23'});
+      if(!internal)node.append(' · ');
+    }
     node.append(time);
     return node;
   }
