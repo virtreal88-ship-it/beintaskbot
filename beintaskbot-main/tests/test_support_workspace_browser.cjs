@@ -12,7 +12,7 @@ const read=file=>fs.readFileSync(path.join(__dirname,'..',file),'utf8');
   await page.addInitScript(()=>{
    taskFlowFixture.profile.capabilities.modules.support=true;taskFlowFixture.profile.capabilities.modules.dialogs=true;
    const original=fetch;window.testSupport={calls:[],writes:[],allowed:true,readOnly:false,
-     held:new Set(),pending:new Map(),aborted:[],finished:[],failures:new Map(),
+     unassignedOffset:5,held:new Set(),pending:new Map(),aborted:[],finished:[],failures:new Map(),
      heldJournals:new Set(),journalPending:new Map(),journalAborted:[],journalFailures:new Map()};
    window.tenantOperator={hasRight:()=>testSupport.allowed,messageMarkup:items=>items.map(m=>'<p>'+m.body+'</p>').join('')};
    const tickets=[
@@ -32,7 +32,7 @@ const read=file=>fs.readFileSync(path.join(__dirname,'..',file),'utf8');
     if(!u.pathname.startsWith('/api/platform/ai/'))return original(url,options);
     testSupport.calls.push({path:u.pathname,query:u.search,method});
     if(method!=='GET'&&u.pathname.startsWith('/api/platform/ai/support-tickets/'))testSupport.writes.push({path:u.pathname,method,body:JSON.parse(options.body||'{}')});
-    if(u.pathname==='/api/platform/ai/support-tickets')return ok({tickets:u.searchParams.get('search')==='absent'?[]:tickets,members:[{telegram_id:11,display_name:'Сотрудник поддержки'}],channels:[{id:'channel-a',name:'Техническая поддержка'}],next_offset:null,unresolved_count:3,attention_count:1,sla_policy:testSupport.readOnly?null:{urgent:1,high:4,normal:24,low:72}});
+    if(u.pathname==='/api/platform/ai/support-tickets')return ok({tickets:u.searchParams.get('search')==='absent'?[]:tickets,members:[{telegram_id:11,display_name:'Сотрудник поддержки'}],channels:[{id:'channel-a',name:'Техническая поддержка'}],next_offset:null,unresolved_count:13,unassigned_count:testSupport.unassignedOffset+tickets.filter(ticket=>ticket.assigned_to==null&&ticket.status!=='resolved').length,attention_count:1,sla_policy:testSupport.readOnly?null:{urgent:1,high:4,normal:24,low:72}});
     if(u.pathname.endsWith('/developer'))return ok({available:false});
     if(u.pathname.startsWith('/api/platform/ai/support-tickets/')){
      const ticket=tickets.find(t=>t.id===u.pathname.split('/').at(-1));
@@ -78,6 +78,27 @@ const read=file=>fs.readFileSync(path.join(__dirname,'..',file),'utf8');
   html=html.replace('</body>',()=>'<script>'+read('docs/tenant-chakra-ui.js').replace(/<\/script/gi,'<\\/script')+'</script></body>');
   await page.route('**/*',r=>r.request().isNavigationRequest()?r.fulfill({contentType:'text/html',body:html}):r.abort());
   await page.goto('https://fixture.test/app?view=support&lang=ru');await page.locator('[data-support-id]').first().waitFor();
+  const ownerBadge=page.locator('#supportUnassignedCount'), originalBadge=page.locator('#supportUnresolvedCount');
+  const supportNav=page.locator('button[data-view=support]');
+  const bothBadges=page.locator('#supportNavCounts');
+  const realTheme=await page.addStyleTag({content:read('ui/src/app-theme.css')});
+  assert.equal(await ownerBadge.textContent({timeout:2500}),'7','use the server total, not displayed rows');
+  assert.equal(await originalBadge.textContent(),'13','existing blue total remains independent');
+  assert.equal(await ownerBadge.getAttribute('aria-label'),'Без ответственного: 7');
+  await supportNav.scrollIntoViewIfNeeded();
+  const badgeBounds=()=>bothBadges.evaluate(node=>{
+    const rect=element=>{const b=element.getBoundingClientRect();return [b.left,b.top,b.right,b.bottom];};
+    return {parent:rect(node.parentElement),blue:rect(node.firstElementChild),orange:rect(node.lastElementChild),
+      blueColor:getComputedStyle(node.firstElementChild).color,orangeColor:getComputedStyle(node.lastElementChild).color};
+  });
+  for(const collapsed of (width>1023?[false,true]:[false])){
+    await page.locator('body').evaluate((body,value)=>body.dataset.sidebar=value?'collapsed':'expanded',collapsed);
+    const {parent,blue,orange,blueColor,orangeColor}=await badgeBounds();
+    assert(blue[0]>=parent[0]&&orange[2]<=parent[2]+1&&blue[2]<=orange[0],JSON.stringify({width,collapsed,parent,blue,orange}));
+    assert.notEqual(blueColor,orangeColor);
+  }
+  await page.locator('body').evaluate(body=>body.dataset.sidebar='expanded');
+  await realTheme.evaluate(style=>style.remove());
   assert.equal(await page.locator('.support-row').count(),3);assert.equal(await page.locator('#supportAdvanced').isVisible(),false);
   assert.equal(await page.locator('#supportRows').getByText('Обычный',{exact:true}).count(),0);
   const list=page.locator('#supportRows'),urgent=list.locator('.support-row').first();
@@ -125,7 +146,7 @@ const read=file=>fs.readFileSync(path.join(__dirname,'..',file),'utf8');
   await page.locator('#supportChannel').selectOption('channel-a');await page.waitForFunction(()=>testSupport.calls.some(c=>c.query.includes('channel_id=channel-a')));
   await page.locator('#supportFiltersToggle').click();assert.match(await page.locator('#supportFiltersToggle').textContent(),/1/,'collapsed filters retain their active count');
   await page.locator('#supportMine').click();await page.waitForFunction(()=>document.getElementById('supportMine').getAttribute('aria-pressed')==='true');
-  await page.locator('#supportSearch').focus();await page.locator('#supportSearch').fill('absent');await page.locator('#supportSearch').press('Enter');await page.locator('.support-empty').waitFor();assert.equal(new URL(page.url()).searchParams.get('view'),'support');
+  await page.locator('#supportSearch').focus();await page.locator('#supportSearch').fill('absent');await page.locator('#supportSearch').press('Enter');await page.locator('.support-empty').waitFor();assert.equal(new URL(page.url()).searchParams.get('view'),'support');assert.equal(await ownerBadge.textContent(),'7');
   await page.locator('#supportSearch').focus();await page.locator('#supportSearch').fill('');await page.locator('[data-support-id]').first().waitFor();
   const firstId=await page.locator('[data-support-id]').first().getAttribute('data-support-id');
   await page.evaluate(id=>testSupport.heldJournals.add(id),firstId);
@@ -179,6 +200,7 @@ const read=file=>fs.readFileSync(path.join(__dirname,'..',file),'utf8');
   await take.click();
   await page.locator('#supportCaseStatus[data-status=in_progress]').waitFor();
   assert.equal(await status.innerText(),'Взято в работу');assert.equal(await take.isVisible(),false);
+  await page.waitForFunction(()=>document.querySelector('#supportUnassignedCount')?.textContent==='6');
   await resolve.click();
   await page.locator('#supportCaseStatus[data-status=resolved]').waitFor();
   assert.equal(await status.innerText(),'Решено');assert.equal(await actions.isVisible(),false);
@@ -263,6 +285,26 @@ const read=file=>fs.readFileSync(path.join(__dirname,'..',file),'utf8');
     await page.waitForFunction(id=>new URL(location.href).searchParams.get('support_ticket_id')===id&&
       document.querySelector('#supportTicketTitle')?.title===id&&!document.querySelector('#supportDetail').hidden,ids[1]);
   }
+  await page.evaluate(()=>{testSupport.unassignedOffset=-1;document.querySelector('#supportRefresh').click();});
+  await page.waitForFunction(()=>!document.querySelector('#supportUnassignedCount'));
+  assert.equal(await originalBadge.textContent(),'13','zero unassigned does not hide the blue total');
+  await page.evaluate(()=>{testSupport.unassignedOffset=5;document.querySelector('#supportRefresh').click();});
+  await page.waitForFunction(()=>document.querySelector('#supportUnassignedCount')?.textContent==='6');
+  // The rights rollout hides the whole page without weakening the badge guard.
+  const readsBeforeHide=await page.evaluate(()=>{
+    const profile=taskFlowFixture.profile;
+    document.dispatchEvent(new CustomEvent('tenant-profile',{detail:{...profile,
+      capabilities:{...profile.capabilities,hidden_module_pages:['support']}}}));
+    return testSupport.calls.filter(call=>call.path.endsWith('/support-tickets')&&call.method==='GET').length;
+  });
+  assert.equal(await ownerBadge.count(),0);assert.equal(await bothBadges.count(),0);
+  await page.evaluate(()=>document.dispatchEvent(new CustomEvent('tenant-support-changed')));
+  assert.equal(await page.evaluate(()=>testSupport.calls.filter(call=>call.path.endsWith('/support-tickets')&&call.method==='GET').length),readsBeforeHide);
+  // Even a spurious server field must never be shown to another role.
+  await page.evaluate(()=>{const viewer=taskFlowFixture.profile;viewer.member.role='admin';
+    document.dispatchEvent(new CustomEvent('tenant-profile',{detail:viewer}));});
+  await page.waitForFunction(()=>document.querySelector('#supportUnresolvedCount').textContent==='13');
+  assert.equal(await ownerBadge.count(),0);assert.equal(await bothBadges.count(),0);
   // Permission loss removes list, modal, and previously shown counts.
   await page.evaluate(()=>{testSupport.allowed=false;document.dispatchEvent(new CustomEvent('tenant-profile',{detail:{...taskFlowFixture.profile,capabilities:{modules:{support:false}},member:{...taskFlowFixture.profile.member,active:false}}}));});
   assert.equal(await page.locator('.support-row').count(),0);assert.equal(await page.locator('#supportDetail').isVisible(),false);assert.equal(await page.locator('#supportCount').textContent(),'');

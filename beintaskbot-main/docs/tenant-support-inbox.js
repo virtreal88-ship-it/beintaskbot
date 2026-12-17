@@ -19,6 +19,18 @@
       #supportInbox .top{display:flex;flex-wrap:wrap;margin-bottom:20px;align-items:center}#supportInbox .top>div:first-child{flex:1;min-width:0}
       #supportInbox .support-count-line{display:flex;gap:10px;align-items:center;margin-top:8px;color:var(--muted);font-size:13px}
       #supportInbox .support-count-line .crm-count-badge{margin:0}
+      .nav [data-view="support"] #supportNavCounts{display:inline-flex;align-items:center;flex:none;gap:4px;margin-inline-start:auto;padding:0;border:0;background:none;color:inherit}
+      .nav [data-view="support"] #supportNavCounts>.badge{position:static;inset:auto;transform:none;margin:0;min-width:0;white-space:nowrap}
+      .nav [data-view="support"] #supportUnassignedCount{background:var(--app-warning-bg,#ffedd5);color:var(--app-warning-ink,#9a3412);box-shadow:inset 0 0 0 1px var(--app-warning-line,#fdba74)}
+      body[data-app-ui="kwid"][data-sidebar="collapsed"] .nav [data-view="support"]:has(>#supportNavCounts){display:grid;grid-template-rows:22px 10px;align-content:center;justify-items:center;gap:0;padding:2px 4px}
+      body[data-app-ui="kwid"][data-sidebar="collapsed"] .nav [data-view="support"] #supportNavCounts{margin:0;gap:2px}
+      body[data-app-ui="kwid"][data-sidebar="collapsed"] .nav [data-view="support"] #supportNavCounts>.badge{height:10px;padding:0 3px;font-size:8px;line-height:10px}
+      @media(max-width:1023px){
+        body[data-app-ui="kwid"] .shell>aside .nav [data-view="support"]:has(>#supportNavCounts){display:flex;padding:4px 2px}
+        body[data-app-ui="kwid"] .shell>aside .nav [data-view="support"] #supportNavCounts{position:absolute;inset:2px 3px auto auto;gap:2px;margin:0}
+        body[data-app-ui="kwid"] .shell>aside .nav [data-view="support"] #supportNavCounts>.badge{position:static;inset:auto;height:12px;max-width:27px;overflow:hidden;text-overflow:ellipsis;padding:0 3px;font-size:9px;line-height:12px}
+      }
+
       #supportInbox .support-queue{padding:0;background:transparent;border:0}
       #supportInbox .support-filters{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:0 0 16px}
       #supportInbox .support-search{flex:1 1 260px;max-width:540px}
@@ -815,6 +827,23 @@
     $('supportMine').setAttribute('aria-pressed',String(assignee.value==='me'));syncQueueToolbar();
   }
   function badge(count){const node=$('supportUnresolvedCount');if(node){node.textContent=String(count);node.hidden=count===0;node.setAttribute('aria-label',t('unresolved')+': '+count);}}
+  function unassignedBadge(count){
+    const original=$('supportUnresolvedCount');
+    if(!original)return;
+    let group=$('supportNavCounts');
+    if(member?.role!=='owner'||!allowed()||!Number.isSafeInteger(count)||count<=0){
+      if(group){group.before(original);group.remove();}
+      return;
+    }
+    if(!group){
+      group=document.createElement('span');group.id='supportNavCounts';group.className='badge';
+      const unassigned=document.createElement('b');unassigned.id='supportUnassignedCount';unassigned.className='badge';
+      unassigned.setAttribute('role','img');
+      original.before(group);group.append(original,unassigned);
+    }
+    const node=$('supportUnassignedCount'), label=t('unassigned')+': '+count;
+    node.textContent=String(count);node.title=label;node.setAttribute('aria-label',label);
+  }
   const safeIdentityName=value=>{const name=String(value||'').trim();return /@(?:s\.whatsapp\.net|g\.us|lid)$/i.test(name)?'':name;};
   const verifiedCasePhone=ticket=>{const value=String(ticket.customer_verified_phone||'').trim();return /^\+?[0-9 ()-]+$/.test(value)&&value.replace(/\D/g,'').length>=7&&value.replace(/\D/g,'').length<=15?value:'';};
   function displayName(ticket){return safeIdentityName(ticket.contact_name)||t('customer');}
@@ -849,7 +878,7 @@
     const current=()=>version===epoch&&revision===listRevision&&allowed();
     flight.promise=(async()=>{try{const result=await api('?'+params);if(!current())return;
       listSnapshot={key,at:Date.now(),paged:append};listDirty=false;
-      members=result.members;channels=result.channels||[];rows=append?rows.concat(result.tickets):result.tickets;nextOffset=result.next_offset;activeAttentionCount=Number(result.attention_count)||0;badge(result.unresolved_count||0);updateAttentionButton();renderSlaSettings(result.sla_policy);filterOptions();
+      members=result.members;channels=result.channels||[];rows=append?rows.concat(result.tickets):result.tickets;nextOffset=result.next_offset;activeAttentionCount=Number(result.attention_count)||0;badge(result.unresolved_count||0);unassignedBadge(result.unassigned_count);updateAttentionButton();renderSlaSettings(result.sla_policy);filterOptions();
       const focusedTicket=$('supportRows').contains(document.activeElement)?document.activeElement.closest('[data-support-id]')?.dataset.supportId:null;
       $('supportCount').textContent=workspaceText('shown')+': '+rows.length+(nextOffset!==null?'+':'');
       const markup=rows.map(ticket=>{
@@ -872,7 +901,7 @@
     }catch(error){if(current()){
       if([401,403,409].includes(error.status)){
         listSnapshot=null;lastListMarkup='';listDirty=true;rows=[];members=[];channels=[];nextOffset=null;
-        $('supportRows').replaceChildren();$('supportCount').textContent='';$('supportMore').hidden=true;badge(0);filterOptions();
+        $('supportRows').replaceChildren();$('supportCount').textContent='';$('supportMore').hidden=true;badge(0);unassignedBadge(0);filterOptions();
       }
       notice(error.message);
     }}finally{if(listFlight===flight)listFlight=null;}})();
@@ -1495,7 +1524,7 @@
       if(save){updateOriginalDescription(state.ticket);saveDraft(id);}
       void refreshCaseActivity(state,{restart:true});
       void loadCaseTasks(state);
-      void load();
+      markQueueChanged();
     }catch(error){
       if(activeTicket(state)){
         $('supportPriority').value=state.ticket.priority||'normal';
@@ -1626,7 +1655,7 @@
       activeAttentionCount=0;$('supportStatus').value='unresolved';$('supportSearch').value='';
       $('supportAssignee').value='';$('supportChannel').value='';filterOptions();updateAttentionButton();renderSlaSettings(null);
     }
-    if($('supportDetail')){$('supportDetail').hidden=true;$('supportDetailContent')?.replaceChildren();if(modalOpen)document.body.style.overflow=bodyOverflow;modalOpen=false;$('supportInbox')?.removeAttribute('inert');returnFocus=null;}badge(0);notice('');
+    if($('supportDetail')){$('supportDetail').hidden=true;$('supportDetailContent')?.replaceChildren();if(modalOpen)document.body.style.overflow=bodyOverflow;modalOpen=false;$('supportInbox')?.removeAttribute('inert');returnFocus=null;}badge(0);unassignedBadge(0);notice('');
   }
   function curtain(on){
     supportAuthPending=on;
@@ -1657,7 +1686,7 @@
     else if(modalOpen)closeTicketModal(true);
   });
   document.addEventListener('tenant-auth-pending',()=>{
-    companyAuthPending=true;if(detailData)detailData.companyRecoveredAfterAuth=false;listRevision++;listFlight=null;curtain(true);
+    companyAuthPending=true;if(detailData)detailData.companyRecoveredAfterAuth=false;listDirty=true;listRevision++;listFlight=null;curtain(true);unassignedBadge(0);
   });
   document.addEventListener('tenant-auth-invalid',()=>{companyAuthPending=true;lastSupportScope='';member=null;accessCapabilities={};clearSupport();curtain(true);});
   document.addEventListener('tenant-profile',event=>{
@@ -1668,11 +1697,11 @@
     mountCaseCompany(detailData);
   });
   document.addEventListener('tenant-view',event=>{if(event.detail.view==='support'){void load(false,{visit:true});openDirectTicket();}else if(modalOpen){closeTicketModal(true);if(new URLSearchParams(location.search).has('support_ticket_id'))writeTicketRoute('','',true);}});
-  function markQueueChanged(){
+  function markQueueChanged({refreshOwner=false}={}){
     listDirty=true;listRevision++;listFlight=null;
-    if(visible())void load();
+    if(visible()||(refreshOwner&&member?.role==='owner'))void load();
   }
-  document.addEventListener('tenant-support-changed',markQueueChanged);
+  document.addEventListener('tenant-support-changed',()=>markQueueChanged({refreshOwner:true}));
   document.addEventListener('tenant-dialog-state',event=>{
     markQueueChanged();
     const ticket=detailData?.ticket,route=event.detail?.route;

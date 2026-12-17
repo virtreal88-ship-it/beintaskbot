@@ -3,7 +3,7 @@ import json
 import asyncio
 import uuid
 import pytest
-from test_tenant_support_inbox import db, database, A, B, CA, PROFILE
+from test_tenant_support_inbox import db, database, A, B, CA, CB, PROFILE
 import tenant_support_inbox_store as store
 import tenant_support_inbox_summary as summary
 import tenant_internal_consultations as consultations
@@ -188,6 +188,7 @@ def test_list_count_search_detail(db,seeded,scope,expected):
     listing=store.listing(profile)
     assert len(listing['tickets'])==expected
     assert listing['unresolved_count']==expected
+    assert 'unassigned_count' not in listing
     assert len(listing['channels'])==1
     for n,key in enumerate(keys):
         allowed=n<expected
@@ -196,6 +197,34 @@ def test_list_count_search_detail(db,seeded,scope,expected):
         else:
             with pytest.raises(TenantLinearError):store.detail(profile,key)
     assert not store.listing(profile,channel_id=str(uuid.uuid4()))['tickets']
+
+
+def test_owner_unassigned_count_is_global_within_active_tenant(db,seeded):
+    # Add enough rows that the cases cannot all be on one page. None of these
+    # fixtures sends a message, starts AI, or uses a live provider.
+    for tenant, channel, count in ((A, CA, 53), (B, CB, 8)):
+        db.execute('''INSERT INTO saas_support_tickets(tenant_id,id,channel_id,conversation_id,source,title,status,manual_input_hash)
+            SELECT %s::uuid,gen_random_uuid(),%s::uuid,'client','manual','Numbered case','waiting',md5('fixture-'||n)
+            FROM generate_series(1,%s::int) n''',(tenant,channel,count))
+    db.commit()
+    first=store.listing(PROFILE)
+    assert len(first['tickets'])==50 and first['next_offset']==50
+    assert first['unresolved_count']==57 and first['unassigned_count']==57
+    assert store.listing(PROFILE,offset=50)['unassigned_count']==57
+    empty=store.listing(PROFILE,search='no result',status='resolved',assignee='me')
+    assert empty['tickets']==[] and empty['unassigned_count']==57
+    assert store.listing({'tenant_id':B,'telegram_id':22})['unassigned_count']==8
+    assigned,resolved,deleted,_=seeded[0]
+    db.execute("UPDATE saas_support_tickets SET assigned_to=31 WHERE tenant_id=%s AND id=%s",(A,assigned))
+    db.execute("UPDATE saas_support_tickets SET status='resolved' WHERE tenant_id=%s AND id=%s",(A,resolved))
+    db.execute("UPDATE saas_support_tickets SET deleted_at=now() WHERE tenant_id=%s AND id=%s",(A,deleted))
+    db.commit()
+    assert store.listing(PROFILE)['unassigned_count']==54
+    db.execute("UPDATE saas_support_tickets SET assigned_to=NULL WHERE tenant_id=%s AND id=%s",(A,assigned))
+    db.commit()
+    assert store.listing(PROFILE)['unassigned_count']==55
+    viewer=configure(db,view='all')
+    assert 'unassigned_count' not in store.listing(viewer)
 
 
 def test_independent_update_and_summary_guard(db,seeded):

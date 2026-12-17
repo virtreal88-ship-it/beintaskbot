@@ -515,6 +515,9 @@ def listing(profile, status='unresolved', assignee='', offset=0, search='', chan
             scope_sql, scope_args = predicate(policy)
             where, args = ['t.tenant_id=%s::uuid', scope_sql,
                 '(t.customer_contact_id IS NOT NULL OR t.deal_origin IS NOT NULL OR origin.id IS NOT NULL OR (ch.connect_channel_id IS NOT NULL AND c.conversation_id IS NOT NULL))'], [tenant, *scope_args]
+            # Keep navbar totals anchored to the same unfiltered, readable queue
+            # routes, even when new case origins are added to the list.
+            queue_scope = ' AND '.join(where)
             if status == 'unresolved':
                 where.append("t.status<>'resolved'")
             elif status == 'attention':
@@ -592,7 +595,18 @@ def listing(profile, status='unresolved', assignee='', offset=0, search='', chan
                 cur.execute('SELECT ch.connect_channel_id::text AS id,ch.name FROM saas_connect_channels ch WHERE ch.tenant_id=%s::uuid AND EXISTS(SELECT 1 FROM saas_support_tickets t WHERE t.tenant_id=ch.tenant_id AND t.channel_id=ch.connect_channel_id AND '+scope_sql+') ORDER BY ch.name',(tenant,*scope_args))
             channels=[dict(row) for row in cur.fetchall()]
             sla_policy=None
+            unassigned_count=None
             if policy.profile.get('role')=='owner':
+                # Count the same accessible, active cases as the queue, independent
+                # of the selected filters and pagination. Other roles get no field.
+                cur.execute('''SELECT count(*) AS total FROM saas_support_tickets t
+                    LEFT JOIN saas_connect_conversations c ON c.tenant_id=t.tenant_id
+                      AND c.connect_channel_id=t.channel_id AND c.conversation_id=t.conversation_id
+                    LEFT JOIN saas_connect_channels ch ON ch.tenant_id=t.tenant_id AND ch.connect_channel_id=t.channel_id
+                    LEFT JOIN saas_external_dialog_routes origin ON origin.tenant_id=t.tenant_id AND origin.id=t.external_route_id
+                    WHERE ''' + queue_scope + " AND t.status<>'resolved' AND t.assigned_to IS NULL",
+                    (tenant, *scope_args))
+                unassigned_count=int(cur.fetchone()['total'])
                 cur.execute('SELECT response_hours FROM saas_support_sla_policies WHERE tenant_id=%s::uuid',(tenant,))
                 configured=cur.fetchone() or {}
                 sla_policy=configured.get('response_hours') or {}
@@ -610,6 +624,7 @@ def listing(profile, status='unresolved', assignee='', offset=0, search='', chan
     result={'tickets': ticket_rows, 'members': members, 'channels':channels, 'unresolved_count':unresolved_count,
             'attention_count':attention_count,'next_offset': offset+50 if len(rows)>50 else None}
     if sla_policy is not None:result['sla_policy']=sla_policy
+    if unassigned_count is not None:result['unassigned_count']=unassigned_count
     return result
 
 
