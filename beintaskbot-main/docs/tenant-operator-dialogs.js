@@ -2639,6 +2639,7 @@
       button.disabled=mode!=='chats'&&restricted;
       button.hidden=mode==='unread'?restricted:!chatTab&&!commentSourceAvailable(mode);
     }
+    paintUnreadTabCount();
     if(workspace.dataset.inboxMode&&workspace.dataset.inboxMode!==inboxMode){
       const search=$('operatorSearch');
       if(inboxMode==='comments')chatSearch=search.value;
@@ -2697,7 +2698,8 @@
       host.toggleAttribute('data-native-list-concealed',listConcealed);
       for(const child of host.children)if(!child.matches(externalListSelector))child.inert=listConcealed;
     }
-    if(count)count.hidden=listConcealed||!displayedListScope;
+    if(count)count.hidden=unreadQueue()||listConcealed||!displayedListScope;
+    paintUnreadTabCount();
     if(listConcealed&&$('operatorMore'))$('operatorMore').hidden=true;
   }
   function concealDialogList(){
@@ -2707,13 +2709,37 @@
     clearTimeout(listRetryTimer);listRetryTimer=null;
     displayedListScope='';displayedListSelection='';completeListScope='';listConcealed=false;listRestoreDepth=null;nativeListCount=0;syncListVisibility();
   }
-  function paintDialogueListCount(){
-    const label=$('operatorResultsCount');if(!label)return;
+  function dialogueListCount(){
     const count=nativeListCount+(sourceAllows('tiktok')?zernioListCount:0)+(sourceAllows('instagram')?instagramListCount:0);
     const more=(sourceAllows('tiktok')&&zernioListHasMore)||(sourceAllows('instagram')&&instagramListHasMore);
-    const text=t('dialogResultCount').replace('{count}',String(count)+(more?'+':''));
+    return String(count)+(more?'+':'');
+  }
+  function paintUnreadTabCount(){
+    const button=$('operatorInboxModes')?.querySelector('[data-inbox-tab="unread"]');
+    if(!button)return;
+    let counter=button.querySelector('[data-unread-results-count]');
+    const active=inboxMode==='chats'&&unreadQueue()&&!listConcealed&&!!displayedListScope
+      &&displayedListSelection===listSelection();
+    if(!active){
+      counter?.remove();
+      button.setAttribute('aria-label',unreadTabLabel());
+      return;
+    }
+    const value=dialogueListCount();
+    if(!counter){
+      counter=document.createElement('span');counter.dataset.unreadResultsCount='';
+      counter.className='operator-comment-unread';counter.setAttribute('aria-hidden','true');
+      button.append(counter);
+    }
+    if(counter.textContent!==value)counter.textContent=value;
+    button.setAttribute('aria-label',unreadTabLabel()+' · '+value);
+  }
+  function paintDialogueListCount(){
+    const label=$('operatorResultsCount');if(!label)return;
+    const text=t('dialogResultCount').replace('{count}',dialogueListCount());
     if(label.textContent!==text)label.textContent=text;
-    label.hidden=listConcealed||!displayedListScope;
+    label.hidden=unreadQueue()||listConcealed||!displayedListScope;
+    paintUnreadTabCount();
   }
   function setZernioListCount(count,hasMore){
     zernioListCount=count;zernioListHasMore=hasMore;syncListVisibility();if(visibleExternalList())setSearchLoading(false);paintDialogueListCount();
