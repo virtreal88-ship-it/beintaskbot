@@ -21,9 +21,13 @@ def _read_tenant_workflow(cur, tenant_id: str) -> dict:
                 ORDER BY name, pipeline_id
             """, (str(tenant_id),))
     pipelines = cur.fetchall()
+    # The locked access-profile read must also work against the identity-only
+    # schema during a rolling upgrade. A missing key is legacy/ordinary, while
+    # any stored system outcome stays outside the workflow permission projection.
     cur.execute("""
                 SELECT pipeline_id, stage_id, name, sort_order, stage_type, settings
-                FROM saas_tenant_pipeline_stages WHERE tenant_id=%s::uuid AND system_final_outcome IS NULL
+                FROM saas_tenant_pipeline_stages AS stage
+                WHERE tenant_id=%s::uuid AND to_jsonb(stage)->>'system_final_outcome' IS NULL
                 ORDER BY pipeline_id, sort_order, name
             """, (str(tenant_id),))
     stages = cur.fetchall()
