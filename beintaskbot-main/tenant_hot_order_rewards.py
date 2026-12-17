@@ -29,7 +29,7 @@ def accrue_reward(cur, profile: dict, order: dict) -> str | None:
                    'İsti sifariş üzrə xidmət haqqı · ')
 
 
-def _credit(cur, profile, order, amount, recipient, note, *, installation=False):
+def _credit(cur, profile, order, amount, recipient, note, *, installation=False,plan=False):
     tenant = str(profile['tenant_id'])
     if str(order.get('tenant_id')) != tenant or not recipient or not 0 < amount <= 99999999999:
         raise ValueError('Reward identity/amount mismatch')
@@ -40,18 +40,20 @@ def _credit(cur, profile, order, amount, recipient, note, *, installation=False)
         raise ValueError('Reward membership missing')
     # Inactive workers still receive money already earned; their access remains disabled.
     cur.execute('SELECT id FROM saas_finance_entries WHERE tenant_id=%s::uuid AND hot_order_id=%s::uuid', (tenant,order_id))
-    if cur.fetchone():
+    if cur.fetchone() and not plan:
         raise ValueError('Reward already accrued')
     entry = str(uuid.uuid4())
-    request = str(uuid.uuid5(uuid.NAMESPACE_URL, 'crm-hot-reward:'+tenant+':'+order_id))
+    request = str(uuid.uuid5(uuid.NAMESPACE_URL, 'crm-hot-reward:'+tenant+':'+order_id+(':'+str(member) if plan else '')))
     stamp = hashlib.sha256(json.dumps({'tenant':tenant,'order':order_id,'member':member,'amount':amount},sort_keys=True).encode()).hexdigest()
     cur.execute('''INSERT INTO saas_finance_entries
         (tenant_id,id,member_id,actor_id,request_id,fingerprint,kind,amount_minor,note,hot_order_id)
         VALUES (%s::uuid,%s::uuid,%s,%s,%s::uuid,%s,'credit',%s,%s,%s::uuid)''',
-        (tenant,entry,member,actor,request,stamp,amount,note+order_id,order_id))
+        (tenant,entry,member,actor,request,stamp,amount,note+order_id,None if plan else order_id))
+    if plan:
+        cur.execute('INSERT INTO saas_hot_order_plan_credits(tenant_id,order_id,member_id,entry_id) VALUES(%s,%s,%s,%s)',(tenant,order_id,member,entry))
     update_sql = ('UPDATE saas_hot_orders SET installation_reward_entry_id=%s::uuid' if installation else
                   'UPDATE saas_hot_orders SET reward_entry_id=%s::uuid')
-    cur.execute(update_sql + ' WHERE tenant_id=%s::uuid AND id=%s::uuid', (entry,tenant,order_id))
+    if not plan:cur.execute(update_sql + ' WHERE tenant_id=%s::uuid AND id=%s::uuid', (entry,tenant,order_id))
     cur.execute('''INSERT INTO saas_tenant_audit_events
         (id,tenant_id,actor_telegram_id,action,entity_type,entity_id,payload)
         VALUES (%s::uuid,%s::uuid,%s,'finance_hot_order_reward','finance_entry',%s,%s::jsonb)''',

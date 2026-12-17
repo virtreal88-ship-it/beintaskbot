@@ -247,7 +247,7 @@ def detail(profile, order_id):
                 order['responsible_id'] = str(responsible)
             return {'order':order,'deal':deal,'contact':refs.get('contact'),
                     'company':refs.get('company'),'editable':policy.can_edit(row),
-                    'has_deal':relation is not None}
+                    'has_deal':relation is not None, **({'can_manage_compensation':True} if policy.is_company_owner() else {})}
 
 
 def kommo_history(profile, query):

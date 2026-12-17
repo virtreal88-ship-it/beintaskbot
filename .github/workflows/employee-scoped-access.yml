@@ -72,6 +72,7 @@ jobs:
           tests/test_hot_order_installation_postgres.py
           tests/test_hot_order_lifecycle_postgres.py
           tests/test_hot_order_owner_review_postgres.py
+          tests/test_owner_order_compensation_postgres.py
           tests/test_hot_order_card.py
           tests/test_instagram_work_postgres.py
           tests/test_employee_scope_settings_postgres.py
@@ -258,6 +259,7 @@ jobs:
           node tests/test_crm_sync_history_browser.cjs || status=1
           node tests/test_hot_order_filters_browser.cjs || status=1
           node tests/test_hot_order_installation_browser.cjs || status=1
+          node tests/test_hot_order_owner_compensation_browser.cjs || status=1
           HOT_ORDER_CARD_PREVIEW_DIR="$(mktemp -d)" node tests/test_hot_order_filters_browser.cjs || status=1
           python -m pytest -q -rs tests/test_task_read_save_flow_postgres.py -k actual_tasks_app_reads_and_saves_through_cookie_postgres || status=1
           python -m pytest -q -rs tests/test_contacts_directory_postgres.py -k actual_contacts_directory_app_uses_current_cookie_postgres_and_cached_history || status=1

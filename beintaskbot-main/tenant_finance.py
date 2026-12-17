@@ -102,6 +102,15 @@ def history(profile: dict, *, member_id: object=None, limit: int=50, offset: int
                 WHERE e.tenant_id=%s::uuid AND e.member_id=%s ORDER BY e.created_at DESC,e.id DESC LIMIT %s OFFSET %s''',
                 (tenant,member,limit,offset))
             rows=cur.fetchall()
+            planned_rows=[row for row in rows if str(row.get('note') or '').startswith('Sifariş mükafatı · ')]
+            if planned_rows:
+                cur.execute("SELECT to_regclass('saas_hot_order_plan_credits') AS bridge")
+                if cur.fetchone()['bridge']:
+                    cur.execute('''SELECT entry_id,order_id FROM saas_hot_order_plan_credits
+                        WHERE tenant_id=%s AND member_id=%s AND entry_id=ANY(%s::uuid[])''',
+                        (tenant,member,[row['id'] for row in planned_rows]))
+                    links={row['entry_id']:row['order_id'] for row in cur.fetchall()}
+                    rows=[{**row,'hot_order_id':links[row['id']]} if row['id'] in links else row for row in rows]
     return {'entries':[public_entry(row) for row in rows],'balance':money_text(int(summary['balance'])),
             'total':int(summary['total']),'currency':'AZN','member_id':member,'display_name':person['display_name'],
             'active':person['active'],**finance_capabilities(policy)}

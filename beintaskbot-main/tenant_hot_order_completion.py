@@ -127,7 +127,10 @@ def completion_command(profile: dict, data: dict) -> dict:
             # Installation approval preserves the agreed snapshots and installer,
             # but only final order approval can turn either kind of order into a credit.
             if target == 'completed':
-                if piecework and action == 'approve' and changed.get('compensation_v2'):
+                if changed.get('compensation_plan'):
+                    from tenant_hot_order_compensation import accrue
+                    accrue(cur,fresh,changed)
+                elif piecework and action == 'approve' and changed.get('compensation_v2'):
                     entry = accrue_installation_reward(cur, fresh, changed)
                     if entry:
                         changed['installation_reward_entry_id'] = entry
