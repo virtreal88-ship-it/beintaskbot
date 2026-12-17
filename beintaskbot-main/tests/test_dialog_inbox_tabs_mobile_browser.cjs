@@ -93,10 +93,14 @@ const modeStyle=mode=>mode.evaluate(button=>{
    await chats.focus();await chats.press('ArrowRight');
    assert.equal(await page.locator(':focus').getAttribute('data-inbox-tab'),'unread');
    await unread.press('Enter');
-   await page.waitForFunction(()=>document.querySelector('#operatorResultsCount').textContent.includes('17'));
+   await page.waitForFunction(()=>document.querySelector('[data-unread-results-count]')?.textContent==='17');
+   assert.equal(await page.locator('#operatorResultsCount').isVisible(),false);
+   assert.match(await unread.getAttribute('aria-label'),/ · 17$/);
+   assert.equal(await unread.locator('[data-unread-results-count]').isVisible(),true);
    assert.equal(await unread.getAttribute('aria-pressed'),'true');
    await unread.press('ArrowRight');await tiktok.press('Enter');
    assert.equal(await tiktok.getAttribute('aria-pressed'),'true');
+   assert.equal(await unread.locator('[data-unread-results-count]').count(),0);
    await page.locator('section[data-comment-provider="tiktok"]').waitFor();
    const search=page.locator('#operatorSearch'),publication=page.getByRole('button',{name:/TikTok fixture/});
    await search.waitFor();
