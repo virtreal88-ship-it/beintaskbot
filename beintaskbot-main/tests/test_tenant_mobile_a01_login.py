@@ -196,7 +196,9 @@ def test_login_over_https_keeps_crm_data_closed(worker, monkeypatch, tmp_path):
             page = await client.get(local_login)
             assert page.status == 200
             assert 'mobile-native\\/a01\\/authorize' in await page.text()
-            assert (await client.get(approve, params=params, headers=owner_cookie)).status == 200
+            page = await client.get(approve, params=params, headers=owner_cookie)
+            assert page.status == 200
+            assert page.headers['Referrer-Policy'] == 'strict-origin'
             assert (await client.get(CALLBACK)).status == 200
             employee_code = await consent(employee_cookie)
             employee_session = await trade(employee_code)
@@ -207,6 +209,8 @@ def test_login_over_https_keeps_crm_data_closed(worker, monkeypatch, tmp_path):
             assert foreign_session.status == 200
             foreign_bearer = {'Authorization': 'Bearer ' + (await foreign_session.json())['token']}
             await consent({**owner_cookie, 'Origin': 'https://elsewhere.invalid'}, 403)
+            await consent({**owner_cookie, 'Origin': 'null'}, 403)
+            await consent({'Cookie': owner_cookie['Cookie']}, 403)
 
             code = await consent(owner_cookie)
             assert (await trade(code, 'Z'*64)).status == 401

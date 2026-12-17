@@ -31,6 +31,9 @@ VERIFIER = re.compile(r'[A-Za-z0-9._~-]{43,128}')
 HEADERS = {'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer'}
 HTML_HEADERS = {**HEADERS, 'Content-Security-Policy':
                 "default-src 'none'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'"}
+# Chromium serializes a form POST's Origin as "null" under no-referrer.
+# Send only the origin from consent, never the query containing PKCE state.
+CONSENT_HEADERS = {**HTML_HEADERS, 'Referrer-Policy': 'strict-origin'}
 
 
 class A01AccessLogger(AccessLogger):
@@ -228,7 +231,7 @@ def register(app, *, origin, connect, browser_source):
                 raise
             return web.Response(status=403, content_type='text/html', headers=HTML_HEADERS,
                                 text=f'<p>Войдите в активное рабочее пространство BeinOne.</p><a href="{escape(login)}">Сменить аккаунт</a>')
-        return web.Response(content_type='text/html', headers=HTML_HEADERS,
+        return web.Response(content_type='text/html', headers=CONSENT_HEADERS,
                             text=f'''<!doctype html><html lang="ru"><meta charset="utf-8">
 <title>Вход в BeinOne A01</title><h1>Вход в BeinOne A01</h1>
 <p>Подтвердите вход, если начали его в приложении.</p>
