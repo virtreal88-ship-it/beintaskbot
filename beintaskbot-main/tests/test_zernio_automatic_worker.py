@@ -276,6 +276,49 @@ def test_signed_tiktok_arrival_can_send_once_or_stop_after_takeover(db,monkeypat
                         *provider_replies]}
             asyncio.run(mirror.reconcile(scope,RepeatReadback(),transaction))
             assert len(db.execute("SELECT request_id FROM saas_zernio_tiktok_automatic_history"))==(3 if repeat_mode=='builder_multi' else 2)
+            repeats={item["id"] for item in provider_replies}
+            profile={"tenant_id":A,"telegram_id":11,"role":"owner","active":True,"tenant_status":"active"}
+            with db.cursor() as cur, patch("tenant_scoped_access_store.read_access_profile",return_value=profile):
+                def history():
+                    return reader.history(cur,profile,CA,scope.account_id,epoch,"one",fresh_scope=scope)["messages"]
+
+                def assert_attribution(messages):
+                    assert {m["message"] for m in messages if m.get("automation_kind")=="repeat_contact"}==repeats
+                    assert all(m["author_type"]=="ai" for m in messages if m["message"] in repeats)
+                    assert all("author_type" not in m for m in messages if m["message"] not in repeats)
+                    assert len({m["message"] for m in messages})==len(messages)
+
+                initial=history()
+                assert_attribution(initial)
+                subject=SimpleNamespace(route=(A,CA,scope.account_id,epoch),incarnation=epoch,
+                                        revision=lambda _thread:"revision")
+                with patch.object(reader,"_staff",return_value=subject), patch(
+                    "tenant_zernio_staff_access.route_work",return_value={"state":"closed"}):
+                    assert_attribution(reader.staff_history(cur,profile,scope,"one")["messages"])
+
+                # Existing webhook history may be present before recovery.
+                # It keeps its own paging key while using the accepted receipt's attribution.
+                for i in range(len(provider_replies)):
+                    reply=provider_replies[i]
+                    cur.execute("""INSERT INTO saas_zernio_tiktok_messages
+                        (tenant_id,source_id,account_id,conversation_id,platform_message_id,zernio_message_id,
+                         direction,sent_at,body,sender_id,standby,attachments,first_event_id,first_observed_at)
+                        VALUES(%s::uuid,%s::uuid,%s,'one',%s,%s,'outgoing',%s,%s,'synthetic-business',
+                               false,'[]','fixture',now())""",
+                        (A,CA,scope.account_id,"platform-repeat-"+str(i),reply["id"],reply["sentAt"],reply["message"]))
+                assert_attribution(history())  # existing recovery keys stay stable
+                cur.execute("""INSERT INTO saas_zernio_tiktok_messages
+                    (tenant_id,source_id,account_id,conversation_id,platform_message_id,zernio_message_id,
+                     direction,sent_at,body,sender_id,standby,attachments,first_event_id,first_observed_at)
+                    VALUES(%s::uuid,%s::uuid,%s,'one','manual-like','manual-like','outgoing',%s,%s,
+                           'synthetic-business',false,'[]','fixture',now())""",
+                    (A,CA,scope.account_id,provider_replies[0]["sentAt"],provider_replies[0]["message"]))
+                cur.execute("""DELETE FROM saas_zernio_tiktok_automatic_history h
+                    USING saas_zernio_tiktok_outbox o WHERE
+                    (h.tenant_id,h.source_id,h.request_id)=(o.tenant_id,o.source_id,o.request_id)
+                    AND o.provider_message_id=ANY(%s::text[])""",(sorted(repeats),))
+                repeats={"platform-repeat-"+str(i) for i in range(len(provider_replies))}
+                assert_attribution(history())
         return
 
     if skipped:

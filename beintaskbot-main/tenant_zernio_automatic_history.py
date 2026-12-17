@@ -11,13 +11,13 @@ def _joins(cur):
     cur.execute("SELECT to_regclass('saas_zernio_tiktok_automatic_turns') IS NOT NULL AS present")
     if not cur.fetchone()['present']:
         return """LEFT JOIN LATERAL (SELECT NULL::timestamptz AS inbound_at,
-          NULL::text AS state,NULL::text AS conversation_id) a ON TRUE
+          NULL::text AS state,NULL::text AS conversation_id,false AS repeat_contact) a ON TRUE
           JOIN saas_zernio_tiktok_bindings b ON
           (b.tenant_id,b.source_id,b.incarnation,b.account_id)=(o.tenant_id,o.source_id,o.incarnation,o.account_id)"""
     cur.execute("SELECT to_regclass('saas_ai_follow_up_live') IS NOT NULL AS present")
     repeat = """
       UNION ALL
-      SELECT original.inbound_at,'sent',f.conversation_id
+      SELECT original.inbound_at,'sent',f.conversation_id,true
       FROM saas_ai_follow_up_live f JOIN saas_zernio_tiktok_automatic_turns original
         ON original.tenant_id=f.tenant_id AND original.source_id=f.channel_id
         AND original.request_id::text=COALESCE(f.context->>'original_request',f.source_id) AND original.conversation_id=f.conversation_id
@@ -29,7 +29,7 @@ def _joins(cur):
     """ if cur.fetchone()['present'] else ''
     return f"""
       LEFT JOIN LATERAL (
-        SELECT initial.inbound_at,initial.state,initial.conversation_id
+        SELECT initial.inbound_at,initial.state,initial.conversation_id,false AS repeat_contact
         FROM saas_zernio_tiktok_automatic_turns initial
         WHERE (initial.tenant_id,initial.source_id,initial.incarnation,initial.account_id,initial.request_id)=
               (o.tenant_id,o.source_id,o.incarnation,o.account_id,o.request_id)
@@ -149,24 +149,33 @@ async def reconcile(receiver, client, transaction):
             await transaction(lambda cur:_save(cur,receiver,row,parsed))
 
 
-def history_union(cur,scope,incarnation,thread,*,include_zernio_alias=False):
+def history_union(cur,scope,incarnation,thread,*,include_zernio_alias=False,include_attribution=False):
     """Only append inside an already-authorized detail query, before paging."""
     if not ready(cur):
         return "",(),""
     joins=_joins(cur)
+    # An accepted repeat may already be in canonical webhook history; the
+    # recovery table only contains sends whose webhook was missing at readback.
+    # When there is no recovery row, keep the existing ID and paging timestamp.
+    attribution = ",a.repeat_contact" if include_attribution else ""
+    matching_history = "LEFT JOIN" if include_attribution else "JOIN"
+    history_required = "AND (h.request_id IS NOT NULL OR a.repeat_contact)" if include_attribution else ""
     stable = f"""LEFT JOIN LATERAL (
-       SELECT o.provider_message_id AS stable_id,h.sent_at AS stable_at
-       FROM {TABLE} h JOIN saas_zernio_tiktok_outbox o USING(tenant_id,source_id,request_id)
+       SELECT CASE WHEN h.request_id IS NOT NULL THEN o.provider_message_id END AS stable_id,
+              h.sent_at AS stable_at{attribution}
+       FROM saas_zernio_tiktok_outbox o {matching_history} {TABLE} h USING(tenant_id,source_id,request_id)
        {joins}
        WHERE (o.tenant_id,o.source_id,o.account_id,o.conversation_id)=
              (m.tenant_id,m.source_id,m.account_id,m.conversation_id)
-         AND o.incarnation=%s::uuid AND m.direction='outgoing' AND {PROOF}
+         AND o.incarnation=%s::uuid AND o.provider_conversation_id=m.conversation_id
+         AND m.direction='outgoing' AND {PROOF}
          AND o.provider_message_id IN (m.platform_message_id,m.zernio_message_id)
-       ORDER BY o.created_at DESC LIMIT 1
+       {history_required}
+       ORDER BY (h.request_id IS NOT NULL) DESC,o.created_at DESC LIMIT 1
        ) reply_key ON TRUE"""
     alias = ",o.provider_message_id" if include_zernio_alias else ""
     return f"""UNION ALL
-       SELECT o.provider_message_id{alias},'outgoing',h.sent_at,h.body,h.sender_id,NULL,'[]'::jsonb
+       SELECT o.provider_message_id{alias},'outgoing',h.sent_at,h.body,h.sender_id,NULL,'[]'::jsonb{attribution}
        FROM {TABLE} h JOIN saas_zernio_tiktok_outbox o USING(tenant_id,source_id,request_id)
        {joins}
        WHERE o.tenant_id=%s::uuid AND o.source_id=%s::uuid AND o.account_id=%s AND o.incarnation=%s::uuid
