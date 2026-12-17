@@ -1324,7 +1324,7 @@ def _kommo_explicitly_disconnected(cur, tenant):
 
 def listing(profile,search='',channel='',agent='',state='',offset=0,*,all_rows=False,completion_preview=False,lifecycle="active",include_read_cursors=False,combine_history=False,
             owner_overview=False,search_overview=False,allow_mixed_history_card=False,observed_operator_id=None,
-            include_message_revision=False,defer_busy_groups=False,own_work=False,work_operator_id=None,page_size=50,sources=(),company_age='all'):
+            include_message_revision=False,defer_busy_groups=False,own_work=False,work_operator_id=None,page_size=50,sources=(),company_age='all',unread_only=False):
     from tenant_dialog_company_status import validate_company_age
     from tenant_dialog_source_filter import validate_dialog_sources
     source_filter=frozenset(validate_dialog_sources(sources))
@@ -1746,6 +1746,11 @@ def listing(profile,search='',channel='',agent='',state='',offset=0,*,all_rows=F
                 matched_connect={id(row) for row,key in cards if statuses.get(key)==company_age}
                 rows=[row for row in rows if id(row) in matched_connect or (row.get('provider')=='operator_widget'
                     and (row.get('channel_id'),row.get('lead_id'),row.get('conversation_id')) in widget_age_matches)]
+            if unread_only:
+                # Match the badge for the authorized card, after any group /
+                # verified-split folding but before choosing a page.
+                rows = [row for row in rows if any(int(route.get('unread_count') or 0)>0
+                        for route in (row.get('verified_split_routes') or (row,)))]
             total_count=len(rows)
             if not all_rows:rows=rows[offset:offset+page_size+1]
             if interactive and rollout.enforced:

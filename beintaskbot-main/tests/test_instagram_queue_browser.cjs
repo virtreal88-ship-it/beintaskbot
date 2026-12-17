@@ -61,7 +61,7 @@ const pause=ms=>new Promise(resolve=>setTimeout(resolve,ms));
       window.tenantOperator={dialogRowContent:({name,unread})=>name+(unread?' · '+unread:''),
         formatDialogListTime:()=>'',cardLifecycleBadge:()=>'',setInstagramUnread:n=>window.badge=n,
         soundInstagramIncoming:(_,__,id)=>window.sounds.push(id)};
-      window.setQueue=(q,age)=>window.tenantInstagramDialogs.mount({tenant_id:tenant,telegram_id:actor,role},source,'',q,false,null,age);
+      window.setQueue=(q,age,onlyUnread=false)=>window.tenantInstagramDialogs.mount({tenant_id:tenant,telegram_id:actor,role},source,'',q,false,null,age,false,onlyUnread);
     },{source,tenant,actor,role});
     await page.addScriptTag({path:script});
     const mount=q=>page.evaluate(value=>window.setQueue(value),q);
@@ -83,6 +83,8 @@ const pause=ms=>new Promise(resolve=>setTimeout(resolve,ms));
     assert(staff.reads()>readBefore);
     await staff.mount('all');
     assert.equal(await staff.rows(),row.title);
+    await staff.page.evaluate(()=>window.setQueue('all','all',true));
+    assert.equal(await staff.rows(),'');
     assert.deepEqual(requests,['accept']);
     inbound='first';arrival=row.updated+1;unread=1;wake();
     await wait(async()=>(await staff.rows())===row.title+' · 1');
@@ -98,6 +100,8 @@ const pause=ms=>new Promise(resolve=>setTimeout(resolve,ms));
     assert.deepEqual(await staff.page.evaluate(()=>window.sounds),['first','second']);
     state='closed';unread=0;wake();
     await wait(async()=>(await staff.rows())===''&&await staff.page.evaluate(()=>window.badge)===0);
+    await staff.page.evaluate(()=>window.setQueue('completed','all',true));
+    assert.equal(await staff.rows(),'');
     await staff.mount('completed');assert.equal(await staff.rows(),row.title);
     await staff.mount('new');assert.equal(await staff.rows(),'');
     state='waiting';operator=null;inbound=null;const beforeNoInbound=staff.reads();wake();

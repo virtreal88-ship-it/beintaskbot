@@ -222,7 +222,7 @@ def handler(member_from_request,origin,logger,resource, *, group_work_updates=No
                     result=await timing.run(colleague_options,profile)
                 elif resource=='dialogs':
                     colleague=observed_operator(query,incompatible=('search_overview','owner_overview',
-                        'completion_preview','paired_history','mixed_history_card','own_work','work_operator_id'))
+                        'completion_preview','paired_history','mixed_history_card','own_work','work_operator_id','unread_only'))
                     if colleague is not None:
                         _expected(query,profile)
                     options={'combine_history':True} if query.get('paired_history')=='1' else {}
@@ -231,6 +231,10 @@ def handler(member_from_request,origin,logger,resource, *, group_work_updates=No
                     if colleague is None and query.get('defer_busy_groups')=='1':
                         options['defer_busy_groups']=True
                     if query.get('completion_preview')=='1': options['completion_preview']=True
+                    if 'unread_only' in query:
+                        if query['unread_only']!='1' or options.get('completion_preview'):
+                            raise TenantLinearError('Некорректный режим диалогов.',400)
+                        options['unread_only']=True
                     if 'lifecycle' in query: options['lifecycle']=query['lifecycle']
                     if 'page_size' in query:
                         page_size=query['page_size']

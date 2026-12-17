@@ -108,6 +108,9 @@ def test_queue_lifecycle_replay_filter_and_delivery_boundary(db, monkeypatch):
     monkeypatch.setattr(inbox, "_connect", lambda: db)
     waiting_new = inbox.listing(PROFILE, lifecycle="new", channel=channel["id"])
     assert [r["lead_id"] for r in waiting_new["dialogs"]] == [15]
+    unread = inbox.listing(PROFILE, channel=channel["id"],unread_only=True,page_size=1)
+    assert [(r["lead_id"],r["unread_count"]) for r in unread["dialogs"]]==[(15,1)]
+    assert inbox.listing(PROFILE,search="No such chats",channel=channel["id"],unread_only=True)["total_count"]==0
     regular = inbox.listing(PROFILE, channel=channel["id"])
     assert channel in regular["channels"]
     assert [(r["provider"], r["lead_id"]) for r in regular["dialogs"]] == [(sync.PROVIDER, 15)]

@@ -131,7 +131,7 @@ def test_comment_tabs_keep_publications_and_composers_separate(width,staff):
                            "tenant-instagram-comments.js","tenant-zernio-trial.js","tenant-operator-dialogs.js"):
                 await page.add_script_tag(path=docs/script)
             modes=page.locator("#operatorInboxModes")
-            assert await modes.get_by_role("button").all_text_contents()==["Чаты","Комментарии TikTok","Комментарии Instagram"]
+            assert await modes.get_by_role("button").all_text_contents()==["Чаты","Непрочитанные","Комментарии TikTok","Комментарии Instagram"]
             await modes.get_by_role("button",name="Комментарии TikTok",exact=True).click()
             posts=page.locator("#operatorCommentPublications")
             video=posts.get_by_role("button",name="TikTok winter TikTok")
