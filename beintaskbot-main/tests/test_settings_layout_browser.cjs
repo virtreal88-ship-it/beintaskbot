@@ -24,11 +24,10 @@ for(const width of [390,1440])for(const language of ['ru','az','en']){
  const visibleTitle=page.locator('#view-settings > .top');assert.equal(await visibleTitle.isVisible(),false);
  assert.equal(new URL(page.url()).searchParams.get('view'),'profile','old General route is redirected');
  assert.equal(await page.locator('[data-settings-page=settings]').count(),0,'General is removed from Settings');
- await page.locator('.app-avatar-button').click();await page.locator('#appUserMenu [data-app-open=settings]').click();await page.locator('#view-integrations.active').waitFor();
- for(const view of ['integrations','employees']){
- const tab=page.locator('[data-settings-page='+view+']');assert.equal(await tab.isVisible(),true);await tab.click();await page.locator('#view-'+view+'.active').waitFor();
- assert(await page.locator('.settings-family').evaluate((el,view)=>!!(el.compareDocumentPosition(document.getElementById('view-'+view))&Node.DOCUMENT_POSITION_FOLLOWING),view));
- }
+ await page.locator('.app-avatar-button').click();await page.locator('#appUserMenu [data-app-open=integrations]').click();await page.locator('#view-integrations.active').waitFor();
+ assert.equal(await page.locator('[data-settings-page=integrations]').count(),0);
+ await page.locator('.app-avatar-button').click();await page.locator('#appUserMenu [data-app-open=settings]').click();await page.locator('#view-employees.active').waitFor();
+ assert(await page.locator('.settings-family').evaluate(el=>!!(el.compareDocumentPosition(document.getElementById('view-employees'))&Node.DOCUMENT_POSITION_FOLLOWING)));
  await page.evaluate(()=>window.tenantAppNavigate('settings',true));await page.locator('#view-profile.active').waitFor();
  await page.locator('.notification-preference-row').first().waitFor();
  const overflow=await page.evaluate(()=>({width:innerWidth,scrollWidth:document.documentElement.scrollWidth,nodes:[...document.querySelectorAll('body *')].filter(n=>{const r=n.getBoundingClientRect();return r.width>0&&(r.right>innerWidth+2||r.left< -2)}).slice(0,12).map(n=>({text:(n.innerText||n.textContent||'').slice(0,120),tag:n.tagName,id:n.id,cls:String(n.className||''),left:Math.round(n.getBoundingClientRect().left),right:Math.round(n.getBoundingClientRect().right),width:Math.round(n.getBoundingClientRect().width),css:{width:getComputedStyle(n).width,minWidth:getComputedStyle(n).minWidth,maxWidth:getComputedStyle(n).maxWidth,boxSizing:getComputedStyle(n).boxSizing},parent:n.parentElement&&{tag:n.parentElement.tagName,id:n.parentElement.id,cls:String(n.parentElement.className||''),left:Math.round(n.parentElement.getBoundingClientRect().left),right:Math.round(n.parentElement.getBoundingClientRect().right),text:(n.parentElement.innerText||n.parentElement.textContent||'').slice(0,160),width:Math.round(n.parentElement.getBoundingClientRect().width),css:{width:getComputedStyle(n.parentElement).width,minWidth:getComputedStyle(n.parentElement).minWidth,maxWidth:getComputedStyle(n.parentElement).maxWidth,boxSizing:getComputedStyle(n.parentElement).boxSizing}}}))}));assert(overflow.scrollWidth<=overflow.width+1,'page must not overflow: '+JSON.stringify(overflow));

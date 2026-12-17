@@ -108,7 +108,7 @@
     }
   };
   // Keep canonical routes and their existing access/demand guards.
-  const settingsPages = ['integrations', 'employees'];
+  const settingsPages = ['employees'];
   const mainTabs = document.createElement('div');
   mainTabs.className = 'settings-sections settings-main-tabs'; mainTabs.setAttribute('role', 'tablist');
   const settingsEntry = document.createElement('button');
@@ -116,7 +116,7 @@
   settingsEntry.innerHTML='<span aria-hidden="true">⚙</span><span class="app-nav-label"></span>';
   document.querySelector('.nav [data-view="settings"]')?.after(settingsEntry);
   settingsEntry.onclick=()=>window.tenantOpenSettingsHub?.();
-  const mainLabels = {ru:['Интеграции','Сотрудники'],az:['İnteqrasiyalar','Əməkdaşlar'],en:['Integrations','Employees']};
+  const mainLabels = {ru:['Сотрудники'],az:['Əməkdaşlar'],en:['Employees']};
   const settingsTitle = document.createElement('h1'); settingsTitle.className = 'settings-family-title';
   const familyHost = document.createElement('section'); familyHost.className = 'settings-family'; familyHost.hidden = true;
   familyHost.append(settingsTitle, mainTabs);
