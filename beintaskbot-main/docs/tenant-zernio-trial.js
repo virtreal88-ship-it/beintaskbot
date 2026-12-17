@@ -814,6 +814,11 @@
         throw new Error('Unexpected TikTok work state');
       }
       showWork(view,next); showTaskAction(view,next); showReply(view,null);
+      if(ctx.queue==='new'&&ctx.rows.get(view.row.thread)?.journal_source_revision===view.row.journal_source_revision){
+        // A confirmed acceptance already invalidates the waiting card, even
+        // in an owner-retained page waiting for its next queue refresh.
+        ctx.rows.delete(view.row.thread);draw(ctx);
+      }
       setText(view.workStatus,workWords()[action==='close'?3:2]); view.workStatus.hidden=false;
     }catch(err){
       if(chat!==view||!still(ctx)||document.hidden||Date.now()>=proof)return;
@@ -1540,7 +1545,7 @@
     }
     const key=JSON.stringify([member.tenant_id,member.telegram_id,source,staff]);
     if(state?.key!==key){reset();state={member,source,key,staff,rows:new Map(),abort:new AbortController()};}
-    const queue=['active','completed'].includes(options.queue)?options.queue:null;
+    const queue=['new','active','completed'].includes(options.queue)?options.queue:null;
     const age=['new','old'].includes(options.companyAge)?options.companyAge:null;
     if(state.queue!==queue||state.companyAge!==age){
       state.queue=queue;state.companyAge=age;state.rows.clear();state.next=null;state.paged=false;state.failed=false;

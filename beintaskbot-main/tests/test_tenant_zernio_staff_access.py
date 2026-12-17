@@ -186,6 +186,10 @@ def test_exact_prepage_visibility_and_detail_witness(setup):
                                   expected_revision=_actor(cur,receiver,36).revision("historical")))
         _deny(lambda:staff_history(cur,restricted,receiver,"hidden-13",
                                   expected_revision=_actor(cur,receiver,36).revision("hidden-13")))
+        admin_new=staff_list_dialogs(cur,_auth(34),receiver,queue="new",limit=1)
+        assert [r["thread"] for r in admin_new["dialogs"]]==["new"]
+        assert admin_new["next_before"] is None
+        assert [r["thread"] for r in staff_list_dialogs(cur,restricted,receiver,queue="new")["dialogs"]]==["new"]
         admin_page=staff_list_dialogs(cur,_auth(34),receiver,limit=1)
         assert admin_page["next_before"]
         assert staff_list_dialogs(cur,_auth(34),receiver,limit=1,before=admin_page["next_before"])["dialogs"]
@@ -411,6 +415,7 @@ def test_new_company_badge_projects_authorized_current_routes_only(setup, monkey
         assert 'PRIVATE NEW COMPANY' not in json.dumps(page, default=str)
         filtered=staff_list_dialogs(cur,profile,receiver,company_age='new')
         assert [row['thread'] for row in filtered['dialogs']]==['assigned']
+        assert staff_list_dialogs(cur,profile,receiver,queue='new',company_age='new')['dialogs']==[]
         assert not staff_list_dialogs(cur,profile,receiver,company_age='old')['dialogs']
         old_cursor=staff_list_dialogs(cur,profile,receiver,limit=1)['next_before']
         with pytest.raises(TenantLinearError) as changed:

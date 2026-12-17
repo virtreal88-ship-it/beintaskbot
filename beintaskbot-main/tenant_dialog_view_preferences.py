@@ -11,7 +11,7 @@ from tenant_dialog_company_status import validate_company_age
 
 DEFAULTS = {'channel': '', 'agent': '', 'state': '', 'lifecycle': 'all'}
 STATES = {'', 'automatic', 'manual', 'review', 'needs_assignment', 'attention', 'no_agent'}
-LIFECYCLES = {'all', 'active', 'completed'}
+LIFECYCLES = {'all', 'new', 'active', 'completed'}
 _AGENT = re.compile(r'(?:unassigned|[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12})\Z')
 
 

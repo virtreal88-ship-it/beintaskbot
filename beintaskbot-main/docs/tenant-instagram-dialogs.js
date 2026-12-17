@@ -100,6 +100,7 @@
     const state=row.work?.state, operator=row.work?.operator;
     if(ctx.own&&String(operator)!==String(ctx.member.telegram_id))return false;
     if(ctx.queue==='completed')return state==='closed';
+    if(ctx.queue==='new')return state==='waiting'&&!operator&&Boolean(row.work?.last_incoming);
     if(ctx.queue==='active'){
       if(state==='closed')return false;
       // Keep other employees' accepted dialogs discoverable via All if the

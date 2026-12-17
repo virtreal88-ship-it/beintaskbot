@@ -106,6 +106,8 @@ def test_queue_lifecycle_replay_filter_and_delivery_boundary(db, monkeypatch):
     import tenant_operator_dialogs as inbox
 
     monkeypatch.setattr(inbox, "_connect", lambda: db)
+    waiting_new = inbox.listing(PROFILE, lifecycle="new", channel=channel["id"])
+    assert [r["lead_id"] for r in waiting_new["dialogs"]] == [15]
     regular = inbox.listing(PROFILE, channel=channel["id"])
     assert channel in regular["channels"]
     assert [(r["provider"], r["lead_id"]) for r in regular["dialogs"]] == [(sync.PROVIDER, 15)]
@@ -143,6 +145,7 @@ def test_queue_lifecycle_replay_filter_and_delivery_boundary(db, monkeypatch):
             assert [r["lead_id"] for r in rows]==([15] if age==expected else [])
             assert all("_widget_company_age" not in r for r in rows)
             assert age_rows(age,sources=(),page_size=1) == rows
+            assert age_rows(age,lifecycle="new",channel=channel["id"],search="Confirmed Co",page_size=1)==rows
     cur.execute("""UPDATE saas_crm_native_companies SET work_started_on=timezone('UTC',now())::date-1
         WHERE tenant_id=%s AND id=%s""",(A,company))
     db.commit()
