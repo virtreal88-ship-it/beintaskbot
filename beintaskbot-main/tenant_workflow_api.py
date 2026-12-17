@@ -41,6 +41,14 @@ def handlers(context: WorkflowApiContext) -> dict[str, Callable]:
                     context.load_workflow, tenant_id=tenant_id, owner_id=owner_id)
             else:
                 data = await _object_body(request)
+                policies = data.get('policies')
+                orders = policies.get('hot_orders') if isinstance(policies, dict) else None
+                if isinstance(orders, dict) and 'compensation_enabled' in orders:
+                    if (str(data.get('expected_tenant_id') or '') != tenant_id
+                            or str(data.get('expected_user_id') or '') != str(owner_id)):
+                        return web.json_response({'success':False,'error':'Kabinet dəyişib. Səhifəni yeniləyin.'},
+                                                 status=409,headers={'Cache-Control':'no-store'})
+
                 if 'members' in data or (isinstance(data.get('policies'), dict) and any(
                         str(key or '').strip()[:120] == 'members' for key in data['policies'])):
                     raise context.platform_error("Əməkdaş ayarlarını Şirkət → Əməkdaşlar bölməsində dəyişin.")

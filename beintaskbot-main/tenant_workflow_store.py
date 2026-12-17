@@ -50,7 +50,22 @@ def list_tenant_workflow_config(*, tenant_id: str, owner_id: int) -> dict:
     current = _member(str(tenant_id), int(owner_id))
     if not current or current.get("role") != "owner":
         raise TenantPlatformError("Yalnız şirkət sahibi workflow ayarlarını görə bilər.")
-    return current["workflow"]
+    config = current["workflow"]
+    if str(current.get('company_owner_id')) != str(owner_id):
+        return config
+    from tenant_hot_order_catalog import catalog_ids, catalog_usage
+    from tenant_hot_order_schema import ensure_hot_order_schema
+    settings = next((p['value'] for p in config['policies'] if p['policy_key']=='hot_orders'), {}) or {}
+    if not settings:
+        # Unrelated owner settings must not cold-bootstrap Orders and Finance.
+        # A workspace with no Orders services has never selected a catalog item.
+        return {**config, 'hot_order_catalog_usage': {'services': [], 'locations': []}}
+    services, locations = catalog_ids(settings)
+    with _connect() as conn:
+        ensure_hot_order_schema(conn)
+        with conn.cursor() as cur:
+            used = catalog_usage(cur, str(tenant_id), services, locations)
+    return {**config, 'hot_order_catalog_usage': used}
 
 
 def save_tenant_workflow_config(*, tenant_id: str, owner_id: int,
@@ -63,8 +78,14 @@ def save_tenant_workflow_config(*, tenant_id: str, owner_id: int,
     current = _member(str(tenant_id), int(owner_id))
     if not current or current.get("role") != "owner":
         raise TenantPlatformError("Yalnız şirkət sahibi workflow ayarlarını dəyişə bilər.")
+    raw_order_policy = policies.get('hot_orders') if isinstance(policies, dict) else None
+    if isinstance(policies, dict) and 'hot_orders' in policies and not isinstance(raw_order_policy, dict):
+        raise TenantPlatformError('Workflow qaydaları obyekt olmalıdır.')
     try:
-        validate_workflow_patch(pipelines, stages, policies)
+        # Orders validation needs the effective settings after owner lock and
+        # compatibility merge (e.g. city deletion and single-field saves).
+        other_policies = {k:v for k,v in policies.items() if k!='hot_orders'} if isinstance(policies, dict) else policies
+        validate_workflow_patch(pipelines, stages, other_policies)
     except ValueError as exc:
         raise TenantPlatformError(str(exc)) from exc
     pipelines = pipelines if isinstance(pipelines, list) else []
@@ -96,11 +117,20 @@ def save_tenant_workflow_config(*, tenant_id: str, owner_id: int,
             raise TenantPlatformError('Əməkdaş növü və hesabı düzgün deyil.')
         if not str(item.get('display_name') or '').strip() or not isinstance(item.get('permissions'), list):
             raise TenantPlatformError('Əməkdaşın adı və hüquqları düzgün deyil.')
+    if isinstance(policies, dict) and any(str(key or '').strip()[:120]=='hot_orders' and key!='hot_orders' for key in policies):
+        raise TenantPlatformError('Sifariş ayarının adı düzgün deyil.')
+    changes_order_policy = raw_order_policy is not None
+    enable_owner_review = changes_order_policy and raw_order_policy.get('completion_reviewer') == 'owner'
     with _connect() as conn:
         _ensure_schema(conn)
+        if enable_owner_review or (isinstance(raw_order_policy, dict)
+                                   and bool({'services','locations'} & raw_order_policy.keys())):
+            from tenant_hot_order_schema import ensure_hot_order_schema
+            ensure_hot_order_schema(conn)
         with conn.cursor() as cur:
             # Match employee settings: tenant, policy keys, then memberships.
-            cur.execute("SELECT owner_telegram_id,status FROM saas_tenants WHERE id=%s::uuid FOR SHARE", (str(tenant_id),))
+            tenant_lock = 'UPDATE' if changes_order_policy else 'SHARE'
+            cur.execute("SELECT owner_telegram_id,status FROM saas_tenants WHERE id=%s::uuid FOR "+tenant_lock, (str(tenant_id),))
             company = cur.fetchone()
             if not company or company['owner_telegram_id'] != int(owner_id) or company['status'] != 'active':
                 raise TenantPlatformError('Yalnız aktiv şirkətin sahibi ayarları dəyişə bilər.')
@@ -114,6 +144,69 @@ def save_tenant_workflow_config(*, tenant_id: str, owner_id: int,
                     (str(tenant_id), key, int(owner_id)))
                 cur.execute("SELECT value FROM saas_tenant_workflow_policies WHERE tenant_id=%s::uuid AND policy_key=%s FOR UPDATE", (str(tenant_id), key))
                 locked_policies[key] = cur.fetchone()['value']
+            reviewer_change = None
+            compensation_change = None
+            if changes_order_policy:
+                previous = locked_policies.get('hot_orders')
+                previous = previous if isinstance(previous, dict) else {}
+                # Partial saves change only the provided fields; explicit empty
+                # lists still request deletion and are subject to usage validation.
+                requested = {**previous, **policies['hot_orders']}
+                from tenant_hot_order_policy import order_locations, validate_hot_order_settings, validate_order_locations
+                try:
+                    if isinstance(requested, dict) and 'locations' in requested:
+                        validate_order_locations(requested['locations'])
+                        prior_locations = {item['id']: item for item in (previous.get('locations') or [])}
+                        requested = {**requested, 'locations': [
+                            {**{key: val for key, val in prior_locations.get(item['id'], {}).items()
+                                if key in {'delivery_reward_amount','active'}}, **item}
+                            for item in requested['locations']
+                        ]}
+                    if isinstance(requested, dict) and isinstance(requested.get('services'), list):
+                        # Prune unchanged rates when their active city is removed,
+                        # never silently accept a newly sent unknown city/rate.
+                        removed = ({x['id'] for x in order_locations(previous)}
+                                   - {x['id'] for x in order_locations(requested)})
+                        if removed:
+                            old_rates = {item['id']:item.get('installation_rates',{}) for item in previous.get('services',[])}
+                            services = []
+                            for item in requested['services']:
+                                if isinstance(item,dict) and isinstance(item.get('id'),str) and isinstance(item.get('installation_rates'),dict):
+                                    previous_rates = old_rates.get(item['id'],{})
+                                    rates = {k:v for k,v in item['installation_rates'].items()
+                                             if k not in removed or previous_rates.get(k)!=v}
+                                    item = {**item,'installation_rates':rates}
+                                services.append(item)
+                            requested = {**requested,'services':services}
+                    validate_hot_order_settings(requested or {}, policies.get('members') or {})
+                    from tenant_hot_order_catalog import catalog_ids, catalog_usage
+                    old_services, old_locations = catalog_ids(previous)
+                    new_services, new_locations = catalog_ids(requested or {})
+                    removed_services = old_services - new_services
+                    removed_locations = old_locations - new_locations
+                    if removed_services or removed_locations:
+                        # This tenant row is locked FOR UPDATE above. Creating
+                        # orders and changing their locations take FOR SHARE
+                        # before reading the catalog and committing references.
+                        used = catalog_usage(cur, str(tenant_id), removed_services, removed_locations)
+                        if used['services'] or used['locations']:
+                            raise ValueError('hot_order_catalog_item_in_use')
+                except ValueError as exc:
+                    raise TenantPlatformError(str(exc)) from exc
+                old_compensation = previous.get('compensation_enabled') is True
+                new_compensation = requested.get('compensation_enabled') is True
+                if old_compensation != new_compensation:
+                    compensation_change = {'from': old_compensation, 'to': new_compensation}
+                old_reviewer = previous.get('completion_reviewer','existing')
+                new_reviewer = (requested or {}).get('completion_reviewer','existing')
+                if old_reviewer != new_reviewer:
+                    reviewer_change = {'from':old_reviewer,'to':new_reviewer}
+                if reviewer_change and new_reviewer == 'owner':
+                    cur.execute("""SELECT 1 FROM saas_hot_orders WHERE tenant_id=%s::uuid AND archived_at IS NULL
+                        AND status='submitted' AND claimed_by=%s LIMIT 1""", (str(tenant_id),int(owner_id)))
+                    if cur.fetchone():
+                        raise TenantPlatformError('hot_order_owner_has_pending_self_review')
+                policies = {**policies, 'hot_orders': requested}
             # Default-deny is an audited company-wide transition, never a side
             # effect of an old/full settings form or an echoed policy document.
             if any(str(key or '').strip()[:120] == 'employee_access_defaults' and key != 'employee_access_defaults' for key in policies):
@@ -259,6 +352,7 @@ def save_tenant_workflow_config(*, tenant_id: str, owner_id: int,
             cur.execute("""
                 INSERT INTO saas_tenant_audit_events (id,tenant_id,actor_telegram_id,action,entity_type,payload)
                 VALUES (%s,%s::uuid,%s,'workflow_updated','workflow',%s::jsonb)
-            """, (uuid.uuid4(), str(tenant_id), int(owner_id), _json({'pipelines': len(pipelines), 'stages': len(stages), 'policy_keys': list(policies)})))
+            """, (uuid.uuid4(), str(tenant_id), int(owner_id), _json({'pipelines': len(pipelines), 'stages': len(stages), 'policy_keys': list(policies), **({'hot_order_compensation': compensation_change} if compensation_change else {}),
+                **({'hot_order_completion_reviewer': reviewer_change} if reviewer_change else {})})))
         conn.commit()
     return list_tenant_workflow_config(tenant_id=tenant_id, owner_id=owner_id)

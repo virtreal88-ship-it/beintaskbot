@@ -76,9 +76,38 @@ def ensure_hot_order_schema(conn) -> None:
                 ADD COLUMN IF NOT EXISTS contact_id UUID,
                 ADD COLUMN IF NOT EXISTS company_id UUID,
                 ADD COLUMN IF NOT EXISTS due_date DATE,
+                ADD COLUMN IF NOT EXISTS location JSONB,
+                ADD COLUMN IF NOT EXISTS compensation_v2 BOOLEAN,
+                ADD COLUMN IF NOT EXISTS delivery_reward_minor BIGINT CHECK (delivery_reward_minor BETWEEN 0 AND 99999999999),
+                ADD COLUMN IF NOT EXISTS installation_paid_delivery_minor BIGINT CHECK (installation_paid_delivery_minor BETWEEN 0 AND 99999999999),
                 ADD COLUMN IF NOT EXISTS responsible_id BIGINT,
                 ADD COLUMN IF NOT EXISTS operator_company_ref JSONB,
                 ADD COLUMN IF NOT EXISTS edit_request_id UUID,
-                ADD COLUMN IF NOT EXISTS edit_fingerprint TEXT""")
+                ADD COLUMN IF NOT EXISTS edit_fingerprint TEXT,
+                ADD COLUMN IF NOT EXISTS installation_rates JSONB,
+                ADD COLUMN IF NOT EXISTS installation_installer_id BIGINT,
+                ADD COLUMN IF NOT EXISTS installation_reward_entry_id UUID,
+                ADD COLUMN IF NOT EXISTS installation_result TEXT,
+                ADD COLUMN IF NOT EXISTS installation_paid_minor BIGINT CHECK (installation_paid_minor BETWEEN 0 AND 99999999999),
+                ADD COLUMN IF NOT EXISTS installation_paid_location JSONB,
+                ADD COLUMN IF NOT EXISTS installation_approved_at TIMESTAMPTZ""")
+            cur.execute('''CREATE TABLE IF NOT EXISTS saas_hot_order_location_history (
+                tenant_id UUID NOT NULL, order_id UUID NOT NULL, location_id TEXT NOT NULL,
+                PRIMARY KEY (tenant_id, location_id, order_id),
+                FOREIGN KEY (tenant_id, order_id) REFERENCES saas_hot_orders(tenant_id,id) ON DELETE CASCADE)''')
+            cur.execute('''CREATE INDEX IF NOT EXISTS saas_hot_orders_service_usage_idx
+                ON saas_hot_orders(tenant_id, service_id)''')
+            cur.execute('''CREATE INDEX IF NOT EXISTS saas_hot_orders_location_usage_idx
+                ON saas_hot_orders(tenant_id, (location->>'id')) WHERE location IS NOT NULL''')
+            cur.execute('''CREATE INDEX IF NOT EXISTS saas_hot_orders_paid_location_usage_idx
+                ON saas_hot_orders(tenant_id, (installation_paid_location->>'id')) WHERE installation_paid_location IS NOT NULL''')
+            cur.execute("""DO $$ BEGIN
+                IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname='saas_hot_order_installation_entry_fk'
+                    AND conrelid='saas_hot_orders'::regclass) THEN
+                    ALTER TABLE saas_hot_orders ADD CONSTRAINT saas_hot_order_installation_entry_fk
+                    FOREIGN KEY (tenant_id,installation_reward_entry_id)
+                    REFERENCES saas_finance_entries(tenant_id,id) ON DELETE RESTRICT;
+                END IF;
+            END $$""")
         conn.commit()
         _ready = True

@@ -2,7 +2,7 @@
 import hashlib
 import json
 import unittest
-from unittest.mock import Mock,MagicMock,patch
+from unittest.mock import Mock, MagicMock, patch
 import test_tenant_hot_orders as loaders
 import test_tenant_hot_order_policy as fixtures
 
@@ -18,7 +18,7 @@ class CompletionTests(unittest.TestCase):
         base=loaders.load('tenant_hot_orders',{'_connect':self.connect,'ensure_hot_order_schema':Mock()},
                           {'tenant_platform','tenant_hot_order_schema'})
         self.module=loaders.load('tenant_hot_order_completion',{'_connect':self.connect,'ensure_hot_order_schema':Mock(),
-            **{key:getattr(base,key) for key in ('authorize','identity','public_row','TenantHotOrderError')}},
+            **{key:getattr(base,key) for key in ('authorize','identity','public_row','visible_order_reward','TenantHotOrderError')}},
             {'tenant_platform','tenant_hot_order_schema','tenant_hot_orders'})
         self.profile=fixtures.person()
         self.row=fixtures.order(id='aaaaaaaa-aaaa-4aaa-aaaa-aaaaaaaaaaaa',status='claimed',claimed_by=20,
@@ -95,10 +95,13 @@ class CompletionTests(unittest.TestCase):
         self.conn.commit.assert_not_called()
 
     def test_approval_listing_requires_update_and_scoped_before_pagination(self):
+        def fresh(_cur, profile, *, action="view"):
+            return profile, base.authorize(profile, action)
         base=loaders.load('tenant_hot_orders',{'_connect':self.connect,'ensure_hot_order_schema':Mock()},
                           {'tenant_platform','tenant_hot_order_schema'})
         self.profile['workflow']['policies']['members']['20']['native_crm_actions']['hot_orders']['update']=False
-        with self.assertRaises(ValueError):base.list_orders(self.profile,approvals_only=True)
         self.cur.fetchone.return_value={'total':0};self.cur.fetchall.return_value=[]
-        base.list_orders(fixtures.person('owner'),approvals_only=True)
+        with patch('tenant_order_deal_links.current', fresh):
+            with self.assertRaises(ValueError):base.list_orders(self.profile,approvals_only=True)
+            base.list_orders(fixtures.person('owner'),approvals_only=True)
         for call in self.cur.execute.call_args_list:self.assertIn("AND status='submitted'",call.args[0])

@@ -50,6 +50,12 @@ def handler(context: HotOrderApiContext) -> Callable:
                             raise context.hot_order_error("Sifariş filtri düzgün deyil.")
                         result = await asyncio.to_thread(list_preferences, profile)
                         return web.json_response({"success":True,"preferences":result},headers=headers)
+                    if query["relation"] == "installation_assignees":
+                        from tenant_hot_order_card import installation_assignees
+                        if set(query) != {'relation','order_id','expected_tenant_id','expected_user_id'}:
+                            raise context.hot_order_error("Sorğu düzgün deyil.")
+                        rows = await asyncio.to_thread(installation_assignees,profile,query.get("order_id"))
+                        return web.json_response({"success":True,"assignees":rows},headers=headers)
                     if query["relation"] == "assignees":
                         from tenant_hot_order_card import assignees
                         rows = await asyncio.to_thread(assignees,profile,query.get("order_id"))
@@ -105,7 +111,7 @@ def handler(context: HotOrderApiContext) -> Callable:
                     "action","expected_tenant_id","expected_user_id"}}
                 result = await asyncio.to_thread(list_preferences, profile, prefs)
                 return web.json_response({"success":True,"preferences":result},headers=headers)
-            if action in ("save_erp_lines","export_erp_draft") and request.method != "POST":
+            if action in ("save_erp_lines","export_erp_draft","reopen") and request.method != "POST":
                 raise context.hot_order_error("Sorğu metodu düzgün deyil.",405)
             required = {"create": "create", "delete": "delete"}.get(action, "update") if isinstance(action, str) else "update"
             if not policy.allows_action("hot_orders", required):
@@ -124,6 +130,11 @@ def handler(context: HotOrderApiContext) -> Callable:
             elif action == "update":
                 from tenant_hot_order_card import update
                 order = await asyncio.to_thread(update, profile, data)
+            elif action == "reopen":
+                from tenant_hot_orders import reopen_order
+                if set(data) != {"action","order_id","expected_updated_at","expected_tenant_id","expected_user_id"}:
+                    raise context.hot_order_error("Sorğu düzgün deyil.")
+                order = await asyncio.to_thread(reopen_order, profile, data)
             elif action in {"claim", "release", "cancel", "delete"}:
                 order = await asyncio.to_thread(
                     context.change_order, profile, order_id=data.get("order_id"), action=action)
