@@ -9,6 +9,65 @@
     ru:{open:'Открыт',claimed:'В работе',cancelled:'Отменён',submitted:'На согласовании',completed:'Завершён'},
     en:{open:'Open',claimed:'In progress',cancelled:'Cancelled',submitted:'Pending approval',completed:'Completed'}
   };
+  const filterStatuses=['active','all','open','claimed','submitted','completed','cancelled'];
+  const filterDefaults=()=>({status:'active',mine:false});
+  let filters=filterDefaults(), filtersAvailable=false, prefReady=false, prefRead=null, prefWrites=Promise.resolve(), listGeneration=0, denied=false;
+  const filterBar=document.createElement('div'), filterStatus=document.createElement('select'), filterMine=document.createElement('button');
+  filterBar.className='hot-buttons hot-order-filters';filterBar.hidden=true;
+  filterStatus.id='hotOrderFilterStatus';filterMine.id='hotOrderFilterMine';filterMine.type='button';filterMine.className='outline';
+  filterBar.append(filterStatus,filterMine);$('hotOrderNotice').before(filterBar);
+  function drawFilters(){
+    const lang=window.tenantI18n?.language;
+    const [label,active,all,mine]=({ru:['Статус заказа','Активные','Все','Мои'],az:['Sifariş statusu','Aktiv','Hamısı','Mənim'],en:['Order status','Active','All','Mine']})[lang]||['Sifariş statusu','Aktiv','Hamısı','Mənim'];
+    filterBar.hidden=!filtersAvailable||!!focusedOrder;filterStatus.setAttribute('aria-label',label);
+    filterStatus.replaceChildren(...filterStatuses.map(value=>new Option(value==='active'?active:value==='all'?all:statusLabel(value),value)));
+    filterStatus.value=filters.status;filterMine.textContent=mine;filterMine.setAttribute('aria-pressed',String(filters.mine));
+  }
+  function hideFilters(){
+    filtersAvailable=false;filters=filterDefaults();drawFilters();
+  }
+  async function readFilters(){
+    if(prefReady)return;
+    if(prefRead)return prefRead;
+    const version=epoch;
+    prefRead=(async()=>{
+      try{
+        const {preferences}=await relation({relation:'preferences'});
+        if(version!==epoch)return;
+        if(filterStatuses.includes(preferences?.status)&&typeof preferences.mine==='boolean'){
+          filters={status:preferences.status,mine:preferences.mine};filtersAvailable=true;
+        }
+      }catch(error){
+        if(version!==epoch)return;
+        if([401,403,409].includes(error.status))throw error;
+      }
+      if(version===epoch){prefReady=true;drawFilters();}
+    })();
+    try{await prefRead;}finally{if(version===epoch)prefRead=null;}
+  }
+  function chooseFilter(change){
+    if(!filtersAvailable||focusedOrder||busy||denied)return;
+    const version=epoch;
+    filters={...filters,...change};drawFilters();
+    // Replace the running list generation, not the explicit preference writes.
+    listGeneration++;loading=false;rows=[];offset=total=lastRead=0;render();
+    void load(0);
+    const context=contextFields();
+    prefWrites=prefWrites.then(async()=>{
+      if(version!==epoch||!filtersAvailable)return;
+      try{await api('/api/platform/hot-orders',{...context,action:'save_preferences',...change});}
+      catch(error){
+        if(version!==epoch)return;
+        if([401,403,409].includes(error.status)){
+          denied=true;listGeneration++;loading=false;hideFilters();rows=[];openCount=offset=total=lastRead=0;render();
+          $('hotOrderRefresh').disabled=false;$('hotOrderRefresh').classList.remove('loading');
+        }
+        notice('hotOrderNotice',error.message);
+      }
+    });
+  }
+  filterStatus.onchange=()=>{if(filterStatuses.includes(filterStatus.value))chooseFilter({status:filterStatus.value});};
+  filterMine.onclick=()=>chooseFilter({mine:!filters.mine});
   const statusLabel=status=>(orderStatus[window.tenantI18n?.language]||orderStatus.az)[status]||status;
   let linkOpened=false;
   let focusedOrder='', navigationPending=false;
@@ -46,22 +105,62 @@
   style.textContent=`#view-hot_orders .top{flex-wrap:wrap}.hot-buttons,.hot-pages,.hot-actions{display:flex;gap:8px;align-items:center;flex-wrap:wrap}.hot-list{display:grid;gap:14px}.hot-card{padding:16px;background:#fff;border:1px solid var(--line);border-radius:15px;min-width:0}.hot-card header{display:flex;gap:10px;justify-content:space-between;align-items:start}.hot-card h2{font-size:18px;margin:0;overflow-wrap:anywhere}.hot-text{white-space:pre-wrap;overflow-wrap:anywhere;margin:12px 0}.hot-details{display:grid;gap:5px;color:var(--muted);font-size:13px;overflow-wrap:anywhere}.hot-pages{justify-content:center;margin-top:16px}.hot-actions{margin-top:14px}.hot-urgent{color:var(--danger);background:#fff1ef}.hot-actions .spinner{display:inline-block}`;
   document.head.append(style);
   style.textContent+=`
-    #view-hot_orders .hot-list{gap:0}
-    #view-hot_orders .hot-card{background:var(--card);border:0;border-bottom:1px solid var(--line);border-radius:0}
+    #view-hot_orders .hot-list{gap:10px}
+    #view-hot_orders .hot-order-filters{margin-block:0 10px}
+    #view-hot_orders .hot-order-filters[hidden]{display:none}
+    #view-hot_orders #hotOrderFilterStatus{
+      appearance:none;align-self:stretch;box-sizing:border-box;min-block-size:40px;
+      inline-size:min(100%,12rem);max-inline-size:100%;margin:0;
+      padding:0.5rem 2.05rem 0.5rem 0.75rem;border:1px solid var(--app-line,var(--line));
+      border-radius:12px;color:var(--app-ink,var(--ink));background-color:var(--app-surface,var(--card));
+      background-image:linear-gradient(45deg,transparent 50%,currentColor 50%),
+        linear-gradient(135deg,currentColor 50%,transparent 50%);
+      background-position:calc(100% - 16px) 52%,calc(100% - 11px) 52%;
+      background-repeat:no-repeat;background-size:5px 5px;font:inherit;cursor:pointer}
+    #view-hot_orders #hotOrderFilterStatus:hover{border-color:var(--brand)}
+    #view-hot_orders #hotOrderFilterStatus:focus-visible{outline:2px solid var(--brand);outline-offset:2px}
+    @media(forced-colors:active){
+      #view-hot_orders #hotOrderFilterStatus{appearance:auto;background-image:none;padding-inline-end:0.75rem}
+    }
+    #view-hot_orders .hot-order-filters button[aria-pressed=true]{border-color:var(--brand);color:var(--brand-deep);background:color-mix(in srgb,var(--brand) 12%,var(--card))}
+    #view-hot_orders .hot-card{
+  display:grid;gap:10px;padding:14px 16px;background:var(--app-surface,var(--card));
+  border:1px solid var(--app-line,var(--line));border-radius:12px;color:var(--app-ink,var(--ink))}
+#view-hot_orders .hot-card>header{align-items:center}
+#view-hot_orders .hot-card .hot-text{margin:0}
+#view-hot_orders .hot-order-service-row{display:flex;align-items:center;flex-wrap:wrap;gap:6px}
+#view-hot_orders .hot-order-service{
+  color:var(--app-accent,var(--brand-deep));background:color-mix(in srgb,var(--brand) 12%,var(--card));
+  border:1px solid color-mix(in srgb,var(--brand) 22%,var(--line))}
+#view-hot_orders .hot-order-footer{
+  margin:0;padding-top:9px;border-top:1px solid var(--app-line,var(--line));gap:6px 12px}
+#view-hot_orders .hot-order-footer button{min-height:36px;padding:6px 11px}
+@media(max-width:600px){
+  #view-hot_orders .hot-card{padding:12px;gap:8px}
+  #view-hot_orders .hot-order-footer .hot-assignee{max-width:100%}
+}
     #view-hot_orders [data-order-open-surface]{cursor:pointer}
     #view-hot_orders [data-order-open-surface]:hover{background:var(--paper)}
+    #view-hot_orders .hot-order-heading{display:flex;flex:1 1 auto;flex-wrap:wrap;align-items:center;gap:4px 8px;min-width:0}
+    #view-hot_orders .hot-order-heading h2{min-width:0;max-width:100%}
+    #view-hot_orders .hot-order-heading [data-new-company-badge]{margin-inline-start:0;max-width:100%;white-space:normal;overflow-wrap:anywhere}
+    #view-hot_orders .hot-card header>[data-order-status]{flex:none;margin-inline-start:auto}
     #view-hot_orders .hot-order-title{padding:0;border:0;background:none;box-shadow:none;color:var(--ink);
       font:inherit;font-weight:700;text-align:start;overflow-wrap:anywhere}
     #view-hot_orders .hot-order-title:hover{color:var(--brand-deep)}
     #view-hot_orders .hot-order-title:focus-visible{outline:2px solid var(--brand);outline-offset:4px}
-    #view-hot_orders .hot-details{display:flex;flex-wrap:wrap;gap:8px 16px}
+    #view-hot_orders .hot-details{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:end;gap:4px 12px}
+    #view-hot_orders .hot-order-details-meta{display:flex;align-items:center;flex-wrap:wrap;gap:4px 16px;min-width:0}
+    #view-hot_orders .hot-details>[data-order-deadline]{justify-self:end;max-width:min(42vw,100%);white-space:normal}
     #view-hot_orders .hot-actions{margin-top:8px}
     .hot-order-nav-count[hidden]{display:none!important}
     .hot-order-nav-count{margin-inline-start:auto}
     html[data-app-theme=dark] #view-hot_orders .badge{color-scheme:dark}
     #view-hot_orders :is([data-order-status],[data-order-deadline]){--order-tone:var(--brand-deep);color:var(--order-tone);background:color-mix(in srgb,var(--order-tone) 14%,var(--card))}
-    #view-hot_orders [data-order-status="claimed"]{--order-tone:light-dark(#005da0,#87cbff)}
-    #view-hot_orders [data-order-status="submitted"],#view-hot_orders [data-order-deadline]{--order-tone:light-dark(#805300,#f6c66c)}
+    #view-hot_orders [data-order-status="claimed"],#view-hot_orders [data-order-deadline="upcoming"]{--order-tone:light-dark(#005da0,#87cbff)}
+    #view-hot_orders [data-order-status="submitted"]{--order-tone:light-dark(#805300,#f6c66c)}
+    #view-hot_orders [data-order-deadline="today"]{--order-tone:light-dark(#176134,#89dea4)}
+    #view-hot_orders [data-order-deadline="overdue"]{--order-tone:light-dark(#9e2532,#ff9ca7)}
     #view-hot_orders [data-order-status="completed"]{--order-tone:light-dark(#176134,#89dea4)}
     #view-hot_orders [data-order-status="cancelled"]{--order-tone:var(--danger)}
     #view-hot_orders [data-order-status="open"]{--order-tone:light-dark(#7c5100,#ffcd70)}
@@ -113,20 +212,27 @@
     if(!Number.isFinite(days))return '';
     const count=Math.abs(days);
     const day=({one:'день',few:'дня',many:'дней',other:'дня'})[new Intl.PluralRules('ru').select(count)];
-    return ({
+    const label=({
       ru:days===0?'Сегодня':days>0?`До исполнения: ${count} ${day}`:`Просрочено на ${count} ${day}`,
       az:days===0?'Bu gün':days>0?`İcraya ${count} gün qalıb`:`${count} gün gecikib`,
       en:days===0?'Today':days>0?`Due in ${count} days`:`${count} days overdue`
     })[language];
+    return label?{label,state:days===0?'today':days<0?'overdue':'upcoming'}:null;
   }
   function render() {
-    const responsibleText=({
-      ru:['Ответственный','Не назначен'],az:['Məsul şəxs','Təyin edilməyib'],en:['Responsible','Unassigned']
-    })[window.tenantI18n?.language]||['Məsul şəxs','Təyin edilməyib'];
-    const responsible=row=>row.responsible_name||row.responsible_id||row.claimed_by||responsibleText[1];
-    const action=(row,type,label)=>row.actions?.[type] ? `<button class="outline " data-hot-action="${type}" data-hot-id="${esc(row.id)}" ${busy ? 'disabled' : ''}>${label}</button>` : '';
+    const rowCopy={
+      ru:{responsible:'Ответственный',unassigned:'Не назначен',delivery:'Доставка',created:'Создан',result:'Результат',reason:'Причина возврата',
+        claim:'Взять в работу',release:'Вернуть',complete:'Выполнено',approve:'Подтвердить',reject:'Вернуть на доработку'},
+      az:{responsible:'Məsul şəxs',unassigned:'Təyin edilməyib',delivery:'Çatdırılma',created:'Yaradılıb',result:'Nəticə',reason:'Düzəliş səbəbi',
+        claim:'Qəbul et',release:'Geri qaytar',complete:'Tamamla',approve:'Təsdiq et',reject:'Düzəlişə qaytar'},
+      en:{responsible:'Responsible',unassigned:'Unassigned',delivery:'Delivery',created:'Created',result:'Result',reason:'Reason for return',
+        claim:'Take into work',release:'Return',complete:'Complete',approve:'Approve',reject:'Return for revision'}
+    };
+    const copy=rowCopy[window.tenantI18n?.language]||rowCopy.az;
+    const responsible=row=>row.responsible_name||row.responsible_id||row.claimed_by||copy.unassigned;
+    const action=(row,type,label)=>row.actions?.[type] ? `<button class="${type==='claim'?'primary':'outline'}" data-hot-action="${type}" data-hot-id="${esc(row.id)}" ${busy ? 'disabled' : ''}>${label}</button>` : '';
     const reward=row=>window.tenantHotOrderCard?'':`<span class="badge">Xidmət haqqı: ${esc(row.reward_amount || '0.00')} AZN${row.reward_entry_id ? ' · Balansa yazılıb' : ''}</span>`;
-    $('hotOrderList').innerHTML=rows.map(row=>`<article class="hot-card"><header><h2>${esc(row.client_name)}</h2>${window.tenantCompanyPriorityBadge?.(row.new_companies)||''}<span class="badge" data-order-status="${esc(row.status)}">${esc(statusLabel(row.status))}</span></header><div class="hot-actions"><span class="badge">${esc(row.service_name || row.service_id)}</span>${reward(row)}${deadline(row)?`<span class="badge" data-order-deadline>${esc(deadline(row))}</span>`:''}</div>${row.result_text?`<p class="hot-text"><strong>Nəticə:</strong> ${esc(row.result_text)}</p>`:''}${row.review_reason?`<p class="hot-text"><strong>Düzəliş səbəbi:</strong> ${esc(row.review_reason)}</p>`:''}<div class="hot-details">${row.address ? `<span>Ünvan: ${esc(row.address)}</span>` : ''}<span>Yaradılıb: ${esc(date(row.created_at))}</span></div><div class="hot-actions">${action(row,'claim','Qəbul et')}${action(row,'release','Geri qaytar')}${action(row,'complete','Tamamla')}${action(row,'approve','Təsdiq et')}${action(row,'reject','Düzəlişə qaytar')}<span class="hot-assignee">${esc(responsibleText[0])} · ${esc(responsible(row))}</span></div></article>`).join('') || '<div class="panel empty">Sifariş yoxdur.</div>';
+    $('hotOrderList').innerHTML=rows.map(row=>{const due=deadline(row);return `<article class="hot-card"><header><div class="hot-order-heading"><h2>${esc(row.client_name)}</h2>${window.tenantCompanyPriorityBadge?.(row.new_companies)||''}</div><span class="badge" data-order-status="${esc(row.status)}">${esc(statusLabel(row.status))}</span></header><div class="hot-order-service-row"><span class="badge hot-order-service">${esc(row.service_name || row.service_id)}</span>${reward(row)}</div>${row.result_text?`<p class="hot-text"><strong>${copy.result}:</strong> ${esc(row.result_text)}</p>`:''}${row.review_reason?`<p class="hot-text"><strong>${copy.reason}:</strong> ${esc(row.review_reason)}</p>`:''}<div class="hot-details"><div class="hot-order-details-meta">${row.address ? `<span>${copy.delivery}: ${esc(row.address)}</span>` : ''}<span data-order-created>${copy.created}: ${esc(date(row.created_at))}</span></div>${due?`<span class="badge" data-order-deadline="${due.state}">${esc(due.label)}</span>`:''}</div><div class="hot-actions hot-order-footer">${action(row,'claim',copy.claim)}${action(row,'release',copy.release)}${action(row,'complete',copy.complete)}${action(row,'approve',copy.approve)}${action(row,'reject',copy.reject)}<span class="hot-assignee">${copy.responsible} · ${esc(responsible(row))}</span></div></article>`;}).join('') || '<div class="panel empty">Sifariş yoxdur.</div>';
     rows.forEach((row,index)=>{
       const card=$('hotOrderList').children?.[index];
       const orderUI=window.tenantHotOrderCard;
@@ -136,20 +242,23 @@
         title.className='hot-order-title';heading.replaceChildren(title);
         card.dataset.orderOpenSurface='';
         card.onclick=event=>{if(!event.target.closest('button,a,input,select,textarea')&&!window.getSelection()?.toString())void openCard(row.id);};
-        if(row.price!==undefined)card.querySelector('.hot-details').prepend(orderUI.priceLine(row.price));
+        if(row.price!==undefined)card.querySelector('.hot-order-details-meta').prepend(orderUI.priceLine(row.price));
       }
     });
     if(focusedOrder) $('hotOrderList').prepend(dealButton(dealCopy().all,()=>showOrder('')));
     pages();
   }
   async function load(target=0,{background=false}={}) {
-    if(!capabilities.modules?.hot_orders || loading || busy) return;
-    const version=epoch;loading=true;if(!background){$('hotOrderRefresh').disabled=true;$('hotOrderRefresh').classList.add('loading');pages();notice('hotOrderNotice','');}
+    if(!capabilities.modules?.hot_orders || denied || loading || busy) return;
+    const version=epoch,generation=++listGeneration;const current=()=>version===epoch&&generation===listGeneration;loading=true;if(!background){$('hotOrderRefresh').disabled=true;$('hotOrderRefresh').classList.add('loading');pages();notice('hotOrderNotice','');}
     try {
       const selected=focusedOrder;
+      if(!selected)await readFilters();
+      if(!current())return;
+      const filterQuery=filtersAvailable&&!selected?{status:filters.status,mine:filters.mine?'1':'0'}:{};
       const result=await api(`/api/platform/hot-orders?limit=${PAGE}&offset=${target}`+
-        '&'+new URLSearchParams({...contextFields(),...(selected?{order_id:selected}:{})}));
-      if(version!==epoch) return;
+        '&'+new URLSearchParams({...contextFields(),...filterQuery,...(selected?{order_id:selected}:{})}));
+      if(!current()) return;
       if(selected!==focusedOrder) return;
       const changed=JSON.stringify(rows)!==JSON.stringify(result.orders||[])||total!==(result.total||0)||offset!==target;
       openCount=result.open_count||0;
@@ -161,14 +270,14 @@
         render();
         if(background)for(const [element,top] of ancestors)element.scrollTop=top;
       }
-    } catch(error) {if(version===epoch){
-      if([401,403,409].includes(error.status)){rows=[];openCount=total=offset=lastRead=0;render();}
+    } catch(error) {if(current()){
+      if([401,403,409].includes(error.status)){denied=true;hideFilters();rows=[];openCount=total=offset=lastRead=0;render();}
       notice('hotOrderNotice',error.message);
     }}
-    finally {if(version===epoch) {loading=false;$('hotOrderRefresh').disabled=false;$('hotOrderRefresh').classList.remove('loading');pages();if(navigationPending){navigationPending=false;void load(0);}}}
+    finally {if(current()) {loading=false;$('hotOrderRefresh').disabled=false;$('hotOrderRefresh').classList.remove('loading');pages();if(navigationPending){navigationPending=false;void load(0);}}}
   }
   function showOrder(id) {
-    focusedOrder=id;
+    focusedOrder=id;drawFilters();
     lastRead=0;
     if(loading || busy) navigationPending=true;
     nav.click();
@@ -238,7 +347,7 @@
   function apply(data) {
     const nextScope=JSON.stringify([data.member.tenant_id,data.member.telegram_id,data.member.role,data.member.active,data.member.permissions,data.capabilities?.modules?.hot_orders,data.capabilities?.hot_orders]);
     if(nextScope!==scope) {
-      scope=nextScope;epoch++;rows=[];openCount=offset=total=lastRead=0;loading=busy=false;focusedOrder='';navigationPending=false;
+      scope=nextScope;epoch++;listGeneration++;denied=false;prefReady=false;prefRead=null;prefWrites=Promise.resolve();hideFilters();rows=[];openCount=offset=total=lastRead=0;loading=busy=false;focusedOrder='';navigationPending=false;
       $('hotOrderList').innerHTML='';$('hotOrderRefresh').disabled=false;$('hotOrderRefresh').classList.remove('loading');notice('hotOrderNotice','');
     }
     profile=data.member;capabilities=data.capabilities || {};
@@ -255,9 +364,9 @@
   document.addEventListener('tenant-view',event=>{if(event.detail?.view==='hot_orders')revisit();});
   for(const event of ['tenant-auth-pending','tenant-auth-invalid'])document.addEventListener(event,()=>apply({member:{},capabilities:{}}));
   document.addEventListener('tenant-profile',event=>apply(event.detail));
-  document.addEventListener('tenant-crm-reauthorized',()=>{if(capabilities.modules?.hot_orders)void load(offset,{background:true});});
+  document.addEventListener('tenant-crm-reauthorized',()=>{if(!capabilities.modules?.hot_orders)return;if(denied){denied=false;prefReady=false;}void load(offset,{background:true});});
   document.addEventListener('tenant-hot-order-changed',()=>{lastRead=0;if(view.classList.contains('active'))void load(offset);});
-  document.addEventListener('tenant-language',()=>{if(rows.length)render();});
+  document.addEventListener('tenant-language',()=>{drawFilters();if(rows.length)render();});
   function dealButton(label,run) {
     const button=document.createElement('button');
     button.type='button';button.className='outline';button.textContent=label;button.onclick=run;
