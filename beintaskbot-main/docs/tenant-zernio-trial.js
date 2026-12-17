@@ -1064,6 +1064,11 @@
       az:['Süni intellekt üçün gündəlik sorğu limiti bitib.','Süni intellekt üçün gündəlik token limiti bitib.','Şirkətin süni intellekt büdcəsi bitib.'],
       en:['The daily AI request limit has been reached.','The daily AI token limit has been reached.','The company’s AI budget has been reached.']
     })[window.tenantI18n?.language]||['Исчерпан дневной лимит запросов к ИИ.','Исчерпан дневной лимит токенов ИИ.','Исчерпан бюджет компании на ИИ.'];
+    const failed=({
+      ru:['ИИ не подтвердил результат. Можно ответить вручную.','Не удалось загрузить историю TikTok для черновика.'],
+      az:['Süni intellekt nəticəni təsdiqləmədi. Əl ilə cavab verə bilərsiniz.','Qaralama üçün TikTok tarixçəsini yükləmək olmadı.'],
+      en:['The AI result was not confirmed. You can reply manually.','Could not load TikTok history for the draft.']
+    })[window.tenantI18n?.language]||['ИИ не подтвердил результат. Можно ответить вручную.','Не удалось загрузить историю TikTok для черновика.'];
     const quotaCodes=['ai_daily_requests_limit','ai_daily_tokens_limit','ai_spend_budget_exhausted'];
     const button=view.draftButton, label=button.title;
     view.drafting=true;button.title=brief[0];button.setAttribute('aria-busy','true');updateReplyButton(view);
@@ -1082,6 +1087,16 @@
         view.draftLimit=quota[index];
         setText(view.workStatus,view.draftLimit);view.workStatus.hidden=false;
         return;
+      }
+      if(response.status===503){
+        const unavailable=await response.json();
+        if(!stillAllowed())return;
+        const reason=unavailable?.error;
+        if(reason==='draft_not_confirmed'||reason==='draft_history_unavailable'){
+          if(reason==='draft_not_confirmed')view.draftLimit=failed[0];
+          setText(view.workStatus,failed[reason==='draft_not_confirmed'?0:1]);view.workStatus.hidden=false;
+          return;
+        }
       }
       const result=response.ok?await response.json():null;
       if(!stillAllowed()||view.replyInput.value.trim())return;

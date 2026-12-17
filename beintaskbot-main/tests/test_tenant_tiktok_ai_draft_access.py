@@ -72,10 +72,10 @@ def test_tiktok_draft_binds_agent_source_assignee_and_request(db, monkeypatch):
     db.execute("""UPDATE saas_tenant_integrations SET metadata=jsonb_set(metadata,'{daily_limit}','1')
                   WHERE tenant_id=%s::uuid AND provider='chat_ai'""",(A,));db.commit()
     provider.reset_mock()
-    def staff():
+    def staff(diagnostic=None):
         return drafts.generate_for_route(profile,'tiktok',source,'thread',str(uuid4()),history['messages'],
               lambda cur: drafts._context(cur,profile,source,respect_schedule=False),
-              zernio_continuity=True,staff_web_shared_budget=True)
+              zernio_continuity=True,staff_web_shared_budget=True,staff_web_diagnostic=diagnostic)
     monkeypatch.delenv('AI_TENANT_SPEND_LIMITS_MICROUSD',raising=False)
     with pytest.raises(drafts.DraftDailyLimit) as no_budget:
         staff()
@@ -99,6 +99,20 @@ def test_tiktok_draft_binds_agent_source_assignee_and_request(db, monkeypatch):
         WHERE tenant_id=%s::uuid AND kind='operator_copilot' AND state='settled'""",(A,))[0]['n']==1
     assert db.query("""SELECT count(*) AS n FROM saas_chat_ai_runs
         WHERE tenant_id=%s::uuid AND status='completed' AND reserved_calls=0""",(A,))[0]['n']==1
+    anomalies=[]
+    with monkeypatch.context() as provider_context:
+        from tenant_chat_ai_provider import ChatAIProviderError
+        def emit(stage,code):
+            anomalies.append((stage,code))
+        for error,code in ((ValueError('Incomplete chat AI response'),'incomplete_output'),
+                           (ChatAIProviderError(429,'rate_limit'),'provider_http_429_rate_limit')):
+            provider_context.setattr('tenant_chat_ai_provider.generate',Mock(side_effect=error))
+            with pytest.raises(TenantLinearError,match='ai_draft_unavailable') as failure:
+                staff(emit)
+            assert failure.value.status==503 and anomalies.pop()==('provider',code)
+        provider_context.setattr('tenant_chat_ai_provider.generate',Mock(return_value=('Draft without usage',None)))
+        assert staff(emit)['text']=='Draft without usage'
+        assert anomalies==[('accounting','usage_unconfirmed')]
     provider.reset_mock()
     run=str(uuid4())
     db.execute("INSERT INTO saas_tenant_webhook_events(tenant_id,fingerprint,provider) VALUES(%s::uuid,'quota-fixture','tiktok')",(A,))

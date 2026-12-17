@@ -1,6 +1,7 @@
 """Opt-in, employee-initiated draft. No transport or automatic actions."""
 import asyncio
 import json
+import logging
 import os
 
 from aiohttp import web
@@ -16,10 +17,25 @@ from tenant_zernio_direct_send_api import FIELDS, HEADERS
 from tenant_zernio_direct_work_api import _object
 from tenant_zernio_outbox import _id, _positive, _uuid
 from tenant_zernio_staff_reply import OWNER_FLAG, _available, _claim, configured_scope
-from worker_crm_capacity import session_io, with_capacity_response
+from worker_crm_capacity import CapacityUnavailable, WorkPool, session_io, with_capacity_response
+from tenant_chat_ai_provider import is_safe_failure_code
 
 FLAG = "ZERNIO_TIKTOK_STAFF_DRAFT_ENABLED"
 ENDPOINT = "/api/platform/integrations/tiktok/zernio/dialogs/draft"
+
+logger = logging.getLogger(__name__)
+# The old shared session pool times out in 8s; Zernio evidence + the existing
+# 35s provider read can outlast it. Keep inference isolated and admission finite.
+draft_io = WorkPool('crm-tiktok-staff-draft', 3, 6, 50, 5000)
+DIAGNOSTIC_STAGES = {'provider','output','accounting','history','request'}
+LOCAL_DIAGNOSTICS = {'incomplete_output','usage_unconfirmed','history_unavailable',
+                     'deadline_or_timeout','capacity_or_database_unavailable','database_unavailable'}
+
+
+def draft_diagnostic(stage, code):
+    if stage in DIAGNOSTIC_STAGES and (code in LOCAL_DIAGNOSTICS or is_safe_failure_code(code)):
+        logger.warning('tiktok_staff_draft stage=%s code=%s',stage,code)
+
 
 
 class StaffDraftLimit(Exception):
@@ -93,7 +109,8 @@ def route(*,member,canonical_origin,connection,env=None):
 
         try:
             result = generate_for_route(profile,"tiktok",scope.source_id,thread,request_id,evidence,context,
-                                        zernio_continuity=True,staff_web_shared_budget=True)
+                                        zernio_continuity=True,staff_web_shared_budget=True,
+                                        staff_web_diagnostic=draft_diagnostic)
         except DraftDailyLimit as error:
             if error.status == 429 and error.quota in {"requests", "tokens"}:
                 raise StaffDraftLimit("ai_daily_" + error.quota + "_limit") from None
@@ -129,15 +146,25 @@ def route(*,member,canonical_origin,connection,env=None):
             if data["channel_id"]!=scope.source_id:
                 return respond(404,error="unavailable")
             request_id = _uuid(data["request_id"])
-            text = await session_io.run(run,profile,_id(data["thread"]),data["expected_source_revision"],
+            text = await draft_io.run(run,profile,_id(data["thread"]),data["expected_source_revision"],
                                         _positive(data["expected_work_revision"]),request_id)
             return respond(200,request_id=request_id,text=text)
         except StaffDraftLimit as error:
             return respond(429,error=str(error))
+        except CapacityUnavailable as error:
+            draft_diagnostic('request','deadline_or_timeout' if isinstance(error.__cause__,TimeoutError)
+                             else 'capacity_or_database_unavailable')
+            return respond(503,error="draft_not_confirmed")
         except TenantLinearError as error:
+            if error.status == 503 and str(error) == "history_unavailable":
+                draft_diagnostic('history','history_unavailable')
+                return respond(503,error="draft_history_unavailable")
+            if error.status == 503 and str(error) == "ai_draft_unavailable":
+                return respond(503,error="draft_not_confirmed")
             return respond(error.status,error="dialog_changed" if str(error)=="dialog_changed" else "unavailable")
         except (ValueError,TypeError,KeyError,RecursionError):
             return respond(400,error="invalid_request")
         except PostgresError:
-            return respond(503,error="unavailable")
+            draft_diagnostic('request','database_unavailable')
+            return respond(503,error="draft_not_confirmed")
     return "POST",ENDPOINT,handler
