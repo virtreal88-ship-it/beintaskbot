@@ -207,6 +207,7 @@ def test_login_over_https_keeps_crm_data_closed(worker, monkeypatch, tmp_path):
             assert foreign_session.status == 200
             foreign_bearer = {'Authorization': 'Bearer ' + (await foreign_session.json())['token']}
             await consent({**owner_cookie, 'Origin': 'https://elsewhere.invalid'}, 403)
+            await consent({**owner_cookie, 'Origin': 'null'}, 403)
 
             code = await consent(owner_cookie)
             assert (await trade(code, 'Z'*64)).status == 401
@@ -251,6 +252,59 @@ def test_login_over_https_keeps_crm_data_closed(worker, monkeypatch, tmp_path):
             await login(OTHER_EMAIL, tenant)
 
     asyncio.run(exercise())
+
+
+def test_chromium_can_submit_a01_consent(worker, monkeypatch):
+    if os.environ.get('BEINONE_A01_CHROMIUM') != '1':
+        pytest.skip('Requires the Chromium integration test environment.')
+    from playwright.async_api import async_playwright
+
+    app, _, tenant, _ = worker
+    monkeypatch.setenv('BEINONE_A01_LOGIN_ENABLED', 'true')
+
+    async def exercise():
+        server = TestServer(app, host='127.0.0.1')
+        async with TestClient(server, cookie_jar=DummyCookieJar()) as client:
+            origin = str(server.make_url('/')).rstrip('/')
+            # Only the isolated fixture accepts this loopback browser origin.
+            monkeypatch.setattr('tenant_mobile_a01_login.ORIGIN', origin)
+            credentials = {'email': EMAIL, 'password': PASSWORD, 'tenant_id': tenant}
+            login = await client.post('/api/platform/auth/email/login', json=credentials)
+            assert login.status == 200
+            verifier, state = 'V' * 64, 'S' * 48
+            challenge = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).rstrip(b'=').decode()
+            submit = PREFIX + '/authorize'
+            async with async_playwright() as playwright:
+                executable = os.environ.get('BEINONE_A01_CHROMIUM_EXECUTABLE')
+                browser = await playwright.chromium.launch(executable_path=executable)
+                try:
+                    context = await browser.new_context()
+                    await context.add_cookies([{'name': COOKIE_NAME, 'value': login.cookies[COOKIE_NAME].value,
+                                                'url': origin}])
+                    page = await context.new_page()
+                    response = await page.goto(origin + submit + '?' + urlencode({'challenge': challenge, 'state': state}))
+                    assert response.status == 200
+                    async with page.expect_response(lambda item: item.request.method == 'POST' and
+                                                    urlsplit(item.url).path == submit) as posted:
+                        await page.get_by_role('button', name='Продолжить в BeinOne').click()
+                    response = await posted.value
+                    request_headers = await response.request.all_headers()
+                    assert request_headers.get('origin') == origin
+                    assert request_headers.get('referer') == origin + '/'
+                    assert response.status == 200
+                    assert response.headers['referrer-policy'] == 'no-referrer'
+                    callback = urlsplit(await page.get_by_role('link', name='Открыть BeinOne A01').get_attribute('href'))
+                    assert callback.path == CALLBACK
+                    query = parse_qs(callback.query)
+                    assert query['state'] == [state]
+                    exchange = await client.post(PREFIX + '/exchange',
+                                                 json={'code': query['code'][0], 'verifier': verifier})
+                    assert exchange.status == 200
+                finally:
+                    await browser.close()
+
+    asyncio.run(exercise())
+
 
 
 def test_employee_whatsapp_draft_isolated_from_other_company_and_revoked_membership(worker, monkeypatch, tmp_path):

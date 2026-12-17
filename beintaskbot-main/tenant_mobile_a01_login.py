@@ -228,7 +228,9 @@ def register(app, *, origin, connect, browser_source):
                 raise
             return web.Response(status=403, content_type='text/html', headers=HTML_HEADERS,
                                 text=f'<p>Войдите в активное рабочее пространство BeinOne.</p><a href="{escape(login)}">Сменить аккаунт</a>')
-        return web.Response(content_type='text/html', headers=HTML_HEADERS,
+        # A form submitted from no-referrer has a null Origin in Chromium.
+        # Send only the site origin, without the consent URL's PKCE parameters.
+        return web.Response(content_type='text/html', headers={**HTML_HEADERS, 'Referrer-Policy': 'origin'},
                             text=f'''<!doctype html><html lang="ru"><meta charset="utf-8">
 <title>Вход в BeinOne A01</title><h1>Вход в BeinOne A01</h1>
 <p>Подтвердите вход, если начали его в приложении.</p>
