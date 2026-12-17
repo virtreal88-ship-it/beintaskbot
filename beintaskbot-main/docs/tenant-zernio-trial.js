@@ -209,6 +209,17 @@
     }
     host.hidden=!html;
   }
+  function matchesQueueCard(ctx,row){
+    const peer=verifiedPeer(row.peer);
+    return [participantName(peer),peer?.handle,'TikTok'].filter(Boolean).join(' ').toLowerCase().includes(ctx.search);
+  }
+  function unreadProjection(scope){
+    const ctx=state;
+    if(!ctx||ctx.projectionScope!==scope||!ctx.countRows||ctx.failed
+        ||ctx.staff&&Date.now()>=(ctx.listGrantedUntil||0))return null;
+    return {count:[...ctx.countRows.values()].filter(row=>Number(row.unread_count)>0&&matchesQueueCard(ctx,row)).length,
+      complete:ctx.countComplete===true};
+  }
   function draw(ctx) {
     if (!still(ctx)) return;
     ctx.elements ||= {status:el('p'),rows:new Map(),
@@ -224,8 +235,7 @@
     setText(more,words()[2]);
     const visible=[...ctx.rows.values()].filter(row=>{
       if(ctx.unreadOnly&&!(Number(row.unread_count)>0))return false;
-      const peer=verifiedPeer(row.peer);
-      return [participantName(peer),peer?.handle,'TikTok'].filter(Boolean).join(' ').toLowerCase().includes(ctx.search);
+      return matchesQueueCard(ctx,row);
     });
     const needed=[];
     if(ctx.failed || !visible.length&&!ctx.loading){
@@ -353,6 +363,7 @@
         const ordinary=await get(ctx,'dialogs',{limit:25},request.signal);
         if(!still(ctx)||request.signal.aborted)return;
         const current=scopedRows(ordinary);
+        ctx.countRows=null;ctx.countComplete=false;
         observeUnread(ctx,current);
         for(const [thread,row] of current){
           const visible=ctx.rows.get(thread);
@@ -371,6 +382,14 @@
         throw Object.assign(new Error('TikTok staff queue proof unavailable'),{status:409});
       }
       const fresh=scopedRows(page);
+      const contiguous=!!(before&&ctx.countRows&&ctx.countFromHead&&
+        JSON.stringify(ctx.countNext)===JSON.stringify(before)&&(!ctx.staff||previousProof>Date.now()));
+      if(contiguous){
+        for(const [key,row] of fresh)ctx.countRows.set(key,row);
+      }else ctx.countRows=new Map(fresh);
+      ctx.countFromHead=!before||contiguous;
+      ctx.countNext=page.next_before;
+      ctx.countComplete=ctx.countFromHead&&ctx.countNext===null;
       if(!before){
         if(!queue&&!age&&!unread)observeUnread(ctx,fresh);
         else if(alerts&&(!ctx.staff||alerts.shadow===true))observeUnread(ctx,scopedRows(alerts));
@@ -410,6 +429,7 @@
       }
     }catch(err){
       if(!still(ctx)||request.signal.aborted)return;
+      ctx.countRows=null;ctx.countComplete=false;
       const denied=[401,403,404,409].includes(err.status);
       if(denied||!ctx.rows.size){
         ctx.failed=true;ctx.rows.clear();ctx.next=null;ctx.paged=false;
@@ -1581,11 +1601,11 @@
     const unread=options.unreadOnly===true;
     if(state.queue!==queue||state.companyAge!==age||state.unreadOnly!==unread){
       state.queue=queue;state.companyAge=age;state.unreadOnly=unread;state.rows.clear();state.next=null;state.paged=false;state.failed=false;
-      state.listGrantedUntil=0;
+      state.listGrantedUntil=0;state.countRows=null;state.countComplete=false;
       state.listRequest?.abort();
       if(state.started&&!state.loading)scheduleList(state,0);
     }
-    state.search=String(search||'').toLowerCase();
+    state.projectionScope=options.projectionScope;state.search=String(search||'').toLowerCase();
     if(host.parentElement!==id('operatorRows'))id('operatorRows')?.append(host);
     if(!state.started){state.started=true;void list(state,null);} else draw(state);
   }
@@ -1840,5 +1860,5 @@
       scheduleHistory(chat,Math.max(0,remaining-5000));
     }
   });
-  window.tenantZernioTrial={mount,mountComments,openRoute,openBell,close,reset,hasActiveChat:()=>!!chat,activeRoute:()=>chat?{provider:'tiktok',zernio:true,channel_id:chat.ctx.source,conversation_id:chat.row.thread,source_revision:chat.row.journal_source_revision}:null};
+  window.tenantZernioTrial={unreadProjection,mount,mountComments,openRoute,openBell,close,reset,hasActiveChat:()=>!!chat,activeRoute:()=>chat?{provider:'tiktok',zernio:true,channel_id:chat.ctx.source,conversation_id:chat.row.thread,source_revision:chat.row.journal_source_revision}:null};
 })();

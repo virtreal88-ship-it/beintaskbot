@@ -109,14 +109,24 @@
     }
     return true;
   }
+  function matchesQueueCard(ctx,row){
+    return !!row.work?.source_revision&&(!ctx.search||[row.title,row.username].some(v=>v?.toLowerCase().includes(ctx.search)))&&inQueue(ctx,row);
+  }
+  function unreadProjection(scope){
+    const ctx=context;
+    if(!ctx||ctx.hideList||ctx.projectionScope!==scope)return null;
+    const view=ctx.ageView;
+    if(view?(view.failed||view.unreadGeneration!==ctx.projectionGeneration):ctx.unreadGeneration!==ctx.projectionGeneration)return null;
+    const rows=view?view.rows.values():ctx.rows;
+    return {count:[...rows].filter(row=>Number(row.unread)>0&&matchesQueueCard(ctx,row)).length,
+      complete:!view||view.next===null};
+  }
   function draw(ctx){
     if(context!==ctx)return;
     const op=window.tenantOperator,visible=new Set();
     const ageView=ctx.ageView;
     for(const row of ageView?ageView.rows.values():ctx.rows){
-      if(ctx.hideList||!row.work?.source_revision||(ctx.unreadOnly&&!(Number(row.unread)>0)))continue;
-      if(ctx.search && ![row.title,row.username].some(v=>v?.toLowerCase().includes(ctx.search)))continue;
-      if(!inQueue(ctx,row))continue;
+      if(ctx.hideList||(ctx.unreadOnly&&!(Number(row.unread)>0))||!matchesQueueCard(ctx,row))continue;
       visible.add(row.id);
       const key=JSON.stringify([row,selected?.row.id===row.id,ctx.queue,window.tenantI18n?.language]);
       const cached=ctx.buttons.get(row.id);
@@ -623,7 +633,7 @@
     const offset=append?view.next:0;
     if(offset===null)return;
     view.loading=true;view.failed=false;draw(ctx);
-    const version=++ctx.ageRevision;
+    const version=++ctx.ageRevision,unreadGeneration=ctx.projectionGeneration;
     try{
       // A filtered query is initiated only by choosing the filter or by
       // clicking its controls. The ordinary notification/read loop stays intact.
@@ -631,7 +641,7 @@
       if(context!==ctx||ctx.ageView!==view||view.abort.signal.aborted)return;
       if(!append)view.rows.clear();
       for(const row of page.dialogs)if(row.work?.source_revision)view.rows.set(row.id,row);
-      view.revision=version;
+      view.revision=version;view.unreadGeneration=unreadGeneration;
       view.next=Number.isSafeInteger(page.next_offset)&&page.next_offset>offset?page.next_offset:null;
     }catch(error){
       if(context!==ctx||ctx.ageView!==view||view.abort.signal.aborted)return;
@@ -647,7 +657,7 @@
     if(ctx.ageView){
       ctx.ageView.abort.abort();ctx.ageView=newAgeView(ctx.ageView.age);ctx.ageView.ready=true;
     }
-    ctx.rows=[];ctx.comments=null;draw(ctx);window.tenantOperator?.setInstagramCommentUnread?.(null);window.tenantOperator.setInstagramUnread(0);
+    ctx.rows=[];ctx.unreadGeneration=null;ctx.comments=null;draw(ctx);window.tenantOperator?.setInstagramCommentUnread?.(null);window.tenantOperator.setInstagramUnread(0);
     if(selected)window.tenantOperator.closeDialog(false,true,true);
   }
   function applyQueueSnapshot(ctx,rows,ageRevision,ageProof){
@@ -718,7 +728,7 @@
     if(!view.readAccess||changed||activityDue)void refresh(view);
   }
   async function loadQueue(ctx){
-    const epoch=ctx.queueEpoch,ageRevision=ctx.ageRevision,ageProof=!!ctx.ageView;
+    const epoch=ctx.queueEpoch,ageRevision=ctx.ageRevision,ageProof=!!ctx.ageView,unreadGeneration=ctx.projectionGeneration;
     const byThread=new Map();
     let comments=null;
     for(let offset=0;;){
@@ -747,6 +757,7 @@
     }
     ctx.comments=comments;
     if(comments)window.tenantOperator?.setInstagramCommentUnread?.(comments);
+    ctx.unreadGeneration=unreadGeneration;
     applyQueueSnapshot(ctx,[...byThread.values()],ageRevision,ageProof);
   }
   function poll(ctx,force=false){
@@ -754,7 +765,9 @@
     if(ctx.loading){if(force)ctx.again=true;return ctx.loading;}
     clearTimeout(ctx.timer);
     ctx.loading=loadQueue(ctx).catch(error=>{
-      if(context===ctx&&[401,403,404,409].includes(error.status))invalidateScope(ctx);
+      if(context!==ctx)return;
+      if([401,403,404,409].includes(error.status))invalidateScope(ctx);
+      else {ctx.unreadGeneration=null;draw(ctx);}
     }).finally(()=>{
       ctx.loading=null;
       if(context!==ctx)return;
@@ -780,7 +793,7 @@
       }
     }
   }
-  function mount(member,source,search,queue='all',own=false,noticeSource=null,companyAge='all',forBell=false,unreadOnly=false){
+  function mount(member,source,search,queue='all',own=false,noticeSource=null,companyAge='all',forBell=false,unreadOnly=false,projectionScope=null,projectionGeneration=null){
     const hideList=!source;
     if(!source&&(forBell||context?.bellPending||(!noticeHandled&&noticeId)||selected?.fromNotice))source=noticeSource;
     if(!source||!member){if(context)reset();return;}
@@ -788,6 +801,7 @@
     if(context?.key!==key){
       reset();context={key,source,member,queueEpoch:0,ageRevision:0,bellPending:forBell,rows:[],buttons:new Map(),abort:new AbortController(),search:'',initialTime:Date.now()*1000};
     }
+    context.projectionScope=projectionScope;context.projectionGeneration=projectionGeneration;
     if(!context.queueStarted&&!forBell&&(!hideList||(!context.bellPending&&!selected?.fromNotice))){
       context.queueStarted=true;context.initialPoll=poll(context);void watch(context);
     }
@@ -897,5 +911,5 @@
     if(clientPanel&&!view.panel.open)view.panelButton.click();
     return !clientPanel||view.panel.open;
   }
-  window.tenantInstagramDialogs={mount,reset,close,openRoute,openBell,mobileWork,activeRoute:()=>selected?.route||null};
+  window.tenantInstagramDialogs={unreadProjection,mount,reset,close,openRoute,openBell,mobileWork,activeRoute:()=>selected?.route||null};
 })();

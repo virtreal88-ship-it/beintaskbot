@@ -172,7 +172,7 @@
     paintSourceFilter();
     if(!colleagueId())saveFilterPreferences();else updateFilterIndicator();
     // The current page cannot be reused for the new source predicate.
-    rows=[];nextOffset=null;nativeListCount=0;lastListKey='';
+    rows=[];nextOffset=null;nativeListCount=0;nativeUnreadResults=null;lastListKey='';
     paintDialogueListCount();
     renderRows();
     void refresh();
@@ -2386,7 +2386,7 @@
     $('operatorSourceFilter').addEventListener('change',selectDialogueSource);
     // Search autofill hints and idle protection are shared across the app.
     window.tenantSearchInputs?.protect($('operatorSearch'));
-    const searchInput=$('operatorSearch'),searchClear=$('operatorSearchClear');let searchRefreshTimer=null;const writeSearchValue=value=>{if(window.tenantSearchInputs?.write)window.tenantSearchInputs.write(searchInput,value);else searchInput.value=value;};const scheduleSearchRefresh=(immediate=false)=>{searchClear.hidden=!searchInput.value;clearTimeout(searchRefreshTimer);searchRefreshTimer=null;if(inboxMode==='comments'){filterCommentPublications();return;}if(immediate){void refresh();return;}searchRefreshTimer=setTimeout(()=>{searchRefreshTimer=null;void refresh();},250);};searchInput.addEventListener('input',()=>scheduleSearchRefresh());searchInput.addEventListener('search',()=>{if(!searchInput.value)writeSearchValue('');scheduleSearchRefresh(true);});searchClear.addEventListener('click',event=>{event.preventDefault();event.stopPropagation();clearTimeout(searchRefreshTimer);searchRefreshTimer=null;writeSearchValue('');setSearchLoading(false);scheduleSearchRefresh(true);searchInput.focus({preventScroll:true});});
+    const searchInput=$('operatorSearch'),searchClear=$('operatorSearchClear');let searchRefreshTimer=null;const writeSearchValue=value=>{if(window.tenantSearchInputs?.write)window.tenantSearchInputs.write(searchInput,value);else searchInput.value=value;};const scheduleSearchRefresh=(immediate=false)=>{searchClear.hidden=!searchInput.value;clearTimeout(searchRefreshTimer);searchRefreshTimer=null;if(inboxMode==='comments'){filterCommentPublications();return;}paintUnreadTabCount();if(immediate){void refresh();return;}searchRefreshTimer=setTimeout(()=>{searchRefreshTimer=null;void refresh();},250);};searchInput.addEventListener('input',()=>scheduleSearchRefresh());searchInput.addEventListener('search',()=>{if(!searchInput.value)writeSearchValue('');scheduleSearchRefresh(true);});searchClear.addEventListener('click',event=>{event.preventDefault();event.stopPropagation();clearTimeout(searchRefreshTimer);searchRefreshTimer=null;writeSearchValue('');setSearchLoading(false);scheduleSearchRefresh(true);searchInput.focus({preventScroll:true});});
     setOptions('operatorChannel',[],'allChannels');setOptions('operatorAgent',[],'allAgents');setStates();setQueueModes();
     renderSourceBar();
   }
@@ -2671,6 +2671,7 @@
     if(channelFilter)renderSourceBar();
   }
   let lastUnreadCount=null,readRefreshAfterListFlight=false,tikTokUnread=0,instagramUnread=0;
+  let nativeUnreadResults=null,unreadProjectionSuspended=false;
   let nativeListCount=0,zernioListCount=0,zernioListHasMore=false,instagramListCount=0,instagramListHasMore=false;
   let displayedListScope='',displayedListSelection='',completeListScope='',listConcealed=false,listRetryTimer=null,listRestoreDepth=null;
   const listSelection=()=>JSON.stringify([identity(member),filterSnapshot(),searchValue($('operatorSearch')).trim(),ownerWorkFilter(),colleagueId(),ownerOverviewMode(),unreadQueue()]);
@@ -2707,7 +2708,7 @@
   }
   function forgetDialogList(){
     clearTimeout(listRetryTimer);listRetryTimer=null;
-    displayedListScope='';displayedListSelection='';completeListScope='';listConcealed=false;listRestoreDepth=null;nativeListCount=0;syncListVisibility();
+    displayedListScope='';displayedListSelection='';completeListScope='';listConcealed=false;listRestoreDepth=null;nativeListCount=0;nativeUnreadResults=null;syncListVisibility();
   }
   function dialogueListCount(){
     const count=nativeListCount+(sourceAllows('tiktok')?zernioListCount:0)+(sourceAllows('instagram')?instagramListCount:0);
@@ -2718,14 +2719,26 @@
     const button=$('operatorInboxModes')?.querySelector('[data-inbox-tab="unread"]');
     if(!button)return;
     let counter=button.querySelector('[data-unread-results-count]');
-    const active=inboxMode==='chats'&&unreadQueue()&&!listConcealed&&!!displayedListScope
-      &&displayedListSelection===listSelection();
-    if(!active){
+    const scope=listSelection();
+    const ready=!unreadProjectionSuspended&&inboxMode==='chats'&&!button.hidden&&!listConcealed&&!!displayedListScope
+      &&displayedListSelection===scope;
+    let value='';
+    if(ready){
+      let count=nativeUnreadResults??0,partial=nativeUnreadResults===null;
+      const {instagram,zernio}=listSourceOptions();
+      for(const [source,adapter] of [[instagram,window.tenantInstagramDialogs],[zernio,window.tenantZernioTrial]]){
+        if(!source)continue;
+        const proof=adapter?.unreadProjection?.(scope);
+        if(proof)count+=proof.count;
+        partial||=!proof?.complete;
+      }
+      if(!partial||count>0)value=String(count)+(partial?'+':'');
+    }
+    if(!value){
       counter?.remove();
       button.setAttribute('aria-label',unreadTabLabel());
       return;
     }
-    const value=dialogueListCount();
     if(!counter){
       counter=document.createElement('span');counter.dataset.unreadResultsCount='';
       counter.className='operator-comment-unread';counter.setAttribute('aria-hidden','true');
@@ -2800,13 +2813,13 @@
     if(inDialogsView()&&!document.hidden)syncNativeDialogSources();
     const work=ownerWorkFilter();
     const workOptions=work==='own-work'?{own_work:'1'}:work?{work_operator_id:work}:{paired_history:'1'};
-    const search=searchValue($('operatorSearch')).trim(),overview=ownerOverviewMode()||Boolean(search)||Boolean(work);
+    const search=searchValue($('operatorSearch')).trim();
     const observed=colleagueId(),sources=sourceFilterQuery(),companyAge=effectiveCompanyAge();
     const companyAgeOptions=companyAge==='all'?{}:{company_age:companyAge};
     const pageSize=append?listMorePageSize:listFirstPageSize;
     const key=observed?'dialogs?'+new URLSearchParams({search,channel:$('operatorChannel').value,lifecycle:queueMode(),...sources,
       offset:append?nextOffset||0:0,page_size:pageSize,observed_operator_id:observed,expected_tenant_id:member.tenant_id,expected_user_id:member.telegram_id}):
-      'dialogs?'+new URLSearchParams({search,channel:$('operatorChannel').value,agent:$('operatorAgent').value,state:$('operatorState').value,lifecycle:queueMode(),...sources,...companyAgeOptions,...(unreadQueue()?{unread_only:'1'}:{}),offset:append?nextOffset||0:0,page_size:pageSize,...workOptions,defer_busy_groups:'1',...(!work&&queueMode()==='all'?{mixed_history_card:'1'}:{}),...(ownerOverviewMode()?{owner_overview:'1'}:{}),...(search?{search_overview:'1'}:{}),...(overview?{expected_tenant_id:member.tenant_id,expected_user_id:member.telegram_id}:{})});
+      'dialogs?'+new URLSearchParams({search,channel:$('operatorChannel').value,agent:$('operatorAgent').value,state:$('operatorState').value,lifecycle:queueMode(),...sources,...companyAgeOptions,...(unreadQueue()?{unread_only:'1'}:{}),offset:append?nextOffset||0:0,page_size:pageSize,...workOptions,defer_busy_groups:'1',...(!work&&queueMode()==='all'?{mixed_history_card:'1'}:{}),...(ownerOverviewMode()?{owner_overview:'1'}:{}),...(search?{search_overview:'1'}:{}),include_unread_count:'1',expected_tenant_id:member.tenant_id,expected_user_id:member.telegram_id});
     // A later page cannot reauthorize the concealed head (or another filter).
     if(append&&(listConcealed||displayedListScope!==listReadScope(key)))return refresh(false,false,{...options,keepPages:true});
     if(listFlight?.key===key)return listFlight.promise;
@@ -2872,6 +2885,7 @@
       displayedListScope=scope;displayedListSelection=selection;completeListScope=groupsPending?'':scope;listConcealed=false;
       reconcileLifecycleRows();lastListKey=key;lastListAt=Date.now();
       if(result.reset_channel===true){$('operatorChannel').value='';updateFilterIndicator();}
+      nativeUnreadResults=!groupsPending&&Number.isSafeInteger(result.unread_results_count)&&result.unread_results_count>=0?result.unread_results_count:null;
       nativeListCount=Number(result.total_count)||0;paintDialogueListCount();badge(result.unread_count);setOptions('operatorChannel',result.channels,'allChannels');setOptions('operatorAgent',result.agents,'allAgents');renderRows(groupsPending,retainListNodes||options.messageChangeOnly===true);notice(groupsPending&&rows.length?t('dialogGroupsPending'):'');
       if(options.listOnly)return result;
       const liveHistory=options.liveHistory;
@@ -3512,19 +3526,19 @@
         </span>`;
   }
 
+  function listSourceOptions(){
+    const channel=$('operatorChannel')?.value,work=ownerWorkFilter();
+    const common=!embeddedConversation&&!colleagueId()&&!channel&&!$('operatorAgent')?.value&&!$('operatorState')?.value;
+    const notice=capabilities.instagram_inbox,zernio=capabilities.tiktok_zernio_read;
+    return {work,notice,zernioOptions:zernio,
+      instagram:common&&(!work||work==='own-work')&&sourceAllows('instagram')?notice:null,
+      zernio:common&&!work&&zernio?.dialogs&&sourceAllows('tiktok')?zernio.source_id:null};
+  }
   function syncNativeDialogSources(){
-    const channel=$('operatorChannel')?.value;
-    const workScope=ownerWorkFilter();
-    const instagram=capabilities.instagram_inbox;
-    window.tenantInstagramDialogs?.mount(member,instagram && sourceAllows('instagram') && !embeddedConversation && !colleagueId() && (!workScope || workScope==='own-work')
-      && !channel
-      && !$('operatorAgent')?.value && !$('operatorState')?.value ? instagram : null,
-      searchValue($('operatorSearch')).trim(),queueMode(),workScope==='own-work',!embeddedConversation&&!colleagueId()&&instagram,effectiveCompanyAge(),false,unreadQueue());
-    const zernio=capabilities.tiktok_zernio_read;
-    window.tenantZernioTrial?.mount(member,zernio?.dialogs&&sourceAllows('tiktok')&&!embeddedConversation&&!colleagueId()&&!workScope
-      && !channel
-      && !$('operatorAgent')?.value&&!$('operatorState')?.value?zernio.source_id:null,
-      searchValue($('operatorSearch')).trim(),{staff:zernio?.staff_read===true,queue:queueMode(),companyAge:effectiveCompanyAge(),unreadOnly:unreadQueue()});
+    const {work,notice,instagram,zernio,zernioOptions}=listSourceOptions();
+    const search=searchValue($('operatorSearch')).trim(),queue=queueMode(),age=effectiveCompanyAge(),unread=unreadQueue(),scope=listSelection();
+    window.tenantInstagramDialogs?.mount(member,instagram,search,queue,work==='own-work',!embeddedConversation&&!colleagueId()&&notice,age,false,unread,scope,epoch);
+    window.tenantZernioTrial?.mount(member,zernio,search,{staff:zernioOptions?.staff_read===true,queue,companyAge:age,unreadOnly:unread,projectionScope:scope});
   }
 
   function renderRows(groupsPending=false,incremental=false){
@@ -7219,6 +7233,7 @@ function closeDialog(forget=true,fromHistory=false,preserveRows=false,preserveCo
     try{const url=new URL(window.location.href);for(const key of ['open_dialog','provider','lead_id','channel_id','conversation_id','source_message_id'])url.searchParams.delete(key);window.history.replaceState(window.history.state,'',url.pathname+url.search+url.hash);}catch{}
   }
   function profileChanged(data){
+    unreadProjectionSuspended=false;
     if($('operatorDialogs'))$('operatorDialogs').style.visibility='';
     const next=data.member||null,changed=identity(next)!==identity(member)||JSON.stringify(next?.permissions)!==JSON.stringify(member?.permissions)||next?.role!==member?.role||next?.active!==member?.active||next?.department_id!==member?.department_id||JSON.stringify(data.capabilities)!==JSON.stringify(capabilities)||JSON.stringify(data.role_permissions)!==permissionScope;
     if(changed){unreadTab=false;listedDialogueSources.clear();forgetDialogList();navigationSerial++;if(commentsSession)closeComments();instagramCommentUnread=0;instagramCommentReadThrough=0;nativeListCount=0;window.tenantZernioTrial?.reset();setTikTokUnread(0);}
@@ -7229,7 +7244,7 @@ if(changed){colleagueChoicesFlight=null;if($('operatorColleague')){$('operatorCo
     if(hasRight('dialogs')){refresh(false,true);scheduleAutoRefresh();const fromNotification=notificationDialogRoute();if(fromNotification){if(!notificationRouteHandled){notificationRouteHandled=true;const version=epoch,owner=identity(member);setTimeout(()=>{if(version!==epoch||owner!==identity(member)||!hasRight('dialogs')){notificationRouteHandled=false;return;}mobileRestoreFence={owner,key:dialogKey(fromNotification)};clearNotificationDialogRoute();void openDialog(fromNotification,false,'',{keepGroupSource:true});},0);}return;}if(!changed&&pendingDialogRoute)void openDialog(pendingDialogRoute);if(openLocationCaseLink())return;const route=history.state?.view==='dialogs'&&history.state?.operatorDialogOwner===identity(member)&&new URLSearchParams(location.search).get('view')==='dialogs'?history.state.operatorDialog:null;if(route?.channel_id&&route?.conversation_id&&!currentDialog&&!pendingDialogRoute&&!caseLinkPending){const version=epoch,revision=openRevision;setTimeout(()=>{if(version===epoch&&revision===openRevision&&!currentDialog&&!pendingDialogRoute&&!caseLinkPending&&hasRight('dialogs')&&$('view-dialogs')?.classList.contains('active'))openDialog(route,true);},0);}}else stopAutoRefresh();
   }
   window.addEventListener('storage',event=>{if(event.key===soundPrefKey())loadSoundPreference();if(event.key===readSyncKey()&&!document.hidden&&$('view-dialogs')?.classList.contains('active'))void refresh();});
-  document.addEventListener('tenant-auth-pending',()=>{navigationSerial++;cancelDialogHistoryRead();cancelIntent();stopMessageUpdates();if(currentDialog?.colleague_read_only)closeDialog(false,true);mergeRequests.clear();stopRowContacts();closeDuplicateSearch(true);if(currentDialog?.archive_read_only&&member?.role!=='owner')paintArchiveCompany(null);});
+  document.addEventListener('tenant-auth-pending',()=>{unreadProjectionSuspended=true;paintUnreadTabCount();navigationSerial++;cancelDialogHistoryRead();cancelIntent();stopMessageUpdates();if(currentDialog?.colleague_read_only)closeDialog(false,true);mergeRequests.clear();stopRowContacts();closeDuplicateSearch(true);if(currentDialog?.archive_read_only&&member?.role!=='owner')paintArchiveCompany(null);});
   document.addEventListener('tenant-profile',event=>{profileChanged(event.detail);restoreDialogCompany();scheduleMessageUpdates();});
   document.addEventListener('tenant-auth-invalid',()=>profileChanged({}));
   window.addEventListener('offline',stopMessageUpdates);
