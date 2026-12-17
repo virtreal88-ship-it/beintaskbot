@@ -93,7 +93,7 @@ def offer(cur, profile, scope, page, env):
         return None
 
 
-def run(connection, profile, scope, cmd, env):
+def run(connection, profile, scope, cmd, env, *, native_guard=None):
     thread = _id(cmd["thread"])
     work_revision = _positive(cmd["expected_work_revision"])
     source_revision = cmd["expected_source_revision"]
@@ -104,6 +104,8 @@ def run(connection, profile, scope, cmd, env):
     wanted = _id(cmd["inbound_id"]) if action == "draft" else None
 
     def authorize(cur):
+        if native_guard is not None:
+            native_guard(cur,scope)
         if scope_for(env) != scope or not ready(cur) or not _available(cur, scope, env):
             raise TenantLinearError("review_unavailable", 404)
         return _authority(cur, profile, scope, thread, source_revision, work_revision, env)

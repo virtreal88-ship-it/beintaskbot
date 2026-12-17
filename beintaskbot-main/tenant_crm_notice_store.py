@@ -66,7 +66,7 @@ def connect_dialog_route(row: dict) -> dict | None:
     return {'provider':'connect','lead_id':lead_id,'channel_id':channel,'conversation_id':conversation}
 
 
-def plan(cur, tenant: str, kind: str, key: str, row: dict, event: str, version: str, members: list[dict], connection: str, *, channels=('telegram','push')) -> None:
+def plan(cur, tenant: str, kind: str, key: str, row: dict, event: str, version: str, members: list[dict], connection: str, *, channels=('telegram','push'), native_inbound=False) -> None:
     from tenant_dialog_rollout import guard as rollout_guard
     rollout_guard(cur, tenant)
     # Freeze permitted recipients now, then recheck at claim. No catch-up on opt-in.
@@ -86,6 +86,20 @@ def plan(cur, tenant: str, kind: str, key: str, row: dict, event: str, version: 
             cur.execute('''INSERT INTO saas_crm_notice_deliveries(tenant_id,event_id,recipient_id,channel)
               VALUES(%s::uuid,%s::uuid,%s,'telegram') ON CONFLICT DO NOTHING''', (tenant, event_id, recipient))
         if 'push' in channels and source_eligible(cur,member, event, row, 'push'):
+            if native_inbound:
+                from tenant_mobile_a01_push_runtime import usable
+                if usable():
+                    from tenant_mobile_a01_login import configured as native_scope
+                    from tenant_mobile_a01_push_notices import plan_whatsapp
+                    if (scope:=native_scope()) is not None:
+                        # A disabled/unmigrated native queue must not roll back
+                        # a real incoming message or the existing web push.
+                        from psycopg.errors import UndefinedTable
+                        try:
+                            with cur.connection.transaction():
+                                plan_whatsapp(cur,scope,event_id,member,row)
+                        except UndefinedTable:
+                            pass
             cur.execute('''INSERT INTO saas_crm_notice_deliveries(tenant_id,event_id,recipient_id,channel,endpoint_hash)
               SELECT %s::uuid,%s::uuid,b.telegram_id,'push',b.endpoint_hash
               FROM saas_member_push_devices b JOIN saas_push_devices p USING(endpoint_hash)
@@ -101,8 +115,9 @@ def plan_connect_message(cur, tenant: str, channel_id: str, conversation_id: str
     route=connect_dialog_route(row)
     if not route or route['channel_id']!=str(channel_id) or route['conversation_id']!=str(conversation_id):
         return
+    members=profiles(cur,str(tenant))
     plan(cur,str(tenant),'message',str(external_id),row,'incoming_message','incoming',
-         profiles(cur,str(tenant)),connection_id(cur,str(tenant)),channels=('push',))
+         members,connection_id(cur,str(tenant)),channels=('push',),native_inbound=True)
 
 
 def cleanup_expired_risk_findings(cur) -> None:

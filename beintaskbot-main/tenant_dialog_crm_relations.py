@@ -676,121 +676,129 @@ def read(profile, data):
 
 def save_contact(profile, data):
     """Explicitly attach a chosen or newly-created contact to a visible route."""
+    with _connect() as conn, conn.cursor() as cur:
+        result = save_contact_in_transaction(cur, profile, data)
+        conn.commit()
+        return result
+
+
+def save_contact_in_transaction(cur, profile, data, *, allow_company_write=True):
+    """Canonical writer shared by PWA and already-authorized native requests."""
     from tenant_crm_native_contacts import _fields as contact_fields, _valid_id
     from tenant_crm_native_access import authorize_create
     from tenant_dialog_company_binding import read_dialogue_binding
     canonical,numbers=_phone_digits(data.get('phone'))
     if not canonical:
         raise TenantLinearError('Введите полный номер телефона.')
-    with _connect() as conn:
-        with conn.cursor() as cur:
-            tenant,actor,policy,route=_route(cur,profile,data,action='update')
-            company_binding=read_dialogue_binding(cur,tenant,actor,policy,route) or {}
-            existing=_saved_dialog_contact(cur,tenant,route)
+    tenant,actor,policy,route=_route(cur,profile,data,action='update')
+    company_binding=read_dialogue_binding(cur,tenant,actor,policy,route) or {}
+    existing=_saved_dialog_contact(cur,tenant,route)
+    try:
+        view_profile=current_access(cur,tenant,actor,'customers','view')
+    except CRMAccessError:
+        raise TenantLinearError('Нет доступа к контактам.',403) from None
+    existing_id=''
+    if existing and existing.get('conflict'):
+        raise TenantLinearError('Для диалога сохранены противоречивые связи контакта. Сначала разрешите конфликт в карточке контакта.',409)
+    if existing:
+        existing_id=str(existing['contact_id'])
+        row=locked_resource(cur,view_profile,'customers','view',
+            'saas_crm_native_contacts',tenant,existing_id)
+        if not row:
+            raise TenantLinearError('Контакт недоступен.',403)
+        if str(existing['contact_id'])!=str(data.get('contact_id') or ''):
+            raise TenantLinearError('У диалога уже есть привязанный контакт. Сначала проверьте существующую связь.',409)
+        if _phone_digits(existing['customer_phone'])[0]!=canonical:
+            raise TenantLinearError('Номер клиента в привязке изменился.',409)
+    ident=data.get('contact_id')
+    created=False
+    if existing_id:
+        ident=existing_id
+    elif ident:
+        ident=_valid_id(ident)
+        row=locked_resource(cur,view_profile,'customers','view',
+            'saas_crm_native_contacts',tenant,ident)
+        if not row or _phone_digits(row.get('phone'))[0]!=canonical:
+            raise TenantLinearError('Выберите контакт с точно совпадающим полным номером.',409)
+    else:
+        name=str(data.get('name') or '').strip()
+        if not name or len(name)>180:
+            raise TenantLinearError('Укажите имя нового контакта.')
+        create_profile=current_access(cur,tenant,actor,'customers','create')
+        authorize_create(cur,create_profile,'customers',tenant,actor)
+        from tenant_crm_phone_identity import lock_phone_identity, phone_used_by_other
+        variants = lock_phone_identity(cur, tenant, canonical)
+        if phone_used_by_other(cur, tenant, variants):
+            raise TenantLinearError('По этому номеру уже есть контакт. Выберите его из списка.',409)
+        ident=str(uuid.uuid4())
+        name,phone,email=contact_fields(name,canonical,'')
+        cur.execute("""INSERT INTO saas_crm_native_contacts(id,tenant_id,display_name,phone,access_responsible_id)
+          VALUES(%s::uuid,%s::uuid,%s,%s,%s)""",(ident,tenant,name,phone,actor))
+        created=True
+        row={'company_id':None}
+    # A company selected in the existing Company pane is authoritative.
+    # Preserve any prior contact-company link and report a conflict.
+    binding_company=str(company_binding.get('company_id') or '')
+    explicit_company=str(data.get('company_id') or '')
+    if binding_company and explicit_company and explicit_company!=binding_company:
+        raise TenantLinearError('У диалога уже выбрана другая компания. Проверьте связь.',409)
+    requested_company=binding_company or explicit_company
+    if requested_company:
+        assigned=str(row.get('company_id') or '')
+        if assigned and assigned!=requested_company:
+            raise TenantLinearError('У контакта уже привязана другая компания. Связь сохранена.',409)
+        if not assigned:
+            if not allow_company_write:
+                raise TenantLinearError('Используйте явную привязку компании в карточке клиента.',409)
             try:
-                view_profile=current_access(cur,tenant,actor,'customers','view')
+                update_profile=current_access(cur,tenant,actor,'customers','update')
             except CRMAccessError:
-                raise TenantLinearError('Нет доступа к контактам.',403) from None
-            existing_id=''
-            if existing and existing.get('conflict'):
-                raise TenantLinearError('Для диалога сохранены противоречивые связи контакта. Сначала разрешите конфликт в карточке контакта.',409)
-            if existing:
-                existing_id=str(existing['contact_id'])
-                row=locked_resource(cur,view_profile,'customers','view',
-                    'saas_crm_native_contacts',tenant,existing_id)
-                if not row:
-                    raise TenantLinearError('Контакт недоступен.',403)
-                if str(existing['contact_id'])!=str(data.get('contact_id') or ''):
-                    raise TenantLinearError('У диалога уже есть привязанный контакт. Сначала проверьте существующую связь.',409)
-                if _phone_digits(existing['customer_phone'])[0]!=canonical:
-                    raise TenantLinearError('Номер клиента в привязке изменился.',409)
-            ident=data.get('contact_id')
-            created=False
-            if existing_id:
-                ident=existing_id
-            elif ident:
-                ident=_valid_id(ident)
-                row=locked_resource(cur,view_profile,'customers','view',
-                    'saas_crm_native_contacts',tenant,ident)
-                if not row or _phone_digits(row.get('phone'))[0]!=canonical:
-                    raise TenantLinearError('Выберите контакт с точно совпадающим полным номером.',409)
-            else:
-                name=str(data.get('name') or '').strip()
-                if not name or len(name)>180:
-                    raise TenantLinearError('Укажите имя нового контакта.')
-                create_profile=current_access(cur,tenant,actor,'customers','create')
-                authorize_create(cur,create_profile,'customers',tenant,actor)
-                from tenant_crm_phone_identity import lock_phone_identity, phone_used_by_other
-                variants = lock_phone_identity(cur, tenant, canonical)
-                if phone_used_by_other(cur, tenant, variants):
-                    raise TenantLinearError('По этому номеру уже есть контакт. Выберите его из списка.',409)
-                ident=str(uuid.uuid4())
-                name,phone,email=contact_fields(name,canonical,'')
-                cur.execute("""INSERT INTO saas_crm_native_contacts(id,tenant_id,display_name,phone,access_responsible_id)
-                  VALUES(%s::uuid,%s::uuid,%s,%s,%s)""",(ident,tenant,name,phone,actor))
-                created=True
-                row={'company_id':None}
-            # A company selected in the existing Company pane is authoritative.
-            # Preserve any prior contact-company link and report a conflict.
-            binding_company=str(company_binding.get('company_id') or '')
-            explicit_company=str(data.get('company_id') or '')
-            if binding_company and explicit_company and explicit_company!=binding_company:
-                raise TenantLinearError('У диалога уже выбрана другая компания. Проверьте связь.',409)
-            requested_company=binding_company or explicit_company
-            if requested_company:
-                assigned=str(row.get('company_id') or '')
-                if assigned and assigned!=requested_company:
-                    raise TenantLinearError('У контакта уже привязана другая компания. Связь сохранена.',409)
-                if not assigned:
-                    try:
-                        update_profile=current_access(cur,tenant,actor,'customers','update')
-                    except CRMAccessError:
-                        raise TenantLinearError('Нет права изменить компанию этого контакта.',403) from None
-                    if not locked_resource(cur,update_profile,'customers','update',
-                            'saas_crm_native_contacts',tenant,ident):
-                        raise TenantLinearError('Нет права изменить компанию этого контакта.',403)
-                    if not locked_resource(cur,current_access(cur,tenant,actor,'companies','view'),'companies','view',
-                            'saas_crm_native_companies',tenant,requested_company):
-                        raise TenantLinearError('Компания недоступна.',404)
-                    from tenant_crm_native_access import require_local_relation
-                    require_local_relation(cur,tenant,'contact')
-                    cur.execute("UPDATE saas_crm_native_contacts SET company_id=%s::uuid,updated_at=now() WHERE tenant_id=%s::uuid AND id=%s::uuid",
-                        (requested_company,tenant,ident))
-            cur.execute("""INSERT INTO saas_crm_native_dialog_contacts
-                (tenant_id,provider,lead_id,channel_id,conversation_id,contact_id,customer_phone,created_by)
-                VALUES(%s::uuid,%s,%s,%s,%s,%s::uuid,%s,%s)
-                ON CONFLICT(tenant_id,provider,lead_id,channel_id,conversation_id) DO NOTHING""",
-                (tenant,route['provider'],route['lead_id'],route['channel_id'],route['conversation_id'],ident,canonical,actor))
-            cur.execute("""SELECT contact_id::text AS contact_id,customer_phone FROM saas_crm_native_dialog_contacts
-              WHERE tenant_id=%s::uuid AND provider=%s AND lead_id=%s AND channel_id=%s AND conversation_id=%s""",
-              (tenant,route['provider'],route['lead_id'],route['channel_id'],route['conversation_id']))
-            linked=cur.fetchone()
-            if not linked or str(linked['contact_id'])!=str(ident) or _phone_digits(linked['customer_phone'])[0]!=canonical:
-                raise TenantLinearError('В диалоге уже сохранена другая связь. Обновите экран.',409)
-            if route['provider']=='connect':
-                from tenant_connect_direct_identity import direct_identity
-                from tenant_connect_identity import conflicted
-                if direct_identity(route['conversation_id']) and not conflicted(cur,tenant,route['channel_id'],route['conversation_id']):
-                    cur.execute("""SELECT contact_id::text AS contact_id FROM saas_crm_native_contact_conversations
-                      WHERE tenant_id=%s::uuid AND provider='connect' AND channel_id=%s::uuid
-                        AND conversation_id=%s FOR UPDATE""",(tenant,route['channel_id'],route['conversation_id']))
-                    legacy=cur.fetchone()
-                    if legacy and str(legacy['contact_id'])!=str(ident):
-                        raise TenantLinearError('Для диалога уже сохранён другой контакт. Связь сохранена.',409)
-                    cur.execute("""INSERT INTO saas_crm_native_contact_conversations
-                      (tenant_id,provider,channel_id,conversation_id,contact_id)
-                      VALUES(%s::uuid,'connect',%s::uuid,%s,%s::uuid)
-                      ON CONFLICT(tenant_id,provider,channel_id,conversation_id) DO NOTHING""",
-                      (tenant,route['channel_id'],route['conversation_id'],ident))
-                    cur.execute("""SELECT contact_id::text AS contact_id FROM saas_crm_native_contact_conversations
-                      WHERE tenant_id=%s::uuid AND provider='connect' AND channel_id=%s::uuid AND conversation_id=%s""",
-                      (tenant,route['channel_id'],route['conversation_id']))
-                    legacy=cur.fetchone()
-                    if not legacy or str(legacy['contact_id'])!=str(ident):
-                        raise TenantLinearError('Для диалога уже сохранён другой контакт. Связь сохранена.',409)
-        conn.commit()
-        return {'contact_id':str(ident),'phone':canonical,'created':created,'company_id':requested_company or None,
-            'already_linked':bool(existing_id)}
+                raise TenantLinearError('Нет права изменить компанию этого контакта.',403) from None
+            if not locked_resource(cur,update_profile,'customers','update',
+                    'saas_crm_native_contacts',tenant,ident):
+                raise TenantLinearError('Нет права изменить компанию этого контакта.',403)
+            if not locked_resource(cur,current_access(cur,tenant,actor,'companies','view'),'companies','view',
+                    'saas_crm_native_companies',tenant,requested_company):
+                raise TenantLinearError('Компания недоступна.',404)
+            from tenant_crm_native_access import require_local_relation
+            require_local_relation(cur,tenant,'contact')
+            cur.execute("UPDATE saas_crm_native_contacts SET company_id=%s::uuid,updated_at=now() WHERE tenant_id=%s::uuid AND id=%s::uuid",
+                (requested_company,tenant,ident))
+    cur.execute("""INSERT INTO saas_crm_native_dialog_contacts
+        (tenant_id,provider,lead_id,channel_id,conversation_id,contact_id,customer_phone,created_by)
+        VALUES(%s::uuid,%s,%s,%s,%s,%s::uuid,%s,%s)
+        ON CONFLICT(tenant_id,provider,lead_id,channel_id,conversation_id) DO NOTHING""",
+        (tenant,route['provider'],route['lead_id'],route['channel_id'],route['conversation_id'],ident,canonical,actor))
+    cur.execute("""SELECT contact_id::text AS contact_id,customer_phone FROM saas_crm_native_dialog_contacts
+      WHERE tenant_id=%s::uuid AND provider=%s AND lead_id=%s AND channel_id=%s AND conversation_id=%s""",
+      (tenant,route['provider'],route['lead_id'],route['channel_id'],route['conversation_id']))
+    linked=cur.fetchone()
+    if not linked or str(linked['contact_id'])!=str(ident) or _phone_digits(linked['customer_phone'])[0]!=canonical:
+        raise TenantLinearError('В диалоге уже сохранена другая связь. Обновите экран.',409)
+    if route['provider']=='connect':
+        from tenant_connect_direct_identity import direct_identity
+        from tenant_connect_identity import conflicted
+        if direct_identity(route['conversation_id']) and not conflicted(cur,tenant,route['channel_id'],route['conversation_id']):
+            cur.execute("""SELECT contact_id::text AS contact_id FROM saas_crm_native_contact_conversations
+              WHERE tenant_id=%s::uuid AND provider='connect' AND channel_id=%s::uuid
+                AND conversation_id=%s FOR UPDATE""",(tenant,route['channel_id'],route['conversation_id']))
+            legacy=cur.fetchone()
+            if legacy and str(legacy['contact_id'])!=str(ident):
+                raise TenantLinearError('Для диалога уже сохранён другой контакт. Связь сохранена.',409)
+            cur.execute("""INSERT INTO saas_crm_native_contact_conversations
+              (tenant_id,provider,channel_id,conversation_id,contact_id)
+              VALUES(%s::uuid,'connect',%s::uuid,%s,%s::uuid)
+              ON CONFLICT(tenant_id,provider,channel_id,conversation_id) DO NOTHING""",
+              (tenant,route['channel_id'],route['conversation_id'],ident))
+            cur.execute("""SELECT contact_id::text AS contact_id FROM saas_crm_native_contact_conversations
+              WHERE tenant_id=%s::uuid AND provider='connect' AND channel_id=%s::uuid AND conversation_id=%s""",
+              (tenant,route['channel_id'],route['conversation_id']))
+            legacy=cur.fetchone()
+            if not legacy or str(legacy['contact_id'])!=str(ident):
+                raise TenantLinearError('Для диалога уже сохранён другой контакт. Связь сохранена.',409)
+    return {'contact_id':str(ident),'phone':canonical,'created':created,'company_id':requested_company or None,
+        'already_linked':bool(existing_id)}
+
 
 
 def related_dialogs_for_deal(cur, tenant, policy, source, deal, *, binding=None, source_errors=None):

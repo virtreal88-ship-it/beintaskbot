@@ -161,38 +161,41 @@ def _check_case_attachment(session, item, query):
         raise TenantLinearError('Вложение недоступно в этом кейсе.',403)
 
 
-def handler(member_from_request, request_provider, logger):
+def handler(member_from_request, request_provider, logger, *, native_authority=None):
     async def handle(request):
         global MEDIA_CACHE_BYTES
         headers = {'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff',
                    'Content-Security-Policy': "default-src 'none'; sandbox", 'Referrer-Policy': 'no-referrer'}
         try:
-            session = await session_io.run(require_read_session, request, member_from_request)
-            lead, message = request.query.get('lead_id'), request.query.get('message_id')
-            scope={'channel_id':request.query.get('channel_id') or None,
-                   'conversation_id':request.query.get('conversation_id') or None}
-            from tenant_operator_access import observed_operator
-            colleague=observed_operator(request.query,incompatible=('owner_overview','search_overview',
-                'case_id','case_message_id','case_version','support_ticket_id'))
-            linked_task=request.query.get('linked_task_id')
-            if linked_task is not None:
-                from tenant_linear_policy import identifier
-                if (not {'expected_tenant_id','expected_user_id'}<=request.query.keys()
-                        or any(name in request.query for name in ('case_id','case_message_id','case_version',
-                            'support_ticket_id','observed_operator_id','owner_overview','search_overview'))):
-                    raise TenantLinearError('invalid_linked_attachment',400)
-                scope['linked_task_id']=identifier(linked_task)
-            elif colleague is not None:
-                scope['observed_operator_id']=colleague
-            elif all(scope.values()) and not {'case_id','case_message_id'} & request.query.keys():
-                scope['allow_closed_archive']=True
-                if request.query.get('owner_overview')=='1':
-                    scope['owner_overview']=True
-                if request.query.get('search_overview')=='1':
-                    scope['search_overview']=True
-                    scope['search']=request.query.get('search','')
-            item = await asyncio.to_thread(load, session, lead, message, **scope)
-            await asyncio.to_thread(_check_case_attachment,session,item,request.query)
+            if native_authority is not None:
+                session, lead, message, scope, item = await native_authority(request)
+            else:
+                session = await session_io.run(require_read_session, request, member_from_request)
+                lead, message = request.query.get('lead_id'), request.query.get('message_id')
+                scope={'channel_id':request.query.get('channel_id') or None,
+                       'conversation_id':request.query.get('conversation_id') or None}
+                from tenant_operator_access import observed_operator
+                colleague=observed_operator(request.query,incompatible=('owner_overview','search_overview',
+                    'case_id','case_message_id','case_version','support_ticket_id'))
+                linked_task=request.query.get('linked_task_id')
+                if linked_task is not None:
+                    from tenant_linear_policy import identifier
+                    if (not {'expected_tenant_id','expected_user_id'}<=request.query.keys()
+                            or any(name in request.query for name in ('case_id','case_message_id','case_version',
+                                'support_ticket_id','observed_operator_id','owner_overview','search_overview'))):
+                        raise TenantLinearError('invalid_linked_attachment',400)
+                    scope['linked_task_id']=identifier(linked_task)
+                elif colleague is not None:
+                    scope['observed_operator_id']=colleague
+                elif all(scope.values()) and not {'case_id','case_message_id'} & request.query.keys():
+                    scope['allow_closed_archive']=True
+                    if request.query.get('owner_overview')=='1':
+                        scope['owner_overview']=True
+                    if request.query.get('search_overview')=='1':
+                        scope['search_overview']=True
+                        scope['search']=request.query.get('search','')
+                item = await asyncio.to_thread(load, session, lead, message, **scope)
+                await asyncio.to_thread(_check_case_attachment,session,item,request.query)
             automatic_photo = request.query.get('auto_preview') == '1'
             video = item.get('provider') == 'connect' and item['row']['message_type'] == 'video'
             expected_version = request.query.get('expected_media_version')
@@ -204,6 +207,8 @@ def handler(member_from_request, request_provider, logger):
             if automatic_photo and (item.get('provider') != 'connect' or item['row']['message_type'] not in automatic_kinds):
                 raise TenantLinearError('Bu fayl növü üçün avtomatik baxış mümkün deyil.', 400)
             key = _media_key(session, item, lead, message)
+            if native_authority is not None:
+                key = (*key, 'a01-safe-metadata')
             request_headers = getattr(request, 'headers', {})
             # The persisted Connect object reference and native binding generation
             # fence the immutable message attachment; the viewer and exact route
@@ -250,7 +255,11 @@ def handler(member_from_request, request_provider, logger):
                                     account = await request_provider(session['tenant_id'], 'GET', 'account', params={'with': 'drive_url'})
                                 bearer = await asyncio.to_thread(token, item)
                                 data, content_type = await asyncio.to_thread(download, item['row'], account.get('drive_url'), bearer)
-                        filename = _media_name((item.get('row') or {}).get('raw'), content_type)
+                        if native_authority is not None:
+                            from tenant_operator_dialogs import _media_filename
+                            filename = _media_filename(item['row'].get('raw')) or _media_name({}, content_type)
+                        else:
+                            filename = _media_name((item.get('row') or {}).get('raw'), content_type)
                         result = data, content_type, filename
                         if video and len(data) > MEDIA_CACHE_LIMIT:
                             # One short-lived large preview lets an authorized returning
@@ -279,10 +288,14 @@ def handler(member_from_request, request_provider, logger):
                         flights.pop(key, None)
             # Recheck authorization and tenant/channel/message ownership for every request,
             # including cache hits and concurrent waiters.
-            current = await asyncio.to_thread(load, session, lead, message, **scope)
+            if native_authority is not None:
+                current = (await native_authority(request))[-1]
+            else:
+                current = await asyncio.to_thread(load, session, lead, message, **scope)
             if current != item:
                 raise TenantLinearError('Çat və ya bağlantı dəyişib. Yeniləyin.', 409)
-            await asyncio.to_thread(_check_case_attachment,session,current,request.query)
+            if native_authority is None:
+                await asyncio.to_thread(_check_case_attachment,session,current,request.query)
             content, mime, filename = result
             inline = request.query.get('download')!='1' and (mime.startswith(('image/', 'audio/', 'video/')) or mime in {'application/pdf', 'text/plain'})
             headers['Content-Disposition'] = _content_disposition(filename, inline=inline)

@@ -141,7 +141,9 @@ def offer(cur, profile, scope, page, env):
     return {"version":1,"work_revision":work["revision"], **({"image":True} if env.get(IMAGE_FLAG)=="1" else {})}
 
 
-def route(*,member,canonical_origin,connection,env=None,session=None):
+def route(*,member,canonical_origin,connection,env=None,session=None,native_command=None,native_media_reader=None):
+    # Only the dedicated bearer adapter supplies an already validated command.
+    # The PWA mount never passes this argument; Origin + browser checks stay unchanged.
     env=os.environ if env is None else env
     scope=configured_scope(env)
     if not canonical_origin or scope is None:
@@ -167,37 +169,49 @@ def route(*,member,canonical_origin,connection,env=None,session=None):
     async def handler(request):
         if request.method!="POST":
             return response(405,error="method_not_allowed")
-        if (request.headers.get("Origin","").rstrip("/")!=canonical_origin.rstrip("/")
-                or request.headers.get("Sec-Fetch-Site")=="cross-site"):
-            return response(403,error="unavailable")
-        multipart=request.content_type=="multipart/form-data" and env.get(IMAGE_FLAG)=="1"
-        if not (multipart or request.content_type=="application/json") or request.query_string:
-            return response(400,error="invalid_request")
-        try:
-            profile=await session_io.run(member,request,owner_only=False)
-            if not isinstance(profile,dict) or str(profile.get("tenant_id"))!=scope.tenant_id:
+        if native_command is None:
+            if (request.headers.get("Origin","").rstrip("/")!=canonical_origin.rstrip("/")
+                    or request.headers.get("Sec-Fetch-Site")=="cross-site"):
+                return response(403,error="unavailable")
+            multipart=request.content_type=="multipart/form-data" and env.get(IMAGE_FLAG)=="1"
+            if not (multipart or request.content_type=="application/json") or request.query_string:
+                return response(400,error="invalid_request")
+        else:
+            multipart=native_media_reader is not None
+            if multipart and env.get(IMAGE_FLAG)!="1":
                 return response(404,error="unavailable")
-            reader=None
-            if multipart:
-                if request.content_length is not None and request.content_length>MAX_IMAGE+8192:
-                    return response(413,error="invalid_request")
-                if uploads.locked():
-                    return response(503,error="unavailable")
-                async with asyncio.timeout(8):
-                    reader=await request.multipart()
-                    data=await reader.next()
-                    if data is None or getattr(data,"name",None)!="intent" or data.filename is not None:
-                        return response(400,error="invalid_request")
-                    buf=await data.read_chunk(4096)
-                    if len(buf)>2048 or not data.at_eof():
-                        return response(400,error="invalid_request")
+        try:
+            if native_command is None:
+                profile=await session_io.run(member,request,owner_only=False)
+                if not isinstance(profile,dict) or str(profile.get("tenant_id"))!=scope.tenant_id:
+                    return response(404,error="unavailable")
+                reader=None
+                if multipart:
+                    if request.content_length is not None and request.content_length>MAX_IMAGE+8192:
+                        return response(413,error="invalid_request")
+                    if uploads.locked():
+                        return response(503,error="unavailable")
+                    async with asyncio.timeout(8):
+                        reader=await request.multipart()
+                        data=await reader.next()
+                        if data is None or getattr(data,"name",None)!="intent" or data.filename is not None:
+                            return response(400,error="invalid_request")
+                        buf=await data.read_chunk(4096)
+                        if len(buf)>2048 or not data.at_eof():
+                            return response(400,error="invalid_request")
+                else:
+                    buf=bytearray()
+                    async for chunk in request.content.iter_chunked(1024):
+                        buf.extend(chunk)
+                        if len(buf)>32768:
+                            return response(400,error="invalid_request")
+                body=json.loads(buf,object_pairs_hook=_object)
+                native_guard=None
             else:
-                buf=bytearray()
-                async for chunk in request.content.iter_chunked(1024):
-                    buf.extend(chunk)
-                    if len(buf)>32768:
-                        return response(400,error="invalid_request")
-            body=json.loads(buf,object_pairs_hook=_object)
+                profile,body,native_guard=native_command
+                reader=native_media_reader
+                if str(profile.get("tenant_id"))!=scope.tenant_id:
+                    return response(404,error="unavailable")
             if type(body) is not dict or body.keys()!=(FIELDS-{"text"} if multipart else FIELDS):
                 return response(400,error="invalid_request")
             _expected(body,profile)
@@ -209,6 +223,8 @@ def route(*,member,canonical_origin,connection,env=None,session=None):
             text=None if multipart else outbox._body(body["text"],None)["text"]
             source_revision=body["expected_source_revision"]
             def check(cur):
+                if native_guard is not None:
+                    native_guard(cur,scope)
                 if not _available(cur,scope,env):
                     raise TenantLinearError("dialog_unavailable",404)
                 return _claim(cur,profile,scope,thread,source_revision,rev,allow_owner=env.get(OWNER_FLAG)=="1")

@@ -182,7 +182,9 @@ def _assign(profile,route,data,evidence):
         return {'state':'applied','assignment_revision':revision}
 
 
-async def draft(profile,mode,data):
+async def draft(profile,mode,data,*,native_guard=None):
+    if native_guard is not None and (mode!='reply' or not callable(native_guard)):
+        raise TenantLinearError('ai_permission_required',403)
     from tenant_tiktok_ai_draft import _context,generate_for_route
     tenant=str(profile['tenant_id'])
     source=source_for(tenant)
@@ -208,8 +210,16 @@ async def draft(profile,mode,data):
         raise TenantLinearError('ai_no_text_history',409)
 
     def context(cur):
+        if native_guard is not None:
+            native_guard(cur)
         require_live(cur,tenant,route,evidence)
-        return _context(cur,profile,source,provider='instagram',route=route)
+        value=_context(cur,profile,source,provider='instagram',route=route)
+        if native_guard is not None:
+            from tenant_ai_crm_tool_runtime import plans_enabled
+            if plans_enabled(cur,tenant,value[3]['id']):
+                raise TenantLinearError('ai_native_tools_require_browser',409)
+            value=(*value[:2],{**value[2],'manual_text_only':True},value[3])
+        return value
 
     def recheck():
         # After the model returns, look up the actual latest gateway message again.
@@ -218,6 +228,7 @@ async def draft(profile,mode,data):
         if current['message']!=evidence['message'] or current['revision']!=evidence['revision']:
             raise TenantLinearError('ai_tool_context_changed',409)
 
+    tools={'tool_route':route,'tool_evidence':evidence} if native_guard is None else {}
     result=await draft_io.run(generate_for_route,profile,'instagram',source,data['thread'],data['request'],
-                              messages,context,review=mode=='review',tool_route=route,tool_evidence=evidence,recheck=recheck)
+                              messages,context,review=mode=='review',recheck=recheck,**tools)
     return {**result,'source_message_id':data['source_message_id']}

@@ -144,7 +144,7 @@ def _inputs(data):
     return action, chat
 
 
-def handle(profile, data):
+def handle(profile, data, *, native_guard=None):
     action, chat = _inputs(data)
     tenant = operator._tenant(profile)
     if not widget_allowed(profile, assigned=action != "list"):
@@ -155,7 +155,8 @@ def handle(profile, data):
                                    chat=chat, revision=data.get("revision"))
     operator._record_operator_request(profile, "widget", {})
     if action == "reply":
-        return _reply(profile, credentials, chat, data)
+        return (_reply(profile, credentials, chat, data) if native_guard is None
+                else _reply(profile, credentials, chat, data, native_guard=native_guard))
     routes = _routes(_post("/chat/getActiveChats", {}, credentials), credentials)
     from tenant_operator_widget_sync import enabled, PROVIDER
     managed = enabled() == tenant
@@ -292,7 +293,7 @@ def _reply_receipt(row):
     return result
 
 
-def _reply(profile, credentials, chat, data):
+def _reply(profile, credentials, chat, data, *, native_guard=None):
     from tenant_operator_widget_transport import send_reply
     tenant, actor = operator._tenant(profile), int(profile["telegram_id"])
     text = data["text"].strip()
@@ -300,6 +301,8 @@ def _reply(profile, credentials, chat, data):
     key = (tenant, data["request_id"])
     # Commit an uncertain outcome before dispatch so a crash or a second worker cannot replay it.
     with operator._connect() as db, db.cursor() as cur:
+        if native_guard is not None:
+            native_guard(cur)
         current, _ = _snapshot(cur, profile, credentials, "update", chat=chat, revision=data["revision"])
         cur.execute("""INSERT INTO saas_operator_widget_replies
             (tenant_id, request_id, actor, signature, state,route_revision,crm_author_name)
@@ -323,6 +326,8 @@ def _reply(profile, credentials, chat, data):
     # Keep the local grant and exact credential instance locked during the single dispatch.
     with operator._connect() as db, db.cursor() as cur:
         try:
+            if native_guard is not None:
+                native_guard(cur)
             _, login = _snapshot(cur, profile, credentials, "update", chat=chat, revision=data["revision"])
             routes = _routes(_post("/chat/getActiveChats", {}, credentials), credentials)
             row = _route(routes, chat, data["revision"])
@@ -331,6 +336,8 @@ def _reply(profile, credentials, chat, data):
                 login = sender["widget_login"]
             if not _can_reply(row, login):
                 raise operator.OperatorError("Диалог закрыт или закреплён за другим оператором.", 409)
+            if native_guard is not None:
+                native_guard(cur)
         except operator.OperatorError:
             cur.execute("UPDATE saas_operator_widget_replies SET state='rejected' WHERE tenant_id=%s AND request_id=%s", key)
             db.commit()

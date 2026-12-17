@@ -339,6 +339,12 @@ class Direct:
                 result=await self._locked_send(data['request'],actor,data['thread'],data['text'],
                                                data['proof'],automatic_trigger=data['incoming'])
                 return web.json_response(result,headers={'Cache-Control':'no-store'})
+            if request.method=='GET' and set(request.query)=={'notice_thread','notice_message','notice_generation','notice_peer'}:
+                if actor=='0' or len(request.query)!=4:
+                    raise web.HTTPForbidden()
+                result=await asyncio.to_thread(self.inbox.notice_preview,actor,request.query['notice_thread'],
+                    request.query['notice_message'],request.query['notice_generation'],request.query['notice_peer'])
+                return web.json_response(result,headers={'Cache-Control':'no-store'})
             if request.method=='GET' and set(request.query)=={'notice_generation','notice_after','notice_since'}:
                 if actor!='0':raise web.HTTPForbidden()
                 generation=request.query['notice_generation']

@@ -282,11 +282,13 @@ def _open(cur, tenant, actor, policy, ident):
     return {'id':ident,'title':chat['title'],'note':row['note'],'due_at':row['due_at'].isoformat()}
 
 
-def execute(profile,data=None):
+def execute(profile,data=None, *, _transaction=None):
     if not enabled(profile.get('tenant_id')):
         raise _missing()
+    from contextlib import nullcontext
     from tenant_platform import _connect
-    with _connect() as conn, conn.cursor() as cur:
+    with (nullcontext(_transaction[0]) if _transaction else _connect()) as conn, (
+            nullcontext(_transaction[1]) if _transaction else conn.cursor()) as cur:
         try:
             tenant,actor,policy=access(cur,profile)
         except TenantLinearError as error:

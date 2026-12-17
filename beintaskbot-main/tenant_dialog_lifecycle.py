@@ -813,7 +813,7 @@ def mutate(profile, payload):
             time.sleep(0.15*(attempt+1))
 
 
-def _mutate_once(profile, payload, *, connection=None):
+def _mutate_once(profile, payload, *, connection=None, native_guard=None):
     if payload.get('action')=='case':
         from tenant_dialog_episode_cases import submit
         return submit(profile,payload)
@@ -933,6 +933,8 @@ def _mutate_once(profile, payload, *, connection=None):
                 raise TenantLinearError('Адрес диалога изменился. Обновите диалог.',409)
             cur.execute('SELECT * FROM saas_dialog_lifecycle_receipts WHERE tenant_id=%s::uuid AND request_id=%s::uuid',(tenant,request_id))
             receipt=cur.fetchone()
+            if native_guard is not None:
+                native_guard(cur,replay=receipt is not None)
             if receipt:
                 if receipt['actor_id']!=actor or receipt['input_hash']!=digest: raise TenantLinearError('Запрос уже использован.',409)
                 require_access(cur,tenant,actor,'connect',channel,conversation,'view',owner=policy.profile.get('role')=='owner')

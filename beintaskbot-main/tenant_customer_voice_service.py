@@ -135,7 +135,7 @@ def _require_voice_route(connection, integration, command):
         raise TenantLinearError('WhatsApp qrupunun seçilmiş mənbəyi dəyişib.', 409)
 
 
-def own_receipt(session, lead_id, request_id):
+def own_receipt(session, lead_id, request_id, *, native_receipt_guard=None):
     try:
         lead_id = int(lead_id)
         request_id = str(uuid.UUID(str(request_id)))
@@ -159,6 +159,12 @@ def own_receipt(session, lead_id, request_id):
             if not row:
                 raise TenantLinearError('Səs sorğusu tapılmadı.', 404)
             route = row.get('route') if isinstance(row.get('route'), dict) else {}
+            if bool(route.get('a01_media_context')) != bool(native_receipt_guard):
+                raise TenantLinearError('Media receipt unavailable',404)
+            if native_receipt_guard is not None:
+                native_receipt_guard(cur, connection, route['a01_media_context'])
+                if row['state'] == 'blocked':
+                    raise TenantLinearError('Upload was not submitted',409)
             if route.get('consultation_id'):
                 from tenant_consultation_chat_media import authorize as case_authorize
                 case_authorize(cur,session,{'consultation_id':route['consultation_id'],'lead_id':lead_id},sending=False)
@@ -176,6 +182,7 @@ def own_receipt(session, lead_id, request_id):
                     'connection': connection,
                     'credentials': {**integration['route'],'author_id':int(profile['telegram_id']),'crm_conversation_id':lead_id},
                     'receipt_state': row['state'],
+                    **({'a01_receipt_guard':native_receipt_guard} if native_receipt_guard else {}),
                     'metadata':route,
                     'manual_confirmation': ({'outcome':manual['outcome'],'recorded_at':manual['recorded_at'].isoformat()} if manual else None)}
 
@@ -213,6 +220,10 @@ def record_acceptance(session, item, receipt):
             (profile,connection,integration),episode_bound,separate=receipt_authority(cur,session,item['lead_id'],request_id,binding)
             if connection != item['connection'] or connection[0] != 'connect':
                 raise TenantLinearError('Dialoqa giriş dəyişib.', 409)
+            guard = item.get('a01_receipt_guard')
+            if guard is not None:
+                context = (item.get('metadata') or {}).get('a01_media_context') or item['command']['a01_media_context']
+                guard(cur, connection, context)
             lock_dialog(cur, tenant, 'connect', connection[1], connection[2])
             native=bool(integration.get('route',{}).get('native'))
             if native:
@@ -308,10 +319,16 @@ def record_acceptance(session, item, receipt):
         conn.commit()
 
 
-async def run(session, command, content, logger):
-    item = await asyncio.to_thread(reserve, session, command, validate_route=_require_voice_route)
+async def run(session, command, content, logger, *, native_guard=None, native_receipt_guard=None):
+    options = {'native_guard':native_guard} if native_guard else {}
+    item = await asyncio.to_thread(reserve, session, command, validate_route=_require_voice_route, **options)
+    receipt_options = {'native_receipt_guard':native_receipt_guard} if native_receipt_guard else {}
     if 'cached_result' in item:
-        return await check(session, command['lead_id'], command['request_id'])
+        return await check(session, command['lead_id'], command['request_id'], **receipt_options)
+    a01_receipt_metadata = {}
+    if native_guard is not None:
+        item.update(a01_guard=native_guard,a01_receipt_guard=native_receipt_guard)
+        a01_receipt_metadata['a01_media_context'] = command['a01_media_context']
     started = False
 
     def submit(credentials, request_id, mime, audio):
@@ -328,7 +345,8 @@ async def run(session, command, content, logger):
     try:
         channel, conversation = item['connection'][1:]
         _, route = await asyncio.to_thread(mark_sending, item, {'origin':'connect','voice_protocol':True,
-                                                               'channel_id':channel,'conversation_id':conversation})
+                                                               'channel_id':channel,'conversation_id':conversation,
+                                                               **a01_receipt_metadata})
         route = {**route, 'author_id':item['key'][1], 'crm_conversation_id':command['lead_id']}
         mime, audio = await asyncio.to_thread(_delivery_audio, route, command['file']['mime'], content)
         receipt = await asyncio.to_thread(dispatch_guarded, item, route, submit, command['request_id'], mime, audio,
@@ -363,13 +381,18 @@ async def run(session, command, content, logger):
         raise result from None
 
 
-async def check(session, lead_id, request_id):
-    item = await asyncio.to_thread(own_receipt, session, lead_id, request_id)
+async def check(session, lead_id, request_id, *, native_receipt_guard=None):
+    options = {'native_receipt_guard':native_receipt_guard} if native_receipt_guard else {}
+    item = await asyncio.to_thread(own_receipt, session, lead_id, request_id, **options)
     receipt = await asyncio.to_thread(_connect_receipt, item['credentials'], item['key'][2])
+    if native_receipt_guard is not None:
+        current = await asyncio.to_thread(own_receipt, session, lead_id, request_id, **options)
+        if current['connection'] != item['connection'] or current['credentials'] != item['credentials']:
+            raise TenantLinearError('Media receipt scope changed',409)
     if receipt['provider_accepted']:
         await asyncio.to_thread(record_acceptance, session, item, receipt)
     else:
-        fresh = await asyncio.to_thread(own_receipt, session, lead_id, request_id)
+        fresh = await asyncio.to_thread(own_receipt, session, lead_id, request_id, **options)
         if fresh['connection'] != item['connection']:
             raise TenantLinearError('Dialoqa giriş dəyişib.', 409)
     return {**receipt,'manual_confirmation':item['manual_confirmation']}

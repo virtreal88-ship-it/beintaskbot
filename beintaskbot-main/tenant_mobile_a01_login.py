@@ -169,6 +169,12 @@ def revoke(connect, scope, token):
         require_current(scope)
         cur.execute("DELETE FROM saas_a01_mobile_auth WHERE digest=%s AND challenge IS NULL",
                     (scope.digest('session', token),))
+        # Retire the scoped background lease even if push was turned off;
+        # preserve the existing revoke path on unprovisioned Workers.
+        cur.execute("SELECT to_regclass('saas_a01_push_installations') IS NOT NULL AS ready")
+        if cur.fetchone()['ready']:
+            from tenant_mobile_a01_push_binding import retire_session
+            retire_session(cur,scope,token)
 
 
 def fields(data, requirements):
@@ -217,6 +223,37 @@ def register(app, *, origin, connect, browser_source):
                 return web.json_response({'error': 'a01_login_unavailable'}, status=503, headers=HEADERS)
         return guarded
 
+    from tenant_mobile_a01_reminders import register_reminders
+    register_reminders(app, gate=gate, connect=connect)
+    from tenant_mobile_a01_sources import register_sources
+    register_sources(app, gate=gate, connect=connect)
+    from tenant_mobile_a01_filters import register_options
+    register_options(app,gate=gate,connect=connect)
+    from tenant_mobile_a01_filter_preferences import register_preferences
+    register_preferences(app,gate=gate,connect=connect)
+    from tenant_mobile_a01_push_binding import register_device
+    from tenant_mobile_a01_push_notices import register_notices
+    from tenant_mobile_a01_push_runtime import install as install_push, ready as push_ready
+    register_device(app,gate=gate,connect=connect,available=push_ready)
+    register_notices(app,gate=gate,connect=connect)
+    install_push(app,connect)
+    from tenant_mobile_a01_comments import register_comments
+    register_comments(app, gate=gate, connect=connect)
+    from tenant_mobile_a01_media import register_media
+    register_media(app, gate=gate, connect=connect)
+    from tenant_mobile_a01_message_actions import register_actions
+    register_actions(app, gate=gate, connect=connect)
+    from tenant_mobile_a01_crm import register_crm
+    register_crm(app, gate=gate, connect=connect)
+    from tenant_mobile_a01_upload import register_uploads
+    register_uploads(app, gate=gate, connect=connect)
+    from tenant_mobile_a01_groups import register_groups
+    register_groups(app, gate=gate, connect=connect)
+    from tenant_mobile_a01_menu import register_menu
+    register_menu(app, gate=gate, connect=connect)
+    from tenant_mobile_a01_bell import register_bell
+    register_bell(app,gate=gate,connect=connect)
+
     @gate
     async def authorize(request, scope):
         fields(request.query, query_fields)
@@ -235,7 +272,7 @@ def register(app, *, origin, connect, browser_source):
                                 text=f'<p>Войдите в активное рабочее пространство BeinOne.</p><a href="{escape(login)}">Сменить аккаунт</a>')
         return web.Response(content_type='text/html', headers=CONSENT_HEADERS,
                             text=f'''<!doctype html><html lang="ru"><meta charset="utf-8">
-<title>Вход в BeinOne A01</title><h1>Вход в BeinOne A01</h1>
+<title>Вход в BeinOne</title><h1>Вход в BeinOne</h1>
 <p>Подтвердите вход, если начали его в приложении.</p>
 <form method="post" action="{PREFIX}/authorize">
 <input type="hidden" name="challenge" value="{challenge}">
@@ -253,7 +290,7 @@ def register(app, *, origin, connect, browser_source):
         code = await session_io.run(issue, connect, scope, source, data['challenge'])
         url = ORIGIN + CALLBACK + '?' + urlencode({'code': code, 'state': data['state']})
         return web.Response(content_type='text/html', headers=HTML_HEADERS,
-                            text=f'<!doctype html><meta charset="utf-8"><h1>Вход подтверждён</h1><a href="{escape(url)}">Открыть BeinOne A01</a>')
+                            text=f'<!doctype html><meta charset="utf-8"><h1>Вход подтверждён</h1><a href="{escape(url)}">Открыть BeinOne</a>')
 
     @gate
     async def exchange_code(request, scope):
@@ -280,33 +317,56 @@ def register(app, *, origin, connect, browser_source):
 
     @gate
     async def callback(_request, _scope):
-        return web.Response(text='Откройте ссылку в установленном BeinOne A01.', headers=HEADERS)
+        return web.Response(text='Откройте ссылку в установленном BeinOne.', headers=HEADERS)
 
     @gate
     async def dialogs(request, scope):
-        if request.query and (list(request.query) != ['offset'] or not re.fullmatch(r'[0-9]{1,6}', request.query['offset'])):
-            raise Denied(400)
         from tenant_mobile_a01_dialog import list_dialogs
-        offset = int(request.query.get('offset', '0'))
+        from tenant_mobile_a01_filters import local_authority, open_page, parse, SOURCE_FIELDS
+        from tenant_mobile_a01_sources import _numeric
         from worker_crm_capacity import dialog_io
-        result = await dialog_io.run(list_dialogs, connect, scope, bearer(request), offset)
-        return web.json_response(result, headers=HEADERS)
+
+        keys=list(request.query)
+        if len(keys)!=len(set(keys)) or set(keys)-({'offset','before'}|SOURCE_FIELDS['whatsapp']):
+            raise Denied(400)
+        token=bearer(request)
+        if set(keys)<={'offset'}:
+            offset=_numeric(request.query.get('offset','0'))
+            result=await dialog_io.run(list_dialogs,connect,scope,token,offset)
+        else:
+            if 'offset' in request.query:
+                raise Denied(400)
+            filters=parse('whatsapp',{k:request.query[k] for k in keys if k!='before'})
+            profile=await dialog_io.run(local_authority,connect,scope,token,filters,'whatsapp')
+            before=request.query.get('before')
+            from tenant_mobile_a01_groups import enabled as groups_enabled
+            group_scope=groups_enabled()
+            offset=(open_page(scope,token,'whatsapp',[profile['tenant_id'],profile['telegram_id'],group_scope],filters,before)
+                    if before is not None else 0)
+            if type(offset) is not int or not 0<=offset<=10**6:
+                raise Denied(400)
+            result=await dialog_io.run(list_dialogs,connect,scope,token,offset,filters,group_scope)
+        return web.json_response(result,headers=HEADERS)
 
     @gate
     async def dialog_history(request, scope):
         from tenant_mobile_a01_dialog import history
+        from tenant_mobile_a01_groups import physical_if_group
         from worker_crm_capacity import dialog_io
 
         lead = lead_id(request.match_info['lead'])
-        before = None
-        if request.query:
-            if list(request.query) != ['before']:
-                raise Denied(400)
+        if request.query and list(request.query) != ['before']:
+            raise Denied(400)
+        before,token=request.query.get('before'),bearer(request)
+        page=await dialog_io.run(physical_if_group,connect,scope,token,lead,before)
+        if page is not None:
+            return web.json_response(page,headers=HEADERS)
+        if before is not None:
             try:
-                before = str(UUID(request.query['before']))
+                before = str(UUID(before))
             except ValueError:
                 raise Denied(400) from None
-        page = await dialog_io.run(history, connect, scope, bearer(request), lead, before)
+        page = await dialog_io.run(history, connect, scope, token, lead, before)
         return web.json_response(page, headers=HEADERS)
 
     @gate
@@ -332,6 +392,38 @@ def register(app, *, origin, connect, browser_source):
         result = await dialog_io.run(prepare_draft, connect, scope, bearer(request), lead, payload)
         return web.json_response(result, headers=HEADERS)
 
+    async def work_body(request, *, reply):
+        from tenant_mobile_a01_work import enabled, parse_command
+        if not enabled():
+            raise Denied(404)
+        if request.headers.get('Origin') not in (None,ORIGIN) or request.headers.get('Content-Encoding'):
+            raise Denied(403)
+        maximum=49152 if reply else 1024
+        if (request.query or request.content_type!='application/json' or request.content_length is None
+                or not 0<request.content_length<=maximum):
+            raise Denied(400)
+        try:
+            return parse_command(await request.json(),reply=reply)
+        except (ValueError,TypeError):
+            raise Denied(400) from None
+
+    @gate
+    async def dialog_work(request, scope):
+        from tenant_mobile_a01_work import transition
+        from worker_crm_capacity import dialog_io
+        token,lead=bearer(request),lead_id(request.match_info['lead'])
+        data=await work_body(request,reply=False)
+        result=await dialog_io.run(transition,connect,scope,token,lead,data)
+        return web.json_response(result,headers=HEADERS)
+
+    @gate
+    async def dialog_reply(request, scope):
+        from tenant_mobile_a01_work import reply
+        token,lead=bearer(request),lead_id(request.match_info['lead'])
+        data=await work_body(request,reply=True)
+        result=await reply(connect,scope,token,lead,data)
+        return web.json_response(result,headers=HEADERS)
+
     @gate
     async def logout(request, scope):
         await session_io.run(revoke, connect, scope, bearer(request))
@@ -345,4 +437,6 @@ def register(app, *, origin, connect, browser_source):
     app.router.add_get(PREFIX + '/dialogs', dialogs, allow_head=False)
     app.router.add_get(PREFIX + '/dialogs/{lead}/history', dialog_history, allow_head=False)
     app.router.add_post(PREFIX + '/dialogs/{lead}/ai-draft', dialog_draft)
+    app.router.add_post(PREFIX + '/dialogs/{lead}/work', dialog_work)
+    app.router.add_post(PREFIX + '/dialogs/{lead}/reply', dialog_reply)
     app.router.add_delete(PREFIX + '/session', logout)

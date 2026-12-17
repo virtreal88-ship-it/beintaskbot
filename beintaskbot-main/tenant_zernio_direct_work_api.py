@@ -27,7 +27,7 @@ def _object(pairs):
     return d
 
 
-def _update(connection,profile,cfg,payload,*,staff_enabled=False,reopen_env=None):
+def _update(connection,profile,cfg,payload,*,staff_enabled=False,reopen_env=None,native_guard=None):
     thread=_id(payload["thread"])
     revision=payload["expected_source_revision"]
     bound=(cfg.tenant_id,cfg.source_id,cfg.account_id)
@@ -38,6 +38,8 @@ def _update(connection,profile,cfg,payload,*,staff_enabled=False,reopen_env=None
     with connection() as conn,conn.cursor() as cur:
         cur.execute("SET LOCAL lock_timeout='1000ms'")
         cur.execute("SET LOCAL statement_timeout='5s'")
+        if native_guard is not None:
+            native_guard(cur)
         if not ready(cur):
             raise TenantLinearError("unavailable",503)
         if staff_enabled and (profile.get("role")!="owner" or payload["action"]=="start"):

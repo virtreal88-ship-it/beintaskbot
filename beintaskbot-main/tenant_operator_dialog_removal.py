@@ -35,7 +35,7 @@ def can_remove(policy, dialog):
     return not dialog.get('archive_read_only')
 
 
-def remove(profile, payload):
+def remove(profile, payload, *, native_guard=None):
     provider, conversation = payload.get('provider'), payload.get('conversation_id')
     raw_lead = payload.get('lead_id')
     valid_lead = type(raw_lead) is int or (isinstance(raw_lead, str) and raw_lead.isascii()
@@ -76,6 +76,8 @@ def remove(profile, payload):
                 if row['operator_id'] not in {None, actor} or (row['state'] == 'archive' and row['operator_id'] is None):
                     raise TenantLinearError('dialog_removal_owner_required', 403)
                 inbound = row['latest_in']
+            if native_guard is not None:
+                native_guard(cur, profile, route)
             cur.execute("""INSERT INTO saas_tenant_audit_events
                 (id,tenant_id,actor_telegram_id,action,entity_type,entity_id,payload,created_at)
                 VALUES(%s,%s,%s,'dialog_removed','operator_dialog',%s,%s::jsonb,clock_timestamp())
