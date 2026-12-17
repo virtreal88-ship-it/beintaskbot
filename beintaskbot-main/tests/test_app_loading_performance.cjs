@@ -64,6 +64,35 @@ function browser(view='dialogs',url=''){
  const reply=(request,result,status=200)=>request.resolve(response({success:status<400,result,...(status>=400?{error:'Synthetic failure'}:{})},status));
  return {dom,w,requests,emit,reply};
 }
+async function profileFocusTests(){
+ const b=browser('profile'),{w,requests,emit}=b;
+ try{
+  w.tenantProfileSnapshot=profile;
+  let hidden=false, pending=0;
+  Object.defineProperty(w.document,'hidden',{configurable:true,get:()=>hidden});
+  w.document.addEventListener('tenant-auth-pending',()=>pending++);
+  w.eval(read('docs/tenant-workflow.js'));
+  const panel=w.document.getElementById('workflowPanel');
+  assert.ok(panel,'the owner editor must exist');
+  const input=w.document.createElement('input');
+  input.value='unsaved local rule';panel.append(input);
+  hidden=true;emit('visibilitychange');assert.equal(pending,0);
+  hidden=false;emit('visibilitychange');w.dispatchEvent(new w.Event('focus'));
+  assert.equal(requests.length,1,'profile focus and visibility coalesce one fresh /me');
+  assert.equal(requests[0].options.cache,'no-store');
+  assert.equal(w.document.getElementById('workflowPanel'),panel);
+  requests[0].resolve(response(profile));await settle();
+  assert.equal(pending,0);assert.equal(w.document.getElementById('workflowPanel'),panel);
+  assert.equal(input.value,'unsaved local rule');
+  const now=w.Date.now();w.Date.now=()=>now+1000;
+  w.dispatchEvent(new w.Event('focus'));assert.equal(requests.length,2);
+  requests[1].resolve(response({...profile,member:{...profile.member,role:'worker'}}));await settle();
+  assert.equal(pending,1,'actual loss of rights still fences old content');
+  assert.equal(w.document.getElementById('workflowPanel'),null);
+  assert.equal(input.isConnected,false);
+ }finally{w.close();}
+ console.log('PASS profile focus: no same-scope re-render, server check retained, changed rights clear old editor');
+}
 async function agentTests(){
  const b=browser('dialogs'),{w,requests,emit,reply}=b;
  try{
@@ -391,4 +420,4 @@ async function caseResolverNavigationTests(){
  console.log('PASS case resolver: saved-route suppression, anchor, errors, no stale restore, cancellation, navigation, scope changes and focus retry');
 }
 
-(async()=>{await requestTests();await agentTests();await dialogTests();await dialogReloadTests();await kommoPipelineBootstrapTests();await bootstrapTests();await defaultDialogsLandingTests();await linearRouterReloadTests();await focusTests();await deepLinkReadPollTests();await hiddenChatActionTests();await sameScopePendingFocusTests();await caseResolverNavigationTests();})().catch(error=>{console.error(error);process.exitCode=1;});
+(async()=>{await requestTests();await profileFocusTests();await agentTests();await dialogTests();await dialogReloadTests();await kommoPipelineBootstrapTests();await bootstrapTests();await defaultDialogsLandingTests();await linearRouterReloadTests();await focusTests();await deepLinkReadPollTests();await hiddenChatActionTests();await sameScopePendingFocusTests();await caseResolverNavigationTests();})().catch(error=>{console.error(error);process.exitCode=1;});

@@ -54,7 +54,10 @@
   let dialogRevalidation=null,lastFocusCheck=null;
   const visibleDialogs=()=>document.getElementById?.('view-dialogs')?.classList.contains('active');
   const visibleCrmList=()=>['deals','tasks','customers','companies','support','hot_orders'].some(view=>document.getElementById?.('view-'+view)?.classList.contains('active'));
-  const canKeepView=()=>!authPending&&(visibleCrmList()||visibleDialogs()&&!window.tenantOperator?.resolvingCaseLink)&&window.tenantProfileSnapshot?.member?.active===true;
+  const visibleProfile=()=>document.getElementById?.('view-profile')?.classList.contains('active');
+  // A routine focus check still reads fresh authorization without tearing
+  // down the open profile editor before an actual scope change is known.
+  const canKeepView=()=>!authPending&&(visibleCrmList()||visibleProfile()||visibleDialogs()&&!window.tenantOperator?.resolvingCaseLink)&&window.tenantProfileSnapshot?.member?.active===true;
   function verifyOnReturn(){
     if(revalidation)return revalidation;
     const resumedPage=mobilePageFrozen;
@@ -127,9 +130,25 @@
     }
     if(method!=='GET'){
       const changesAccount=['/api/platform/logout','/api/platform/workspace/switch'].includes(url.pathname);
+      const key=(()=>{
+        if(method!=='POST')return null;
+        if(url.pathname==='/api/platform/workflow')return 'workflow';
+        if(url.pathname==='/api/platform/notification-preferences')return 'notifications';
+        if(url.pathname!=='/api/platform/companies/manage')return null;
+        try{
+          const data=JSON.parse(options.body||'{}');
+          return data.action==='summary_language'?'companies:summary':
+            data.action==='rename'&&data.tenant_id?'companies:'+data.tenant_id:null;
+        }catch{return null;}
+      })();
+      const scopedWrite=key&&window.tenantProfileSettingsWrite?.(key),writeVersion=generation;
       if(changesAccount)invalidateAuth();else clearReads();
       return nativeFetch(input,options).then(async response=>{
         clearReads();if(isTenantAuthFailure(response,url))invalidateAuth();
+        if(scopedWrite&&response.ok&&writeVersion===generation){
+          const result=await response.clone().json().catch(()=>null);
+          if(writeVersion===generation&&result?.success===true)scopedWrite();
+        }
         if(changesAccount)await window.tenantDialogOnlineCache?.flushed();
         return response;
       });
