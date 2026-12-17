@@ -51,13 +51,10 @@ def tariff_status(model):
 
 
 def budget(cur,tenant,model):
-    from tenant_ai_spend_budget import limit_microusd
-    amount=quote(model);cap=limit_microusd(tenant)
-    if not cap:raise TenantLinearError('photo_model_capped_budget_required',409)
-    cur.execute("""SELECT COALESCE(sum(CASE WHEN state IN ('reserved','unknown') THEN reserved_microusd
-      ELSE COALESCE(actual_microusd,reserved_microusd) END),0) AS used
-      FROM saas_ai_spend_reservations WHERE tenant_id=%s::uuid""",(tenant,))
-    if int((cur.fetchone() or {}).get('used') or 0)+amount['max_microusd']>cap:
+    from tenant_ai_spend_budget import company_limit_status
+    amount=quote(model); status=company_limit_status(cur,tenant)
+    if not status:raise TenantLinearError('photo_model_capped_budget_required',409)
+    if amount['max_microusd']>status['remaining_microusd']:
         raise TenantLinearError('photo_model_budget_exhausted',429)
     return amount
 

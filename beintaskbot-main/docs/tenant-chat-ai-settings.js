@@ -18,6 +18,12 @@
   function budgetText(){const w=budgetCopy();if(!$('tcAiSpendPanel'))return;
     $('tcAiSpendTitle').textContent=w.title;if($('tcAiSpendSave'))$('tcAiSpendSave').textContent=w.save;
     $('tcAiSpendHelp').textContent=spend?w.help.replace('{remaining}',money(spend.remaining_microusd)):'';
+    if(spend?.period==='calendar_month'&&spend.timezone==='Asia/Baku'){
+      const lang=window.tenantI18n?.language||'az';
+      const reset=new Intl.DateTimeFormat(lang,{timeZone:'Asia/Baku',dateStyle:'medium',timeStyle:'short'}).format(new Date(spend.resets_at));
+      const month=new Intl.DateTimeFormat(lang,{timeZone:'Asia/Baku',month:'long',year:'numeric'}).format(new Date(spend.starts_at));
+      $('tcAiSpendHelp').textContent+=' '+({ru:'Период: {month}. Обновление лимита: {reset} (Баку).',en:'Period: {month}. Limit renews {reset} (Baku).',az:'Dövr: {month}. Limit {reset} tarixində yenilənir (Bakı).'}[lang]||'Dövr: {month}. Limit {reset} tarixində yenilənir (Bakı).').replace('{month}',month).replace('{reset}',reset);
+    }
   }
   function applyBudget(value){spend=value||null;if(!$('tcAiSpendPanel'))return;
     $('tcAiSpendPanel').hidden=!spend;if(spend){$('tcAiSpend').value=money(spend.cap_microusd);$('tcAiSpend').max=money(spend.ceiling_microusd);}budgetText();}

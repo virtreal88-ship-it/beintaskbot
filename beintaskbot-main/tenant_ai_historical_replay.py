@@ -21,7 +21,7 @@ from tenant_ai_agent_run_store import knowledge_context
 from tenant_ai_simulation_engine import _load_context, _provider_credentials
 from tenant_ai_expert_policy import policy, effective, helper_ids, result as expert_result
 from tenant_ai_agent_no_answer import assess, prompt_instructions, selected_action
-from tenant_ai_spend_budget import reserve, settle, limit_microusd, price
+from tenant_ai_spend_budget import reserve, settle, limit_microusd, price, company_limit_status
 from tenant_chat_ai_provider import generate
 from tenant_linear_policy import TenantLinearError
 
@@ -129,17 +129,15 @@ def preflight(profile, message_ids):
                     raise
             if len({row['conversation_id'] for row in rows})!=5:
                 raise TenantLinearError('replay_requires_five_distinct_dialogues',409)
-            cur.execute('''SELECT COALESCE(sum(CASE WHEN state IN ('reserved','unknown') THEN reserved_microusd
-              ELSE COALESCE(actual_microusd,reserved_microusd) END),0) AS used
-              FROM saas_ai_spend_reservations WHERE tenant_id=%s::uuid''',(tenant,))
-            used=int(cur.fetchone()['used'])
+            status=company_limit_status(cur,tenant,include_used=True)
+            used=status['used_microusd']
             cur.execute('SELECT DISTINCT split_part(call_key,\':\',2) AS source FROM saas_ai_spend_reservations WHERE tenant_id=%s::uuid AND call_key LIKE %s',(tenant,'historical-replay:%'))
             attempted={row['source'] for row in cur.fetchall()}
             if len(attempted|set(message_ids))>5:
                 raise TenantLinearError('replay_five_source_limit_reached',409)
     return {'model':model,'price_input_microusd_per_million':price(model)[0],
-        'price_output_microusd_per_million':price(model)[1],'cap_microusd':limit_microusd(tenant),
-        'used_or_held_microusd':used,'remaining_microusd':max(0,limit_microusd(tenant)-used),
+        'price_output_microusd_per_million':price(model)[1],'cap_microusd':status['cap_microusd'],
+        'used_or_held_microusd':used,'remaining_microusd':status['remaining_microusd'],
         'mode':agent['mode'],'max_calls_per_event':2,'max_output_tokens':MAX_OUTPUT,
         'messages':[{'id':str(row['id']),'conversation_id':row['conversation_id'],
                      'question':row['body'],'message_type':row.get('message_type')} for row in rows]}
@@ -379,10 +377,10 @@ def eligible_examples(profile,message_ids=None):
                 seen.add(conversation)
                 if len(selected)<max(0,5-len(attempted)): selected.append(key)
                 elif len(attempted): item.update(eligible=False,reason='replay_five_source_limit_reached')
-            cur.execute('''SELECT COALESCE(sum(CASE WHEN state IN ('reserved','unknown') THEN reserved_microusd ELSE COALESCE(actual_microusd,reserved_microusd) END),0) AS used FROM saas_ai_spend_reservations WHERE tenant_id=%s::uuid''',(tenant,))
-            remaining=max(0,limit_microusd(tenant)-int(cur.fetchone()['used']))
+            status=company_limit_status(cur,tenant)
+            remaining=status['remaining_microusd']
     return {'items':results,'selected_message_ids':selected,'exact_five_available':len(selected)==5,
-            'model':model,'remaining_microusd':remaining,'cap_microusd':limit_microusd(tenant),
+            'model':model,'remaining_microusd':remaining,'cap_microusd':status['cap_microusd'],
             'read_only':True,'scan_limit':200,'requires_fresh_preflight':True,'paid_execution_authorized':False,
             'selection_status':'ready' if len(selected)==5 else 'insufficient_technical_examples',
             'automatic_padding':False,'ranking_uses_later_resolution_for_selection_only':True}

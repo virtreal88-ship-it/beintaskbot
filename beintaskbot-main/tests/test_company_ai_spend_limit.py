@@ -57,6 +57,7 @@ def test_owner_updates_one_limit_and_models_modes_share_balance(company):
 
 
 def test_company_budget_endpoint_rechecks_owner_and_only_changes_budget(company,monkeypatch):
+    monkeypatch.setenv('AI_TENANT_SPEND_PERIODS',json.dumps({A:'calendar_month_baku'}))
     monkeypatch.setenv('TENANT_SCOPED_ACCESS_ENABLED','true')
     company.execute("""INSERT INTO saas_tenant_members(tenant_id,telegram_id,role,permissions)
                        VALUES(%s,77,'admin','["dialogs"]')""",(A,))
@@ -80,6 +81,8 @@ def test_company_budget_endpoint_rechecks_owner_and_only_changes_budget(company,
             assert response.status==200
             json_result=await response.json()
             assert json_result['company_spend_limit']['cap_microusd']==900
+            assert json_result['company_spend_limit']['timezone']=='Asia/Baku'
+            assert json_result['company_spend_limit']['starts_at']<json_result['company_spend_limit']['resets_at']
             assert (await (await client.get('/settings')).json())['company_spend_limit']==json_result['company_spend_limit']
             assert not company.execute("SELECT tenant_id FROM saas_tenant_integrations WHERE provider='chat_ai'")
     asyncio.run(flow())
@@ -113,3 +116,53 @@ def test_paid_response_pins_standard_and_releases_proven_pre_send_refusal(compan
         budget.account_response(A,'stale','active_primary',no_dispatch,'key','gpt-6-luna','reply',[],'',before_dispatch=guard)
     observed=company.execute("SELECT call_key,state FROM saas_ai_spend_reservations ORDER BY call_key")
     assert observed==[{'call_key':'op','state':'settled'},{'call_key':'stale','state':'released'}]
+
+
+def test_explicit_baku_month_preserves_history_and_atomic_admission(company,monkeypatch):
+    from datetime import datetime
+    from concurrent.futures import ThreadPoolExecutor
+    import psycopg
+    from psycopg.rows import dict_row
+    monkeypatch.setenv('AI_TENANT_SPEND_PERIODS',json.dumps({A:'calendar_month_baku'}))
+    connect=lambda:psycopg.connect(company.dsn,row_factory=dict_row)
+    monkeypatch.setattr(budget,'_connect',connect)
+    eve=datetime.fromisoformat('2026-12-31T19:59:59+00:00')
+    midnight=datetime.fromisoformat('2026-12-31T20:00:00+00:00')
+    observed=[eve]
+    real_period=budget._period
+    monkeypatch.setattr(budget,'_period',lambda cur,tenant,at=None:real_period(cur,tenant,at or observed[0]))
+    budget.ensure_schema(company)
+    company.commit()
+    with connect() as conn, conn.cursor() as cur:
+        budget.reserve(cur,A,'old','operator_copilot','a',800)
+        budget.reserve(cur,A,'old-unknown','operator_copilot','a',100)
+        old=budget.company_limit_status(cur,A)
+        assert old['remaining_microusd']==100 and old['resets_at']==midnight.isoformat()
+    budget.settle(A,'old-unknown',None,unknown=True)
+    observed[0]=midnight
+    with connect() as conn,conn.cursor() as cur:
+        current=budget.company_limit_status(cur,A)
+        assert current['remaining_microusd']==1000 and current['starts_at']==midnight.isoformat()
+        assert current['resets_at']=='2027-01-31T20:00:00+00:00'
+        old_id=budget.reserve(cur,A,'old','operator_copilot','a',800)
+        assert str(cur.execute("SELECT id FROM saas_ai_spend_reservations WHERE call_key='old'").fetchone()['id'])==old_id
+    def admit(key):
+        try:
+            with connect() as conn,conn.cursor() as cur:
+                budget.reserve(cur,A,key,'operator_copilot','a',600)
+            return True
+        except TenantLinearError as error:
+            assert error.status==429
+            return False
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        assert sorted(pool.map(admit,['fresh-a','fresh-b']))==[False,True]
+    budget.settle(A,'old',{'input_tokens':40,'output_tokens':0,'total_tokens':40})
+    monkeypatch.setenv('AI_MEDIA_OPERATION_PRICES_MICROUSD',json.dumps({'fixture-asr':{'asr':400}}))
+    with connect() as conn,conn.cursor() as cur:
+        budget.reserve_media(cur,A,'new-media','knowledge_asr','fixture-asr','asr',1)
+    with connect() as conn,conn.cursor() as cur:
+        assert budget.company_limit_status(cur,A)['remaining_microusd']==0
+        history=cur.execute("SELECT state,created_at FROM saas_ai_spend_reservations WHERE call_key='old'").fetchone()
+        assert history=={'state':'settled','created_at':eve}
+        assert budget._used(cur,A)==1140
+        assert real_period(cur,'00000000-0000-4000-8000-000000000001',midnight) is None

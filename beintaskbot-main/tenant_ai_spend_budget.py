@@ -3,6 +3,7 @@ import json
 import math
 import os
 import uuid
+from datetime import timezone
 
 from tenant_linear_policy import TenantLinearError
 from tenant_platform import _connect
@@ -48,20 +49,44 @@ def _company_limit(cur, tenant_id, ceiling):
     return min(cap, ceiling), data.get('revision') or ''
 
 
-def _used(cur, tenant_id):
-    cur.execute("""SELECT COALESCE(sum(CASE WHEN state IN ('reserved','unknown') THEN reserved_microusd
-                    ELSE COALESCE(actual_microusd,reserved_microusd) END),0) AS used
-                   FROM saas_ai_spend_reservations WHERE tenant_id=%s::uuid""", (tenant_id,))
+def _period(cur, tenant_id, at=None):
+    if _json_env('AI_TENANT_SPEND_PERIODS').get(str(tenant_id)) != 'calendar_month_baku':
+        return None
+    cur.execute("""WITH stamp AS (SELECT COALESCE(%s::timestamptz,clock_timestamp()) AS observed),
+        bounds AS (SELECT observed,date_trunc('month',observed AT TIME ZONE 'Asia/Baku') AS local_start FROM stamp)
+        SELECT observed,local_start AT TIME ZONE 'Asia/Baku' AS starts_at,
+        (local_start + interval '1 month') AT TIME ZONE 'Asia/Baku' AS resets_at FROM bounds""",
+        (at,))
+    return cur.fetchone()
+
+
+def _used(cur, tenant_id, period=None):
+    sql = """SELECT COALESCE(sum(CASE WHEN state IN ('reserved','unknown') THEN reserved_microusd
+              ELSE COALESCE(actual_microusd,reserved_microusd) END),0) AS used
+              FROM saas_ai_spend_reservations WHERE tenant_id=%s::uuid"""
+    args = (tenant_id,)
+    if period:
+        sql += " AND created_at >= %s AND created_at < %s"
+        args += (period['starts_at'],period['resets_at'])
+    cur.execute(sql,args)
     return int((cur.fetchone() or {}).get('used') or 0)
 
 
-def company_limit_status(cur, tenant_id):
+def company_limit_status(cur, tenant_id, *, at=None, include_used=False):
     ceiling = limit_microusd(tenant_id)
     if not ceiling:
         return None
     cap, revision = _company_limit(cur, tenant_id, ceiling)
-    return {'cap_microusd':cap, 'remaining_microusd':max(0, cap-_used(cur, tenant_id)),
-            'ceiling_microusd':ceiling, 'revision':revision}
+    period = _period(cur,tenant_id,at)
+    used=_used(cur,tenant_id,period)
+    result = {'cap_microusd':cap, 'remaining_microusd':max(0, cap-used),
+              'ceiling_microusd':ceiling, 'revision':revision}
+    if include_used:
+        result['used_microusd']=used
+    if period:
+        result.update(period='calendar_month',timezone='Asia/Baku',
+                      starts_at=period['starts_at'].astimezone(timezone.utc).isoformat(),resets_at=period['resets_at'].astimezone(timezone.utc).isoformat())
+    return result
 
 
 def set_company_limit(cur, tenant_id, actor, amount, revision):
@@ -260,14 +285,15 @@ def reserve(cur, tenant_id, call_key, kind, model, input_upper=0, output_upper=0
         if old['state'] in {'reserved', 'unknown', 'settled'}:
             return str(old['id'])
         raise TenantLinearError('ai_spend_reservation_released', 409)
-    if cap and _used(cur, tenant_id) + amount > cap:
+    period = _period(cur,tenant_id) if cap else None
+    if cap and _used(cur, tenant_id,period) + amount > cap:
         raise TenantLinearError('ai_spend_budget_exhausted', 429)
     _grant_admit(cur,tenant_id,campaign_id,amount)
     reservation_id = str(uuid.uuid4())
     cur.execute('''INSERT INTO saas_ai_spend_reservations
-                  (tenant_id,id,call_key,model,kind,reserved_microusd,campaign_id,grant_id,state)
-                  VALUES(%s::uuid,%s::uuid,%s,%s,%s,%s,%s::uuid,%s::uuid,'reserved')''',
-                (tenant_id, reservation_id, str(call_key)[:200], str(model)[:100], str(kind)[:40], amount,campaign_id,campaign_id))
+                  (tenant_id,id,call_key,model,kind,reserved_microusd,campaign_id,grant_id,state,created_at)
+                  VALUES(%s::uuid,%s::uuid,%s,%s,%s,%s,%s::uuid,%s::uuid,'reserved',COALESCE(%s::timestamptz,now()))''',
+                (tenant_id, reservation_id, str(call_key)[:200], str(model)[:100], str(kind)[:40], amount,campaign_id,campaign_id,period['observed'] if period else None))
     return reservation_id
 
 
@@ -303,15 +329,16 @@ def reserve_media(cur, tenant_id, call_key, kind, model, operation, units, *, ca
         if old['state'] in {'reserved', 'unknown', 'settled'}:
             return str(old['id'])
         raise TenantLinearError('ai_spend_reservation_released', 409)
-    if cap and _used(cur, tenant_id) + amount > cap:
+    period = _period(cur,tenant_id) if cap else None
+    if cap and _used(cur, tenant_id,period) + amount > cap:
         raise TenantLinearError('ai_spend_budget_exhausted', 429)
     _grant_admit(cur,tenant_id,campaign_id,amount)
     reservation_id = str(uuid.uuid4())
     cur.execute('''INSERT INTO saas_ai_spend_reservations
-                  (tenant_id,id,call_key,model,kind,reserved_microusd,media_operation,media_unit_microusd,media_units,campaign_id,grant_id,state)
-                  VALUES(%s::uuid,%s::uuid,%s,%s,%s,%s,%s,%s,%s,%s::uuid,%s::uuid,'reserved')''',
+                  (tenant_id,id,call_key,model,kind,reserved_microusd,media_operation,media_unit_microusd,media_units,campaign_id,grant_id,state,created_at)
+                  VALUES(%s::uuid,%s::uuid,%s,%s,%s,%s,%s,%s,%s,%s::uuid,%s::uuid,'reserved',COALESCE(%s::timestamptz,now()))''',
                 (tenant_id, reservation_id, str(call_key)[:200], str(model)[:100], str(kind)[:40], amount,
-                 operation, unit, units,campaign_id,campaign_id))
+                 operation, unit, units,campaign_id,campaign_id,period['observed'] if period else None))
     return reservation_id
 
 

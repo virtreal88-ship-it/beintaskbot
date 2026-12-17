@@ -6,7 +6,7 @@ import math
 
 from tenant_linear_policy import TenantLinearError, identifier
 from tenant_ai_agent_key_policy import platform_model, platform_model_allowed, choose_api_credential, platform_key_ready
-from tenant_ai_spend_budget import limit_microusd, price, media_price
+from tenant_ai_spend_budget import limit_microusd, price, media_price, company_limit_status
 
 NAME='administrator_knowledge_extraction_preflight'
 DOMAIN='api.openai.com'
@@ -121,10 +121,8 @@ def _budget(cur,tenant,model,asr_model,policy):
     # input/output prices can differ.
     text_cost=int(math.ceil(16000*text[0]/1_000_000))+int(math.ceil(1800*text[1]/1_000_000))
     total=text_cost+int(vision or 0)*policy['max_vision_calls']+int(asr or 0)*policy['max_asr_calls']
-    cur.execute("""SELECT COALESCE(sum(CASE WHEN state IN ('reserved','unknown') THEN reserved_microusd
-      ELSE COALESCE(actual_microusd,reserved_microusd) END),0) AS used
-      FROM saas_ai_spend_reservations WHERE tenant_id=%s::uuid""",(tenant,))
-    return tariffs,int((cur.fetchone() or {}).get('used') or 0)+total<=cap
+    status=company_limit_status(cur,tenant)
+    return tariffs,bool(status and total<=status['remaining_microusd'])
 
 
 def _approved_fragment(cur,tenant,source,agent,model,credential_source,cfg,consent_id):
