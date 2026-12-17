@@ -2800,6 +2800,7 @@ function SettingsHub() {
   const [data, setData] = useState(null),
     [loading, setLoading] = useState(true),
     [error, setError] = useState("");
+  const [membership, setMembership] = useState(null);
   const [language, setLanguage] = useState(window.tenantI18n?.language || "az");
   const [account, setAccount] = useState({
       first_name: "",
@@ -2818,8 +2819,9 @@ function SettingsHub() {
     try {
       const me = await api("/api/platform/me");
       setData(me);
+      setMembership(me.member);
       setWorkspace(me.member.tenant_id);
-      setAccount({ ...account, ...(me.account || {}) });
+      setAccount(me.account || {});
       try {
         const s = await api("/api/platform/sessions");
         setSessions(s.sessions || []);
@@ -2838,6 +2840,18 @@ function SettingsHub() {
   useEffect(() => {
     load();
   }, []);
+  useEffect(() => {
+    const update = ({ detail }) => {
+      if (detail?.member) setMembership(detail.member);
+    };
+    document.addEventListener("tenant-profile", update);
+    return () => document.removeEventListener("tenant-profile", update);
+  }, []);
+  const accessCopy = ({
+    ru: ["Компания", "Роль", "Учётная запись Telegram", "Статус доступа", "Подключена", "Не подключена", "Активен", "Неактивен"],
+    az: ["Şirkət", "Rol", "Telegram hesabı", "Giriş vəziyyəti", "Qoşulub", "Qoşulmayıb", "Aktiv", "Aktiv deyil"],
+    en: ["Company", "Role", "Telegram account", "Access status", "Connected", "Not connected", "Active", "Inactive"],
+  })[language] || ["Company", "Role", "Telegram account", "Access status", "Connected", "Not connected", "Active", "Inactive"];
   const copy = ({
     ru: {
       title: "Личный профиль", description: "Вход через Telegram и email в одной учётной записи.", first: "Имя", last: "Фамилия", phone: "Телефон", login: "Логин", avatar: "Ссылка на аватар HTTPS", emailMissing: "Email не подключён", verified: "подтверждён", save: "Сохранить профиль", addEmail: "Подключить email", emailPrompt: "Введите email", emailSent: "Ссылка для подтверждения email отправлена.", workspace: "Рабочее пространство компании", workspaceDescription: "Выбирайте только среди компаний, к которым у вас есть доступ.", switchWorkspace: "Сменить компанию", sessions: "Активные сеансы", sessionsDescription: "Завершайте сеансы, которыми больше не пользуетесь.", thisDevice: "Это устройство", otherDevice: "Другое устройство", close: "Завершить", noSessions: "Сохранённых сеансов нет.", roles: {owner:"Владелец",admin:"Администратор",manager:"Менеджер",worker:"Сотрудник"}
@@ -2861,18 +2875,6 @@ function SettingsHub() {
         {error}
       </Box>
     );
-  const saveAccount = async () => {
-    setActionError("");
-    try {
-      const result = await api("/api/platform/account", {
-        method: "POST",
-        body: JSON.stringify(account),
-      });
-      setAccount({ ...account, ...result.account });
-    } catch (e) {
-      setActionError(e.message);
-    }
-  };
   const revokeSession = async (session) => {
     if (!confirm("Bu sessiyanı bağlamaq istəyirsiniz?")) return;
     try {
@@ -2897,61 +2899,42 @@ function SettingsHub() {
       setActionError(e.message);
     }
   };
+  const member = membership || data.member;
+  // The preview omits the authenticated account; that is not a negative
+  // connection status for the real email address.
+  const localPreview = data.preview === true || (!data.account && ['127.0.0.1','localhost'].includes(location.hostname));
+  const previewEmail = ({ru:"В предпросмотре рабочая почта не отображается.",az:"Önizləmədə iş hesabının email ünvanı göstərilmir.",en:"The preview does not show your live account email."})[language];
+  const accessValues = [
+    [accessCopy[0], member.tenant_name || "—"],
+    [accessCopy[2], member.telegram_id == null ? "—" : accessCopy[Number(member.telegram_id) > 0 ? 4 : 5]],
+    [copy.login, account.login || "—"],
+    ["Email", localPreview ? previewEmail : account.email
+      ? account.email + (account.verified ? " · " + copy.verified : "") : copy.emailMissing],
+  ];
   return (
     <Stack gap="6" mt="5">
-      <Card.Root borderRadius="xl" borderColor="app.line" shadow="xs">
+      <Card.Root id="personalProfileCard" borderRadius="xl" borderColor="app.line" shadow="xs">
         <Card.Header>
-          <Card.Title>{copy.title}</Card.Title>
-          <Card.Description>{copy.description}</Card.Description>
+          <Flex align="flex-start" justify="space-between" gap="3" wrap="wrap">
+            <Box minW="0"><Card.Title id="profileName">{copy.title}</Card.Title>
+              <Card.Description>{copy.description}</Card.Description></Box>
+            <Flex id="profileQuickActions" gap="3" align="flex-end" justify="flex-end" wrap="wrap" minW="0" ms="auto">
+              <Box id="profileCurrentCompanyRename" css={{'&:empty':{display:'none'}}}/>
+              <Box id="profileInterfaceLanguageControl" css={{'&:empty':{display:'none'}}}/>
+            </Flex>
+          </Flex>
         </Card.Header>
         <Card.Body>
-          <Grid templateColumns={{ base: "1fr", md: "1fr 1fr" }} gap="3">
-            <Input
-              placeholder={copy.first}
-              value={account.first_name || ""}
-              onChange={(e) =>
-                setAccount({ ...account, first_name: e.target.value })
-              }
-            />
-            <Input
-              placeholder={copy.last}
-              value={account.last_name || ""}
-              onChange={(e) =>
-                setAccount({ ...account, last_name: e.target.value })
-              }
-            />
-            <Input
-              placeholder={copy.phone}
-              value={account.phone || ""}
-              onChange={(e) =>
-                setAccount({ ...account, phone: e.target.value })
-              }
-            />
-            <Input
-              placeholder={copy.login}
-              value={account.login || ""}
-              onChange={(e) =>
-                setAccount({ ...account, login: e.target.value })
-              }
-            />
-            <Input
-              placeholder={copy.avatar}
-              value={account.avatar_url || ""}
-              onChange={(e) =>
-                setAccount({ ...account, avatar_url: e.target.value })
-              }
-            />
-            <Text alignSelf="center" fontSize="sm" color="app.muted">
-              {account.email
-                ? `${account.email}${account.verified ? ` · ${copy.verified}` : ""}`
-                : copy.emailMissing}
-            </Text>
+          <Grid as="dl" id="profileAccessSummary" templateColumns={{ base: "repeat(2, minmax(0, 1fr))", lg: "repeat(4, minmax(0, 1fr))" }} gapX="5" gapY="3" mb="4" pb="4" borderBottomWidth="1px" borderColor="app.line">
+            {accessValues.map(([label, value]) => (
+              <Box key={label} minW="0">
+                <Text as="dt" color="app.muted" fontSize="xs">{label}</Text>
+                <Text as="dd" m="0" fontSize="sm" fontWeight="medium" overflowWrap="anywhere">{value}</Text>
+              </Box>
+            ))}
           </Grid>
-          <Flex mt="3" gap="2" wrap="wrap" minW="0">
-            <Button colorPalette="brand" onClick={saveAccount}>
-              {copy.save}
-            </Button>
-            {!account.email && (
+          <Flex gap="2" wrap="wrap" minW="0">
+            {!localPreview && !account.email && (
               <Button
                 variant="outline"
                 onClick={async () => {
@@ -2972,6 +2955,7 @@ function SettingsHub() {
               </Button>
             )}
           </Flex>
+          {actionError && <Text role="status" mt="2" fontSize="sm">{actionError}</Text>}
         </Card.Body>
       </Card.Root>
       {(data.companies || []).length > 1 && (
@@ -3005,7 +2989,7 @@ function SettingsHub() {
           </Card.Body>
         </Card.Root>
       )}
-      <Card.Root borderRadius="xl" borderColor="app.line" shadow="xs">
+      <Card.Root data-profile-active-sessions="" borderRadius="xl" borderColor="app.line" shadow="xs">
         <Card.Header>
           <Card.Title>{copy.sessions}</Card.Title>
           <Card.Description>{copy.sessionsDescription}</Card.Description>
@@ -3041,11 +3025,7 @@ function SettingsHub() {
               </Text>
             )}
           </Stack>
-          {actionError && (
-            <Text mt="3" color="red.500" fontSize="sm">
-              {actionError}
-            </Text>
-          )}
+
         </Card.Body>
       </Card.Root>
     </Stack>

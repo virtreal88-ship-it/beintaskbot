@@ -15,9 +15,13 @@
     wait:['Дождитесь завершения настройки уведомлений.','Push əməliyyatı bitsin, sonra çıxış edin.','Wait for notification setup to finish.'],checking:['Проверяем подключение…','Qoşulma yoxlanılır…','Checking connection…'],retry:['Проверить снова','Yenidən yoxla','Retry check']
   };
   const text=key=>words[key][({ru:0,az:1,en:2})[window.tenantI18n?.language||document.documentElement?.lang]??1];
-  const panel=document.createElement('article');panel.className='panel';
-  panel.innerHTML=`<h2>${text('title')}</h2><p>${text('help')}</p><button class="outline push-connect">${text('connect')}</button><div class="push-status" role="status" style="margin-top:12px"></div><div class="push-devices"></div>`;
-  document.querySelector('#view-profile .grid').append(panel);
+  const card=document.getElementById('profileDeviceNotifications');
+  const panel=document.createElement(card?'div':'article');
+  panel.className=card?'profile-push-setup':'panel';
+  panel.innerHTML=`${card?'':`<h2>${text('title')}</h2>`}<p>${text('help')}</p><button type="button" class="outline push-connect">${text('connect')}</button><div class="push-status" role="status" style="margin-top:12px"></div><div class="push-devices"></div>`;
+  const host=card||document.querySelector('#view-profile .grid');
+  if(!host)return;
+  host.append(panel);
   const button=panel.querySelector('.push-connect'),status=panel.querySelector('.push-status'),list=panel.querySelector('.push-devices');
   const supported=()=>window.isSecureContext && 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
   const identity=person=>String(person?.tenant_id)+':'+String(person?.telegram_id);

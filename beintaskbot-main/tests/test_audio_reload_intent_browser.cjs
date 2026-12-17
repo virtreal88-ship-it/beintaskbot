@@ -1,6 +1,7 @@
 /* Legacy selected-audio hints share the visible queue; never a second GET. */
 const assert=require('node:assert/strict');
 const {fixture,server,message,launch}=require('./visible_media_fixture.cjs');
+const {revealAccountControl}=require('./account_controls_browser.cjs');
 const KEY='tenant.audio-reload-intent.v1';
 async function hint(f,changes={}){
  return f.page.evaluate(async({key,tenant,user,route,changes})=>{
@@ -13,7 +14,7 @@ async function hint(f,changes={}){
   const s=server(),f=await fixture(browser,s,{width});try{
    let saved;await f.open(async()=>{saved=await hint(f);});await f.loaded('voice-a');assert.equal(s.upstream.length,1,'old hint and visibility share one acquisition');assert.equal(s.requests.filter(r=>r.automatic).length,1);
    await f.page.reload();await f.loaded('voice-a');assert.equal(s.upstream.length,1,'reload uses server bytes, not an extra restore GET');assert.equal(await f.page.evaluate(key=>JSON.parse(sessionStorage.getItem(key)).expires_at,KEY),saved.expires_at,'automatic reads never slide old hint TTL');
-   await f.page.evaluate(()=>document.querySelector('[data-view="profile"]').click());f.page.once('dialog',dialog=>dialog.accept());await f.page.locator('#logout').click();await f.page.waitForURL('**/login');assert.equal(await f.page.locator('audio[src]').count(),0,'actual logout removes all private preview URLs');
+   await f.page.evaluate(()=>document.querySelector('[data-view="profile"]').click());const logout=await revealAccountControl(f.page,'#appUserMenu [data-app-logout]');f.page.once('dialog',dialog=>dialog.accept());await logout.click();await f.page.waitForURL('**/login');assert.equal(await f.page.locator('audio[src]').count(),0,'actual logout removes all private preview URLs');
    f.state.tenant='00000000-0000-0000-0000-000000000102';f.state.authed=true;await f.open();await f.loaded('voice-a');assert.equal(await f.page.evaluate(key=>sessionStorage.getItem(key),KEY),null,'a different login cannot restore the old employee hint');assert.equal(s.upstream.length,2,'tenant cache identity never serves the previous tenant binary');
    assert.equal(s.paidOrSend,0);assert.deepEqual(f.errors,[]);console.log('PASS audio hint '+width+': one visible acquisition, immutable hint TTL, reload reuse, logout purge');
   }finally{await f.context.close();}
