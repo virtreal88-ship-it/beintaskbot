@@ -59,6 +59,7 @@ def ensure_hot_order_schema(conn) -> None:
             migrate_hot_order_notices(cur)
             migrate_hot_order_completion(cur)
             migrate_hot_order_rewards(cur)
+            cur.execute('ALTER TABLE saas_hot_orders ADD COLUMN IF NOT EXISTS compensation_plan JSONB')
             cur.execute("""CREATE TABLE IF NOT EXISTS saas_hot_order_deal_links (
                 tenant_id UUID NOT NULL,
                 order_id UUID NOT NULL,

@@ -44,6 +44,11 @@ def handler(context: HotOrderApiContext) -> Callable:
                         else:
                             result=await erp.catalog(profile,query)
                         return web.json_response({"success":True,**result},headers=headers)
+                    if query["relation"] == "compensation":
+                        from tenant_hot_order_compensation import access
+                        if set(query) != {'relation','order_id','expected_tenant_id','expected_user_id'}:
+                            raise context.hot_order_error("Sorğu düzgün deyil.",400)
+                        return web.json_response({"success":True,"compensation":await asyncio.to_thread(access,profile,query["order_id"])},headers=headers)
                     if query["relation"] == "preferences":
                         from tenant_hot_orders import list_preferences
                         if set(query) != {'relation','expected_tenant_id','expected_user_id'}:
@@ -116,6 +121,11 @@ def handler(context: HotOrderApiContext) -> Callable:
             required = {"create": "create", "delete": "delete"}.get(action, "update") if isinstance(action, str) else "update"
             if not policy.allows_action("hot_orders", required):
                 raise context.hot_order_error("İcazə yoxdur.", 403)
+            if action == "save_compensation":
+                from tenant_hot_order_compensation import access
+                if request.method!="POST" or set(data)!={'action','order_id','expected_tenant_id','expected_user_id','expected_revision','entries'}:
+                    raise context.hot_order_error("Sorğu düzgün deyil.",400)
+                return web.json_response({"success":True,"compensation":await asyncio.to_thread(access,profile,data["order_id"],data)},headers=headers)
             if action == "create":
                 order = await asyncio.to_thread(context.create_order, profile, data)
             elif action=="save_erp_lines":

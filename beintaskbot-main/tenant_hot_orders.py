@@ -78,7 +78,7 @@ def public_row(row: dict, policy: HotOrderPolicy | None = None) -> dict:
                 'price_minor','contact_id','company_id','operator_company_ref','edit_request_id','edit_fingerprint',
                 'installation_rates','installation_installer_id','installation_result','installation_paid_minor',
                 'installation_paid_location','installation_approved_at','installation_reward_entry_id',
-                'reward_minor','delivery_reward_minor','installation_paid_delivery_minor','compensation_v2','reward_entry_id'}}
+                'reward_minor','delivery_reward_minor','installation_paid_delivery_minor','compensation_v2','reward_entry_id','compensation_plan'}}
     if row.get('responsible_id') is not None:
         result['responsible_id'] = str(row['responsible_id'])
     if row.get('due_date') is not None:
@@ -92,7 +92,7 @@ def public_row(row: dict, policy: HotOrderPolicy | None = None) -> dict:
             'release':policy.can_release(row),'reopen':policy.can_reopen(row)}
         result['service_name'] = next((service['name'] for service in policy.settings.get('services', [])
                                        if service['id'] == row.get('service_id')), row.get('service_id',''))
-    visible_reward = policy is not None and visible_order_reward(row, policy)
+    visible_reward = policy is not None and not row.get('compensation_plan') and visible_order_reward(row, policy)
     if visible_reward:
         if 'reward_entry_id' in row:
             result['reward_entry_id'] = str(row['reward_entry_id']) if row['reward_entry_id'] else None
@@ -129,6 +129,22 @@ def public_row(row: dict, policy: HotOrderPolicy | None = None) -> dict:
             assignee = row.get('responsible_id') or row.get('claimed_by')
             if approved and (private or assignee is not None and str(actor) == str(assignee) and policy.can_view(row)):
                 result['installation_result'] = row['installation_result']
+    if policy and row.get('compensation_plan'):
+        if policy.is_company_owner():
+            result['explicit_compensation_plan']=True
+            # This required legacy handoff input is a workflow baseline only;
+            # it is not credited when an explicit compensation plan exists.
+            if row.get('installation_rates') is not None and row.get('installation_approved_at') is None:
+                result['installation_amount']=row['installation_rates'].get((row.get('location') or {}).get('id'))
+        actor=str(policy.policy.profile.get('telegram_id'))
+        own=next((item for item in row['compensation_plan'] if item['employee_id']==actor),None)
+        if own:
+            from tenant_hot_order_compensation import _entries
+            own_amount=own['amount'] if row.get('status')=='completed' else _entries(
+                [{key:own[key] for key in ('employee_id','mode','value')}],row.get('price_minor'))[0]['amount']
+            result['own_compensation_amount']=own_amount
+            result['own_compensation_accrued']=row.get('status')=='completed'
+            result['total_reward_amount']=own_amount
     return result
 
 

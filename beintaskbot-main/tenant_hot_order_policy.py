@@ -156,7 +156,7 @@ class HotOrderPolicy:
                 and order.get('claimed_by') == self.policy.profile.get('telegram_id'))
 
     def requires_owner_for(self, order: dict) -> bool:
-        return (order.get('compensation_v2') is True or order.get('installation_rates') is not None
+        return (bool(order.get('compensation_plan')) or order.get('compensation_v2') is True or order.get('installation_rates') is not None
                 or order.get('delivery_reward_minor') is not None
                 or self.owner_only_review())
 

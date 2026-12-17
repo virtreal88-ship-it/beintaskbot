@@ -26,3 +26,9 @@ def migrate_hot_order_rewards(cur) -> None:
     END $$''')
     cur.execute('''CREATE UNIQUE INDEX IF NOT EXISTS saas_finance_hot_order_reward_idx
         ON saas_finance_entries(tenant_id,hot_order_id) WHERE hot_order_id IS NOT NULL''')
+    cur.execute('''CREATE TABLE IF NOT EXISTS saas_hot_order_plan_credits(
+        tenant_id UUID NOT NULL,order_id UUID NOT NULL,member_id BIGINT NOT NULL,entry_id UUID NOT NULL,
+        PRIMARY KEY(tenant_id,order_id,member_id),UNIQUE(tenant_id,entry_id),
+        FOREIGN KEY(tenant_id,order_id) REFERENCES saas_hot_orders(tenant_id,id) ON DELETE RESTRICT,
+        FOREIGN KEY(tenant_id,entry_id) REFERENCES saas_finance_entries(tenant_id,id) ON DELETE RESTRICT,
+        FOREIGN KEY(tenant_id,member_id) REFERENCES saas_tenant_members(tenant_id,telegram_id) ON DELETE RESTRICT)''')

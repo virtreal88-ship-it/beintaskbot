@@ -371,6 +371,92 @@
     }};
   }
   let modal, lifetime, epoch=0, saving=false, identity='', operatorCompany;
+  const compensationCopy=()=>({
+    ru:{person:'Сотрудник',mode:'Способ расчёта',fixed:'Сумма, ₼',percent:'Процент от цены заказа',add:'Добавить сотрудника',remove:'Убрать',saved:'Вознаграждение сохранено.',empty:'Индивидуальное вознаграждение не задано.',default:'Если задать свой список, он заменит автоматическое вознаграждение для этого заказа. Начисление только после финального подтверждения.',readonly:'Здесь показаны сохранённые данные. Проведённые начисления нельзя изменить.',invalid:'Выберите разных сотрудников и укажите корректные суммы или проценты.',reload:'Обновить данные',changed:'Данные изменились. Обновите вкладку и проверьте суммы перед сохранением.',discard:'Закрыть без сохранения вознаграждения?',reset:'Вернуть автоматическое правило для этого заказа? Существующие начисления не изменятся.',saveOrder:'Сначала сохраните изменения на вкладке «Данные заказа».',retry:'Загрузить снова',amount:'Расчётная сумма',recorded:'Начислено',own:'Ваше вознаграждение'},
+    az:{person:'Əməkdaş',mode:'Hesablama qaydası',fixed:'Məbləğ, ₼',percent:'Sifariş qiymətinin faizi',add:'Əməkdaş əlavə et',remove:'Sil',saved:'Mükafat saxlanıldı.',empty:'Fərdi mükafat təyin edilməyib.',default:'Fərdi siyahı bu sifarişin avtomatik mükafatını əvəz edir. Məbləğ yalnız yekun təsdiqdən sonra hesablanır.',readonly:'Saxlanmış məlumatlar göstərilir. Hesablanmış məbləğlər dəyişdirilə bilməz.',invalid:'Fərqli əməkdaşlar seçin və düzgün məbləğ və ya faiz daxil edin.',reload:'Məlumatı yenilə',changed:'Məlumat dəyişib. Saxlamazdan əvvəl bölməni yeniləyib məbləğləri yoxlayın.',discard:'Mükafatı saxlamadan bağlansın?',reset:'Bu sifariş üçün avtomatik qayda bərpa edilsin? Hesablanmış məbləğlər dəyişməyəcək.',saveOrder:'Əvvəlcə «Sifariş məlumatları» bölməsində dəyişiklikləri saxlayın.',retry:'Yenidən yüklə',amount:'Hesablanan məbləğ',recorded:'Hesablanıb',own:'Sizin mükafatınız'},
+    en:{person:'Employee',mode:'Calculation',fixed:'Amount, ₼',percent:'Percentage of order price',add:'Add employee',remove:'Remove',saved:'Compensation saved.',empty:'No individual compensation is set.',default:'An individual list replaces automatic compensation for this order. Credits are recorded only at final approval.',readonly:'Saved data is shown. Recorded credits cannot be edited.',invalid:'Select distinct employees and enter valid amounts or percentages.',reload:'Refresh data',changed:'The order has changed. Refresh this tab and check the amounts before saving.',discard:'Close without saving compensation?',reset:'Restore the default rule for this order? Recorded credits will not change.',saveOrder:'Save your changes in “Order details” first.',retry:'Load again',amount:'Calculated amount',recorded:'Credited',own:'Your compensation'}
+  })[window.tenantI18n?.language||'az'];
+  function mountCompensation({root,read,write,allowed,dirtyOrder,alive,onSaved}){
+    const t=compensationCopy();
+    const c=copy(), form=node('form'), rows=node('div',undefined,'order-compensation-rows'), description=node('p',undefined,'sub'), feedback=node('p',undefined,'notice show');
+    const add=button(t.add,()=>{draft.push({employee_id:'',mode:'fixed',value:''});renderRows();rows.lastElementChild?.querySelector('select')?.focus();});
+    const submit=button(c.save,null,'primary'), reload=button(t.reload,()=>{if(!isDirty()||window.confirm(t.discard))void load();});
+    let data=null,draft=[],start='',busy=false,conflict=false;
+    const wire=()=>draft.map(({employee_id,mode,value})=>({employee_id:String(employee_id),mode,value:String(value).trim().replace(',','.')}));
+    const isDirty=()=>!!data&&JSON.stringify(wire())!==start;
+    const block=()=>busy||conflict||data?.editable!==true;
+    feedback.setAttribute('role','status');submit.type='submit';
+    form.className='order-compensation-form';
+    form.append(description,rows,node('div',undefined,'order-compensation-actions'));
+    form.lastElementChild.append(add,submit);
+    root.append(feedback,form,reload);
+    const validRows=()=>{const seen=new Set(), available=new Set(data?.employees?.map(x=>String(x.id))||[]);
+      return wire().every(({employee_id,mode,value})=>{
+        if(!available.has(employee_id)||seen.has(employee_id)||!/^\d{1,9}(?:\.\d{1,2})?$/.test(value)||
+           Number(value)<=0||(mode==='percent'&&Number(value)>100))return false;
+        seen.add(employee_id);return true;
+      });
+    };
+    function sync(){
+      form.hidden=!data;
+      add.hidden=data?.editable!==true;submit.hidden=add.hidden;
+      add.disabled=block()||draft.length>=Math.min(20,data?.employees?.length||0);
+      submit.disabled=block()||!isDirty()||!validRows();reload.hidden=!!data&&!conflict;
+      reload.disabled=busy;
+      rows.querySelectorAll('input,select,button').forEach(el=>{el.disabled=block();});
+    }
+    function renderRows(){
+      rows.replaceChildren();
+      description.textContent=(data?.editable===true?t.default:t.readonly)+(draft.length?'':' '+t.empty);
+      for(const [index,row] of draft.entries()){
+        const line=node('div',undefined,'order-compensation-row');
+        const who=node('select'), mode=node('select'), value=node('input'), computed=node('span',undefined,'sub');
+        who.setAttribute('aria-label',t.person);mode.setAttribute('aria-label',t.mode);
+        value.inputMode='decimal';value.maxLength=12;value.value=String(row.value??'');
+        who.append(new Option(c.choose,''));for(const person of data.employees||[])who.append(new Option(person.name,String(person.id)));
+        if(row.employee_id&&!Array.from(who.options).some(option=>option.value===row.employee_id))who.append(new Option(row.employee_name||row.employee_id,row.employee_id));
+        who.value=row.employee_id;mode.append(new Option(t.fixed,'fixed'),new Option(t.percent,'percent'));mode.value=row.mode;
+        who.onchange=()=>{row.employee_id=who.value;update();};
+        mode.onchange=()=>{row.mode=mode.value;value.setAttribute('aria-label',mode.value==='percent'?t.percent:t.fixed);update();};
+        value.oninput=()=>{row.value=value.value;update();};
+        function update(){computed.hidden=true;sync();}
+        value.setAttribute('aria-label',row.mode==='percent'?t.percent:t.fixed);
+        const remove=button(t.remove,()=>{draft.splice(index,1);renderRows();add.focus();});remove.hidden=data.editable!==true;
+        line.append(field(t.person,who),field(t.mode,mode),field(row.mode==='percent'?'%':t.fixed,value),remove,computed);
+        computed.hidden=row.amount==null;computed.textContent=row.amount==null?'':(data.recorded?t.recorded:t.amount)+': '+amount(row.amount);
+        rows.append(line);
+      }
+      sync();
+    }
+    function adopt(next){
+      if(!next||typeof next.revision!=='string'||!Array.isArray(next.entries)||!Array.isArray(next.employees))throw Error(c.error);
+      data=next;draft=next.entries.map(row=>({...row,employee_id:String(row.employee_id)}));start=JSON.stringify(wire());conflict=false;renderRows();
+    }
+    async function load(){
+      if(busy||!alive()||!allowed())return;
+      busy=true;feedback.textContent=c.loading;sync();
+      try{const result=await read();if(alive()&&allowed()){adopt(result.compensation);feedback.textContent='';}}
+      catch(error){if(alive()){feedback.textContent=error.message||c.error;reload.textContent=t.retry;reload.hidden=false;if(data)conflict=true;}}
+      finally{busy=false;if(alive())sync();}
+    }
+    form.onsubmit=async event=>{
+      event.preventDefault();
+      if(!alive()||!allowed()||block()||!isDirty())return;
+      if(dirtyOrder()){feedback.textContent=t.saveOrder;return;}
+      if(!validRows()){feedback.textContent=t.invalid;return;}
+      if(!draft.length&&data.explicit&&!window.confirm(t.reset))return;
+      busy=true;feedback.textContent=c.loading;sync();
+      try{const result=await write(data.revision,wire());
+        if(alive()&&allowed()){adopt(result.compensation);feedback.textContent=t.saved;onSaved();}}
+      catch(error){if(alive()){conflict=error.status===409||error.status===403;
+        if(error.status===403)purge();
+        feedback.textContent=error.status===409?t.changed:error.message||c.error;}}
+      finally{busy=false;if(alive())sync();}
+    };
+    function purge(){data=null;draft=[];start='';conflict=false;rows.replaceChildren();description.textContent='';feedback.textContent='';sync();}
+    sync();
+    return {show:()=>{if(!data)void load();},purge,isDirty,isBusy:()=>busy,discard:t.discard};
+  }
   const profileScope=data=>JSON.stringify([data.member?.tenant_id,data.member?.telegram_id,data.member?.active,data.member?.role,data.member?.permissions,data.role_permissions,data.capabilities?.hot_orders,data.capabilities?.modules?.hot_orders]);
   const style=node('style',`
     #hotOrderCard{z-index:45}
@@ -400,6 +486,12 @@
     #hotOrderCard .order-tabbar{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;flex:none;
       margin-bottom:16px;border-bottom:1px solid var(--line)}
     #hotOrderCard #hotOrderTabs:not([hidden]){flex:1 1 auto;min-width:0;margin:0;border-bottom:0}
+    #hotOrderCard .order-compensation-form[hidden]{display:none}
+    #hotOrderCard .order-compensation-row{display:grid;grid-template-columns:repeat(3,minmax(0,1fr)) auto;gap:8px;align-items:end;padding:8px 0;border-bottom:1px solid var(--line)}
+    #hotOrderCard .order-compensation-row .sub{grid-column:1/-1}
+    #hotOrderCard .order-compensation-row select{width:100%;min-width:0}
+    #hotOrderCard .order-compensation-actions{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}
+    @media(max-width:560px){#hotOrderCard .order-compensation-row{grid-template-columns:repeat(2,minmax(0,1fr))}}
     #hotOrderCard .order-reward{margin-inline-start:auto;padding-inline:6px;font-size:.875rem;text-align:end;white-space:nowrap}
     #hotOrderCard .task-detail-field input{box-sizing:border-box;width:100%;min-width:0;height:40px}
     #hotOrderCard .task-detail-completion-native>[data-order-claim]::before{content:none}
@@ -441,11 +533,11 @@
   `);
   document.head.append(style);
   function close(force=false){
-    if(force!==true&&(saving||modal?.erpProducts?.isBusy()))return;
+    if(force!==true&&(saving||modal?.erpProducts?.isBusy()||modal?.compensation?.isBusy()))return;
     epoch++;lifetime?.abort();operatorCompany?.destroy();operatorCompany=null;modal?.remove();modal=null;
   }
   async function open(id,options){
-    if(saving||modal?.erpProducts?.isBusy())return;
+    if(saving||modal?.erpProducts?.isBusy()||modal?.compensation?.isBusy())return;
     close();
     const version=epoch,c=copy(),fields=options.fields,creation=options.creation;
     identity=profileScope(window.tenantProfileSnapshot||{member:options.member,capabilities:options.capabilities});
@@ -471,7 +563,7 @@
     stateBadge.append(statusSelect);
     heading.append(node('h2',title),stateBadge);actions.append(menu,save,dismiss);head.append(heading,actions);
     const tabs=node('div',undefined,'task-detail-tabs'), main=node('div',undefined,'order-panel'),
-      panel=node('div',undefined,'order-panel'),products=node('div',undefined,'order-panel'), status=node('p',c.loading,'notice show');
+      panel=node('div',undefined,'order-panel'),products=node('div',undefined,'order-panel'),compensationPane=node('section',undefined,'order-panel'), status=node('p',c.loading,'notice show');
     main.tabIndex=0;
     panel.dataset.orderDialogPane='';panel.classList.add('deal-linked-dialog');products.hidden=true;products.setAttribute('role','tabpanel');
     const erpHost=node('section');
@@ -479,9 +571,11 @@
     panel.setAttribute('role','tabpanel');panel.hidden=true;status.setAttribute('role','status');
     const tabbar=node('div',undefined,'order-tabbar'),reward=node('span',undefined,'order-reward');
     tabbar.append(tabs,reward);
-    shell.append(head,tabbar,status,main,panel,products);modal.append(shell);document.body.append(modal);
+    compensationPane.hidden=true;compensationPane.setAttribute('role','tabpanel');
+    shell.append(head,tabbar,status,main,panel,products,compensationPane);modal.append(shell);document.body.append(modal);
     function requestClose(){
       if(erpProducts.isDirty()&&!window.confirm(erpCopy().discard))return;
+      if(compensation.isDirty()&&!window.confirm(compensation.discard))return;
       close();
     }
     modal.addEventListener('keydown',event=>{if(event.key==='Escape'&&!event.target.closest('dialog[open]')){event.preventDefault();requestClose();}});
@@ -491,6 +585,11 @@
     const erpProducts=modal.erpProducts=mountErpProducts({root:erpHost,id,fields,endpoint,alive,signal:lifetime.signal,
       editable:()=>!!detail?.editable&&detail?.order?.status!=='cancelled',otherBusy:()=>saving||isDirty(),
       orderChanged:()=>options.changed()});
+    const compensation=modal.compensation=mountCompensation({root:compensationPane,
+      allowed:()=>!!id&&!creation&&detail?.can_manage_compensation===true,
+      dirtyOrder:()=>isDirty(),alive,onSaved:()=>{options.changed();void load();},
+      read:()=>request(contextURL(endpoint,fields,{relation:'compensation',order_id:id}),null,{signal:lifetime.signal}),
+      write:(revision,entries)=>request(endpoint,{...fields,action:'save_compensation',order_id:id,expected_revision:revision,entries},{signal:lifetime.signal})});
     function related(kind,row){
       if(kind==='contact')return window.tenantContactsDirectory?.openNative(row.id,{push:false,isCurrent:alive});
       close();return crmRoute(kind,row);
@@ -516,15 +615,24 @@
       return {dialogs:[...routes.values()],offline_read_only:results.some(result=>result.value?.offline_read_only===true),source_errors:Object.assign({},...results.map(result=>result.status==='fulfilled'?result.value.source_errors:{order:true}))};
     }
     function renderTabs(){
-      main.hidden=page!=='main';panel.hidden=page!=='dialog';products.hidden=page!=='products';
+      const showCompensation=!!id&&!creation&&detail?.can_manage_compensation===true;
+      if(!showCompensation){compensation.purge();if(page==='compensation')page='main';}
+      main.hidden=page!=='main';panel.hidden=page!=='dialog';products.hidden=page!=='products';compensationPane.hidden=page!=='compensation';
+      if(save.form)save.hidden=page==='compensation'||save.form.dataset.orderSaveVisible!=='true';
+      menu.hidden=page==='compensation'||menuItems.children.length===0;
+      statusSelect.disabled=page==='compensation'||statusSelect.dataset.orderStatusDisabled==='true';
       tabs.replaceChildren();
-      const keys=['main','dialog','products'];
+      const keys=['main','dialog','products',...(showCompensation?['compensation']:[])];
       const selectTab=key=>{
-        if(saving||erpProducts.isBusy())return;
+        if(saving||erpProducts.isBusy()||compensation.isBusy())return;
+        if(page==='compensation'&&key!==page&&compensation.isDirty()){
+          if(!window.confirm(compensation.discard))return;
+          compensation.purge();
+        }
         page=key;renderTabs();document.getElementById('hot-order-tab-'+key)?.focus();
       };
       for(const [index,key] of keys.entries()){
-        const tab=button(c[key],()=>selectTab(key));
+        const tab=button(key==='compensation'?c.reward:c[key],()=>selectTab(key));
         tab.id='hot-order-tab-'+key;tab.setAttribute('role','tab');tab.setAttribute('aria-selected',String(page===key));
         tab.tabIndex=page===key?0:-1;
         tab.onkeydown=event=>{
@@ -533,9 +641,10 @@
         };
         tabs.append(tab);
       }
-      const active={main,dialog:panel,products}[page];
+      const active={main,dialog:panel,products,compensation:compensationPane}[page];
       active.setAttribute('aria-labelledby','hot-order-tab-'+page);
       if(page==='products')void erpProducts.show();
+      if(page==='compensation')compensation.show();
       if(!dialogue&&page==='dialog'){
         const kommo=detail.deal?.source==='kommo';
         const legacyChat=kommo?{channel_name:'Kommo',relation:'direct',customer_name:detail.contact?.label||detail.order.client_name}:null;
@@ -551,7 +660,7 @@
       }else panel.dispatchEvent(new CustomEvent('deal-pane-changed',{detail:{selected:page}}));
     }
     async function doAction(action,order,syncActions){
-      if(!alive()||saving||!order.actions?.[action])return;
+      if(!alive()||saving||compensation.isBusy()||compensation.isDirty()||!order.actions?.[action])return;
       if(action!=='claim'&&!confirm(action==='delete'?c.deleteConfirm:action==='reopen'?c.reopenConfirm:c.cancelOrder+'?'))return;
       saving=true;menu.open=false;syncActions();
       let resynced=false;
@@ -579,7 +688,8 @@
       statusSelect.onchange=()=>syncActions();
       const installerView=order.installation_stage!=null;
       const amount=installerView?order.installation_amount:order.reward_amount;
-      reward.hidden=amount==null;
+      const ownAmount=order.own_compensation_amount;
+      reward.hidden=amount==null&&ownAmount==null;
       const stageLabels=({
         ru:{installation:'Установка',project:'Ведение проекта',result:'Результат установки',rate:'Сумма мастера'},
         az:{installation:'Quraşdırma',project:'Layihənin idarə edilməsi',result:'Quraşdırmanın nəticəsi',rate:'Ustanın haqqı'},
@@ -589,7 +699,9 @@
       const pricing=window.tenantHotOrderReward;
       const savedReward=pricing?.contract(order);
       const paidInstallation=order.installation_stage==='project';
-      if(savedReward&&order.total_reward_amount!=null&&(!installerView||amount!=null)){
+      if(ownAmount!=null){
+        reward.textContent=compensationCopy().own+': '+(pricing?.money(ownAmount)||ownAmount+' AZN');
+      }else if(savedReward&&order.total_reward_amount!=null&&(!installerView||amount!=null)){
         reward.hidden=false;
         reward.textContent=pricing.copy().total+': '+pricing.money(order.total_reward_amount);
       }else reward.textContent=(installerView?stageLabels?.rate||c.reward:c.reward)+' '+rewardAmount.format(Number(amount||0))+' ₼';
@@ -733,7 +845,9 @@
           const previewInstallation=selectedService?.installation_rates!=null;
           const previewBase=creation?(previewInstallation?selectedService.installation_rates[location.value]:selectedService?.reward_amount):amount;
           let breakdown='';
-          if(creation&&previewFee!=null){
+          if(ownAmount!=null){
+            breakdown='';
+          }else if(creation&&previewFee!=null){
             breakdown=pricing.line(previewBase,previewFee,pricing.sum(previewBase,previewFee),previewInstallation);
           }else if(savedReward&&location.value!==currentLocation&&!paidInstallation){
             breakdown=previewFee==null?pricing.copy().draft:
@@ -744,9 +858,11 @@
           rewardDetails.textContent=breakdown;
           rewardDetails.hidden=!breakdown;
         }
-        statusSelect.disabled=(!cancelling&&dirty)||!!pending||saving||statusSelect.options.length<2;
+        statusSelect.dataset.orderStatusDisabled=String((!cancelling&&dirty)||!!pending||saving||statusSelect.options.length<2);
+        statusSelect.disabled=page==='compensation'||statusSelect.dataset.orderStatusDisabled==='true';
         for(const item of menuItems.querySelectorAll('button'))item.disabled=isDirty()||saving;
-        save.hidden=!editable&&!cancelling;
+        form.dataset.orderSaveVisible=String(editable||cancelling);
+        save.hidden=page==='compensation'||form.dataset.orderSaveVisible!=='true';
         save.formNoValidate=cancelling;
         save.disabled=saving||(cancelling?dirty||!!pending:
           !editable||noService||creation&&!values.service_id.value||(!creation&&!dirty&&!pending));
@@ -802,7 +918,7 @@
       const serial=++readVersion;
       try {
         const next=await request(contextURL(endpoint,fields,{relation:'detail',order_id:id}));
-        if(alive()&&serial===readVersion&&(!background||!saving&&!isDirty()&&!erpProducts.isBusy()&&JSON.stringify(next)!==JSON.stringify(detail))){
+        if(alive()&&serial===readVersion&&(!background||!saving&&!isDirty()&&!erpProducts.isBusy()&&!compensation.isBusy()&&JSON.stringify(next)!==JSON.stringify(detail))){
           if(background&&page==='dialog')return;
           const scroll=main.scrollTop;
           detail=next;status.textContent='';renderEditor(detail.order);main.scrollTop=scroll;

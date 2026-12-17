@@ -36,7 +36,7 @@ def expand_events() -> int:
     with _connect() as conn:
         ensure_hot_order_schema(conn)
         with conn.cursor() as cur:
-            cur.execute('''SELECT e.*,o.status,o.service_id,o.claimed_by,o.responsible_id,(o.installation_rates IS NOT NULL) AS piecework,o.delivery_reward_minor IS NOT NULL AS has_delivery,o.compensation_v2,o.updated_at AS current_version
+            cur.execute('''SELECT e.*,o.status,o.service_id,o.claimed_by,o.responsible_id,(o.installation_rates IS NOT NULL) AS piecework,o.delivery_reward_minor IS NOT NULL AS has_delivery,(o.compensation_v2 OR o.compensation_plan IS NOT NULL) AS compensation_v2,o.updated_at AS current_version
                 FROM saas_hot_order_events e JOIN saas_hot_orders o ON o.tenant_id=e.tenant_id AND o.id=e.order_id
                 WHERE e.expanded=FALSE ORDER BY e.created_at LIMIT 10 FOR UPDATE OF e SKIP LOCKED''')
             events = cur.fetchall()
@@ -82,7 +82,7 @@ def claim_delivery(channel: str) -> dict | None:
         with conn.cursor() as cur:
             cur.execute('''UPDATE saas_hot_order_deliveries SET status='unknown',updated_at=now()
                 WHERE channel=%s AND status='sending' AND updated_at<now()-interval '5 minutes' ''',(channel,))
-            cur.execute('''SELECT d.*,e.order_version,e.event,e.target_recipient,o.claimed_by,o.responsible_id,o.status AS order_status,o.service_id,(o.installation_rates IS NOT NULL) AS piecework,o.delivery_reward_minor IS NOT NULL AS has_delivery,o.compensation_v2,o.updated_at AS current_version,
+            cur.execute('''SELECT d.*,e.order_version,e.event,e.target_recipient,o.claimed_by,o.responsible_id,o.status AS order_status,o.service_id,(o.installation_rates IS NOT NULL) AS piecework,o.delivery_reward_minor IS NOT NULL AS has_delivery,(o.compensation_v2 OR o.compensation_plan IS NOT NULL) AS compensation_v2,o.updated_at AS current_version,
                 p.subscription,p.owner_telegram_id,b.active AS device_active
                 FROM saas_hot_order_deliveries d
                 JOIN saas_hot_order_events e ON e.tenant_id=d.tenant_id AND e.id=d.event_id
