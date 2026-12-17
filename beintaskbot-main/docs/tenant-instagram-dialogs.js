@@ -114,7 +114,7 @@
     const op=window.tenantOperator,visible=new Set();
     const ageView=ctx.ageView;
     for(const row of ageView?ageView.rows.values():ctx.rows){
-      if(ctx.hideList||!row.work?.source_revision)continue;
+      if(ctx.hideList||!row.work?.source_revision||(ctx.unreadOnly&&!(Number(row.unread)>0)))continue;
       if(ctx.search && ![row.title,row.username].some(v=>v?.toLowerCase().includes(ctx.search)))continue;
       if(!inQueue(ctx,row))continue;
       visible.add(row.id);
@@ -780,7 +780,7 @@
       }
     }
   }
-  function mount(member,source,search,queue='all',own=false,noticeSource=null,companyAge='all',forBell=false){
+  function mount(member,source,search,queue='all',own=false,noticeSource=null,companyAge='all',forBell=false,unreadOnly=false){
     const hideList=!source;
     if(!source&&(forBell||context?.bellPending||(!noticeHandled&&noticeId)||selected?.fromNotice))source=noticeSource;
     if(!source||!member){if(context)reset();return;}
@@ -791,7 +791,7 @@
     if(!context.queueStarted&&!forBell&&(!hideList||(!context.bellPending&&!selected?.fromNotice))){
       context.queueStarted=true;context.initialPoll=poll(context);void watch(context);
     }
-    context.hideList=hideList;context.search=search.toLowerCase();context.queue=queue;context.own=own;
+    context.hideList=hideList;context.search=search.toLowerCase();context.queue=queue;context.own=own;context.unreadOnly=unreadOnly===true;
     const age=!hideList&&['new','old'].includes(companyAge)?companyAge:null;
     if((context.ageView?.age||null)!==age){
       context.ageView?.abort.abort();context.ageView=age?newAgeView(age):null;

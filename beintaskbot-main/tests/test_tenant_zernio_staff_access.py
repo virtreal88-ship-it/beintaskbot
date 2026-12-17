@@ -437,3 +437,25 @@ def test_new_company_badge_projects_authorized_current_routes_only(setup, monkey
         assert all('new_companies' not in row for row in current['dialogs'])
         assert not staff_list_dialogs(cur,profile,receiver,company_age='new')['dialogs']
         assert [row['thread'] for row in staff_list_dialogs(cur,profile,receiver,company_age='old')['dialogs']]==['assigned']
+
+
+def test_unread_filter_keeps_same_staff_permissions_and_binds_cursor(setup):
+    from tenant_zernio_dialog_read import list_dialogs, staff_list_dialogs
+    from tenant_zernio_unread import provision
+    db, receiver, _=setup
+    with db.cursor() as cur:
+        provision(cur)
+        cur.execute("""INSERT INTO saas_zernio_tiktok_dialog_reads
+          (tenant_id,source_id,account_id,incarnation,conversation_id,actor,observed_at,message_id)
+          VALUES(%s,%s,%s,%s,'assigned',31,now()+interval '1 hour','future-test')""",
+            (A,CA,ACCOUNT,receiver.incarnation))
+        p1=staff_list_dialogs(cur,_auth(31),receiver,limit=1,unread_only=True)
+        assert p1['next_before'] is not None
+        p2=staff_list_dialogs(cur,_auth(31),receiver,limit=1,before=p1['next_before'],unread_only=True)
+        assert {r['thread'] for r in p1['dialogs']+p2['dialogs']}=={'new','closed'}
+        assert all(r['unread_count']==1 for r in p1['dialogs']+p2['dialogs'])
+        with pytest.raises(TenantLinearError,match='external_route_changed'):
+            staff_list_dialogs(cur,_auth(31),receiver,limit=1,before=p1['next_before'])
+        assert {r['thread'] for r in staff_list_dialogs(cur,_auth(32),receiver,unread_only=True)['dialogs']}=={'new','assigned','closed'}
+        owner=list_dialogs(cur,_auth(11),CA,ACCOUNT,receiver.incarnation,fresh_scope=receiver,unread_only=True)
+        assert 'assigned' in {r['thread'] for r in owner['dialogs']}

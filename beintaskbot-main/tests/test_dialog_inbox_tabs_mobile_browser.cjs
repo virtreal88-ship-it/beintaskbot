@@ -42,7 +42,7 @@ const modeStyle=mode=>mode.evaluate(button=>{
     }
     if(url.pathname.endsWith('/dialogs/new'))return ok({sources:[{id:'fixture-whatsapp',label:'Fixture WhatsApp'}]});
     if(url.pathname.endsWith('/dialogs/preferences'))return ok({channel:'',agent:'',state:'',lifecycle:'all'});
-    if(url.pathname.endsWith('/dialogs'))return ok({dialogs:[],agents:[],channels:[],total_count:457,unread_count:0,next_offset:null});
+    if(url.pathname.endsWith('/dialogs'))return ok({dialogs:[],agents:[],channels:[],total_count:url.searchParams.get('unread_only')==='1'?17:457,unread_count:0,next_offset:null});
     return ok({});
    });
    await page.goto('https://dialog-test.example/app?view=dialogs');
@@ -55,9 +55,9 @@ const modeStyle=mode=>mode.evaluate(button=>{
    for(const name of ['tenant-operator-i18n','tenant-comment-publications','tenant-instagram-comments','tenant-zernio-trial','tenant-operator-dialogs','tenant-dialog-new-chat'])
      await page.addScriptTag({path:path.join(root,'docs/'+name+'.js')});
    const modes=page.locator('#operatorInboxModes button[data-inbox-tab]');
-   const chats=modes.nth(0),tiktok=modes.nth(1),comments=modes.nth(2);
+   const chats=modes.nth(0),unread=modes.nth(1),tiktok=modes.nth(2),comments=modes.nth(3);
    await comments.waitFor();
-   assert.deepEqual(await modes.allTextContents(),['Çatlar','TikTok şərhləri','Instagram şərhləri']);
+   assert.deepEqual(await modes.allTextContents(),['Çatlar','Oxunmamış','TikTok şərhləri','Instagram şərhləri']);
    assert.equal(await chats.getAttribute('aria-pressed'),'true');
    {
      assert.deepEqual(await modeStyle(chats),{layout:'flex',radius:'999px',
@@ -90,7 +90,12 @@ const modeStyle=mode=>mode.evaluate(button=>{
    await filter.click();await page.locator('#operatorAdvanced').waitFor();
    assert.equal(await filter.getAttribute('aria-expanded'),'true');
    await filter.click();assert.equal(await filter.getAttribute('aria-expanded'),'false');
-   await chats.focus();await chats.press('ArrowRight');await tiktok.press('Enter');
+   await chats.focus();await chats.press('ArrowRight');
+   assert.equal(await page.locator(':focus').getAttribute('data-inbox-tab'),'unread');
+   await unread.press('Enter');
+   await page.waitForFunction(()=>document.querySelector('#operatorResultsCount').textContent.includes('17'));
+   assert.equal(await unread.getAttribute('aria-pressed'),'true');
+   await unread.press('ArrowRight');await tiktok.press('Enter');
    assert.equal(await tiktok.getAttribute('aria-pressed'),'true');
    await page.locator('section[data-comment-provider="tiktok"]').waitFor();
    const search=page.locator('#operatorSearch'),publication=page.getByRole('button',{name:/TikTok fixture/});

@@ -132,7 +132,7 @@ def _bounded_status_page(cur, profile, receiver, seen, size, limit, age):
     return matched,eligible[-1] if len(seen)>size else None
 
 
-def list_dialogs(cur,profile,source,account,incarnation,*,limit=30,before=None,fresh_scope=None,queue=None,contact_id=None,company_age="all"):
+def list_dialogs(cur,profile,source,account,incarnation,*,limit=30,before=None,fresh_scope=None,queue=None,contact_id=None,company_age="all",unread_only=False):
     """Owner pilot list only until authoritative employee queue visibility is wired."""
     scope,inc,current=_context(cur,profile,source,account,incarnation,fresh_scope=fresh_scope)
     if current["role"]!="owner":
@@ -140,6 +140,8 @@ def list_dialogs(cur,profile,source,account,incarnation,*,limit=30,before=None,f
     limit=_limit(limit)
     size=limit if company_age=='all' else 100
     revision=_age_revision(scope,inc,None,profile,company_age,queue,contact_id)
+    if unread_only:
+        revision=_rev(scope,inc,['unread',revision,current['telegram_id'],queue,contact_id])
     clause=""
     params=()
     if before is not None:
@@ -158,6 +160,11 @@ def list_dialogs(cur,profile,source,account,incarnation,*,limit=30,before=None,f
             (c.tenant_id,c.source_id,c.account_id,c.conversation_id)
             AND w.incarnation=%s::uuid AND w.state=ANY(%s::text[]))"""
         params+=(inc,states)
+    if unread_only:
+        from tenant_zernio_unread import list_predicate
+        predicate, unread_params=list_predicate(cur,'c',current['telegram_id'],inc)
+        clause+=" AND "+predicate
+        params+=unread_params
     cur.execute(f"""SELECT conversation_id,last_message_at FROM saas_zernio_tiktok_conversations c
        WHERE {_SCOPE} {clause} ORDER BY last_message_at DESC,conversation_id DESC LIMIT %s""",
        (*scope,*params,size+1))
@@ -302,7 +309,7 @@ def _staff(cur, profile, receiver):
     return subject
 
 
-def staff_list_dialogs(cur, profile, receiver, *, limit=30, before=None, queue=None, contact_id=None, company_age="all"):
+def staff_list_dialogs(cur, profile, receiver, *, limit=30, before=None, queue=None, contact_id=None, company_age="all",unread_only=False):
     """Texts, status and ordering come only from the current eligible queue."""
     from tenant_zernio_staff_access import list_visibility
     subject = _staff(cur, profile, receiver)
@@ -310,7 +317,14 @@ def staff_list_dialogs(cur, profile, receiver, *, limit=30, before=None, queue=N
     size=limit if company_age=='all' else 100
     revision = _age_revision(subject.route[:3],subject.incarnation,["staff-read-queue",subject.actor],
                              profile,company_age,queue,contact_id)
+    if unread_only:
+        revision=_rev(subject.route[:3],subject.incarnation,['unread',revision,subject.actor,queue,contact_id])
     visibility, visibility_params = list_visibility(subject)
+    if unread_only:
+        from tenant_zernio_unread import list_predicate
+        predicate, unread_params=list_predicate(cur,'w',subject.actor,subject.incarnation)
+        visibility=f"({visibility}) AND "+predicate
+        visibility_params=(*visibility_params,*unread_params)
     if contact_id:
         visibility = f'({visibility}) AND '+_contact_filter('w')
         visibility_params = (*visibility_params,contact_id,subject.incarnation)

@@ -28,6 +28,26 @@ def ready(cur):
     return cur.fetchone()['ready']
 
 
+def list_predicate(cur, alias, actor, incarnation):
+    """Use the same authorized incoming evidence as the displayed unread badge."""
+    from tenant_zernio_dialog_read import _STAFF_MESSAGE_PROOF
+    if alias not in {'c', 'w'}:
+        raise ValueError('Unexpected queue alias')
+    has_cursor=ready(cur)
+    cursor_join=f"""LEFT JOIN {TABLE} r
+      ON (r.tenant_id,r.source_id,r.account_id,r.incarnation,r.conversation_id,r.actor)=
+         (m.tenant_id,m.source_id,m.account_id,b.incarnation,m.conversation_id,%s)""" if has_cursor else ''
+    cursor_condition='AND (r.actor IS NULL OR (m.first_observed_at,m.platform_message_id)>(r.observed_at,r.message_id))' if has_cursor else ''
+    return (f"""EXISTS(SELECT 1 FROM saas_zernio_tiktok_messages m
+      JOIN saas_zernio_tiktok_bindings b USING(tenant_id,source_id,account_id)
+      {cursor_join}
+      WHERE (m.tenant_id,m.source_id,m.account_id,m.conversation_id)=
+        ({alias}.tenant_id,{alias}.source_id,{alias}.account_id,{alias}.conversation_id)
+        AND b.incarnation=%s::uuid AND b.state='active' AND m.direction='incoming'
+        AND {_STAFF_MESSAGE_PROOF} {cursor_condition})""",
+        (*((actor,) if has_cursor else ()),incarnation))
+
+
 def _unread(cur,scope,actor,threads):
     if not threads:return {}
     from tenant_zernio_dialog_read import _STAFF_MESSAGE_PROOF

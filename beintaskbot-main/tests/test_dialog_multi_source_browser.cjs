@@ -64,7 +64,7 @@ const html=fs.readFileSync(path.join(root,'docs/tenant-app.html'),'utf8').replac
    await scripts();
    const modes=page.locator('#operatorInboxModes button');
    await modes.nth(1).waitFor();
-   assert.deepEqual(await modes.allTextContents(),['Çatlar','TikTok şərhləri','Instagram şərhləri']);
+   assert.deepEqual(await modes.allTextContents(),['Çatlar','Oxunmamış','TikTok şərhləri','Instagram şərhləri']);
    const filterToggle=page.locator('#operatorFiltersToggle');
    const filterChannel=page.locator('#operatorAdvanced #operatorChannel');
    assert.equal(await page.locator('#operatorChannel').count(),1);

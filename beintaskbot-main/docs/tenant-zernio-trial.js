@@ -223,6 +223,7 @@
 
     setText(more,words()[2]);
     const visible=[...ctx.rows.values()].filter(row=>{
+      if(ctx.unreadOnly&&!(Number(row.unread_count)>0))return false;
       const peer=verifiedPeer(row.peer);
       return [participantName(peer),peer?.handle,'TikTok'].filter(Boolean).join(' ').toLowerCase().includes(ctx.search);
     });
@@ -340,11 +341,11 @@
     if(background&&!host.parentElement?.getClientRects().length){scheduleList(ctx);return;}
     clearTimeout(ctx.listTimer);
     const request=ctx.listRequest=new AbortController();
-    const started=Date.now(), previousProof=ctx.listGrantedUntil||0, queue=ctx.queue, age=ctx.companyAge;
+    const started=Date.now(), previousProof=ctx.listGrantedUntil||0, queue=ctx.queue, age=ctx.companyAge, unread=ctx.unreadOnly;
     ctx.alertsStarted??=started;
     ctx.loading=true;
     try {
-      if(background&&!before&&age&&!ctx.staff&&ctx.paged){
+      if(background&&!before&&age&&!unread&&!ctx.staff&&ctx.paged){
         // The owner deliberately scanned beyond the filtered head. Checking
         // ordinary unread/authorization must not discard that page or cursor.
         // Explicit refresh starts a new filtered scan. Staff still follow the
@@ -362,8 +363,8 @@
         return;
       }
       const [page,alerts]=await Promise.all([
-        get(ctx,'dialogs',{before,limit:25,queue,company_age:age},request.signal),
-        !before&&(queue||age)?get(ctx,'dialogs',{limit:25},request.signal).catch(()=>null):null
+        get(ctx,'dialogs',{before,limit:25,queue,company_age:age,unread_only:unread?'1':null},request.signal),
+        !before&&(queue||age||unread)?get(ctx,'dialogs',{limit:25},request.signal).catch(()=>null):null
       ]);
       if(!still(ctx)||request.signal.aborted)return;
       if(ctx.staff&&(Date.now()-started>=15000||page.shadow!==true)){
@@ -371,7 +372,7 @@
       }
       const fresh=scopedRows(page);
       if(!before){
-        if(!queue&&!age)observeUnread(ctx,fresh);
+        if(!queue&&!age&&!unread)observeUnread(ctx,fresh);
         else if(alerts&&(!ctx.staff||alerts.shadow===true))observeUnread(ctx,scopedRows(alerts));
       }
       if(before){
@@ -385,7 +386,7 @@
       }else{
         // Only the owner can retain a tail beyond head revalidation. An
         // employee no longer entitled to a tail row must not keep its preview.
-        if(!age&&!ctx.staff&&background&&ctx.paged){
+        if(!age&&!unread&&!ctx.staff&&background&&ctx.paged){
           const limit=ctx.rows.size;
           for(const [thread,row] of ctx.rows){
             if(fresh.size>=limit)break;
@@ -419,7 +420,7 @@
       }
     }finally{
       if(ctx.listRequest===request)ctx.listRequest=null;
-      ctx.loading=false;draw(ctx);scheduleList(ctx,ctx.queue===queue&&ctx.companyAge===age?listInterval:0);
+      ctx.loading=false;draw(ctx);scheduleList(ctx,ctx.queue===queue&&ctx.companyAge===age&&ctx.unreadOnly===unread?listInterval:0);
     }
   }
   function openDialogPanel(panel) {
@@ -1547,8 +1548,9 @@
     if(state?.key!==key){reset();state={member,source,key,staff,rows:new Map(),abort:new AbortController()};}
     const queue=['new','active','completed'].includes(options.queue)?options.queue:null;
     const age=['new','old'].includes(options.companyAge)?options.companyAge:null;
-    if(state.queue!==queue||state.companyAge!==age){
-      state.queue=queue;state.companyAge=age;state.rows.clear();state.next=null;state.paged=false;state.failed=false;
+    const unread=options.unreadOnly===true;
+    if(state.queue!==queue||state.companyAge!==age||state.unreadOnly!==unread){
+      state.queue=queue;state.companyAge=age;state.unreadOnly=unread;state.rows.clear();state.next=null;state.paged=false;state.failed=false;
       state.listGrantedUntil=0;
       state.listRequest?.abort();
       if(state.started&&!state.loading)scheduleList(state,0);

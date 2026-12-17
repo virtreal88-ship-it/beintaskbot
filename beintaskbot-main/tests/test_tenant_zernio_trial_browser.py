@@ -405,13 +405,13 @@ def test_owner_reads_both_existing_panes_and_never_polls_old_gateway(width,actio
                     return [tab.dataset.inboxTab, tab.getAttribute('aria-pressed'),
                             style.backgroundColor, style.borderBottomColor, style.color, style.borderRadius, tab.offsetHeight];
                 })""")
-                assert [state[0] for state in states] == ["chats", "tiktok"]
+                assert [state[0] for state in states] == ["chats", "unread", "tiktok"]
                 for name, pressed, background, border, color, radius, height in states:
                     assert pressed == str(name == active).lower()
                     assert radius == "999px"
                     assert border != color  # not the former colored underline
                     assert height >= 34
-                assert states[0][2] != states[1][2], "active mode must be visibly distinct"
+                assert states[0][2] != states[2][2], "active mode must be visibly distinct"
             await assert_tab_style("chats")
             await page.locator("#operatorInboxModes").get_by_role("button",name="Комментарии TikTok",exact=True).click()
             await assert_tab_style("tiktok")
