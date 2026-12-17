@@ -352,7 +352,7 @@
     if(target.matches?.('[data-company-name]'))
       markDraft('companies:'+target.dataset.companyName,target.value.trim()!==target.defaultValue.trim());
     else if(target.closest?.('#summaryLanguageSettings'))markDraft('companies:summary');
-    else if(target.closest?.('#workflowPanel'))markDraft('workflow');
+    else if(target.closest?.('#workflowPanel'))markDraft('workflow',window.tenantWorkflowDraftIsDirty?.()!==false);
     else if(target.closest?.('#chakra-notification-settings-root'))markDraft('notifications');
   }
   settings.addEventListener('input',trackEdit);

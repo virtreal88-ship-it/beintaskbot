@@ -68,6 +68,48 @@ def list_tenant_workflow_config(*, tenant_id: str, owner_id: int) -> dict:
     return {**config, 'hot_order_catalog_usage': used}
 
 
+class OrderCompensationConflict(TenantPlatformError):
+    """An already-loaded Work Rules snapshot no longer represents the flag."""
+
+
+def save_order_compensation(*, tenant_id: str, owner_id: int, expected: bool, enabled: bool) -> dict:
+    """Set only hot_orders.compensation_enabled; leave every other byte/value alone."""
+    if type(expected) is not bool or type(enabled) is not bool or enabled is expected:
+        raise TenantPlatformError('Yalnız dəyişdirilmiş sifariş hesablaması saxlanıla bilər.')
+    tenant, actor = str(tenant_id), int(owner_id)
+    with _connect() as conn, conn.cursor() as cur:
+        # Match the normal Orders policy write/read lock order. Do not call a
+        # workflow reader or a broad validator; only inspect the stored boolean.
+        cur.execute("""SELECT owner_telegram_id,status FROM saas_tenants
+          WHERE id=%s::uuid FOR UPDATE""", (tenant,))
+        company = cur.fetchone()
+        if not company or company['owner_telegram_id'] != actor or company['status'] != 'active':
+            raise OrderCompensationConflict('Kabinet dəyişib. Səhifəni yeniləyin.')
+        cur.execute("""SELECT jsonb_typeof(value) AS kind, value->'compensation_enabled'='true'::jsonb AS enabled
+          FROM saas_tenant_workflow_policies
+          WHERE tenant_id=%s::uuid AND policy_key='hot_orders' FOR UPDATE""", (tenant,))
+        policy = cur.fetchone()
+        cur.execute("""SELECT role,active FROM saas_tenant_members WHERE tenant_id=%s::uuid
+            AND telegram_id=%s FOR SHARE""", (tenant,actor))
+        membership = cur.fetchone()
+        if not membership or membership['role'] != 'owner' or membership['active'] is not True:
+            raise OrderCompensationConflict('Kabinet dəyişib. Səhifəni yeniləyin.')
+        if policy and policy['kind'] != 'object':
+            raise OrderCompensationConflict('Sifariş ayarı dəyişib. Səhifəni yeniləyin.')
+        if bool(policy and policy['enabled'] is True) is not expected:
+            raise OrderCompensationConflict('Sifariş ayarı dəyişib. Səhifəni yeniləyin.')
+        cur.execute("""INSERT INTO saas_tenant_workflow_policies (tenant_id,policy_key,value,updated_by)
+           VALUES (%s::uuid,'hot_orders',jsonb_build_object('compensation_enabled',%s::boolean),%s)
+           ON CONFLICT (tenant_id,policy_key) DO UPDATE SET value=jsonb_set(
+              saas_tenant_workflow_policies.value,'{compensation_enabled}',to_jsonb(%s::boolean),true),
+              updated_by=EXCLUDED.updated_by,updated_at=now()""", (tenant,enabled,actor,enabled))
+        cur.execute("""INSERT INTO saas_tenant_audit_events (id,tenant_id,actor_telegram_id,action,entity_type,payload)
+          VALUES (%s,%s::uuid,%s,'workflow_updated','workflow',%s::jsonb)""",
+          (uuid.uuid4(),tenant,actor,_json({'pipelines':0,'stages':0,'policy_keys':['hot_orders'],
+              'hot_order_compensation':{'from':expected,'to':enabled}})))
+        return {'compensation_enabled':enabled,'tenant_id':tenant,'actor_id':str(actor)}
+
+
 def save_tenant_workflow_config(*, tenant_id: str, owner_id: int,
                                 pipelines: list[dict] | None = None,
                                 stages: list[dict] | None = None,

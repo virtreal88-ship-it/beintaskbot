@@ -3,11 +3,11 @@
   const $ = id => document.getElementById(id);
   const escape = value => String(value ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
   const roles = {owner:'Şirkət sahibi',admin:'Administrator',manager:'Vərəq istifadəçisi',worker:'İcraçı',master:'Usta'};
-  let session, config, catalog = {pipelines:[],users:[]}, loaded = false, loading = false, epoch = 0;
+  let session, config, baseline, catalog = {pipelines:[],users:[]}, loaded = false, loading = false, epoch = 0;
   const ownerScope = data => data?.member?.role === 'owner' && data.member.active !== false ?
     JSON.stringify([data.member.tenant_id, data.member.telegram_id]) : '';
   function reset() {
-    epoch++; session=null; config=null; catalog={pipelines:[],users:[]}; loaded=false; loading=false;
+    epoch++; session=null; config=null; baseline=null; catalog={pipelines:[],users:[]}; loaded=false; loading=false;
     $('workflowPanel')?.remove();
   }
   async function api(path, data) {
@@ -83,7 +83,7 @@
       const [me, workflow, choices] = await Promise.all([api('/api/platform/me'),api('/api/platform/workflow'),api('/api/platform/workflow/catalog')]);
       if(revision!==epoch || ownerScope(me)!==ownerScope(session)) return;
       session=me; config=workflow; catalog=choices;
-      render(); loaded=true; $('wfEditor').hidden=false; $('wfLoad').textContent='Kommo siyahısını yenilə';
+      render(); baseline=otherFields(); loaded=true; $('wfEditor').hidden=false; $('wfLoad').textContent='Kommo siyahısını yenilə';
       $('wfResult').textContent=(choices.warnings || []).join('\n');
     } catch(error) { if(revision===epoch){$('wfResult').textContent=error.message; $('wfLoad').textContent='Yenidən yoxla';} }
     finally {if(revision===epoch){loading=false; $('wfLoad').disabled=false;}}
@@ -134,6 +134,46 @@
       <p class="wf-hint">SaaS: tapşırıq təyini, gecikmə, yeni sövdələşmə və daxil olan mesajlar üçün Telegram/Push qoşulub. Hər əməkdaş üçün hadisə və kanalı ayrıca seçin. Təsdiqin nəticəsi yalnız sorğunu yaradan əməkdaşa gəlir. Köhnə məlumatlar toplu göndərilmir.</p>`;
     window.tenantHotOrderSettings.install($('wf-rules').querySelector('[data-hot-rules]'));
   }
+  // Compare the existing form in memory. Never submit pipeline IDs, tariffs,
+  // service fields, or other drafts as part of this one-checkbox operation.
+  function otherFields() {
+    const host=$('workflowPanel');
+    return JSON.stringify([...host.querySelectorAll('#wf-pipelines input,#wf-pipelines select,#wf-pipelines textarea,#wf-rules input,#wf-rules select,#wf-rules textarea')]
+      .filter(node=>!node.matches('[data-hot-compensation-enabled]'))
+      .map(node=>[node.type,node.value,/^(checkbox|radio)$/.test(node.type)?node.checked:null,
+        node.closest('[data-pipeline]')?.dataset.pipeline,node.closest('[data-stage]')?.dataset.stage,
+        node.closest('[data-hot-service]')?.dataset.hotService,node.closest('[data-hot-location]')?.dataset.hotLocation,
+        node.dataset.wf,node.dataset.priorityQueue]));
+  }
+  const compensationControl=()=>$('wf-rules')?.querySelector('[data-hot-compensation-enabled]');
+  window.tenantWorkflowDraftIsDirty=()=>{
+    if(!loaded||!$('workflowPanel')||baseline===null||baseline===undefined)return true;
+    const control=compensationControl();
+    return (control&&control.checked!==(policies().hot_orders?.compensation_enabled===true))
+      ||otherFields()!==baseline;
+  };
+  const mixedChanges=()=>({
+    ru:'Чтобы изменить начисления, сохраните только этот переключатель. Остальные правки не отправлены.',
+    az:'Hesablamanı dəyişmək üçün yalnız bu seçimi saxlayın. Digər dəyişikliklər göndərilmədi.',
+    en:'Save the compensation switch on its own. Your other edits have not been submitted.',
+  })[window.tenantI18n?.language]||'Hesablamanı dəyişmək üçün yalnız bu seçimi saxlayın. Digər dəyişikliklər göndərilmədi.';
+  async function saveCompensation(control,revision,scope,confirmSaved){
+    const next=control.checked, expected=policies().hot_orders?.compensation_enabled===true;
+    if(otherFields()!==baseline)throw new Error(mixedChanges());
+    const tenant=String(session.member.tenant_id), actor=String(session.member.telegram_id);
+    const {order_compensation:receipt}=await api('/api/platform/workflow',{
+      order_compensation:{expected,enabled:next},expected_tenant_id:tenant,expected_user_id:actor});
+    if(revision!==epoch||ownerScope(session)!==scope)return;
+    if(receipt?.tenant_id!==tenant||receipt?.actor_id!==actor||receipt.compensation_enabled!==next)
+      throw new Error('Saxlanma təsdiqlənmədi. Səhifəni yeniləyin.');
+    const hot=(config.policies||[]).find(row=>row.policy_key==='hot_orders');
+    if(hot)hot.value={...hot.value,compensation_enabled:next};
+    else config.policies=[...(config.policies||[]),{policy_key:'hot_orders',value:{compensation_enabled:next}}];
+    // Do not repaint or reset unrelated drafts typed during this request.
+    if(window.tenantWorkflowDraftIsDirty()===false)window.tenantProfileSettingsWrite?.('workflow')?.();
+    else confirmSaved?.();
+    $('wfResult').textContent='Ayarlar saxlanıldı.';
+  }
   let localIdCounter=0;
   function nextLocalId(){localIdCounter++;return Math.floor(1000000000+Math.random()*8000000000000000);}
   function addLocalPipeline(){const name=prompt('Yeni BeinOne vərəqinin adı:');if(!name||!name.trim())return;const id=String(nextLocalId()),stage={stage_id:String(nextLocalId()),name:'Yeni',sort_order:0,stage_type:'open',settings:{visible:true}};catalog.pipelines.push({pipeline_id:id,name:name.trim().slice(0,180),active:true,owner_telegram_id:null,stages:[stage],settings:{provider:'beintaskbot'},native:true});render();}
@@ -141,8 +181,18 @@
   async function save() {
     if(!loaded || loading) return;
     const revision=epoch, scope=ownerScope(session);
+    const confirmSaved=window.tenantProfileSettingsWrite?.('workflow');
     loading=true; $('wfSave').disabled=true; $('wfSave').textContent='Saxlanılır…'; $('wfResult').textContent='';
     try {
+      const comp=compensationControl(), expected=policies().hot_orders?.compensation_enabled===true;
+      if(comp&&comp.checked!==expected){
+        await saveCompensation(comp,revision,scope,confirmSaved);
+        return;
+      }
+      if(comp&&otherFields()===baseline){
+        confirmSaved?.();
+        return;
+      }
       const rows=combinedPipelines(), nextRules={...policies()}, nextPipelines=[], nextStages=[];
       $('wf-pipelines').querySelectorAll('[data-pipeline]').forEach(card => {
         const row=rows.find(p=>String(p.pipeline_id)===card.dataset.pipeline);
@@ -175,7 +225,8 @@
       // fetch or collapse every open pipeline to acknowledge this save.
       const opened=new Set([...$('wf-pipelines').querySelectorAll('details[open][data-pipeline]')].map(node=>node.dataset.pipeline));
       config=saved;
-      render();
+      render(); baseline=otherFields();
+      confirmSaved?.();
       $('wf-pipelines').querySelectorAll('details[data-pipeline]').forEach(node=>{node.open=opened.has(node.dataset.pipeline);});
       $('wfResult').textContent='Ayarlar saxlanıldı.';
       try {
