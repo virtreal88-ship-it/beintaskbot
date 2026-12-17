@@ -147,14 +147,17 @@ def _review_acceptance(cur, tenant, actor, route):
     raise TenantLinearError('ai_dialog_assignment_required',409)
 
 
-def draft(profile, command):
+def draft(profile, command, *, native_guard=None, native_messages=None):
     from tenant_operator_dialogs import history
     from tenant_tiktok_ai_draft import generate_for_route
     provider,channel,conversation,lead,review=_command(command)
     route=(provider,channel,conversation,lead)
+    if native_guard is not None or native_messages is not None:
+        if provider != 'connect' or review or not callable(native_guard) or not isinstance(native_messages,list):
+            raise TenantLinearError('ai_permission_required',403)
     accepted=None
     episode_identity=None
-    messages=None
+    messages=native_messages
     ordinary_boundary=None
 
     def connect_evidence(cur, tenant, actor):
@@ -175,6 +178,12 @@ def draft(profile, command):
         if review and check_acceptance(cur)!=accepted:
             raise TenantLinearError('ai_tool_context_changed',409)
         value=_route_context(cur,profile,route,respect_schedule=review)
+        if native_guard is not None:
+            from tenant_ai_crm_tool_runtime import plans_enabled
+            native_guard(cur,*value[:2])
+            if plans_enabled(cur,value[0],value[3]['id']):
+                raise TenantLinearError('ai_native_tools_require_browser',409)
+            value=(*value[:2],{**value[2],'manual_text_only':True},value[3])
         if review and value[3]['mode']!='review':
             raise TenantLinearError('ai_review_dialog_unavailable',409)
         if episode_identity is not None:
@@ -201,24 +210,29 @@ def draft(profile, command):
             if error.status in {403,404,409}:
                 return {'available':False}
             raise
-    if messages is None:
+    if native_guard is not None:
+        from tenant_platform import _connect
+        with _connect() as conn, conn.cursor() as cur:
+            current(cur)
+    load_history = messages is None
+    if load_history:
         page=history(profile,provider,lead,channel,conversation,message_limit=16)
         dialog=page.get('dialog') or {}
         if not dialog.get('can_send') or (str(dialog.get('channel_id')),str(dialog.get('conversation_id')),int(dialog.get('lead_id') or 0))!=(channel,conversation,lead):
             raise TenantLinearError('ai_permission_required',403)
         messages=page['messages']
-        if provider in ('connect','operator_widget'):
-            from datetime import datetime
-            from tenant_platform import _connect
-            with _connect() as conn,conn.cursor() as cur:
-                auth=_route_context(cur,profile,route,respect_schedule=review)
-                closed=close_boundary(cur,*auth[:2])
-            ordinary_boundary=(closed,closed.isoformat() if closed else 'first-dialog')
-            if closed:
-                def after_close(message):
-                    try: return datetime.fromisoformat(message['happened_at'])>closed
-                    except (KeyError,TypeError,ValueError): return False
-                messages=[message for message in messages if after_close(message)]
+    if (load_history or native_guard is not None) and provider in ('connect','operator_widget'):
+        from datetime import datetime
+        from tenant_platform import _connect
+        with _connect() as conn, conn.cursor() as cur:
+            auth=current(cur) if native_guard is not None else _route_context(cur,profile,route,respect_schedule=review)
+            closed=close_boundary(cur,*auth[:2])
+        ordinary_boundary=(closed,closed.isoformat() if closed else 'first-dialog')
+        if closed:
+            def after_close(message):
+                try: return datetime.fromisoformat(message['happened_at'])>closed
+                except (KeyError,TypeError,ValueError): return False
+            messages=[message for message in messages if after_close(message)]
     def recheck_episode():
         with _connect() as conn, conn.cursor() as cur:
             current(cur)
@@ -227,7 +241,7 @@ def draft(profile, command):
                               current,review=review,
                               **({'recheck':recheck_episode} if episode_identity is not None or ordinary_boundary is not None else {}),
                               tool_route={'kind':'dialog','provider':provider,'channel_id':channel,
-                                          'conversation_id':conversation,'lead_id':lead} if provider in ('connect','operator_widget') else None)
+                                          'conversation_id':conversation,'lead_id':lead} if native_guard is None and provider in ('connect','operator_widget') else None)
 
 
 def _require_kommo_deal(profile, channel, conversation, lead):

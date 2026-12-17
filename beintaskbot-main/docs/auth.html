@@ -127,7 +127,8 @@
     const inviteToken = params.get('invite_token') || '';
     const connectProduct = connectorLogin || params.get('product') === 'connect';
     const next = params.get('next') || '';
-    const safeNext = next.startsWith('/api/platform/sso/authorize?') && !next.includes('\\') ? next : (connectProduct ? 'https://connect.crm.pro.az/login?autostart=1' : '');
+    const a01Next = /^\/api\/platform\/mobile-native\/a01\/authorize\?challenge=[A-Za-z0-9_-]{43}&state=[A-Za-z0-9_-]{32,128}$/.test(next);
+    const safeNext = (next.startsWith('/api/platform/sso/authorize?') || a01Next) && !next.includes('\\') ? next : (connectProduct ? 'https://connect.crm.pro.az/login?autostart=1' : '');
     let login = location.pathname === '/login' || connectorLogin;
     function view() {
       $('register').hidden = login; $('login').hidden = !login;
