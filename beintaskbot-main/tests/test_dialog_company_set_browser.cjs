@@ -206,6 +206,10 @@ async function check(browser,width) {
     assert.deepEqual(await chips.allTextContents(),['Akul','Zooplaza']);
     assert.equal(await selected.textContent(),akul.name);
     assert.equal(await picker.getByLabel('Active company',{exact:true}).count(),0);
+    await chips.first().evaluate(button=>{window.stableCompanyChip=button;button.focus();});
+    await page.evaluate(()=>window.tenantDialogueCompany.refreshActiveCompany(true));
+    assert(await chips.first().evaluate(button=>button===window.stableCompanyChip&&button===document.activeElement),
+      'an unchanged company snapshot keeps its original control and focus');
     const {page:viewerPage}=await openPage(33);
     const viewerPanel=await showChat(viewerPage,0);
     const viewerPicker=viewerPanel.locator('[data-company-set-picker]');

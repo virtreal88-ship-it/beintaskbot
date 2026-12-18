@@ -432,7 +432,10 @@
       }
     }finally{
       if(ctx.listRequest===request)ctx.listRequest=null;
-      ctx.loading=false;draw(ctx);scheduleList(ctx,ctx.queue===queue&&ctx.companyAge===age&&ctx.unreadOnly===unread?listInterval:0);
+      ctx.loading=false;draw(ctx);
+      const renewDelay=ctx.staff&&ctx.listGrantedUntil>Date.now()
+        ?Math.max(500,Math.min(listInterval,ctx.listGrantedUntil-Date.now()-7500)):listInterval;
+      scheduleList(ctx,ctx.queue===queue&&ctx.companyAge===age&&ctx.unreadOnly===unread?renewDelay:0);
     }
   }
   function openDialogPanel(panel) {
@@ -1602,8 +1605,13 @@
       }
     } finally {
       view.pending=false; view.workButton.disabled=!!view.mutating; view.pilotButton.disabled=!!(view.mutating||view.pilotAttempted); updateReplyButton(view);
-      if(chat===view&&!view.abort.signal.aborted)
-        scheduleHistory(view,view.moreAfter&&view.burst<3?100:10000);
+        if(chat===view&&!view.abort.signal.aborted){
+          // Refresh against the current grant's deadline. A slow read must
+          // not consume nearly all the time before the next renewal starts.
+          const delay=view.grantedUntil>Date.now()
+            ?Math.max(500,Math.min(10000,view.grantedUntil-Date.now()-7500)):10000;
+          scheduleHistory(view,view.moreAfter&&view.burst<3?100:delay);
+        }
     }
   }
   function mount(member,source,search,options={}) {

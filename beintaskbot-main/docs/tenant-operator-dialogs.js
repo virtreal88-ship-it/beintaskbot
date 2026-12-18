@@ -3948,6 +3948,7 @@
     return false;
   }
 
+  const timelineEventPaints=new WeakMap();
   function placeOperatorEvents(chat,page){
     retainAiActivity(page,page);
     retainMoizvonki(page,page);delete page.moizvonki_calls;
@@ -3984,12 +3985,15 @@
     if(!Number.isFinite(omission))omitted?.remove();
     const messages=[...chat.children].filter(node=>node.dataset.messageId);
     const pending=chat.querySelector('[data-pending-text-send],[data-tiktok-pending]');
+    const placements=[];
     if(!messages.length)for(const child of [...chat.childNodes])if(child.nodeType===3&&child.textContent.trim()===t('emptyHistory'))child.remove();
     for(const event of events){
       const at=timelineStamp(event.at);
       const node=existing.get(event.id)||document.createElement('div');
       if(!node.isConnected){node.className='operator-timeline-event';node.dataset.operatorTimelineEvent=event.id;node.setAttribute('role','note');node.append(document.createElement('span'),document.createElement('time'));}
       const name=typeof event.employee_name==='string'?event.employee_name.trim():'';
+      const fingerprint=JSON.stringify([event,i18n.language,page.showOperatorEventActors]);
+      if(timelineEventPaints.get(node)!==fingerprint){
       const reminderLabel=({ru:'Напоминание',az:'Xatırlatma',en:'Reminder'})[i18n.language]||'Reminder';
       const statusLabel={
         reopen:{ru:'Диалог открыт повторно',az:'Dialoq yenidən açıldı',en:'Dialog reopened'},
@@ -4012,9 +4016,22 @@
         statusLabel?(statusLabel[i18n.language]||statusLabel.en)+(event.kind==='case_created'&&/^support-case:[0-9a-f-]{36}$/i.test(event.id)?' #'+event.id.slice(13,21).toUpperCase():'')+(page.showOperatorEventActors&&name?' · '+name:''):
         event.kind.endsWith('_group')?[groupWorkText(event.kind),name].filter(Boolean).join(' · '):
         name?[name,text[event.kind]].join(' · '):text[event.kind+'Unknown'];
-      node.lastElementChild.dateTime=event.at;node.lastElementChild.title=i18n.date(event.at);node.lastElementChild.textContent=messageClock(event.at);existing.set(event.id,node);
+      node.lastElementChild.dateTime=event.at;node.lastElementChild.title=i18n.date(event.at);node.lastElementChild.textContent=messageClock(event.at);
+      timelineEventPaints.set(node,fingerprint);
+      }
+      existing.set(event.id,node);
       const next=messages.find(message=>messageTimes.get(message.dataset.messageId)>at);
-      if(next||pending)(next||pending).before(node);else chat.append(node);
+      placements.push([node,next||pending||null]);
+    }
+    // Work backwards from each message anchor. Already placed nodes, including
+    // playing call recordings, must remain attached across history refreshes.
+    const anchors=new Map();
+    for(let i=placements.length-1;i>=0;i--){
+      const [node,target]=placements[i],anchor=anchors.get(target)||target;
+      let next=node.nextElementSibling;
+      while(next?.hasAttribute('data-message-day')||next?.hasAttribute('data-operator-timeline-omissions'))next=next.nextElementSibling;
+      if(node.parentElement!==chat||next!==anchor){if(anchor)anchor.before(node);else chat.append(node);}
+      anchors.set(target,node);
     }
     if(Number.isFinite(omission)){
       if(!omitted){omitted=document.createElement('div');omitted.className='operator-timeline-event';omitted.dataset.operatorTimelineOmissions='true';omitted.setAttribute('role','note');}
@@ -4022,7 +4039,9 @@
       const nextEvent=events.find(event=>timelineStamp(event.at)>=omission);
       const nextMessage=messages.find(message=>messageTimes.get(message.dataset.messageId)>=omission);
       const next=nextEvent&&(!nextMessage||timelineStamp(nextEvent.at)<messageTimes.get(nextMessage.dataset.messageId))?existing.get(nextEvent.id):nextMessage;
-      if(next)next.before(omitted);else chat.append(omitted);
+      let following=omitted.nextElementSibling;
+      while(following?.hasAttribute('data-message-day'))following=following.nextElementSibling;
+      if(omitted.parentElement!==chat||following!==(next||null)){if(next)next.before(omitted);else chat.append(omitted);}
     }
     syncMessageDays(chat);
     return true;
@@ -4238,8 +4257,6 @@
   function renderComposerSourcePicker(){
     const slot=$('operatorComposerSource');if(!slot)return;
     const entryActions=$('operatorAcceptAction'),activeActions=$('operatorActiveLifecycleActions');
-    entryActions.querySelector('[data-group-return]')?.remove();
-    activeActions.querySelector('[data-operator-lifecycle="leave_group"]')?.remove();
     const composer=slot.closest('.operator-composer');
     const switching=groupReplySwitch?.epoch===epoch&&groupReplySwitch.conversation===currentDialog?.conversation_id;
     if(composer){
@@ -4248,7 +4265,12 @@
       else composer.removeAttribute('aria-busy');
     }
     const mergeRoutes=historyMergeReadRoutes(currentDialog).length?[]:historyMergeActionRoutes(currentDialog);
-    if(mergeRoutes.length){renderHistoryMergePicker(slot,currentDialog,mergeRoutes);return;}
+    if(mergeRoutes.length){
+      slot._groupPickerSignature=null;
+      entryActions.querySelector('[data-group-return]')?.remove();
+      activeActions.querySelector('[data-operator-lifecycle="leave_group"]')?.remove();
+      renderHistoryMergePicker(slot,currentDialog,mergeRoutes);return;
+    }
     delete slot.dataset.mergeActionScope;
     const group=rows.find(row=>row.group_sources?.some(source=>sameDialog(source,currentDialog)));
     const work=currentDialog?.lifecycle?.group_work;
@@ -4263,6 +4285,14 @@
       if(work.can_join&&!sources.some(source=>sameDialog(source,currentDialog)))sources.push(currentDialog);
     }
     const currentAvailable=sources.some(source=>sameDialog(source,currentDialog));
+    const signature=JSON.stringify([dialogKey(currentDialog),i18n.language,!!alternatives.length,currentAvailable,switching,
+      work?.id,work?.role,work?.left,work?.can_join,work?.can_leave,work?.colleagues?.length,
+      sources.map(source=>[dialogKey(source),source.channel_name,source.number,source.lifecycle?.group_work?.number])]);
+    slot._groupSources=sources;
+    if(slot._groupPickerSignature===signature)return;
+    slot._groupPickerSignature=signature;
+    entryActions.querySelector('[data-group-return]')?.remove();
+    activeActions.querySelector('[data-operator-lifecycle="leave_group"]')?.remove();
     slot.replaceChildren();slot.hidden=!sources.length||(sources.length<2&&currentAvailable);
     if(work?.role||work?.can_join){
       slot.hidden=false;
@@ -4293,7 +4323,11 @@
       button.onclick=async()=>{
         if(!sameDialog(original,currentDialog)||button.disabled)return;
         button.disabled=true;
-        if(!await openDialog(source,false,'',{keepGroupSource:true}))return;
+        const fresh=slot._groupSources.find(candidate=>sameDialog(candidate,source));
+        if(!fresh||!await openDialog(fresh,false,'',{keepGroupSource:true})){
+          if(button.isConnected)button.disabled=false;
+          return;
+        }
         const action=$('operatorConversationContent')?.querySelector('[data-operator-lifecycle="join_group"]');
         if(action&&sameDialog(source,currentDialog)&&currentDialog.lifecycle?.group_work?.can_join)
           await lifecycleAction(currentDialog,'join_group',action);
@@ -4313,7 +4347,7 @@
     const original=currentDialog;
     select.onchange=()=>{
       if(!sameDialog(original,currentDialog))return;
-      const candidate=sources[Number(select.value)];
+      const candidate=slot._groupSources[Number(select.value)];
       if(alternatives.length){
         const target=currentDialog.lifecycle?.group_work?.reply_sources?.find(source=>sameDialog(source,candidate));
         if(target&&!sameDialog(target,currentDialog))void switchGroupReplySource(currentDialog,target);
@@ -4322,10 +4356,12 @@
       }
       const available=work&&currentDialog.lifecycle?.group_work?.sources;
       const fresh=(available||rows.flatMap(row=>row.group_sources||[row])).find(source=>candidate&&sameDialog(source,candidate));
-      if(!fresh||fresh.channel_active===false){renderComposerSourcePicker();return;}
+      if(!fresh||fresh.channel_active===false){slot._groupPickerSignature=null;renderComposerSourcePicker();return;}
       if(sameDialog(fresh,currentDialog))return;
       select.disabled=true;
-      void openDialog(fresh,false,'',{userOpened:true,keepGroupSource:true});
+      void openDialog(fresh,false,'',{userOpened:true,keepGroupSource:true}).finally(()=>{
+        if(select.isConnected){select.disabled=false;select.value=String(slot._groupSources.findIndex(source=>sameDialog(source,currentDialog)));}
+      });
     };
     label.append(select);slot.append(label);
   }
@@ -6387,14 +6423,20 @@
   }
   // Keep the mounted editor/media subtree for a refreshed snapshot of the
   // same route and permissions. Mutate the page object captured by handlers.
-  const dialogRenderScope=route=>JSON.stringify([route?.shared_reminder?.can_schedule===true,Object.entries(route||{}).filter(([key])=>!(key==='customer_name'&&isDirectConnectDialog(route))&&!(key==='can_resume_dialog_ai'&&route.provider==='connect'&&route.lifecycle_enabled)&&!['unread_count','last_message_id','last_message_direction','last_message_type','last_message_text','last_message_preview','last_message_at','company_binding','dialog_company_name','shared_reminder','group_work_revision'].includes(key)).map(([key,value])=>{
+  function canonicalDialogScope(value){
+    if(Array.isArray(value))return value.map(canonicalDialogScope);
+    if(value&&typeof value==='object')return Object.fromEntries(Object.keys(value).sort().map(key=>[key,canonicalDialogScope(value[key])]));
+    return value;
+  }
+  const dialogRenderScope=route=>JSON.stringify(canonicalDialogScope([route?.shared_reminder?.can_schedule===true,Object.entries(route||{}).filter(([key])=>!(key==='customer_name'&&isDirectConnectDialog(route))&&!(key==='can_resume_dialog_ai'&&route.provider==='connect'&&route.lifecycle_enabled)&&!['unread_count','last_message_id','last_message_direction','last_message_type','last_message_text','last_message_preview','last_message_at','company_binding','dialog_company_name','shared_reminder','group_work_revision','group_active_operator_details'].includes(key)).map(([key,value])=>{
+    if(key==='group_active_operators')return [key,Array.isArray(value)&&value.some(Boolean)];
     if(key!=='lifecycle'||!value)return [key,value];
     // A new incoming message advances both counters without changing the
     // mounted controls. Keep episode, operator and every action permission in
     // the scope; only the presence of an inbound affects the Accept control.
     const {accepted_by_name,company_completion,transfer_targets,revision,last_inbound_id,...lifecycle}=value;
     return [key,!!last_inbound_id,Object.entries(lifecycle).sort(([a],[b])=>a.localeCompare(b))];
-  }).sort(([a],[b])=>a.localeCompare(b))]);
+    }).sort(([a],[b])=>a.localeCompare(b))]));
   function updateDialogueAcceptor(route,card=$('operatorClientCard')){
     if(card?.dataset.scope!==contextKey('client-card',route))return;
     const groupOperators=$('operatorCompanyPanel')?.querySelector('[data-group-active-operator-names]');
