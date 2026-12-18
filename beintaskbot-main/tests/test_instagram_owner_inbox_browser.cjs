@@ -295,6 +295,14 @@ const row={id:'300',title:'Example Customer',username:'sample',pending:1,preview
         await page.waitForFunction(()=>!document.querySelector('#operatorConversationContent textarea').readOnly);
         assert.equal(writes.length,1);assert.equal(writes[0].reply_to,'1');
         assert.equal(receiptChecks.at(-1),writes[0].request);
+        await text.evaluate(editor=>{editor.focus();editor.setSelectionRange(2,5);window.stableIGEditor=editor;
+          window.stableIGClose=document.querySelector('[data-operator-lifecycle="close"]');});
+        work.revision++;work.last_incoming='fresh-follow-up';
+        messages.push({id:'fresh-follow-up',body:'Synthetic incoming during typing',kind:'text',direction:'incoming',ts:row.updated+500_000});
+        await reopen();
+        await content.getByText('Synthetic incoming during typing',{exact:true}).waitFor();
+        assert(await text.evaluate(editor=>editor===stableIGEditor&&editor===document.activeElement&&editor.selectionStart===2&&editor.selectionEnd===5&&
+          document.querySelector('[data-operator-lifecycle="close"]')===stableIGClose),'new incoming preserves the mounted editor and unchanged close action');
         await action('dismiss').click();await page.waitForFunction(()=>document.querySelector('[data-operator-lifecycle="dismiss"]')?.getAttribute('aria-pressed')==='true');
         await action('close').click();await action('start').waitFor();
         assert(await text.isDisabled());assert(await commentTab.isDisabled());
