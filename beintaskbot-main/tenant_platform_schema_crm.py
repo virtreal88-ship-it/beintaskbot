@@ -32,6 +32,8 @@ def migrate_crm_schema(cur) -> None:
     migrate_board_columns(cur)
     migrate_crm_identity_schema(cur)
     migrate_native_contacts(cur)
+    from tenant_native_final_stages import migrate as migrate_final_stages
+    migrate_final_stages(cur)
     from tenant_moizvonki_calls import migrate as migrate_moizvonki
     migrate_moizvonki(cur)
     migrate_relation_schema(cur)

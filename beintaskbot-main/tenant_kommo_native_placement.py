@@ -210,6 +210,7 @@ def move(tenant, actor, data, *, connection=None, expected_binding=None, same_pi
         cur.execute(f"""SELECT p.name AS pipeline_name,s.name AS stage_name,s.settings->>'color' AS stage_color
             FROM saas_tenant_pipelines p JOIN saas_tenant_pipeline_stages s USING(tenant_id,pipeline_id)
             WHERE p.tenant_id=%s::uuid AND p.pipeline_id=%s AND s.stage_id=%s AND p.active AND {NATIVE_PIPELINE}
+            AND s.system_final_outcome IS NULL
             AND LOWER(TRIM(s.name)) NOT IN ('неразобранное','unsorted')
             AND (%s OR s.settings->'visible' IS DISTINCT FROM 'false'::jsonb) FOR SHARE OF p,s""",
             (tenant,pipeline,stage,profile.get('role')=='owner'))

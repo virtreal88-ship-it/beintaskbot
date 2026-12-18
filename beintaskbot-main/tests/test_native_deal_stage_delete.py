@@ -33,7 +33,8 @@ def rejected(stage, code, **replace):
 
 def test_delete_empty_stage_is_scoped_audited_and_preserves_last(stages):
     result = columns.save(A, 11, command())
-    assert [row['stage_id'] for row in result['stages']] == ['first']
+    assert [row['stage_id'] for row in result['stages'] if not row.get('system_final')]==['first']
+    assert {row['outcome'] for row in result['stages'] if row.get('system_final')}=={'won','lost'}
     assert len(stages.execute("SELECT tenant_id FROM saas_tenant_pipeline_stages WHERE stage_id='empty'")) == 2
     assert stages.execute('''SELECT actor_telegram_id,entity_id,payload FROM saas_tenant_audit_events
         WHERE action='native_deal_stage_deleted' ''') == [
@@ -131,7 +132,8 @@ def test_preview_is_read_only_and_confirmation_moves_to_first_remaining_stage(st
     rejected('empty', 'stage_delete_preview_changed', confirmation_token=plan['confirmation_token'], confirm_move=False)
 
     moved=confirm(plan)
-    assert [row['stage_id'] for row in moved['stages']]==['first','later']
+    assert [row['stage_id'] for row in moved['stages'] if not row.get('system_final')]==['first','later']
+    assert {row['outcome'] for row in moved['stages'] if row.get('system_final')}=={'won','lost'}
     assert native_rows(stages)==[{'id':ident,'stage_id':'first','description':'Keep description'} for ident in (n1,n2)]
     assert native_rows(stages,B)==[{'id':other,'stage_id':'empty','description':'Keep description'}]
     assert len(stages.execute("""SELECT 1 FROM saas_tenant_audit_events

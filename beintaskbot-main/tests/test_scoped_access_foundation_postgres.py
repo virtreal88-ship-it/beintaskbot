@@ -230,3 +230,17 @@ def test_current_profile_preserves_legacy_onboarding_pipeline_fallback(db, monke
             assert policy.pipeline_scope() == [{'pipeline_id': 10, 'status_ids': [100, 200]}]
             assert policy.can_access_deal({'tenant_id': tid(1), 'pipeline_id': 10, 'status_id': 100})
             assert not policy.can_access_deal({'tenant_id': tid(2), 'pipeline_id': 10, 'status_id': 100})
+
+
+def test_workflow_profile_reads_legacy_rows_and_never_projects_protected_finals(db):
+    from tenant_workflow_store import _read_tenant_workflow
+
+    with db() as conn, conn.cursor() as cur:
+        cur.execute("INSERT INTO saas_tenant_pipelines(tenant_id,pipeline_id,name) VALUES(%s,'10','Synthetic')", (tid(1),))
+        cur.execute("""INSERT INTO saas_tenant_pipeline_stages(tenant_id,pipeline_id,stage_id,name,stage_type)
+            VALUES(%s,'10','100','Ordinary won','won')""", (tid(1),))
+        assert [row['stage_id'] for row in _read_tenant_workflow(cur, tid(1))['stages']] == ['100']
+        cur.execute("ALTER TABLE saas_tenant_pipeline_stages ADD COLUMN system_final_outcome text")
+        cur.execute("""INSERT INTO saas_tenant_pipeline_stages(tenant_id,pipeline_id,stage_id,name,stage_type,system_final_outcome)
+            VALUES(%s,'10','101','Protected won','won','won')""", (tid(1),))
+        assert [row['stage_id'] for row in _read_tenant_workflow(cur, tid(1))['stages']] == ['100']

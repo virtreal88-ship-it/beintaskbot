@@ -187,6 +187,9 @@ jobs:
           tests/test_kommo_offline_people_pglite.py
           tests/test_kommo_local_deal_postgres.py
           tests/test_kommo_board_provenance_native_postgres.py
+          tests/test_native_deal_system_finals_postgres.py
+          tests/test_native_final_stage_color_postgres.py
+          tests/test_native_deal_stage_delete.py
           tests/test_crm_import_provenance_postgres.py
           tests/test_crm_import_provenance_fences_postgres.py
           tests/test_tenant_crm_sync.py

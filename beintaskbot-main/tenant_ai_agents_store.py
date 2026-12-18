@@ -365,7 +365,7 @@ def configuration_options(profile):
                     FROM saas_tenant_pipelines WHERE tenant_id=%s::uuid AND active=TRUE
                     ORDER BY name,pipeline_id''', (tenant,))
                 pipelines=[dict(r) for r in cur.fetchall()]
-                cur.execute("SELECT pipeline_id,stage_id,name FROM saas_tenant_pipeline_stages WHERE tenant_id=%s::uuid ORDER BY pipeline_id,sort_order,stage_id",(tenant,))
+                cur.execute("SELECT pipeline_id,stage_id,name FROM saas_tenant_pipeline_stages WHERE tenant_id=%s::uuid AND system_final_outcome IS NULL ORDER BY pipeline_id,sort_order,stage_id",(tenant,))
                 stages=[dict(r) for r in cur.fetchall()]
                 # Kommo channel machine IDs are discovered from tenant-owned
                 # inbound jobs only.  We never accept a browser-supplied channel.
@@ -582,7 +582,7 @@ def save_agent(profile, data, *, agent_id=None, connection=None):
                 if scope.get('provider') == 'native_stage':
                     cur.execute('''SELECT 1 FROM saas_tenant_pipelines p
                       JOIN saas_tenant_pipeline_stages s USING (tenant_id,pipeline_id)
-                      WHERE p.tenant_id=%s::uuid AND p.pipeline_id=%s AND s.stage_id=%s AND p.active
+                      WHERE p.tenant_id=%s::uuid AND p.pipeline_id=%s AND s.stage_id=%s AND p.active AND s.system_final_outcome IS NULL
                         AND (p.settings->>'provider'='beintaskbot'
                           OR (COALESCE(p.settings->>'provider','')='' AND p.pipeline_id !~ '^[1-9][0-9]*$'))''',
                       (tenant, scope['pipeline_id'], scope['stage_id']))

@@ -26,6 +26,15 @@ def record(cur,tenant,actor,row,previous=None):
                            'stage_before':previous['stage_id'],'pipeline':row['pipeline_id'],'stage':row['stage_id']})
         if 'responsible_id' in previous and previous['responsible_id']!=row['responsible_id']:
             events.append({'kind':'responsible_changed','before':previous['responsible_id'],'after':row['responsible_id']})
+    if 'closure_outcome' in row:
+        outcome=row['closure_outcome']
+        closed=row.get('closed_at')
+        prior=(previous or {}).get('closure_outcome')
+        if outcome or prior:
+            for event in events:
+                if event['kind'] in ('created','stage_changed'):
+                    event.update(closure_outcome=outcome,closure_outcome_before=prior,
+                                 closed_at=closed.isoformat() if closed else None)
     ids=[]
     for data in events:
         event_id=str(uuid4())
@@ -63,7 +72,7 @@ def read(tenant,actor,deal_id,*,before=None):
         if not isinstance(data,dict) or data.get('kind') not in KINDS:
             continue
         event={'id':row['id'],'at':row['created_at'].isoformat(),'kind':data['kind']}
-        for field in ('pipeline','stage','pipeline_before','stage_before'):
+        for field in ('pipeline','stage','pipeline_before','stage_before','closure_outcome','closure_outcome_before','closed_at'):
             if isinstance(data.get(field),str):
                 event[field]=data[field]
         # A deal read is not permission to enumerate old staff identities.

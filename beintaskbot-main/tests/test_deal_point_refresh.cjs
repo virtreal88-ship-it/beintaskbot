@@ -12,7 +12,7 @@ const cx={URLSearchParams,state:{deals:kommo},dealFeeds:{native:[b,a],kommo},dea
   dealDenied:{},dealWarnings:{},dealActive:'all',dealPipeline:'all',dealPrefSerial:1,nativeDealPipeline:'p1',
   dealKommoPipeline:'p1',nativeDealQuery:'Əli',dealQuery:'Əli',nativeDealsOffset:50,
   dealsBusy:false,dealOffset:100,dealTotal:300,dealsReadSerial:0,dealsFlights:new Map(),
-  nativeDealsBusy:false,nativeDealsSerial:0,dealAllowed:true,dealFeedScope:()=>({...tenant}),
+  nativeDealsBusy:false,nativeDealsSerial:0,nativeDealOutcome:'open',nativeLoadedOutcome:'open',dealAllowed:true,dealFeedScope:()=>({...tenant}),
   dealFeedCurrent:s=>Object.keys(tenant).every(key=>tenant[key]===s[key]),
   dealFeedAllowed:()=>cx.dealAllowed,showsDealSource:s=>filters.source==='all'||s===filters.source,
   dealSearchValue:()=>filters.query,selectedNativePipeline:()=>filters.pipeline,selectedKommoPipeline:()=>filters.pipeline,
@@ -28,7 +28,7 @@ const expected={expected_tenant_id:'tenant-a',expected_user_id:'21',board_row:'1
 (async()=>{
   const old=refresh('native','a'),recent=refresh('native','a');
   assert.equal(requests.length,2);
-  for(const req of requests)check(req,'/api/platform/crm/native/deals/a',{...expected,pipeline_id:'p1'});
+  for(const req of requests)check(req,'/api/platform/crm/native/deals/a',{...expected,pipeline_id:'p1',outcome:'open'});
   requests[1].resolve({deal:{...a,title:'Newer',updated_at:'2026-12-03T12:00:00Z'}});
   await recent; requests[0].resolve({deal:{...a,title:'Older'}});
   await old;

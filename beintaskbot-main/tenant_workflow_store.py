@@ -21,9 +21,13 @@ def _read_tenant_workflow(cur, tenant_id: str) -> dict:
                 ORDER BY name, pipeline_id
             """, (str(tenant_id),))
     pipelines = cur.fetchall()
+    # The locked access-profile read must also work against the identity-only
+    # schema during a rolling upgrade. A missing key is legacy/ordinary, while
+    # any stored system outcome stays outside the workflow permission projection.
     cur.execute("""
                 SELECT pipeline_id, stage_id, name, sort_order, stage_type, settings
-                FROM saas_tenant_pipeline_stages WHERE tenant_id=%s::uuid
+                FROM saas_tenant_pipeline_stages AS stage
+                WHERE tenant_id=%s::uuid AND to_jsonb(stage)->>'system_final_outcome' IS NULL
                 ORDER BY pipeline_id, sort_order, name
             """, (str(tenant_id),))
     stages = cur.fetchall()
@@ -363,6 +367,11 @@ def save_tenant_workflow_config(*, tenant_id: str, owner_id: int,
                 pid = str(item.get("pipeline_id") or "").strip()[:120]
                 sid = str(item.get("stage_id") or "").strip()[:120]
                 if not pid or not sid: continue
+                cur.execute("""SELECT 1 FROM saas_tenant_pipeline_stages
+                    WHERE tenant_id=%s::uuid AND pipeline_id=%s AND stage_id=%s
+                    AND system_final_outcome IS NOT NULL""", (str(tenant_id),pid,sid))
+                if cur.fetchone():
+                    raise TenantPlatformError('system_final_stage')
                 cur.execute("""
                     INSERT INTO saas_tenant_pipeline_stages (tenant_id,pipeline_id,stage_id,name,sort_order,stage_type,settings)
                     VALUES (%s::uuid,%s,%s,%s,%s,%s,%s::jsonb)

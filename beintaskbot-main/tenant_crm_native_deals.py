@@ -75,7 +75,7 @@ def _related(cur, tenant_id, values, *, profile=None, previous=None, from_dialog
 def create_deal(tenant_id, title, pipeline_id, stage_id, *, contact_id=None, responsible_id=None,
                 channel_id=None, conversation_id='', description='', deal_id=None, actor_id=None,
                 dialog_phone=None, operator_company=None, operator_profile=None, source_task_id=None,
-                sales_task_version=None, sales_route_proof=None, connection=None, standard_form=False):
+                sales_task_version=None, sales_route_proof=None, connection=None, standard_form=False, allow_system_terminal=False):
     from_dialog = dialog_phone is not None
     if from_dialog and not isinstance(dialog_phone, str):
         raise ValueError('invalid dialog phone')
@@ -157,7 +157,7 @@ def create_deal(tenant_id, title, pipeline_id, stage_id, *, contact_id=None, res
                 if default_title:
                     fields=((str(contact.get('display_name') or '').strip()[:240] or fields[0]),*fields[1:])
             if fields[5]:
-                cur.execute("""SELECT id,title,pipeline_id,stage_id,contact_id,responsible_id,channel_id,conversation_id,description,created_at,updated_at,dialog_phone
+                cur.execute("""SELECT id,title,pipeline_id,stage_id,contact_id,responsible_id,channel_id,conversation_id,description,created_at,updated_at,dialog_phone,closure_outcome,closed_at
                     FROM saas_crm_native_deals WHERE tenant_id=%s::uuid AND channel_id=%s::uuid
                     AND conversation_id=%s AND archived_at IS NULL FOR UPDATE""", (tenant_id,fields[5],fields[6]))
                 existing=cur.fetchone()
@@ -175,20 +175,24 @@ def create_deal(tenant_id, title, pipeline_id, stage_id, *, contact_id=None, res
                         raise ValueError('deal id conflict')
                     if company:
                         save_created_binding(cur, company, ident, created=False)
-                    sync = queue_edit(cur, tenant_id, actor_id, profile, 'deal', existing, None, action='create')
+                    sync = queue_edit(cur, tenant_id, actor_id, profile, 'deal', existing,None,action='create',
+                                      local_only=bool(existing.get('closure_outcome')))
                     if sync is not None: existing = {**existing, 'sync': sync}
                     conn.commit()
                     return existing
+            if allow_system_terminal and actor_id is not None and not source_task_id and not from_dialog:
+                from tenant_native_final_stages import authorize
+                authorize(cur,tenant_id,ident,fields[1],fields[2])
             cur.execute("""INSERT INTO saas_crm_native_deals
                 (id,tenant_id,title,pipeline_id,stage_id,contact_id,responsible_id,channel_id,conversation_id,description,access_responsible_id,dialog_phone,company_id)
                 VALUES (%s::uuid,%s::uuid,%s,%s,%s,%s::uuid,%s,%s::uuid,%s,%s,%s,%s,%s::uuid)
                 ON CONFLICT (id) DO NOTHING
-                RETURNING id,title,pipeline_id,stage_id,contact_id,responsible_id,channel_id,conversation_id,description,created_at,updated_at,dialog_phone""",
+                RETURNING id,title,pipeline_id,stage_id,contact_id,responsible_id,channel_id,conversation_id,description,created_at,updated_at,dialog_phone,closure_outcome,closed_at""",
                 (ident,tenant_id,*fields,actor_id,dialog_phone,task_company))
             row = cur.fetchone()
             created = row is not None
             if row is None:
-                cur.execute("SELECT id,title,pipeline_id,stage_id,contact_id,responsible_id,channel_id,conversation_id,description,created_at,updated_at,dialog_phone FROM saas_crm_native_deals WHERE tenant_id=%s::uuid AND id=%s::uuid AND archived_at IS NULL", (tenant_id, ident))
+                cur.execute("SELECT id,title,pipeline_id,stage_id,contact_id,responsible_id,channel_id,conversation_id,description,created_at,updated_at,dialog_phone,closure_outcome,closed_at FROM saas_crm_native_deals WHERE tenant_id=%s::uuid AND id=%s::uuid AND archived_at IS NULL", (tenant_id, ident))
                 row = cur.fetchone()
                 if profile is not None:
                     row = locked_resource(cur, profile, 'deals', 'create', 'saas_crm_native_deals', tenant_id, ident)
@@ -219,11 +223,11 @@ def create_deal(tenant_id, title, pipeline_id, stage_id, *, contact_id=None, res
                       WHERE tenant_id=%s::uuid AND id=%s::uuid""",
                       (ident,sales_keys['contact'] if sales_keys is not None else None,tenant_id,source_task_id))
                     audit(cur,tenant_id,actor_id,source_task_id,'task_deal_created',{'deal_id':ident})
-            else:
+            elif not row.get('closure_outcome'):
                 from tenant_crm_native_tasks import maybe_create_stage_task
                 maybe_create_stage_task(cur,tenant_id,row,event_key='deal-created:'+str(row['id']))
             sync = queue_edit(cur, tenant_id, actor_id, profile, 'deal', row, None, action='create',
-                              local_only=local_initial_selection)
+                              local_only=local_initial_selection or bool(row.get('closure_outcome')))
             if sync is not None: row = {**row, 'sync': sync}
         conn.commit()
     return public_row(row)
@@ -273,7 +277,7 @@ def read_deal(cur, tenant_id, deal_id, *, actor_id=None):
         d.client_name_override,d.client_phone_override,
         d.company_id,co.name AS company_name,co.phone AS company_phone,co.email AS company_email,
         d.responsible_id,m.display_name AS responsible_name,creator.actor_telegram_id AS created_by,author.display_name AS created_by_name,
-        d.channel_id,d.conversation_id,d.description,d.budget,d.created_at,d.updated_at, priority.companies AS new_companies {columns}
+        d.channel_id,d.conversation_id,d.description,d.budget,d.created_at,d.updated_at,d.closure_outcome,d.closed_at,priority.companies AS new_companies {columns}
         FROM saas_crm_native_deals d LEFT JOIN saas_crm_native_contacts c
           ON c.tenant_id=d.tenant_id AND c.id=d.contact_id
         LEFT JOIN saas_crm_native_companies co ON co.tenant_id=d.tenant_id AND co.id=d.company_id
@@ -331,12 +335,17 @@ def new_company_badges_for_deals(cur, profile, ids):
     return {row['id']: row['companies'] for row in cur.fetchall()}
 
 
-def list_deals(tenant_id, search='', limit=50, *, actor_id=None, offset=0, pipeline_id=None, deal_id=None):
+def list_deals(tenant_id, search='', limit=50, *, actor_id=None, offset=0, pipeline_id=None, deal_id=None, outcome='all'):
     from tenant_crm_queries import search_predicate
     predicate, terms = search_predicate(search, ('d.title','d.client_name_override','d.client_phone_override','c.display_name','co.name','c.phone','co.phone','d.dialog_phone','d.stage_id','stage.name'),
                                         ('d.client_phone_override','c.phone','co.phone','d.dialog_phone')) if search else ('TRUE', [])
     pipeline_filter, pipeline_params = ('d.pipeline_id=%s', [pipeline_id]) if pipeline_id is not None else ('TRUE', [])
     deal_filter, deal_params = ('d.id=%s::uuid', [deal_id]) if deal_id is not None else ('TRUE', [])
+    from tenant_native_final_stages import OUTCOMES
+    if outcome not in OUTCOMES:
+        raise ValueError('invalid outcome')
+    age_filter, outcome_params = ('TRUE', []) if outcome=='all' else (
+        ('d.closure_outcome IS NULL', []) if outcome=='open' else ('d.closure_outcome=%s', [outcome]))
     with _connect() as conn:
         _ensure_schema(conn)
         with conn.cursor() as cur:
@@ -352,16 +361,16 @@ def list_deals(tenant_id, search='', limit=50, *, actor_id=None, offset=0, pipel
             order = priority_order(profile, 'deals', 'priority.companies')
             cur.execute(f"""SELECT d.id,d.title,d.pipeline_id,d.stage_id,d.contact_id,c.display_name AS contact_name,c.phone AS contact_phone,
                 d.client_name_override,d.client_phone_override,
-                d.company_id,co.name AS company_name,d.responsible_id,d.channel_id,d.conversation_id,d.updated_at, priority.companies AS new_companies {columns}
+                d.company_id,co.name AS company_name,d.responsible_id,d.channel_id,d.conversation_id,d.updated_at,d.closure_outcome,d.closed_at, priority.companies AS new_companies {columns}
                 FROM saas_crm_native_deals d
                 LEFT JOIN saas_crm_native_contacts c ON c.tenant_id=d.tenant_id AND c.id=d.contact_id AND c.archived_at IS NULL AND ({contact_scope})
                 LEFT JOIN saas_crm_native_companies co ON co.tenant_id=d.tenant_id AND co.id=d.company_id AND co.archived_at IS NULL AND ({company_scope})
                 LEFT JOIN saas_tenant_pipeline_stages stage ON stage.tenant_id=d.tenant_id
                   AND stage.pipeline_id=d.pipeline_id AND stage.stage_id=d.stage_id
                 {badge} WHERE d.tenant_id=%s::uuid AND d.archived_at IS NULL AND ({where})
-                AND {predicate} AND {pipeline_filter} AND {deal_filter}
+                AND {predicate} AND {pipeline_filter} AND {deal_filter} AND {age_filter}
                 ORDER BY {order} d.updated_at DESC,d.id LIMIT %s OFFSET %s""",
-                [*action_params, *contact_params, *company_params, *badge_args, tenant_id, *params, *terms, *pipeline_params, *deal_params, max(1, min(int(limit), 100)), offset])
+                [*action_params, *contact_params, *company_params, *badge_args, tenant_id, *params, *terms, *pipeline_params, *deal_params, *outcome_params, max(1, min(int(limit), 100)), offset])
             rows=[public_deal(row,profile) for row in cur.fetchall()]
             if not profile:
                 return rows
@@ -371,8 +380,10 @@ def list_deals(tenant_id, search='', limit=50, *, actor_id=None, offset=0, pipel
 
 def workflow_options(cur, tenant_id, profile, *, internal_only=False):
     """Canonical stage visibility without disclosing CRM contacts or the roster."""
-    cur.execute("""SELECT p.pipeline_id,p.name AS pipeline_name,s.stage_id,s.name AS stage_name,s.sort_order,
-               s.settings->>'color' AS color,
+    cur.execute("""SELECT p.pipeline_id,p.name AS pipeline_name,s.stage_id,s.name AS stage_name,
+               CASE s.system_final_outcome WHEN 'won' THEN 1000000000 WHEN 'lost' THEN 1000000001
+                   ELSE s.sort_order END AS sort_order,
+               s.settings->>'color' AS color,s.system_final_outcome,
                p.settings->>'staff_editor_telegram_id' AS staff_pipeline_creator,
                (p.settings->>'provider'='beintaskbot'
                 OR (COALESCE(p.settings->>'provider','')='' AND p.pipeline_id !~ '^[1-9][0-9]*$')) AS is_internal_stage,
@@ -388,7 +399,8 @@ def workflow_options(cur, tenant_id, profile, *, internal_only=False):
                             AND i.provider IN ('kommo','kommo_manual'))))
              OR EXISTS(SELECT 1 FROM saas_tenant_integrations i WHERE i.tenant_id=p.tenant_id
                        AND i.provider IN ('kommo','kommo_manual') AND i.status='connected'))
-        ORDER BY p.name,p.pipeline_id,s.sort_order,s.name,s.stage_id""",(bool(profile and profile.get('role') == 'owner'), tenant_id))
+        ORDER BY p.name,p.pipeline_id,(s.system_final_outcome IS NOT NULL),sort_order,s.name,s.stage_id""",(bool(profile and profile.get('role') == 'owner'), tenant_id))
+    from tenant_native_final_stages import stage_metadata
     from tenant_kommo_native_placement import can_target_internal_pipeline
     from tenant_board_columns import (can_see_staff_created_pipeline, staff_pipeline_create_allowed, staff_pipeline_edit_allowed,
                                       staff_stage_layout_allowed)
@@ -396,17 +408,22 @@ def workflow_options(cur, tenant_id, profile, *, internal_only=False):
     workflows=[]
     for row in cur.fetchall():
         internal=row.pop('is_internal_stage'); visible=row.pop('placement_visible')
-        allowed=internal and (row['can_manage_columns'] or visible) and can_target_internal_pipeline(profile,row['pipeline_id'])
+        row.update(stage_metadata(row.pop('system_final_outcome', None), row['stage_name']))
+        allowed=internal and not row.get('system_final') and (row['can_manage_columns'] or visible) and can_target_internal_pipeline(profile,row['pipeline_id'])
         creator = row.pop('staff_pipeline_creator')
-        if internal_only and (not internal or not visible):
+        # The A01 create-only catalog has no explicit close/reopen affordance.
+        if internal_only and (not internal or not visible or row.get('system_final')):
             continue
         if internal and not can_see_staff_created_pipeline(profile, row['pipeline_id'], creator):
             continue
         edit_pipeline = internal and staff_pipeline_edit_allowed(profile, row['pipeline_id'], creator)
         layout_grant = edit_pipeline if staff_editor else staff_stage_layout_allowed(profile, row['pipeline_id'])
-        edit_layout = internal and visible and row['stage_name'].strip().casefold() not in ('неразобранное', 'unsorted') and layout_grant
+        edit_layout = internal and not row.get('system_final') and visible and row['stage_name'].strip().casefold() not in ('неразобранное', 'unsorted') and layout_grant
         workflows.append({**row,'can_place_kommo':bool(allowed),'can_edit_stage_layout':bool(edit_layout),
-                          'can_edit_native_pipeline':bool(edit_pipeline)})
+                          'can_edit_native_pipeline':bool(edit_pipeline),
+                          **({'can_rename_stage': bool(internal and (row['can_manage_columns'] or (visible and layout_grant))),
+                              'can_color_stage': bool(internal and (row['can_manage_columns'] or (visible and edit_pipeline)))}
+                             if row.get('system_final') else {})})
     return workflows,staff_editor
 
 
@@ -475,7 +492,7 @@ def normalize_budget(value):
 
 def update_deal(tenant_id, deal_id, title, pipeline_id, stage_id, *, contact_id=None, responsible_id=None,
                 channel_id=None, conversation_id='', description='', actor_id=None, connection=None,
-                client_name_override=None, client_phone_override=None, budget=None):
+                client_name_override=None, client_phone_override=None, budget=None, allow_system_terminal=False, expected_updated_at=None):
     budget = normalize_budget(budget) if budget is not None else None
     client_name_override = _client_override(client_name_override)
     client_phone_override = _client_override(client_phone_override, phone=True)
@@ -497,7 +514,19 @@ def update_deal(tenant_id, deal_id, title, pipeline_id, stage_id, *, contact_id=
                 previous = locked_resource(cur, profile, 'deals', 'update', 'saas_crm_native_deals', tenant_id, ident)
                 if not previous:
                     return None
+                if expected_updated_at is not None:
+                    _check_deal_revision(previous, _deal_revision(expected_updated_at))
                 _related(cur, tenant_id, fields, profile=profile, previous=previous)
+                if (previous['pipeline_id'], previous['stage_id']) != (fields[1], fields[2]):
+                    cur.execute('''SELECT system_final_outcome FROM saas_tenant_pipeline_stages
+                        WHERE tenant_id=%s::uuid AND pipeline_id=%s AND stage_id=%s''',
+                        (tenant_id, fields[1], fields[2]))
+                    target = cur.fetchone()
+                    if (previous.get('closure_outcome') or (target and target['system_final_outcome'])):
+                        if not allow_system_terminal:
+                            raise CRMAccessError('explicit_terminal_update_required', 409)
+                        if expected_updated_at is None:
+                            raise CRMAccessError('deal_changed', 409)
             else:
                 _related(cur, tenant_id, fields)
                 cur.execute("SELECT pipeline_id,stage_id,responsible_id FROM saas_crm_native_deals WHERE tenant_id=%s::uuid AND id=%s::uuid AND archived_at IS NULL FOR UPDATE",(tenant_id,ident))
@@ -512,25 +541,31 @@ def update_deal(tenant_id, deal_id, title, pipeline_id, stage_id, *, contact_id=
                          previous.get('conversation_id') or '', previous.get('description') or '') == fields):
                 row = {key:previous[key] for key in ('id','title','pipeline_id','stage_id','contact_id',
                     'responsible_id','channel_id','conversation_id','description','created_at','updated_at')}
-                row['sync'] = queue_edit(cur, tenant_id, actor_id, profile, 'deal', row, previous)
+                row.update({field:previous.get(field) for field in ('closure_outcome','closed_at')})
+                row['sync'] = queue_edit(cur,tenant_id,actor_id,profile,'deal',row,previous,
+                                    **({'local_only':True} if row.get('closure_outcome') else {}))
                 conn.commit()
                 return row
+            if allow_system_terminal and actor_id is not None:
+                from tenant_native_final_stages import authorize
+                authorize(cur,tenant_id,ident,fields[1],fields[2])
             stamp_sql = 'clock_timestamp()' if managed(profile, 'deal') else 'now()'
             cur.execute(f"""UPDATE saas_crm_native_deals SET title=%s,pipeline_id=%s,stage_id=%s,contact_id=%s::uuid,
                 responsible_id=%s,channel_id=%s::uuid,conversation_id=%s,description=%s,client_name_override=COALESCE(%s,client_name_override),
                 client_phone_override=COALESCE(%s,client_phone_override),budget=COALESCE(%s,budget),updated_at={stamp_sql}
                 WHERE tenant_id=%s::uuid AND id=%s::uuid AND archived_at IS NULL
-                RETURNING id,title,pipeline_id,stage_id,contact_id,responsible_id,channel_id,conversation_id,description,created_at,updated_at,budget""",
+                RETURNING id,title,pipeline_id,stage_id,contact_id,responsible_id,channel_id,conversation_id,description,created_at,updated_at,budget,closure_outcome,closed_at""",
                 (*fields[:3], fields[3],fields[4],fields[5],fields[6],fields[7],client_name_override,client_phone_override,budget,tenant_id,ident))
             row=cur.fetchone()
-            if row and previous and str(previous['stage_id']) != str(row['stage_id']):
+            if row and previous and not row.get('closure_outcome') and str(previous['stage_id']) != str(row['stage_id']):
                 from tenant_crm_native_tasks import maybe_create_stage_task
                 stamp=row['updated_at'].isoformat() if row.get('updated_at') else str(uuid.uuid4())
                 maybe_create_stage_task(cur,tenant_id,row,event_key=f"stage-entered:{row['id']}:{previous['stage_id']}:{row['stage_id']}:{stamp}")
             if row:
                 from tenant_sales_deal_events import record
                 if previous:record(cur,tenant_id,actor_id,row,previous)
-                sync = queue_edit(cur, tenant_id, actor_id, profile, 'deal', row, previous)
+                sync = queue_edit(cur, tenant_id, actor_id, profile, 'deal', row, previous,
+                                  **({'local_only':True} if row.get('closure_outcome') or previous.get('closure_outcome') else {}))
                 if sync is not None: row = {**row, 'sync': sync}
         conn.commit()
     return row
@@ -591,11 +626,12 @@ def set_deal_stage(tenant_id,deal_id,stage_id):
     with _connect() as conn:
         _ensure_schema(conn)
         with conn.cursor() as cur:
-            cur.execute("SELECT pipeline_id,stage_id FROM saas_crm_native_deals WHERE tenant_id=%s::uuid AND id=%s::uuid AND archived_at IS NULL FOR UPDATE",(tenant_id,ident)); row=cur.fetchone()
+            cur.execute("SELECT pipeline_id,stage_id,closure_outcome,closed_at FROM saas_crm_native_deals WHERE tenant_id=%s::uuid AND id=%s::uuid AND archived_at IS NULL FOR UPDATE",(tenant_id,ident)); row=cur.fetchone()
             if not row:return None
-            cur.execute("SELECT 1 FROM saas_tenant_pipeline_stages s JOIN saas_tenant_pipelines p USING(tenant_id,pipeline_id) WHERE s.tenant_id=%s::uuid AND s.pipeline_id=%s AND s.stage_id=%s AND p.active=TRUE",(tenant_id,row['pipeline_id'],stage))
+            if row.get('closure_outcome'):raise ValueError('system final stage requires explicit deal move')
+            cur.execute("SELECT 1 FROM saas_tenant_pipeline_stages s JOIN saas_tenant_pipelines p USING(tenant_id,pipeline_id) WHERE s.tenant_id=%s::uuid AND s.pipeline_id=%s AND s.stage_id=%s AND p.active=TRUE AND s.system_final_outcome IS NULL",(tenant_id,row['pipeline_id'],stage))
             if not cur.fetchone():raise ValueError('stage outside deal pipeline')
-            cur.execute("UPDATE saas_crm_native_deals SET stage_id=%s,updated_at=now() WHERE tenant_id=%s::uuid AND id=%s::uuid RETURNING id,title,pipeline_id,stage_id,contact_id,responsible_id,company_id,channel_id,conversation_id",(stage,tenant_id,ident)); result=cur.fetchone()
+            cur.execute("UPDATE saas_crm_native_deals SET stage_id=%s,updated_at=now() WHERE tenant_id=%s::uuid AND id=%s::uuid RETURNING id,title,pipeline_id,stage_id,contact_id,responsible_id,company_id,channel_id,conversation_id,closure_outcome,closed_at",(stage,tenant_id,ident)); result=cur.fetchone()
             from tenant_sales_deal_events import record
             record(cur,tenant_id,None,result,row)
         conn.commit()
@@ -717,7 +753,7 @@ def set_deal_responsible(tenant_id, deal_id, responsible_id, *, expected_updated
 
 
 def move_deal_stage(tenant_id, deal_id, stage_id, *, expected_updated_at, actor_id,
-                    connection=None, native_only=False, pipeline_id=None, local_only=False):
+                    connection=None, native_only=False, pipeline_id=None, local_only=False, allow_system_terminal=False):
     """Narrow user stage edit, with row-level update authority and CAS.
 
     An explicit destination pipeline is checked; no relationships are changed.
@@ -748,41 +784,51 @@ def move_deal_stage(tenant_id, deal_id, stage_id, *, expected_updated_at, actor_
                 'saas_crm_native_deals', tenant_id, ident)
             if not previous:
                 return None
+            if native_only and previous.get('closure_outcome'):
+                raise ValueError('system final stage requires explicit deal move')
             _check_deal_revision(previous, expected)
             pipeline = str(previous['pipeline_id'] if pipeline_id is None else pipeline_id).strip()
             if not pipeline or len(pipeline)>120 or (native_only and pipeline!=str(previous['pipeline_id'])):
                 raise ValueError('invalid target pipeline')
-            native_predicate = " AND p.settings->>'provider' IN ('beintaskbot','native') FOR SHARE OF p" if native_only else ''
+            native_predicate = " AND p.settings->>'provider' IN ('beintaskbot','native') AND s.system_final_outcome IS NULL FOR SHARE OF p,s" if native_only else ''
             if local_only:
                 from tenant_kommo_native_placement import NATIVE_PIPELINE
                 native_predicate = f''' AND {NATIVE_PIPELINE}
-                  AND LOWER(TRIM(s.name)) NOT IN ('неразобранное','unsorted') FOR SHARE OF p,s'''
+                  AND LOWER(TRIM(s.name)) NOT IN ('неразобранное','unsorted')
+                  {"AND s.system_final_outcome IS NULL" if native_only else ""} FOR SHARE OF p,s'''
             cur.execute('''SELECT 1 FROM saas_tenant_pipeline_stages s JOIN saas_tenant_pipelines p
                 USING(tenant_id,pipeline_id) WHERE s.tenant_id=%s::uuid AND s.pipeline_id=%s
                 AND s.stage_id=%s AND p.active=TRUE''' + native_predicate, (tenant_id, pipeline, stage))
             if not cur.fetchone():
                 raise ValueError('stage outside deal pipeline')
             if str(previous['stage_id']) == stage and str(previous['pipeline_id']) == pipeline:
-                return (_narrow_local_deal(previous) if local_only else
-                        {key: previous[key] for key in ('id', 'title', 'pipeline_id', 'stage_id', 'updated_at')})
+                return ({**_narrow_local_deal(previous),**({k:previous[k] for k in ('closure_outcome','closed_at')}
+                                  if previous.get('closure_outcome') else {})} if local_only else
+                        {key: previous[key] for key in ('id','title','pipeline_id','stage_id','updated_at','closure_outcome','closed_at') if key in previous})
             same_pipeline = pipeline == str(previous['pipeline_id'])
             fields, values = ('stage_id=%s', (stage,)) if same_pipeline else ('pipeline_id=%s,stage_id=%s', (pipeline,stage))
+            if allow_system_terminal and not native_only:
+                from tenant_native_final_stages import authorize
+                authorize(cur,tenant_id,ident,pipeline,stage)
             cur.execute(f'''UPDATE saas_crm_native_deals SET {fields},updated_at=clock_timestamp()
                 WHERE tenant_id=%s::uuid AND id=%s::uuid AND archived_at IS NULL
                 RETURNING id,title,pipeline_id,stage_id,contact_id,responsible_id,channel_id,
-                conversation_id,description,created_at,updated_at''', (*values, tenant_id, ident))
+                conversation_id,description,created_at,updated_at,closure_outcome,closed_at''', (*values, tenant_id, ident))
             row = cur.fetchone()
-            from tenant_crm_native_tasks import maybe_create_stage_task
-            maybe_create_stage_task(cur, tenant_id, row,
-                event_key=f"stage-entered:{ident}:{previous['stage_id']}:{stage}:{row['updated_at'].isoformat()}")
+            if not row.get('closure_outcome'):
+                from tenant_crm_native_tasks import maybe_create_stage_task
+                maybe_create_stage_task(cur, tenant_id, row,
+                    event_key=f"stage-entered:{ident}:{previous['stage_id']}:{stage}:{row['updated_at'].isoformat()}")
             from tenant_sales_deal_events import feed_events, record
             events=record(cur,tenant_id,actor_id,row,previous)
             if events:
                 row={**row,'feed_events':feed_events(cur,tenant_id,'native_deal',ident,event_id=events[0])}
             sync = queue_edit(cur, tenant_id, actor_id, profile, 'deal', row, previous,
-                              **({'local_only': True} if local_only else {}))
+                              **({'local_only':True} if local_only or row.get('closure_outcome') or previous.get('closure_outcome') else {}))
             if local_only:
-                row = {**_narrow_local_deal(row), **({'feed_events': row['feed_events']} if events else {})}
+                closure={key:row[key] for key in ('closure_outcome','closed_at')} if (
+                    row.get('closure_outcome') or previous.get('closure_outcome')) else {}
+                row={**_narrow_local_deal(row),**closure,**({'feed_events':row['feed_events']} if events else {})}
             if sync is not None:
                 row = {**row, 'sync': sync}
         conn.commit()

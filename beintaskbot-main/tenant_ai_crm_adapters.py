@@ -317,8 +317,10 @@ def apply(conn,cur,tenant,actor,operation,tool,route,args,evidence,*,reason,prev
     elif tool=='deal.create':
         from psycopg.errors import UniqueViolation
         from tenant_crm_native_deals import create_deal
-        cur.execute("""SELECT 1 FROM saas_tenant_pipelines WHERE tenant_id=%s AND pipeline_id=%s
-            AND active AND settings->>'provider' IN ('beintaskbot','native')""",(tenant,args['pipeline_id']))
+        cur.execute("""SELECT 1 FROM saas_tenant_pipelines p JOIN saas_tenant_pipeline_stages s USING(tenant_id,pipeline_id)
+            WHERE p.tenant_id=%s AND p.pipeline_id=%s AND s.stage_id=%s
+            AND p.active AND p.settings->>'provider' IN ('beintaskbot','native')
+            AND s.system_final_outcome IS NULL""",(tenant,args['pipeline_id'],args['stage_id']))
         if not cur.fetchone():
             raise TenantLinearError('ai_tool_native_pipeline_required',409)
         _reject_existing_deal(cur,tenant,actor,route,args,evidence)

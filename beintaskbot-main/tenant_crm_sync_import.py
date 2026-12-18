@@ -146,7 +146,7 @@ def import_deals(cur,tenant,rows,*,observation=None):
             if not title or not pipeline or not stage or not {'title','pipeline_id','stage_id'}<=fields:
                 _record_conflict(cur,tenant,'deal',external,'required_fields_unavailable');continue
             cur.execute('''SELECT 1 FROM saas_tenant_pipeline_stages s JOIN saas_tenant_pipelines p USING(tenant_id,pipeline_id)
-              WHERE s.tenant_id=%s::uuid AND s.pipeline_id=%s AND s.stage_id=%s AND p.active=TRUE''',(tenant,pipeline,stage))
+              WHERE s.tenant_id=%s::uuid AND s.pipeline_id=%s AND s.stage_id=%s AND p.active=TRUE AND s.system_final_outcome IS NULL''',(tenant,pipeline,stage))
             if not cur.fetchone():_record_conflict(cur,tenant,'deal',external,'pipeline_stage_not_configured');continue
             if contact_raw.get('id') and not contact_id and 'contact_id' in fields:
                 _record_conflict(cur,tenant,'deal',external,'contact_mapping_missing');continue
@@ -158,18 +158,20 @@ def import_deals(cur,tenant,rows,*,observation=None):
             cur.execute('''INSERT INTO saas_crm_native_deals(id,tenant_id,title,pipeline_id,stage_id,contact_id)
               VALUES(%s::uuid,%s::uuid,%s,%s,%s,%s::uuid)''',(internal,tenant,title,pipeline,stage,contact_id or None))
         else:
-            cur.execute('SELECT id,title,pipeline_id,stage_id,contact_id,updated_at,archived_at FROM saas_crm_native_deals WHERE tenant_id=%s::uuid AND id=%s::uuid FOR UPDATE',(tenant,internal));local=cur.fetchone()
+            cur.execute('SELECT id,title,pipeline_id,stage_id,contact_id,updated_at,archived_at,closure_outcome FROM saas_crm_native_deals WHERE tenant_id=%s::uuid AND id=%s::uuid FOR UPDATE',(tenant,internal));local=cur.fetchone()
             if not local or local.get('archived_at') is not None:
                 _record_conflict(cur,tenant,'deal',external,'local_record_unavailable',internal);continue
             baseline=(link or {}).get('last_synced_at') or base
             if baseline and local.get('updated_at') and local['updated_at']>baseline and updated>baseline:
                 _record_conflict(cur,tenant,'deal',external,'both_sides_changed',internal)
                 record_link(cur,tenant_id=tenant,provider='kommo',entity_type='deal',internal_id=internal,external_id=external,sync_state='conflict');continue
+            if local.get('closure_outcome'):
+                _record_conflict(cur,tenant,'deal',external,'native_terminal_stage_protected',internal);continue
             updates=[];args=[]
             if 'title' in fields and title:updates.append('title=%s');args.append(title)
             if {'pipeline_id','stage_id'}<=fields and pipeline and stage:
                 cur.execute('''SELECT 1 FROM saas_tenant_pipeline_stages s JOIN saas_tenant_pipelines p USING(tenant_id,pipeline_id)
-                  WHERE s.tenant_id=%s::uuid AND s.pipeline_id=%s AND s.stage_id=%s AND p.active=TRUE''',(tenant,pipeline,stage))
+                  WHERE s.tenant_id=%s::uuid AND s.pipeline_id=%s AND s.stage_id=%s AND p.active=TRUE AND s.system_final_outcome IS NULL''',(tenant,pipeline,stage))
                 if cur.fetchone():updates.extend(['pipeline_id=%s','stage_id=%s']);args.extend([pipeline,stage])
                 else:_record_conflict(cur,tenant,'deal',external,'pipeline_stage_not_configured',internal);continue
             if 'contact_id' in fields and contact_id:updates.append('contact_id=%s::uuid');args.append(contact_id)
