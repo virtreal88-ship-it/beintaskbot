@@ -155,6 +155,23 @@ async function verify(page) {
   assert.equal(await leave.innerText(),'Завершить своё участие');
   assert(await page.locator('#operatorActiveLifecycleActions').getByRole('button',{name:'Завершить своё участие'}).isVisible());
   assert.equal(await page.locator('#operatorComposerSource [data-operator-lifecycle="leave_group"]').count(),0);
+  await page.evaluate(()=>window.tenantOperator.openDialog(window.tenantOperator.currentDialog,true,'',{suppressRead:true}));
+  await page.locator('#chatText').fill('Synthetic unsent group draft');
+  await page.evaluate(()=>{
+    const editor=document.querySelector('#chatText');editor.focus();editor.setSelectionRange(2,6);
+    window.stableGroup={editor,leave:document.querySelector('[data-operator-lifecycle="leave_group"]'),
+      event:document.querySelector('[data-operator-timeline-event]'),message:document.querySelector('[data-message-id="first"]')};
+  });
+  await page.evaluate(async()=>{
+    await window.tenantOperator.refresh(false,false,{listOnly:true});
+    await window.tenantOperator.openDialog(window.tenantOperator.currentDialog,true,'',{suppressRead:true});
+  });
+  assert(await page.evaluate(()=>{
+    const {editor,leave,event,message}=window.stableGroup;
+    return editor===document.activeElement&&editor.value==='Synthetic unsent group draft'&&editor.selectionStart===2&&editor.selectionEnd===6
+      &&leave===document.querySelector('[data-operator-lifecycle="leave_group"]')&&event?.isConnected&&message?.isConnected;
+  }),'unchanged group refresh retains the editor, controls, message and timeline event');
+  await page.locator('#chatText').fill('');
   const leaveBounds=await leave.boundingBox();
   assert(leaveBounds.x>=0&&leaveBounds.x+leaveBounds.width<=page.viewportSize().width+1);
   await leave.click();

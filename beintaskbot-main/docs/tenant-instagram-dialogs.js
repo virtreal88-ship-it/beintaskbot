@@ -187,7 +187,10 @@
   }
   function renderWork(view){
     const work=view.work;
-    const signature=JSON.stringify([work,view.changing,window.tenantI18n?.language]);
+    // The work revision may advance on each incoming message. Only the
+    // displayed actions and their authorization scope determine the controls.
+    const signature=JSON.stringify([work?.source_revision,work?.state,work?.operator,work?.employee_name,
+      work?.available_actions,work?.no_reply_marked,view.changing,window.tenantI18n?.language]);
     if(view.workSignature===signature)return;
     view.workSignature=signature;
     const state=words()[work?.state]||'',name=work?.employee_name||'';
@@ -205,13 +208,14 @@
       button.disabled=view.changing;
       if(action==='dismiss'&&work.no_reply_marked){button.disabled=true;button.setAttribute('aria-pressed','true');}
       button.onclick=async()=>{
-        if(!current(view)||view.changing||view.work?.revision!==work.revision)return;
+        const work=view.work;
+        if(!current(view)||view.changing||!work?.available_actions?.includes(action))return;
         const ctx=context;
         if(action==='transfer'&&!view.menu.querySelector('select')){
           button.disabled=true;
           try{
             const data=await request(ctx,{thread:view.row.id,transfer_targets:'1',source_revision:work.source_revision},null,view.abort.signal);
-            if(!current(view)||!button.isConnected)return;
+            if(!current(view)||!button.isConnected||view.work?.revision!==work.revision)return;
             if(!data.targets?.length){view.notice.textContent=words().empty;return;}
             const select=el('select');select.setAttribute('aria-label',words().pick);select.add(new Option(words().pick,''));
             for(const employee of data.targets)select.add(new Option(employee.name,employee.id));

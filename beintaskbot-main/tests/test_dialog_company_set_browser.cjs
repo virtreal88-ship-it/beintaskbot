@@ -206,6 +206,10 @@ async function check(browser,width) {
     assert.deepEqual(await chips.allTextContents(),['Akul','Zooplaza']);
     assert.equal(await selected.textContent(),akul.name);
     assert.equal(await picker.getByLabel('Active company',{exact:true}).count(),0);
+    await chips.first().evaluate(button=>{window.stableCompanyChip=button;button.focus();});
+    await page.evaluate(()=>window.tenantDialogueCompany.refreshActiveCompany(true));
+    assert(await chips.first().evaluate(button=>button===window.stableCompanyChip&&button===document.activeElement),
+      'an unchanged company snapshot keeps its original control and focus');
     const {page:viewerPage}=await openPage(33);
     const viewerPanel=await showChat(viewerPage,0);
     const viewerPicker=viewerPanel.locator('[data-company-set-picker]');
@@ -221,7 +225,7 @@ async function check(browser,width) {
     state.calls=state.calls.filter(call=>call.data.expected_user_id!=='33');
     const backgrounds=await chips.evaluateAll(buttons=>buttons.map(b=>getComputedStyle(b.parentElement).backgroundColor));
     assert.notEqual(backgrounds[0],backgrounds[1]);
-    assert.equal(state.calls.filter(c=>!c.post).length,1);
+    assert.equal(state.calls.filter(c=>!c.post).length,2,'initial set read plus the explicit unchanged refresh');
     const mainCases=panel.locator('#operatorCompanyView-main > [data-dialog-active-cases]:last-child');
     await mainCases.getByRole('heading',{name:'Active cases',exact:true}).waitFor();
     assert.equal(await panel.getByRole('tab',{name:'Cases',exact:true}).count(),0);

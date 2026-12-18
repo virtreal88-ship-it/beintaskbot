@@ -37,6 +37,7 @@
   const t=key=>(labels[window.tenantI18n?.language]||labels.az)[key];
   const copy=key=>(operatorLabels[window.tenantI18n?.language]||operatorLabels.az)[key];
   const node=(tag,txt)=>{const e=document.createElement(tag);if(txt!=null)e.textContent=txt;return e;};
+  const updateText=(element,value)=>{if(element.textContent!==value)element.textContent=value;};
   const button=(txt,fn)=>{const b=node('button',txt);b.type='button';b.onclick=fn;return b;};
   let state=null,embeddedState=null,taskState=null;
   const headerHosts=new WeakMap();
@@ -46,7 +47,7 @@
   const companyContext=(s,company)=>({expected_company_id:company,...(s.multi?{company_set:true}:{}),...(s.caseRead?{case_id:s.caseId}:{})});
   function paintHeaderLabel(el,name){
     if(!el?.isConnected)return;
-    el.textContent=name;el.hidden=!name;
+    updateText(el,name);if(el.hidden!==!name)el.hidden=!name;
     if(name)el.title=name;else el.removeAttribute('title');
   }
   function paintHeader(s){
@@ -59,7 +60,7 @@
     !window.matchMedia?.('(max-width:900px)')?.matches;
   function paintPartner(s,name){
     s.partnerName=name;
-    s.partnerValue.textContent=name;
+    updateText(s.partnerValue,name);
     s.partnerRow.hidden=!name;
     paintHeader(s);
   }
@@ -261,15 +262,15 @@
       const lang=window.tenantI18n?.language||'az',names=[...(sectionNames[lang]||sectionNames.az)];
       s.tabs.setAttribute('aria-label',t('label'));
       s.panels.forEach((item,i)=>{
-        item.tab.textContent=item.id==='crm'?'CRM':names[i];
+        updateText(item.tab,item.id==='crm'?'CRM':names[i]);
         if(s.activeTab===item.id)item.refreshLocale?.();
       });
       if(s.cases){
-        s.cases.heading.textContent=caseText('heading');
+        updateText(s.cases.heading,caseText('heading'));
         if(s.cases.started)paintCases(s);
       }
       for(const trigger of s.section.querySelectorAll('[data-company-action]')){
-        trigger.textContent=(actionLabels[lang]||actionLabels.az)[trigger.dataset.companyAction==='task'?0:1];
+        updateText(trigger,(actionLabels[lang]||actionLabels.az)[trigger.dataset.companyAction==='task'?0:1]);
       }
     };
     s.tabs.onkeydown=event=>{
@@ -1053,7 +1054,7 @@
     }
     const name=companyName(s.binding);
     s.value.hidden=false;
-    s.value.textContent=name||companyPickerText(data.companies.length?'choose':'unknown');
+    updateText(s.value,name||companyPickerText(data.companies.length?'choose':'unknown'));
     paintHeader(s);s.sync();syncProfile(s);syncPublicLink(s);
     const item=s.panels.find(panel=>panel.id===s.activeTab);
     if(item.action&&(changed||!picked||!item.body.firstChild))void loadTab(s,item);
@@ -1196,6 +1197,12 @@
       const editing=s.companySet?.can_manage===true&&!s.writing;
       search.disabled=!editing;
       if(!editing&&!list.hidden&&!s.writing)closeSearch();
+      // Mount runs during history refreshes as well as user navigation.
+      // A confirmed unchanged company set must retain the actual controls.
+      const signature=JSON.stringify([window.tenantI18n?.language,editing,s.caseRead,s.companySet?.can_manage,
+        s.companySet?.active_company_id,(s.companySet?.companies||[]).map(company=>[company.id,company.name,company.revision,company.linked_on_source])]);
+      if(s.chipSignature===signature)return;
+      s.chipSignature=signature;
       const focusedCompany=document.activeElement?.dataset.companyChoice;
       let focusAfterSync;
       chips.replaceChildren();

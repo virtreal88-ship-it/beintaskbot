@@ -32,6 +32,11 @@ function fixture(){
     lifecycle:{id:'episode',revision:1,state:'accepted',operator_id:33,can_close:true,last_inbound_id:'m1'}};
   const refreshed={...group,group_work_revision:'episode:1:0:2',lifecycle:{...group.lifecycle,revision:2,last_inbound_id:'m2'}};
   assert.equal(rendering.scope(group),rendering.scope(refreshed),'routine inbound counters do not replace the chat');
+  assert.equal(rendering.scope({...group,group_active_operators:['First'],group_active_operator_details:[{name:'First'}],
+    lifecycle:{...group.lifecycle,group_work:{role:'participant',id:'episode'}}}),
+    rendering.scope({...refreshed,group_active_operators:['Renamed'],group_active_operator_details:[{name:'Renamed'}],
+    lifecycle:{...refreshed.lifecycle,group_work:{id:'episode',role:'participant'}}}),
+    'nested object order and display-only group participant names keep the same mounted controls');
   for(const lifecycle of [{operator_id:44},{can_close:false},{state:'closed'},{id:'other-episode'},{last_inbound_id:null}])
     assert.notEqual(rendering.scope(group),rendering.scope({...group,lifecycle:{...group.lifecycle,...lifecycle}}),'effective action/episode changes remain significant');
   assert.notEqual(rendering.scope(group),rendering.scope({...group,channel_id:'another-source'}),'source changes remain significant');
