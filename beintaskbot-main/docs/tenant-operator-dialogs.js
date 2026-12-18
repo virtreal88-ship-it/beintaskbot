@@ -3948,7 +3948,6 @@
     return false;
   }
 
-  const timelineEventPaints=new WeakMap();
   function placeOperatorEvents(chat,page){
     retainAiActivity(page,page);
     retainMoizvonki(page,page);delete page.moizvonki_calls;
@@ -3993,7 +3992,7 @@
       if(!node.isConnected){node.className='operator-timeline-event';node.dataset.operatorTimelineEvent=event.id;node.setAttribute('role','note');node.append(document.createElement('span'),document.createElement('time'));}
       const name=typeof event.employee_name==='string'?event.employee_name.trim():'';
       const fingerprint=JSON.stringify([event,i18n.language,page.showOperatorEventActors]);
-      if(timelineEventPaints.get(node)!==fingerprint){
+      if(node._timelineEventFingerprint!==fingerprint){
       const reminderLabel=({ru:'Напоминание',az:'Xatırlatma',en:'Reminder'})[i18n.language]||'Reminder';
       const statusLabel={
         reopen:{ru:'Диалог открыт повторно',az:'Dialoq yenidən açıldı',en:'Dialog reopened'},
@@ -4017,7 +4016,7 @@
         event.kind.endsWith('_group')?[groupWorkText(event.kind),name].filter(Boolean).join(' · '):
         name?[name,text[event.kind]].join(' · '):text[event.kind+'Unknown'];
       node.lastElementChild.dateTime=event.at;node.lastElementChild.title=i18n.date(event.at);node.lastElementChild.textContent=messageClock(event.at);
-      timelineEventPaints.set(node,fingerprint);
+      node._timelineEventFingerprint=fingerprint;
       }
       existing.set(event.id,node);
       const next=messages.find(message=>messageTimes.get(message.dataset.messageId)>at);

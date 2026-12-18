@@ -206,10 +206,13 @@ const group={...direct,lead_id:42,conversation_id:'120363400000777@g.us',custome
     secondSource=false;
     await page.evaluate(()=>window.tenantOperator.refresh(false,false,{listOnly:true}));
     assert.equal(await sourceIcon.isVisible(),false,'removing the second source hides the icon');
-    const beforeTabReturn=reads;
-    const rowBeforeTabReturn=await rows.first().elementHandle();
     await page.evaluate(()=>{
       window.listTestHidden=true;document.dispatchEvent(new Event('visibilitychange'));
+    });
+    await page.waitForFunction(()=>document.querySelector('#operatorRows').getAttribute('aria-busy')==='false');
+    const rowBeforeTabReturn=await rows.first().elementHandle();
+    const beforeTabReturn=reads;
+    await page.evaluate(()=>{
       window.listTestHidden=false;document.dispatchEvent(new Event('visibilitychange'));
       document.dispatchEvent(new Event('tenant-dialog-reauthorized'));
     });
