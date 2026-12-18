@@ -225,7 +225,7 @@ async function check(browser,width) {
     state.calls=state.calls.filter(call=>call.data.expected_user_id!=='33');
     const backgrounds=await chips.evaluateAll(buttons=>buttons.map(b=>getComputedStyle(b.parentElement).backgroundColor));
     assert.notEqual(backgrounds[0],backgrounds[1]);
-    assert.equal(state.calls.filter(c=>!c.post).length,1);
+    assert.equal(state.calls.filter(c=>!c.post).length,2,'initial set read plus the explicit unchanged refresh');
     const mainCases=panel.locator('#operatorCompanyView-main > [data-dialog-active-cases]:last-child');
     await mainCases.getByRole('heading',{name:'Active cases',exact:true}).waitFor();
     assert.equal(await panel.getByRole('tab',{name:'Cases',exact:true}).count(),0);
