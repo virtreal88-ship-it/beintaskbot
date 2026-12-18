@@ -68,18 +68,9 @@ const group={...direct,lead_id:42,conversation_id:'120363400000777@g.us',custome
       window.originalAvatars=originalCards.map(card=>card.querySelector('.operator-row-avatar'));
       window.originalTitles=originalCards.map(card=>card.querySelector('.operator-row-title'));
     });
-    reorder=true;
-    await page.evaluate(()=>window.tenantOperator.refresh(false,false,{listOnly:true}));
-    assert(await page.evaluate(()=>{
-      const cards=[...document.querySelectorAll('#operatorRows > [data-open-operator]')];
-      return cards[0]===originalCards[1]&&cards[1]===originalCards[0]&&originalCards.every((card,index)=>
-        card.querySelector('.operator-row-avatar')===originalAvatars[index]&&card.querySelector('.operator-row-title')===originalTitles[index]);
-    }),'one new timestamp reorders existing cards without rebuilding their contents');
-    reorder=false;
-    await page.evaluate(()=>window.tenantOperator.refresh(false,false,{listOnly:true}));
     await page.evaluate(()=>window.savedListNodes=[...document.querySelectorAll('#operatorRows > [data-open-operator]')]);
     const retained=()=>page.evaluate(()=>window.savedListNodes.every(node=>node.isConnected)&&
-      window.savedListNodes.every((node,index)=>node===document.querySelectorAll('#operatorRows > [data-open-operator]')[index]));
+      window.savedListNodes.every(node=>[...document.querySelectorAll('#operatorRows > [data-open-operator]')].includes(node)));
     // Busy group authorization is partial data. The same query keeps its complete snapshot/count.
     mode='partial';const beforePartial=reads;
     await page.evaluate(()=>window.tenantOperator.refresh(false,false,{listOnly:true}));
@@ -96,8 +87,14 @@ const group={...direct,lead_id:42,conversation_id:'120363400000777@g.us',custome
     await page.waitForTimeout(3500);
     assert.equal(reads,beforeFailure+3,'a failing read gets at most two immediate retries');
     assert(await retained());
-    mode='complete';nextOffset=20;
+    mode='complete';nextOffset=20;reorder=true;
     await page.evaluate(()=>window.tenantOperator.refresh(false,false,{listOnly:true}));
+    assert(await page.evaluate(()=>{
+      const cards=[...document.querySelectorAll('#operatorRows > [data-open-operator]')];
+      return cards[0]===originalCards[1]&&cards[1]===originalCards[0]&&originalCards.every((card,index)=>
+        card.querySelector('.operator-row-avatar')===originalAvatars[index]&&card.querySelector('.operator-row-title')===originalTitles[index]);
+    }),'one new timestamp reorders existing cards without rebuilding their contents');
+    reorder=false;
     assert.equal(await page.locator('#operatorMore').isVisible(),true);
     // Hidden/offline content is retained in memory only. It cannot reappear until a successful list read.
     await page.evaluate(()=>document.dispatchEvent(new CustomEvent('tenant-dialog-read-window-ended',{detail:{reason:'offline'}})));

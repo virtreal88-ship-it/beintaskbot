@@ -150,7 +150,8 @@
         sourceLabel:row.pending?labels()[0]:'Instagram',preview:row.preview,needsEmployee:row.needs_employee===true});
       const companyBadge=window.tenantCompanyPriorityBadge?.(row.new_companies)||'';
       if(companyBadge)fresh.insertAdjacentHTML('beforeend',companyBadge);
-      op.patchDialogRow(button,fresh);
+      if(op.patchDialogRow)op.patchDialogRow(button,fresh);
+      else button.replaceChildren(...fresh.childNodes);
       button.onclick=()=>open(ctx,row);ctx.buttons.set(row.id,{key,button});
       if(button.parentNode!==host)host.append(button);
     }
