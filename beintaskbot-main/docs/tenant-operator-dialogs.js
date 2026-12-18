@@ -6422,11 +6422,6 @@
   }
   // Keep the mounted editor/media subtree for a refreshed snapshot of the
   // same route and permissions. Mutate the page object captured by handlers.
-  function canonicalDialogScope(value){
-    if(Array.isArray(value))return value.map(canonicalDialogScope);
-    if(value&&typeof value==='object')return Object.fromEntries(Object.keys(value).sort().map(key=>[key,canonicalDialogScope(value[key])]));
-    return value;
-  }
   const dialogRenderScope=route=>JSON.stringify(canonicalDialogScope([route?.shared_reminder?.can_schedule===true,Object.entries(route||{}).filter(([key])=>!(key==='customer_name'&&isDirectConnectDialog(route))&&!(key==='can_resume_dialog_ai'&&route.provider==='connect'&&route.lifecycle_enabled)&&!['unread_count','last_message_id','last_message_direction','last_message_type','last_message_text','last_message_preview','last_message_at','company_binding','dialog_company_name','shared_reminder','group_work_revision','group_active_operator_details'].includes(key)).map(([key,value])=>{
     if(key==='group_active_operators')return [key,Array.isArray(value)&&value.some(Boolean)];
     if(key!=='lifecycle'||!value)return [key,value];
@@ -6436,6 +6431,11 @@
     const {accepted_by_name,company_completion,transfer_targets,revision,last_inbound_id,...lifecycle}=value;
     return [key,!!last_inbound_id,Object.entries(lifecycle).sort(([a],[b])=>a.localeCompare(b))];
     }).sort(([a],[b])=>a.localeCompare(b))]));
+  function canonicalDialogScope(value){
+    if(Array.isArray(value))return value.map(canonicalDialogScope);
+    if(value&&typeof value==='object')return Object.fromEntries(Object.keys(value).sort().map(key=>[key,canonicalDialogScope(value[key])]));
+    return value;
+  }
   function updateDialogueAcceptor(route,card=$('operatorClientCard')){
     if(card?.dataset.scope!==contextKey('client-card',route))return;
     const groupOperators=$('operatorCompanyPanel')?.querySelector('[data-group-active-operator-names]');
