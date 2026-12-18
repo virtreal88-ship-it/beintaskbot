@@ -478,6 +478,9 @@ def test_staff_work_hints_and_revocation(width,offer):
         ai_calls=[]
         draft_gate=asyncio.Event()
         reply_gate=asyncio.Event()
+        hold_history=False
+        history_started=asyncio.Event()
+        history_release=asyncio.Event()
         pilot_payload={"request_id":"00000000-0000-0000-0000-000000001111",
                        "text":"BEIN TEST: CRM TikTok reply","work_revision":2}
         profile={
@@ -599,6 +602,9 @@ def test_staff_work_hints_and_revocation(width,offer):
                     payload={"thread":THREAD,"journal_source_revision":REV,"work_state":"closed" if closed else "accepted" if claimed or not offer else "waiting",
                              "read_only":True,"can_reply":False,"shadow":True,"unread_count":unread_count,"read_tracking":True}
                     if "thread" in query:
+                        if hold_history:
+                            history_started.set()
+                            await history_release.wait()
                         return await route.fulfill(json={**payload,"next_before":None,"messages":[
                             {"message":"fresh","body":"Read-only staff detail","sent_at":"2026-12-05T13:00:00Z",
                              "outgoing":0,"attachments":[]},
@@ -851,7 +857,25 @@ def test_staff_work_hints_and_revocation(width,offer):
             elif reply:
                 await inbox.locator("[data-zernio-reply] textarea").fill("Пример ответа")
                 reply_button=inbox.locator("[data-zernio-reply] button[type=submit]")
-                await reply_button.click()
+                if offer=="reply":
+                    await page.evaluate("""()=>{
+                      window.stableComposer=document.querySelector('[data-zernio-reply] textarea');
+                      window.stableFinish=document.querySelector('[data-zernio-reply] [data-zernio-work]');
+                      stableComposer.focus();stableComposer.setSelectionRange(2,5);
+                    }""")
+                    hold_history=True
+                    await page.clock.fast_forward(10100)
+                    await asyncio.wait_for(history_started.wait(),5)
+                    assert await reply_button.is_enabled()
+                    assert await inbox.get_by_role("button",name="Завершить диалог").is_enabled()
+                    assert await page.evaluate("""()=>stableComposer===document.activeElement&&
+                      stableComposer.selectionStart===2&&stableComposer.selectionEnd===5&&stableFinish.isConnected""")
+                    await reply_button.click()
+                    assert not sends
+                    hold_history=False
+                    history_release.set()
+                else:
+                    await reply_button.click()
                 if offer=="reply":
                     local=inbox.locator("[data-zernio-local-reply]")
                     await local.get_by_text("Отправляется…").wait_for()
