@@ -16,7 +16,7 @@ const group={...direct,lead_id:42,conversation_id:'120363400000777@g.us',custome
     const page=await browser.newPage({viewport:{width,height:900}});
     page.setDefaultTimeout(7000);
     const errors=[];page.on('pageerror',error=>errors.push(error.message));
-    let mode='fail-once',secondSource=false,reads=0,nextOffset=null,freshCustomer='',pagedRestore=false;
+    let mode='fail-once',secondSource=false,reads=0,nextOffset=null,freshCustomer='',pagedRestore=false,reorder=false;
     let pendingOlder=false,holdOlder=false,olderStarted,releaseOlder;const offsets=[];
     const olderRows=Array.from({length:28},(_,index)=>({...direct,lead_id:100+index,
       conversation_id:`synthetic-${index}@s.whatsapp.net`,customer_name:`Synthetic older ${index}`}));
@@ -37,7 +37,7 @@ const group={...direct,lead_id:42,conversation_id:'120363400000777@g.us',custome
         const offset=offsets.at(-1),size=Number(url.searchParams.get('page_size')),pageRows=[group,freshDirect,...olderRows].slice(offset,offset+size);
         const groupsPending=partial||pendingOlder&&offset>0;
         if(holdOlder&&offset>0){holdOlder=false;await new Promise(resolve=>{releaseOlder=resolve;olderStarted();});}
-        result={dialogs:filtered||partial?[freshDirect]:pagedRestore?pageRows:[group,freshDirect],channels:[{id:'connect:'+channel,name:'WhatsApp'},...(secondSource?[{id:'operator_widget:fixture',name:'Website chat'}]:[])],agents:[],
+        result={dialogs:filtered||partial?[freshDirect]:pagedRestore?pageRows:reorder?[{...freshDirect,last_message_at:'2026-12-09T08:01:00Z'},group]:[group,freshDirect],channels:[{id:'connect:'+channel,name:'WhatsApp'},...(secondSource?[{id:'operator_widget:fixture',name:'Website chat'}]:[])],agents:[],
           total_count:filtered?1:partial?463:464,next_offset:filtered||partial?null:pagedRestore?(offset+size<30?offset+size:null):nextOffset,...(groupsPending?{groups_pending:true}:{})};
         return route.fulfill({json:{success:true,result,cache_page:{field:'dialogs',
           hashes:result.dialogs.map(row=>crypto.createHash('sha256').update(JSON.stringify(row)).digest('hex')),
@@ -63,6 +63,20 @@ const group={...direct,lead_id:42,conversation_id:'120363400000777@g.us',custome
     assert.equal(reads,2,'one failed initial read is retried once');
     assert.match(await count.textContent(),/464/);assert.equal(await count.isVisible(),true);
     assert.equal(await notice.textContent(),'');
+    await page.evaluate(()=>{
+      window.originalCards=[...document.querySelectorAll('#operatorRows > [data-open-operator]')];
+      window.originalAvatars=originalCards.map(card=>card.querySelector('.operator-row-avatar'));
+      window.originalTitles=originalCards.map(card=>card.querySelector('.operator-row-title'));
+    });
+    reorder=true;
+    await page.evaluate(()=>window.tenantOperator.refresh(false,false,{listOnly:true}));
+    assert(await page.evaluate(()=>{
+      const cards=[...document.querySelectorAll('#operatorRows > [data-open-operator]')];
+      return cards[0]===originalCards[1]&&cards[1]===originalCards[0]&&originalCards.every((card,index)=>
+        card.querySelector('.operator-row-avatar')===originalAvatars[index]&&card.querySelector('.operator-row-title')===originalTitles[index]);
+    }),'one new timestamp reorders existing cards without rebuilding their contents');
+    reorder=false;
+    await page.evaluate(()=>window.tenantOperator.refresh(false,false,{listOnly:true}));
     await page.evaluate(()=>window.savedListNodes=[...document.querySelectorAll('#operatorRows > [data-open-operator]')]);
     const retained=()=>page.evaluate(()=>window.savedListNodes.every(node=>node.isConnected)&&
       window.savedListNodes.every((node,index)=>node===document.querySelectorAll('#operatorRows > [data-open-operator]')[index]));

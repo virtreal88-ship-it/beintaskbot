@@ -297,15 +297,7 @@
       if(node===slot)slot=slot.nextSibling;
       else host.insertBefore(node,slot);
     }
-    const parent=host.parentElement;
-    if(parent&&visible.length){
-      // TikTok and Instagram share the existing flat flex order with native cards.
-      // Update the order without detaching rows or interrupting the open conversation.
-      const at=node=>Date.parse(node.dataset.listMessageAt)||0;
-      [...parent.querySelectorAll('button.operator-row[data-list-message-at]')]
-        .sort((a,b)=>at(b)-at(a))
-        .forEach((node,index)=>{if(node.style.order!==String(index))node.style.order=index;});
-    }
+    window.tenantOperator?.sortDialogRows?.();
     window.tenantOperator?.setZernioListCount?.(visible.length,!!ctx.next);
   }
   function scheduleList(ctx,delay=listInterval) {
@@ -803,14 +795,17 @@
     }
     view.workButton.hidden=!view.action;
     view.workButton.classList.toggle('primary',view.action==='start');
-    view.workButton.disabled=!!(view.pending||view.mutating);
-    view.workBar.hidden=!view.action;
-    view.workBar.style.display=view.action?'':'none';
+        view.workButton.disabled=!!view.mutating;
     if(view.action)setText(view.workButton,view.action==='start'?resumeLabel():workWords()[view.action==='accept'?0:1]);
     syncWorkPlacement(view);
   }
 
   async function runWork(view) {
+        if(view.pending){
+            const action=view.action,revision=view.work?.revision;
+            await view.historyFlight;
+            if(view.action!==action||view.work?.revision!==revision)return;
+        }
     if(chat!==view||!still(view.ctx)||view.pending||view.mutating||!view.action
         ||document.hidden||Date.now()>=(view.grantedUntil||0))return;
     const {ctx,action,work}=view;
@@ -871,10 +866,15 @@
       view.pilot=offer;
     }
     view.pilotButton.hidden=!view.pilot;
-    view.pilotButton.disabled=!!(view.pending||view.mutating||view.pilotAttempted);
+        view.pilotButton.disabled=!!(view.mutating||view.pilotAttempted);
   }
 
   async function runPilot(view) {
+        if(view.pending){
+            const requestId=view.pilot?.request_id;
+            await view.historyFlight;
+            if(view.pilot?.request_id!==requestId)return;
+        }
     if(chat!==view||!still(view.ctx)||!view.pilot||view.pending||view.mutating
         ||view.pilotAttempted||document.hidden||Date.now()>=(view.grantedUntil||0))return;
     const {ctx,pilot}=view;
@@ -921,6 +921,11 @@
       queueMicrotask(()=>void reviewRequest(view,'draft'));
   }
   async function reviewRequest(view,requested){
+        if(view.pending){
+            const offer=view.review,revision=view.replyRevision;
+            await view.historyFlight;
+            if(view.replyRevision!==revision||view.review?.revision!==offer?.revision||view.review?.inbound_id!==offer?.inbound_id)return;
+        }
     if(chat!==view||!still(view.ctx)||document.hidden||view.reply.hidden||!view.review||
       view.reviewChanging||view.pending||view.mutating||Date.now()>=(view.grantedUntil||0))return;
     const offer=view.review,work=view.replyRevision,action=requested==='draft'?'draft':offer.action;
@@ -1054,7 +1059,7 @@
     view.replyInput.readOnly=!!(view.mutating||view.replyImage);
     if(view.imagePicker){
       view.attachImage.hidden=!view.canImage;
-      view.attachImage.disabled=!view.canImage||view.reply.hidden||!!(view.mutating||view.pending||view.drafting||view.replyImage
+            view.attachImage.disabled=!view.canImage||view.reply.hidden||!!(view.mutating||view.drafting||view.replyImage
         ||view.replyInput.value.trim()||unconfirmed.has(view.draftKey));
       view.imageName.hidden=view.removeImage.hidden=!view.replyImage;
       view.removeImage.disabled=!!(view.mutating||unconfirmed.has(view.draftKey));
@@ -1064,12 +1069,17 @@
       const unavailable=({ru:'ИИ-черновик недоступен для этого диалога',az:'Bu dialoq üçün AI qaralaması əlçatan deyil',en:'AI drafting is unavailable for this conversation'})[window.tenantI18n?.language]||'AI drafting is unavailable for this conversation';
       const label=view.draftButton.getAttribute('aria-label');
       view.draftButton.title=view.draftLimit||(view.canDraft?label:unavailable);
-      view.draftButton.disabled=!!view.draftLimit||!view.canDraft||!!(view.mutating||view.pending||view.drafting)||!!(view.replyInput.value.trim()||view.replyImage);
+            view.draftButton.disabled=!!view.draftLimit||!view.canDraft||!!(view.mutating||view.drafting)||!!(view.replyInput.value.trim()||view.replyImage);
     }
-    view.replySend.disabled=!!(view.mutating||view.pending||view.reply.hidden||!(view.replyInput.value.trim()||view.replyImage)
+        view.replySend.disabled=!!(view.mutating||view.reply.hidden||!(view.replyInput.value.trim()||view.replyImage)
       ||unconfirmed.has(view.draftKey));
   }
   async function requestDraft(view) {
+        if(view.pending){
+            const revision=view.replyRevision;
+            await view.historyFlight;
+            if(view.replyRevision!==revision)return;
+        }
     if(chat!==view||!still(view.ctx)||!view.canDraft||view.draftButton.disabled||view.reply.hidden||
       view.drafting||document.hidden||Date.now()>=(view.grantedUntil||0)||!globalThis.crypto?.randomUUID)return;
     const revision=view.replyRevision, {ctx}=view, request_id=crypto.randomUUID();
@@ -1131,6 +1141,11 @@
     }
   }
   async function sendReply(view) {
+        if(view.pending){
+            const revision=view.replyRevision,value=view.replyInput?.value,file=view.replyImage;
+            await view.historyFlight;
+            if(view.replyRevision!==revision||view.replyInput?.value!==value||view.replyImage!==file)return;
+        }
     if(chat!==view||!still(view.ctx)||!view.replyRevision||view.reply.hidden||view.pending||view.mutating
       ||unconfirmed.has(view.draftKey)||document.hidden||Date.now()>=(view.grantedUntil||0))return;
     const value=view.replyInput.value, file=view.replyImage;
@@ -1488,9 +1503,16 @@
       void readHistory(view,view.tail?'after':'latest');
     },delay);
   }
-  async function readHistory(view, direction) {
+    function readHistory(view,direction){
+        if(chat!==view||view.pending||view.mutating||document.hidden)return;
+        view.historyFlight=loadHistory(view,direction);
+        return view.historyFlight;
+    }
+    async function loadHistory(view, direction) {
     if (chat!==view || view.pending || view.mutating || document.hidden) return;
-    view.pending=true; view.workButton.disabled=true; view.pilotButton.disabled=true; updateReplyButton(view);
+        // A background read is visually silent. User actions wait for its
+        // authoritative revision before sending their existing scoped CAS.
+        view.pending=true;
     clearTimeout(view.refresh); view.refresh=null;
     const older=direction==='before'?view.next:null;
     const after=direction==='after'?view.tail:null;

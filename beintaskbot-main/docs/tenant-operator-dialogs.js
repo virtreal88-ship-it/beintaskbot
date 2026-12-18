@@ -2946,11 +2946,12 @@
         scheduleMessageUpdates();
       }
       if(observed){
+          const retainListNodes=displayedListScope===scope;
         rows=(append?rows:[]).concat((result.dialogs||[]).map(row=>({...row,observed_operator_id:observed})));
         nextOffset=result.next_offset;lastListKey=key;lastListAt=Date.now();
         displayedListScope=scope;displayedListSelection=selection;completeListScope=groupsPending?'':scope;listConcealed=false;
         nativeListCount=Number(result.total_count)||0;paintDialogueListCount();
-        setOptions('operatorChannel',result.channels,'allChannels');renderRows();notice('');
+          setOptions('operatorChannel',result.channels,'allChannels');renderRows(false,retainListNodes);notice('');
         if(currentDialog?.colleague_read_only&&!pendingDialogRoute)
           await openColleagueDialog(currentDialog,true);
         return result;
@@ -3616,7 +3617,36 @@
     window.tenantZernioTrial?.mount(member,zernio,search,{staff:zernioOptions?.staff_read===true,queue,companyAge:age,unreadOnly:unread,projectionScope:scope});
   }
 
-  function renderRows(groupsPending=false,incremental=false){
+  // Rows contain static markup only. Reconcile their fields in place so a
+  // timestamp, badge or sort-position change never reloads an avatar or
+  // detaches the control the employee is about to click.
+  function patchDialogRow(node,fresh,root=true){
+    if(node.isEqualNode(fresh))return;
+    if(node.nodeType!==1){if(node.nodeValue!==fresh.nodeValue)node.nodeValue=fresh.nodeValue;return;}
+    for(const attr of [...node.attributes])if(!(root&&attr.name==='style')&&!fresh.hasAttribute(attr.name))node.removeAttribute(attr.name);
+    for(const attr of fresh.attributes)if(node.getAttribute(attr.name)!==attr.value)node.setAttribute(attr.name,attr.value);
+    const key=child=>child.nodeType===1?`${child.localName}:${child.classList[0]||''}`:String(child.nodeType);
+    const existing=[...node.childNodes],kept=new Set();
+    let cursor=node.firstChild;
+    for(const child of [...fresh.childNodes]){
+      const match=existing.find(candidate=>!kept.has(candidate)&&key(candidate)===key(child));
+      const next=match||child;
+      if(match)patchDialogRow(match,child,false);
+      if(next===cursor)cursor=cursor.nextSibling;
+      else node.insertBefore(next,cursor);
+      kept.add(next);
+    }
+    for(const child of existing)if(!kept.has(child))child.remove();
+  }
+  function sortDialogRows(){
+    const host=$('operatorRows');if(!host)return;
+    const cards=[...host.querySelectorAll('button.operator-row[data-list-message-at]')];
+    const mixed=cards.some(card=>!card.hasAttribute('data-open-operator'));
+    if(!mixed){for(const card of cards)if(card.style.order)card.style.removeProperty('order');return;}
+    cards.sort((a,b)=>(Date.parse(b.dataset.listMessageAt)||0)-(Date.parse(a.dataset.listMessageAt)||0))
+      .forEach((card,index)=>{if(card.style.order!==String(index))card.style.order=String(index);});
+  }
+  function renderRows(groupsPending=false,incremental=true){
     syncListVisibility();
     const dayContext=messageDayContext();
     const host=$('operatorRows'),markup=rows.map((row,index)=>{
@@ -3658,11 +3688,8 @@
         if(!node||paint?.html!==html){
           const template=document.createElement('template');template.innerHTML=html;
           const fresh=template.content.firstElementChild;
-          if(node){
-            for(const attr of [...node.attributes])if(attr.name!=='style'&&!fresh.hasAttribute(attr.name))node.removeAttribute(attr.name);
-            for(const attr of fresh.attributes)if(node.getAttribute(attr.name)!==attr.value)node.setAttribute(attr.name,attr.value);
-            node.replaceChildren(...fresh.childNodes);
-          }else node=fresh;
+            if(node)patchDialogRow(node,fresh);
+            else node=fresh;
           rowPaints.set(node,{key,html});
         }
         kept.add(node);
@@ -3687,6 +3714,7 @@
     }
     rowPaintObserver?.observe(host,{subtree:true,childList:true,attributes:true,characterData:true});
     if(inDialogsView()&&!document.hidden)syncNativeDialogSources();
+    sortDialogRows();
     syncListVisibility();
     if(!colleagueId()){
       hydrateAvatars();
@@ -7505,7 +7533,7 @@ if(changed){colleagueChoicesFlight=null;if($('operatorColleague')){$('operatorCo
     const link=document.createElement('a');link.href=profile;link.target='_blank';link.rel='noopener noreferrer';link.textContent=label+network+' · @'+handle;
     line.append(link);host.append(line);return link;
   }
-  window.tenantOperator={bindPublicCommentMenu,bindPublicCommentReply,registerDialogLayer,rememberDialogHistory,appendNativeProfile,canCreateSupport,lifecycleText,composerContents,companyPanelFrame,companyPanelButton,headerActionMenu,dialogRowContent,cardLifecycleBadge,formatDialogListTime,messageMarkup,attachmentLabel,decorateLifecycleAction,placeOperatorEvents,bindHistoryMessages,syncMessageDays,updateVisibleHistoryDay,renderHistoryHeader,openDialog,openBellConversation,openManualCaseCreate,showReplyContext,openCaseLink,openLearningReviewLink,openLocationCaseLink,closeDialog,changeState,refresh,refreshSentAttachment:refreshSentMessage,hasRight,updateCustomerVoiceDelivery,mountConversation,parkConversation,inDialogsView,setTikTokUnread,setZernioListCount,setInstagramListCount,soundTikTokIncoming,alertTikTokIncoming,setInstagramUnread,setInstagramCommentUnread,soundInstagramIncoming,get resolvingCaseLink(){return caseLinkPending},get dialogRevision(){return openRevision},get member(){return member},get currentDialog(){return currentDialog?{...currentDialog}:null}};
+  window.tenantOperator={bindPublicCommentMenu,bindPublicCommentReply,registerDialogLayer,rememberDialogHistory,appendNativeProfile,canCreateSupport,lifecycleText,composerContents,companyPanelFrame,companyPanelButton,headerActionMenu,dialogRowContent,patchDialogRow,sortDialogRows,cardLifecycleBadge,formatDialogListTime,messageMarkup,attachmentLabel,decorateLifecycleAction,placeOperatorEvents,bindHistoryMessages,syncMessageDays,updateVisibleHistoryDay,renderHistoryHeader,openDialog,openBellConversation,openManualCaseCreate,showReplyContext,openCaseLink,openLearningReviewLink,openLocationCaseLink,closeDialog,changeState,refresh,refreshSentAttachment:refreshSentMessage,hasRight,updateCustomerVoiceDelivery,mountConversation,parkConversation,inDialogsView,setTikTokUnread,setZernioListCount,setInstagramListCount,soundTikTokIncoming,alertTikTokIncoming,setInstagramUnread,setInstagramCommentUnread,soundInstagramIncoming,get resolvingCaseLink(){return caseLinkPending},get dialogRevision(){return openRevision},get member(){return member},get currentDialog(){return currentDialog?{...currentDialog}:null}};
   if(window.tenantProfileSnapshot){profileChanged(window.tenantProfileSnapshot);scheduleMessageUpdates();}else fetch(window.TENANT_AI_AGENTS_CONFIG?.profileUrl||'/api/platform/me',{credentials:'same-origin',cache:'no-store'}).then(r=>r.ok?r.json():null).then(data=>{if(!member&&data?.member){profileChanged(data);scheduleMessageUpdates();}}).catch(()=>{});
 document.addEventListener('click',event=>{if(event.target?.closest?.('#operatorNotificationToggle'))void requestBrowserNoticePermission();if(event.target?.closest?.('#operatorSoundToggle'))void (async()=>{if(!soundEnabled){soundEnabled=true;await unlockMessageSound();}else if(!soundUnlocked){await unlockMessageSound();}else soundEnabled=false;try{localStorage.setItem(soundPrefKey(),soundEnabled?'on':'off');}catch{}updateSoundButton();})();});document.addEventListener('tenant-view',()=>{if(document.getElementById('view-profile')?.classList.contains('active')){loadSoundPreference();updateBrowserNoticeButton();}});})();
 

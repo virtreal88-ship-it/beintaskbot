@@ -144,11 +144,13 @@
           }
         }catch{}
       }
-      button.innerHTML=op.dialogRowContent({name:row.title,source:'instagram',identityText:row.username?'@'+row.username:'Instagram',
+      const fresh=button.cloneNode(false);
+      fresh.innerHTML=op.dialogRowContent({name:row.title,source:'instagram',identityText:row.username?'@'+row.username:'Instagram',
         timeText:op.formatDialogListTime(at),avatar:avatar.innerHTML,lifecycle:op.cardLifecycleBadge({lifecycle_enabled:!!row.work,lifecycle:row.work}),unread:row.unread,
         sourceLabel:row.pending?labels()[0]:'Instagram',preview:row.preview,needsEmployee:row.needs_employee===true});
       const companyBadge=window.tenantCompanyPriorityBadge?.(row.new_companies)||'';
-      if(companyBadge)button.insertAdjacentHTML('beforeend',companyBadge);
+      if(companyBadge)fresh.insertAdjacentHTML('beforeend',companyBadge);
+      op.patchDialogRow(button,fresh);
       button.onclick=()=>open(ctx,row);ctx.buttons.set(row.id,{key,button});
       if(button.parentNode!==host)host.append(button);
     }
@@ -169,10 +171,7 @@
       if(ageControls.parentNode!==parent)parent.append(ageControls);
     }else ageControls.remove();
     op?.setInstagramListCount?.(visible.size,!ctx.hideList&&(ageView?ageView.next!==null:!ctx.loaded&&visible.size>0));
-    if(host.childElementCount){
-      [...parent.querySelectorAll('button.operator-row')].sort((a,b)=>(Date.parse(b.dataset.listMessageAt)||0)-(Date.parse(a.dataset.listMessageAt)||0))
-        .forEach((node,index)=>node.style.order=index);
-    }
+    op?.sortDialogRows?.();
   }
   function paintPermissions(view){
     view.input.disabled=!view.canReply;
