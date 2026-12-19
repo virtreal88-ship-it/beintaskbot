@@ -38,6 +38,13 @@ HTML_HEADERS = {**HEADERS, 'Content-Security-Policy':
 CONSENT_HEADERS = {**HTML_HEADERS, 'Referrer-Policy': 'strict-origin'}
 
 
+def browser_unavailable():
+    return web.Response(status=503, content_type='text/html', headers=HTML_HEADERS,
+                        text='<!doctype html><html lang="ru"><meta charset="utf-8">'
+                             '<title>Вход в BeinOne</title><h1>Вход временно недоступен</h1>'
+                             '<p>Вернитесь в приложение BeinOne и повторите вход позже.</p></html>')
+
+
 class A01AccessLogger(AccessLogger):
     def log(self, request, response, time):
         if (request.path == CALLBACK or request.path.startswith(PREFIX + '/')
@@ -215,6 +222,8 @@ def register(app, *, origin, connect, browser_source):
             try:
                 scope = configured()
                 if not scope:
+                    if request.method == 'GET' and request.path == PREFIX + '/authorize':
+                        return browser_unavailable()
                     raise Denied(404)
                 return await handler(request, scope)
             except (Denied, TenantLinearError) as error:
@@ -303,8 +312,7 @@ def register(app, *, origin, connect, browser_source):
         result = await session_io.run(exchange, connect, scope, data['code'], data['verifier'])
         return web.json_response(result, headers=HEADERS)
 
-    @gate
-    async def association(_request, _scope):
+    async def association(_request):
         fingerprints = [CERTIFICATE]
         # Keep the existing installed release trusted during a planned rollover.
         # Accept a single SHA-256 certificate, not an arbitrary statement or host.
@@ -315,8 +323,7 @@ def register(app, *, origin, connect, browser_source):
             'target': {'namespace': 'android_app', 'package_name': PACKAGE,
                        'sha256_cert_fingerprints': fingerprints}}], headers=HEADERS)
 
-    @gate
-    async def callback(_request, _scope):
+    async def callback(_request):
         return web.Response(text='Откройте ссылку в установленном BeinOne.', headers=HEADERS)
 
     @gate
