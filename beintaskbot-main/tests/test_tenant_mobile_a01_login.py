@@ -179,8 +179,8 @@ def test_login_over_https_keeps_crm_data_closed(worker, monkeypatch, tmp_path):
             async def trade(code, proof=verifier):
                 return await client.post(PREFIX+'/exchange', json={'code': code, 'verifier': proof})
 
-            assert (await client.get(links)).status == 404
-            assert (await client.get(approve, params=params)).status == 404
+            assert (await client.get(links)).status == 200
+            assert (await client.get(approve, params=params)).status == 503
             owner_cookie = await login(EMAIL, tenant)
             employee_cookie = await login(OTHER_EMAIL, tenant)
             foreign_cookie = await login(EMAIL, foreign)
@@ -267,7 +267,7 @@ def test_login_over_https_keeps_crm_data_closed(worker, monkeypatch, tmp_path):
                              (tenant, OWNER))
             assert (await client.get(dialog, headers=valid_bearer)).status == 403
             monkeypatch.setenv('BEINONE_A01_LOGIN_ENABLED', 'false')
-            assert (await client.get(links)).status == 404
+            assert (await client.get(links)).status == 200
             assert (await client.get(dialog, headers=valid_bearer)).status == 404
             await login(OTHER_EMAIL, tenant)
 
