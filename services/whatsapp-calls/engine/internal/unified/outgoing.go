@@ -275,6 +275,11 @@ func (j *Journal) Deliver(ctx context.Context, client MessageClient, request Out
 				msg = &waE2E.Message{AudioMessage: &waE2E.AudioMessage{URL: &upload.URL, DirectPath: &upload.DirectPath, MediaKey: upload.MediaKey, FileSHA256: upload.FileSHA256, FileEncSHA256: upload.FileEncSHA256, FileLength: &upload.FileLength, Mimetype: &mime, PTT: proto.Bool(ptt)}}
 				if ptt {
 					msg.AudioMessage.Seconds = proto.Uint32(seconds)
+					// Waveform is display metadata; a decoder failure must not
+					// turn an already accepted request into a duplicate or alter media.
+					if waveform, err := pttWaveform(ctx, request.Data); err == nil {
+						msg.AudioMessage.Waveform = waveform
+					}
 				}
 			case "video":
 				msg = &waE2E.Message{VideoMessage: &waE2E.VideoMessage{URL: &upload.URL, DirectPath: &upload.DirectPath, MediaKey: upload.MediaKey, FileSHA256: upload.FileSHA256, FileEncSHA256: upload.FileEncSHA256, FileLength: &upload.FileLength, Mimetype: &request.MIME, Caption: &request.Text}}

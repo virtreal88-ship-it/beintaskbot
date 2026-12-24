@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"testing"
 	"time"
@@ -240,6 +241,12 @@ func TestOutgoingAudioMIMEAndDurationOnlyForVoiceNotes(t *testing.T) {
 			if client.mediaType != whatsmeow.MediaAudio || !bytes.Equal(client.mediaBytes, voice) ||
 				audio.GetFileLength() != uint64(len(voice)) {
 				t.Fatal("unexpected audio encryption/upload category or changed bytes")
+			}
+			if !tc.ptt && len(audio.GetWaveform()) != 0 {
+				t.Fatal("ordinary audio received a PTT waveform")
+			}
+			if _, err := exec.LookPath("ffmpeg"); tc.ptt && err == nil && len(audio.GetWaveform()) != 64 {
+				t.Fatal("PTT waveform is missing")
 			}
 			if (tc.ptt && audio.GetSeconds() != 2) || (!tc.ptt && audio.Seconds != nil) {
 				t.Fatalf("unexpected wire duration: %v", audio.Seconds)
